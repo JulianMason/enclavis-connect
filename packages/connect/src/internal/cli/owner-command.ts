@@ -1,0 +1,219 @@
+import { createConnectClient } from "../../client.js";
+import { invokePackagedLifecycle } from "../host/sidecar-client.js";
+import { parseBrowserOpenReceiptOutput } from "../../contracts/validation.js";
+import { requestControl, requestGrant, requestAttachmentCredential, requestBrowserTicket } from "../control/control-client.js";
+import { AGENT_METADATA } from "../agents/agent-adapter.js";
+import { runAgentCommand } from "./run-command.js";
+import type { EnclavisRoomWakeSnapshotV1 } from "../../contracts/types.js";
+import { runLogCommand } from "./log-command.js";
+import { runDoctorCommand } from "./doctor-command.js";
+import { runCredentialsCommand } from "./credentials-command.js";
+import { runDocsCommand } from "./docs-command.js";
+import { runMcpCommand } from "./mcp-command.js";
+
+/** The owner command: the npm bin and the app's enclavis-connect both run this, with the words after the command name. */
+export const runOwnerCommand = async (args: readonly string[]): Promise<void> => {
+  const command = args[0] ?? "open";
+
+  /**
+   * Codex gives an existing ChatGPT login precedence over a custom provider.
+   * Connect's daemon-owned launch profile selects Connect without altering the
+   * owner's normal agent login.
+   */
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|service get port|service set port <number>|uninstall --preserve|--remove]");
+    process.exitCode = 2;
+  } else if (command === "log") {
+    try { process.exitCode = await runLogCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
+  } else if (command === "mcp") {
+    process.exitCode = await runMcpCommand(args.slice(1));
+  } else if (command === "docs") {
+    process.exitCode = await runDocsCommand(args.slice(1));
+  } else if (command === "credentials") {
+    try { process.exitCode = await runCredentialsCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "credentials prune failed"); process.exitCode = 1; }
+  } else if (command === "doctor") {
+    process.exitCode = await runDoctorCommand(args.slice(1));
+  } else if (command === "credential-helper") {
+    const agentId = args[1] === "--agent" ? args[2] : undefined;
+    const generation = Number(args[3] === "--generation" ? args[4] : NaN);
+    const socketPath = args[5] === "--socket" ? args[6] : undefined;
+    const format = args.includes("--format") ? args[args.indexOf("--format") + 1] : "raw";
+    if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
+    else { try { const value = await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
+  } else if (command === "run") {
+    await runAgentCommand(args.slice(1));
+  } else if (command === "open") {
+    try {
+      const receipt = parseBrowserOpenReceiptOutput(await invokePackagedLifecycle(["open"]));
+      process.stdout.write(`${JSON.stringify(receipt)}\n`);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Connect browser open failed");
+      process.exitCode = 1;
+    }
+  } else if (command === "link") {
+    // The link alone goes to stdout. It opens the window once, within five minutes; run link again for a new one.
+    try {
+      const { origin, ticket } = await requestBrowserTicket();
+      process.stdout.write(`${origin}/#ticket=${ticket}\n`);
+      console.error("This link opens Connect once, within 5 minutes. Run link again for a new one.");
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Connect link failed");
+      process.exitCode = 1;
+    }
+  } else if (command === "token") {
+    // One line, the token alone. An agent that asks for a key by running a
+    // command reads exactly this, so nothing else may share the stream.
+    //
+    // The agent is named, because a pass belongs to one agent: detaching that
+    // agent ends it. A caller that names nothing is told which names work rather
+    // than handed a pass no detach could take back.
+    const agentId = args[1];
+    if (agentId === undefined || AGENT_METADATA.every(([id]) => id !== agentId)) {
+      console.error(`Usage: enclavis-connect token <harness>\nHarnesses Connect can issue a pass for: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+      process.exitCode = 2;
+    } else {
+      try {
+        const grant = await requestGrant(agentId);
+        process.stdout.write(`${grant.token}\n`);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "connectd grant failed");
+        process.exitCode = 1;
+      }
+    }
+  } else if (command === "import") {
+    // No arguments shows what the owner's agents use. --all or named items imports them.
+    try {
+      const chosen = args.slice(1);
+      const preview = await requestControl("agents.import_preview", "query", {}) as { items: Array<{ itemId: string; status: string }> };
+      const itemIds = chosen.includes("--all") ? preview.items.filter((item) => item.status === "new").map((item) => item.itemId) : chosen;
+      const result = itemIds.length === 0 ? preview : await requestControl("agents.import", "commit", { itemIds });
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd import failed");
+      process.exitCode = 1;
+    }
+  } else if (command === "room-wake") {
+    // The Account screen's room wake controls: agent switches, Project folder links and waiting proposals.
+    const [verb = "status", first, second, third, fourth] = args.slice(1).filter((word) => word !== "--yes");
+    const confirmed = args.includes("--yes");
+    const resolve = (path: string): string => path.startsWith("/") ? path : `${process.cwd()}/${path}`;
+    const change = verb === "on" || verb === "off" ? first && { agentKey: first, enabled: verb === "on" }
+      : verb === "proposals" && first && (second === "on" || second === "off") ? { agentKey: first, allowProposals: second === "on" }
+      : verb === "link" && first && second ? { projectId: first, folder: resolve(second) }
+      : verb === "unlink" && first ? { projectId: first, folder: null }
+      : (verb === "accept" || verb === "discard") && first ? { proposalId: first, decision: verb }
+      : verb === "levels" && first && second && third === "remove" ? { agentKey: first, audience: second, remove: true }
+      : verb === "levels" && first && second && third && fourth ? { agentKey: first, audience: second, work: third, finish: fourth, ...(confirmed ? { confirmed: true } : {}) }
+      : verb === "undo" && first ? { landingId: first, undo: true } : undefined;
+    // People know a Project by the name the web shows, so link and unlink take that name (any case) or the id.
+    const pickProject = (text: string, wake: EnclavisRoomWakeSnapshotV1, unlinking: boolean): { readonly projectId: string } | string => {
+      const known = [...wake.projects, ...(unlinking ? wake.links.filter((link) => !wake.projects.some((project) => project.projectId === link.projectId)) : [])];
+      const byId = known.find((project) => project.projectId === text);
+      const named = known.filter((project) => project.name.toLowerCase() === text.toLowerCase());
+      if (byId !== undefined || named.length === 1) return byId ?? named[0]!;
+      if (named.length > 1) return `More than one Project is named ${text}: ${named.map((project) => project.projectId).join(", ")}. Use the id instead.`;
+      return `No Project named ${text}. Projects you can open: ${wake.projects.map((project) => project.name).join(", ") || "none"}.`;
+    };
+    const projectChange = (verb === "link" || verb === "unlink") && change ? change as { readonly projectId: string; readonly folder: string | null } : undefined;
+    if (change === undefined && verb !== "status" && verb !== "proposals" && !(verb === "levels" && first && !second)) {
+      console.error("Usage: enclavis-connect room-wake [status|proposals|on <harness>|off <harness>|proposals <harness> on|off|link <project name or id> <folder>|unlink <project name or id>|accept <proposalId>|discard <proposalId>|levels <harness>|levels <harness> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <harness> account:<id> remove|undo <landingId>]");
+      process.exitCode = 2;
+    } else {
+      try {
+        type Account = { readonly state?: string; readonly roomWake?: EnclavisRoomWakeSnapshotV1 };
+        // The Project list is refreshed first, so a Project made on the web a moment ago resolves by name.
+        const refreshed = verb === "status" || projectChange !== undefined ? await requestControl("enclavis.room_wake", "commit", { projects: "refresh" }).catch(() => undefined) as Account | undefined : undefined;
+        const picked = projectChange !== undefined && refreshed?.state === "ready" && refreshed.roomWake !== undefined ? pickProject(projectChange.projectId, refreshed.roomWake, projectChange.folder === null) : undefined;
+        if (typeof picked === "string") throw new Error(picked);
+        const sent = picked === undefined ? change : { ...projectChange!, projectId: picked.projectId };
+        const account = (sent ? await requestControl("enclavis.room_wake", "commit", sent) : refreshed ?? await requestControl("enclavis.account", "query", {})) as Account;
+        const wake = account.roomWake;
+        if (wake === undefined) process.stdout.write("Room wake starts once Connect is signed in to Enclavis.\n");
+        else if (verb === "levels") {
+          const agent = wake.agents.find((item) => item.agentKey === first);
+          const line = (who: string, levels: { readonly work: string; readonly finish: string }) => `${who}: while it works ${levels.work}, when it finishes ${levels.finish}`;
+          process.stdout.write(agent === undefined ? "That harness is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this harness can use for teammates: ${agent.works.join(", ")}\nLevels this harness can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
+        } else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
+        else {
+          const linked = (projectId: string): string => wake.links.find((link) => link.projectId === projectId)?.folder ?? "not linked";
+          if (projectChange !== undefined) {
+            const id = (sent as { readonly projectId: string }).projectId; const link = wake.links.find((item) => item.projectId === id);
+            const name = link?.name ?? wake.projects.find((project) => project.projectId === id)?.name ?? id;
+            process.stdout.write(link === undefined ? `${name} is not linked to a folder on this Mac.\n` : `Linked ${name} to ${link.folder}\n`);
+          }
+          if (verb === "status") process.stdout.write(wake.projects.length === 0 ? "Projects you can open: none\n" : `Projects you can open:\n${wake.projects.map((project) => `  ${project.name} (id ${project.projectId}): ${linked(project.projectId)}`).join("\n")}\n`);
+          process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
+        }
+      } catch (error) {
+        const text = error instanceof Error ? error.message : "connectd room wake failed";
+        const refused = /"message":"((?:[^"\\]|\\.)*)"/.exec(text);
+        console.error(refused ? JSON.parse(`"${refused[1]}"`) as string : text);
+        process.exitCode = 1;
+      }
+    }
+  } else if (command === "install" || command === "start") {
+    try {
+      await invokePackagedLifecycle([command]);
+      process.stdout.write("connectd launch agent installed and started\n");
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd start failed");
+      process.exitCode = 1;
+    }
+  } else if (command === "restart") {
+    try {
+      await invokePackagedLifecycle(["restart"]);
+      process.stdout.write("connectd restarted\n");
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd restart failed");
+      process.exitCode = 1;
+    }
+  } else if (command === "service") {
+    // The port harnesses reach Connect at. A new port takes effect at the next restart.
+    const [verb, key, value] = args.slice(1);
+    const port = Number(value);
+    if (key !== "port" || !(verb === "get" || (verb === "set" && Number.isInteger(port) && port >= 1024 && port <= 65_535))) {
+      console.error("Usage: enclavis-connect service get port | service set port <number from 1024 to 65535>");
+      process.exitCode = 2;
+    } else {
+      try {
+        const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { port }) as { readonly harnessPort?: number };
+        process.stdout.write(verb === "get" ? `${network.harnessPort ?? "Connect picks a free port at its next start."}\n` : `Harnesses reach Connect at port ${network.harnessPort} after you restart Connect. Then repair each attached harness.\n`);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "connectd service failed");
+        process.exitCode = 1;
+      }
+    }
+  } else if (command === "stop") {
+    try {
+      await invokePackagedLifecycle(["stop"]);
+      process.stdout.write("connectd stopped\n");
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd stop failed");
+      process.exitCode = 1;
+    }
+  } else if (command === "uninstall") {
+    const uninstallFlags = args.slice(1);
+    const removeState = uninstallFlags.length === 1 && uninstallFlags[0] === "--remove";
+    const preserveState = uninstallFlags.length === 1 && uninstallFlags[0] === "--preserve";
+    if (!removeState && !preserveState) {
+      console.error("Usage: enclavis-connect uninstall --preserve | --remove");
+      process.exitCode = 2;
+    } else {
+      try {
+        await invokePackagedLifecycle(["uninstall", removeState ? "--remove" : "--preserve"]);
+        process.stdout.write(`connectd uninstalled; state ${removeState ? "removed" : "preserved"}\n`);
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "connectd uninstall failed");
+        process.exitCode = 1;
+      }
+    }
+  } else {
+    try {
+      const status = await createConnectClient().status();
+      process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd status failed");
+      process.exitCode = 1;
+    }
+  }
+};

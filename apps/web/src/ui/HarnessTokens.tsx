@@ -40,7 +40,7 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
       .then((answer) => { setMade(answer.token); setLabel(null); reread(); }, (error: unknown) => toast(said(error)));
   };
   const link = () => {
-    void holds.changeTokens({ op: "link_command", agentId }).then(() => { toast("connect is in ~/.local/bin. Open a new shell to use it."); reread(); }, (error: unknown) => toast(said(error)));
+    void holds.changeTokens({ op: "link_command", agentId }).then(() => { toast("connect and enclavis-connect are in ~/.local/bin. Open a new shell to use them."); reread(); }, (error: unknown) => toast(said(error)));
   };
   const revoke = (token: HarnessTokenV1) => holds.changeTokens({ op: "revoke", agentId, tokenId: token.tokenId })
     .then(() => { setEnding(undefined); toast(`${token.name} is revoked`); reread(); }, (error: unknown) => toast(said(error)));

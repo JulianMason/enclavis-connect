@@ -91,6 +91,8 @@ export interface ToolEventsV1 {
 /** A named token the person made for one harness, as the harness page lists it. The token itself is never read back. */
 export interface HarnessTokenV1 { readonly tokenId: string; readonly name: string; readonly createdAt: string; readonly expiresAt: string | null; readonly lastUsedAt: string | null }
 export interface HarnessTokensV1 { readonly schema: "HarnessTokensV1"; readonly agentId: string; readonly tokens: readonly HarnessTokenV1[]; readonly cap: number | null; /** Whether the connect command is on PATH in ~/.local/bin; no_app when Connect runs outside its app. */ readonly command: "linked" | "not_linked" | "no_app" }
+/** The Settings row for the command line tool: whether connect and enclavis-connect are linked in ~/.local/bin, whether the shell looks there, and the line that makes it look. */
+export interface CommandLineV1 { readonly schema: "CommandLineV1"; readonly state: "linked" | "not_linked" | "no_app"; readonly onPath: boolean; readonly profile: string; readonly line: string }
 export type HarnessTokenChangeV1 = { readonly op: "make"; readonly agentId: string; readonly name: string; readonly lifetimeMs: number | null } | { readonly op: "revoke"; readonly agentId: string; readonly tokenId: string } | { readonly op: "link_command"; readonly agentId: string };
 export type ScheduleRunResultV1 = "running" | "waiting" | "succeeded" | "failed" | "denied" | "expired" | "skipped" | "stopped";
 export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: string; readonly finishedAt?: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 
 import type { ControlStatusV1, ToolScopeV1 } from "../../../../packages/connect/src/contracts/types";
-import type { HarnessTokenChangeV1, HarnessTokensV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { CommandLineV1, HarnessTokenChangeV1, HarnessTokensV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { HoldRequest } from "./hold";
 import type { ControlTransport } from "./types";
 
@@ -36,6 +36,10 @@ export interface Holds {
   harnessPort(): Promise<{ readonly now?: number; readonly next?: number }>;
   /** Sets the port for the next start; answers Connect's reason when it did not. */
   setHarnessPort(port: number): Promise<string | undefined>;
+  /** Whether connect and enclavis-connect are linked in ~/.local/bin, and whether the shell looks there. */
+  commandLine(): Promise<CommandLineV1>;
+  /** Links or removes them; answers Connect's reason when it did not. */
+  changeCommandLine(op: "link" | "remove"): Promise<string | undefined>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -140,6 +144,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     },
     setHarnessPort: async (port) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.network", operation: "commit", input: { port } }); return undefined; }
+      catch (error) { return said(error); }
+    },
+    commandLine: async () => transport.action<CommandLineV1>({ schema: "connect.control.v1", actionId: "product.command_line", operation: "query", input: {} }),
+    changeCommandLine: async (op) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "product.command_line", operation: "commit", input: { op } }); return undefined; }
       catch (error) { return said(error); }
     },
   }), [status?.paused, held, holding, scopes, notes, rules, origin, refresh, transport]);

@@ -1,4 +1,5 @@
 import type { AgentAccess } from "../../agent-access/index.js";
+import { commandLine, linkCommand, unlinkCommand } from "../cli/command-link.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
 import type { Packages } from "../../packages/index.js";
@@ -110,7 +111,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
     if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredFromNotification(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
     if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
@@ -193,6 +194,11 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       // A port is written where the endpoint reads its address at start, so it takes effect at the next restart.
       if (asked.port !== undefined) rememberPort(connectAgentAddressFile(), asked.port); else setOutboundProxySetting(asked.setting ?? undefined);
       return { status: 200, body: JSON.stringify(networkStatus()) };
+    }
+    if (path === "/command-line/query") return { status: 200, body: JSON.stringify(commandLine()) };
+    if (path === "/command-line/apply") {
+      const done = (JSON.parse(raw) as { op: "link" | "remove" }).op === "link" ? linkCommand() : unlinkCommand();
+      return "refused" in done ? { status: 409, body: JSON.stringify({ error: "command_link_refused", message: done.refused }) } : { status: 200, body: JSON.stringify(commandLine()) };
     }
     if (path === "/update/prepare") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.prepare(session)) };
     if (path === "/update/apply") { if (updater === undefined) return unavailable("updater_unavailable"); const { planId, planDigest, decision } = JSON.parse(raw) as { planId: string; planDigest: string; decision: "approve" | "deny" }; return { status: 200, body: JSON.stringify(await updater.apply({ planId, planDigest, decision })) }; }

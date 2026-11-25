@@ -33,8 +33,9 @@ export const stageDesktopInputs = (root, { stubMissing = false } = {}) => {
   stage(join(root, "artifacts/connectd-macos-arm64"), "binaries/connectd-aarch64-apple-darwin", placeholderBinary, 0o755);
   stage(join(root, "artifacts/conductor-runtime.cjs"), "resources/conductor-runtime.cjs", placeholderText);
   stage(join(root, "artifacts/conductor-runtime-manifest.json"), "resources/conductor-runtime-manifest.json", "{}\n");
-  // The connect command ships in the app and runs the app's own connectd.
+  // The connect and enclavis-connect commands ship in the app and run the app's own connectd.
   stage(join(root, "scripts/connect-command.sh"), "resources/bin/connect", placeholderBinary, 0o755);
+  stage(join(root, "scripts/enclavis-connect-command.sh"), "resources/bin/enclavis-connect", placeholderBinary, 0o755);
   if (stubMissing) mkdirSync(join(tauri, "resources/licenses"), { recursive: true });
 };
 

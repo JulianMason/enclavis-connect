@@ -5,6 +5,8 @@ import { runDaemon } from "./daemon-runner.js";
 import { requestAttachmentCredential } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runAgentCommand } from "../../../packages/connect/src/internal/cli/run-command.js";
 import { runConnectCommand } from "../../../packages/connect/src/internal/cli/connect-command.js";
+import { runOwnerCommand } from "../../../packages/connect/src/internal/cli/owner-command.js";
+import { isSea } from "node:sea";
 
 /** Started by bootstrap.ts once its bounded fatal handler is installed; `markServing` tells it the daemon has served. */
 export const startDaemon = (markServing: () => void): void => {
@@ -19,6 +21,10 @@ if (process.argv[2] === "credential-helper") {
   else requestAttachmentCredential(agent, generation, socket).then((value) => process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value)).catch(() => { process.exitCode = 1; });
 } else if (process.argv[2] === "cli") {
   void runConnectCommand(process.argv.slice(3)).then((code) => { process.exitCode = code; });
+} else if (process.argv[2] === "owner") {
+  // The app's enclavis-connect runs here, and its lifecycle commands go to this same connectd.
+  if (isSea()) process.env.ENCLAVIS_CONNECT_SIDECAR ??= process.execPath;
+  void runOwnerCommand(process.argv.slice(3));
 } else if (process.argv[2] === "run") {
   void runAgentCommand(process.argv.slice(3));
 } else {

@@ -58,7 +58,7 @@ for (const file of sourceFiles) {
   if (file.rel === "scripts/architecture-guard.mjs") continue;
   if (/launchctl|LaunchAgent|launchAgent|plist_for|plist\(/i.test(file.content) && !file.rel.startsWith("apps/daemon/src/lifecycle.ts") && !file.rel.startsWith("scripts/host-lifecycle-smoke.mjs") && file.rel !== "tests/conformance/daemon-render.test.ts") failures.push(`${file.rel}: host lifecycle ownership must remain in the packaged daemon lifecycle module`);
   if (file.rel === "apps/desktop/src-tauri/src/lib.rs" && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: Desktop duplicates daemon lifecycle ownership`);
-  if (file.rel === "packages/connect/src/cli.ts" && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: CLI duplicates daemon lifecycle ownership`);
+  if (["packages/connect/src/cli.ts", "packages/connect/src/internal/cli/owner-command.ts"].includes(file.rel) && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: CLI duplicates daemon lifecycle ownership`);
   if (/composeProductionHost\s*=|function composeProductionHost/.test(file.content) && file.rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`${file.rel}: second composition root`);
   if (/new DatabaseSync|CREATE TABLE|connect_metadata/i.test(file.content) && file.rel.startsWith("packages/connect/src/") && !file.rel.startsWith("packages/connect/src/internal/persistence/") && file.rel !== "packages/connect/src/internal/lifecycle/owner-lock.ts") failures.push(`${file.rel}: durable database ownership or unplanned table outside persistence seam`);
   // The release statement is a build-only script that reuses the product's

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import type { CommandLineV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { Health } from "../data/types";
 import { useHolds } from "../product-control/Holds";
 import type { Action } from "../flows/lifecycle";
@@ -33,6 +34,27 @@ function HarnessPort() {
     <div className="set" data-find="set-port">{ICONS.agents}<span id="set-port">Harness port<small>{line}</small></span>
       <input className="sched-num" type="number" min={1024} max={65535} aria-labelledby="set-port" value={typed} onChange={(event) => setTyped(event.target.value)} />
       <button type="button" className="btn" disabled={!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535 || wanted === (port.next ?? port.now)} onClick={() => void save()}>Save</button>
+    </div>
+  );
+}
+
+/** Puts connect and enclavis-connect in ~/.local/bin, or takes them away. Linking takes the Connect window. */
+function CommandLine({ off }: { off?: string }) {
+  const holds = useHolds();
+  const [read, setRead] = useState<CommandLineV1>();
+  const [refused, setRefused] = useState<string>();
+  const ready = holds !== null;
+  useEffect(() => { if (holds) void holds.commandLine().then(setRead, () => undefined); }, [ready]);
+  if (!holds || read === undefined || read.state === "no_app") return null;
+  const change = async (op: "link" | "remove") => { setRefused(await holds.changeCommandLine(op)); setRead(await holds.commandLine()); };
+  const linked = read.state === "linked";
+  const line = refused ?? (!linked ? off ?? "Lets you run connect and enclavis-connect in Terminal."
+    : read.onPath ? "connect and enclavis-connect work in a new Terminal window."
+    : <>Your shell does not look in ~/.local/bin. Add this line to {read.profile}: <code>{read.line}</code></>);
+  return (
+    <div className="set" data-find="set-command">{ICONS.agents}<span id="set-command">Command line tool<small>{line}</small></span>
+      {linked ? <button type="button" className="btn" onClick={() => void change("remove")}>Remove</button>
+        : <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change("link"); }}>Add to PATH</button>}
     </div>
   );
 }
@@ -104,6 +126,7 @@ export function Settings({ actions, health, onAction }: {
             {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}
           </div>
           <HarnessPort />
+          <CommandLine off={off} />
           <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates</span>{button(update, "Check for updates")}</div>
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
