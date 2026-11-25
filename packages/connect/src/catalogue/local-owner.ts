@@ -26,7 +26,7 @@ import { heldCallOutcome, holdThenRun, runHeldAfterRestart, SEND_HOLD_MS } from 
 import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } from "./trust-gates.js";
 import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
-import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
+import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
@@ -37,7 +37,7 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { locateTool, missingText, toolPath } from "./tool-path.js";
-import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, notReady, nextAttempt, ordered, removedUnder, storedInlineOutput } from "./local-owner-parts.js";
+import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, storedInlineOutput, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
 import { toolFiles, toolSkills } from "./built-tool-folder.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
@@ -122,11 +122,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const checkOnce = (source: ToolConnectionRow): Promise<void> => checkAlone(database, source.connectionId, () => checkToolSource({ database, credentials, protocols, artifacts }, source)).then(() => undefined, () => undefined);
   // Direct HTTP through a connection counts as one of its tools named "http", for scope and Toolkit rules; a built tool that changes something counts as a send.
   const httpGate: HttpGate = (attachmentId, reads) => (connection) => {
-    if (!connection.enabled) return "the owner has turned this tool source off";
+    if (!connection.enabled) return sourceOff(connection.label);
     const removed = removedUnder(database, connection);
-    if (removed !== undefined) return `${removed} was removed.`;
+    if (removed !== undefined) return sourceRemoved(removed);
     const address: ResourceAddressV1 = { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: "http" };
-    return policyForAttachment(attachmentId, address, reads ? "allow" : "require_approval").action === "block" ? "this Toolkit blocks this connection" : toolScopeRefusal(database, attachmentId, address, reads);
+    return policyForAttachment(attachmentId, address, reads ? "allow" : "require_approval").action === "block" ? TOOLKIT_BLOCKS : toolScopeRefusal(database, attachmentId, address, reads);
   };
   const sourcePolicyFor = (address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): ToolPolicy => policies?.get(toolIdentity(address)) ?? toolPolicy(undefined);
   const requiredCapabilityFor = (address: ResourceAddressV1, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): ToolkitCapabilityV1 | undefined => capabilities?.get(toolIdentity(address));
@@ -338,12 +338,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (notBuilt !== undefined) return finish(failed(invocationId, "permission_denied", notBuilt));
       if (connection?.enabled && connection.lifecycleState === "verification_required") { await checkOnce(connection); connection = sourceOf(); }
       if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", notReady(connection, request.catalogueRevision)));
-      if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
+      if (!connection.enabled) return finish(failed(invocationId, "permission_denied", sourceOff(connection.label)));
       const removed = removedUnder(database, connection);
-      if (removed !== undefined) return finish(failed(invocationId, "permission_denied", `${removed} was removed.`));
+      if (removed !== undefined) return finish(failed(invocationId, "permission_denied", sourceRemoved(removed)));
       const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
-      if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
+      if (policy.action === "block") return finish(failed(invocationId, "permission_denied", TOOLKIT_BLOCKS));
       const codeMode = lineage === undefined ? undefined : codeModeRefusal(database, place, policyForToolRecipe(offered.deliveryRecipe) === "allow");
       if (codeMode !== undefined) return finish(failed(invocationId, "permission_denied", codeMode));
       const outOfScope = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow", new Date().toISOString());
@@ -387,9 +387,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // is a call they did not allow.
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
       if (still === undefined || still.lifecycleState !== "connected" || still.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", notReady(still, request.catalogueRevision)));
-      if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
+      if (!still.enabled) return finish(failed(invocationId, "permission_denied", sourceOff(still.label)));
       const removedSince = removedUnder(database, still);
-      if (removedSince !== undefined) return finish(failed(invocationId, "permission_denied", `${removedSince} was removed.`));
+      if (removedSince !== undefined) return finish(failed(invocationId, "permission_denied", sourceRemoved(removedSince)));
       // A call that waited for the owner's yes or for its Undo runs only if the harness may still use this tool now.
       const outOfScopeSince = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow");
       if (outOfScopeSince !== undefined) return finish(failed(invocationId, "permission_denied", outOfScopeSince));
@@ -667,7 +667,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const frozen = frozenInvocation(database, request.invocationId);
       if (frozen !== undefined && frozenAttachmentBound(frozen.policy_context) && findAttachedById(database, frozen.attachment_id) === undefined) {
         rejectPendingForAttachmentRelease(database, frozen.attachment_id, new Date().toISOString());
-        return failed(request.invocationId, "permission_denied", "the harness attachment is no longer attached");
+        return failed(request.invocationId, "permission_denied", HARNESS_DETACHED);
       }
       let address: unknown;
       try { address = frozen === undefined ? undefined : JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }

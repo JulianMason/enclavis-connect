@@ -41,6 +41,9 @@ const scopeOf = (db: DatabaseSync, agentId: string, connectionId: string, now: n
   return shown(db, db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes WHERE agent_id = ? AND connection_id = ?").get(agentId, connectionId) as Raw, now);
 };
 
+/** What a call from a harness the owner detached reads. */
+export const HARNESS_DETACHED = "harness_detached: the owner detached this harness from Connect, so it cannot call tools. Do not retry.";
+
 /**
  * Why this harness may not use this tool, or nothing when it may. The answer
  * starts with its code, so a harness and a person read the same reason.
@@ -54,7 +57,7 @@ export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefi
   // itself calling. An id with no row is an internal caller that never had an attachment.
   const attachment = db.prepare("SELECT agent_id AS agentId, lifecycle_state AS state FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agentId: string; state: string } | undefined;
   if (attachment === undefined) return undefined;
-  if (attachment.state === "detached" || isHeld(db, "harness", attachment.agentId)) return "harness_detached: the owner detached this harness from Connect, so it cannot call tools. Do not retry.";
+  if (attachment.state === "detached" || isHeld(db, "harness", attachment.agentId)) return HARNESS_DETACHED;
   // Enclavis chat reads and never changes anything, whatever its scope says. Search, describe and call all stop here.
   if (attachment.agentId === enclavisChatAgentId && !reads) return "read_only: Enclavis chat can use only the tools on this Mac that read. Do not retry.";
   const now = Date.now();

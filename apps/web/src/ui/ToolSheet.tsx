@@ -83,7 +83,7 @@ function RunByHand({ tool, schema: toolSchema, actions, control, onClose }: { to
         <section className="acct-diff wraps" aria-label="Result">
           <h4>Result · {RAN[ran.status]}</h4>
           <div className="note-acts">
-            {person && person.fix !== "run" ? <button type="button" className="pill" onClick={() => openScope(tool.proposerAgent, BUILT_TOOLS)}>Change {tool.proposerLabel} access</button> : null}
+            {person?.fix === "scope" || person?.fix === "access_ended" ? <button type="button" className="pill" onClick={() => openScope(tool.proposerAgent, BUILT_TOOLS)}>Change {tool.proposerLabel} access</button> : null}
             {ran.result === undefined ? null : <CopyName name={ran.result} label="Copy result" className="pill" />}
             {ran.reference === undefined ? null : <CopyName name={person ? `${ran.reference} ${ran.message}` : ran.reference} label="Copy reference" className="pill" />}
           </div>

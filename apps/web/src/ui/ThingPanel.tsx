@@ -317,7 +317,7 @@ export function ThingPanel({
     {page && held && section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <button className="btn" type="button" onClick={() => setRenaming(true)}>Rename</button> : null}
     {harness ? <>
       {harness.needsDetach ? <button className={look("main")} type="button" onClick={() => onAgentAction!(thing, "detach")}>{page ? null : ICONS["agents"]}<span>Detach</span></button> : null}
-      {harness.needsDetach || (harness.attached && !harness.needsRepair) ? null : <button className={look("main")} type="button" onClick={() => onAgentAction!(thing, "attach")}>{page ? null : ICONS["agents"]}<span>{harness.needsRepair ? "Repair" : "Attach"}</span></button>}
+      {harness.needsDetach || (harness.attached && !harness.needsRepair) ? null : <button className={look("main")} type="button" data-find="attach" onClick={() => onAgentAction!(thing, "attach")}>{page ? null : ICONS["agents"]}<span>{harness.needsRepair ? "Repair" : "Attach"}</span></button>}
       {addTools ? <button className={look("main")} type="button" onClick={addTools}>{ICONS.plus}<span>Add tools</span></button> : null}
       {harness.updateAvailable && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "update")}>Update</button> : null}
       {harness.attached ? <button className={look("quiet")} type="button" onClick={() => openTrust(harness.agentId)}>Edit permissions</button> : null}

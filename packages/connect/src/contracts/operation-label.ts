@@ -34,13 +34,20 @@ export const HARNESS_LEFT_TEXT = "The harness stopped waiting for this approval,
 /** Where the person fixes a run that could not happen: the harness's Tool access, Give access back, the schedule's Edit, or Run now. */
 export type RunFixV1 = "scope" | "access_ended" | "edit" | "run";
 
+/** Where the person fixes a refused call: a run fix, or Attach for a harness that was detached. */
+export type RefusalFixV1 = RunFixV1 | "attach";
+
 /** One action of a built tool, as a person says it: "Notes: Add". */
 export const actionWords = (tool: string, action: string): string => `${toolWords(tool)}: ${toolWords(action)}`;
 
 /** A refusal a harness reads, said for the person with the names, or undefined when the message is not one. The code stays in what the harness reads. */
-export const refusalForPerson = (message: string, who: { readonly agent: string; readonly account: string; readonly tool: string }): { readonly text: string; readonly fix: RunFixV1 } | undefined => {
+export const refusalForPerson = (message: string, who: { readonly agent: string; readonly account: string; readonly tool: string }): { readonly text: string; readonly fix: RefusalFixV1 } | undefined => {
   if (message.startsWith("connect_paused:")) return { text: "Connect was paused, so this call did not run.", fix: "run" };
-  if (message.startsWith("harness_detached:")) return { text: `${who.agent} was detached from Connect, so this call did not run.`, fix: "run" };
+  if (message.startsWith("harness_detached:")) return { text: `${who.agent} was detached from Connect, so this call did not run.`, fix: "attach" };
+  const source = /^source_(?:off|removed): (.{1,80}?) (?:is turned off|was removed) in Connect/.exec(message)?.[1] ?? who.account;
+  if (message.startsWith("source_off:")) return { text: `${source} is turned off, so ${who.tool} did not run.`, fix: "run" };
+  if (message.startsWith("source_removed:")) return { text: `${source} was removed, so ${who.tool} did not run.`, fix: "run" };
+  if (message.startsWith("toolkit_blocks:")) return { text: `The Toolkit of ${who.agent} does not allow ${who.tool}, so it did not run.`, fix: "run" };
   if (message.startsWith("access_ended:")) { const idle = /went (.{1,40}?) without using/.exec(message)?.[1] ?? "too long"; return { text: `${who.agent} went ${idle} without using ${who.account}, so its access ended.`, fix: "access_ended" }; }
   if (message.startsWith("running_limit:")) return { text: `${who.agent} already has as many calls running as you allow. Wait for one to finish, then try again.`, fix: "run" };
   if (message.startsWith("read_only:")) return { text: `${who.agent} may use only tools that read, and ${who.tool} makes changes.`, fix: "run" };

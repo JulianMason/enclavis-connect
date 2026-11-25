@@ -94,7 +94,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
   const refused = (scheduleId: string, runId: number, code: string | null | undefined, message: string | null | undefined, at: string): void => {
     const schedule = findSchedule(database, scheduleId);
     const person = schedule === undefined ? undefined : refusalForPerson(message ?? "", { agent: agentDisplayName(schedule.agentId) ?? "The harness", account: BUILT_TOOLS_LABEL, tool: schedule.action === undefined ? toolWords(schedule.tool) : actionWords(schedule.tool, schedule.action) });
-    if (person !== undefined && person.fix !== "edit" && person.fix !== "run") return invalid(scheduleId, runId, person.text, at, person.fix);
+    if (person?.fix === "scope" || person?.fix === "access_ended") return invalid(scheduleId, runId, person.text, at, person.fix);
     if (code === "invalid_request") return invalid(scheduleId, runId, plain(message, "The tool did not accept its input."), at);
     fail(scheduleId, runId, plain(message, "The run failed."), at);
   };

@@ -50,6 +50,10 @@ export const asRecord = (value: unknown): Readonly<Record<string, unknown>> | un
 /** The name a tool source, or the Package it came with, was removed under while its Undo waits. A removal the owner can still undo is already a removal for every harness. */
 export const removedUnder = (database: DatabaseSync, connection: { readonly connectionId: string; readonly packageId?: string }): string | undefined =>
   heldLabel(database, ["provider", "connection"], connection.connectionId) ?? (connection.packageId === undefined ? undefined : heldLabel(database, ["skill", "package"], connection.packageId));
+/** Why a call to a source that is off or removed, or a tool its Toolkit leaves out, did not run. The code leads for the harness; the name is for the person. */
+export const sourceOff = (label: string): string => `source_off: ${label} is turned off in Connect, so this call did not run. Do not retry until the owner turns it back on.`;
+export const sourceRemoved = (label: string): string => `source_removed: ${label} was removed in Connect, so this call did not run. Do not retry.`;
+export const TOOLKIT_BLOCKS = "toolkit_blocks: this harness's Toolkit does not allow this tool, so this call did not run. Do not retry.";
 export const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
   ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
 /** Why a call to a source that is not ready did not run, and what to do, in plain words. */

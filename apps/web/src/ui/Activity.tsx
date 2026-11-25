@@ -9,6 +9,7 @@ import { plain } from "../product-control/plain";
 import { AgentFace } from "./RoomWakeRows";
 import { CopyName, WarnNote } from "./Note";
 import { Sheet } from "./Sheet";
+import { seek } from "./seek";
 import { ICONS } from "./icons";
 import type { BuiltToolControl } from "./BuiltTools";
 import { EventHooks } from "./EventHooks";
@@ -68,7 +69,8 @@ const thrown = (entry: Entry): string | undefined => {
   const said = /^Uncaught:?\s*(.+)$/s.exec(entry.failure!.message)?.[1]?.trim();
   return said ? `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? "" : "."}${entry.scheduled ? " Try Run now when it is ready." : ""}` : undefined;
 };
-const failed = (entry: Entry): string => byHarness(entry) ? entry.failure!.message : entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : refusalForPerson(entry.failure!.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) })?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
+const person = (entry: Entry) => entry.failure ? refusalForPerson(entry.failure.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) }) : undefined;
+const failed = (entry: Entry): string => byHarness(entry) ? entry.failure!.message : entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : person(entry)?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
 
 /* How a call ended, in one word and its tone. */
 const outcomeOf = (entry: Entry): { word: string; tone: string; denied: boolean } => {
@@ -195,6 +197,7 @@ export function Activity({ read, events, onStop, onGo }: { read?: ToolCallReader
 function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => void; onGo?: (key: GoKey, name: string) => void }) {
   const outcome = outcomeOf(entry);
   const to = whereOf(entry);
+  const attach = !outcome.denied && entry.agent.attachmentId !== "owner" && person(entry)?.fix === "attach";
   const name = toolCallName(entry.tool);
   const why = entry.failure && !outcome.denied ? failed(entry) : entry.approval?.status === "not_answered" && !byHarness(entry) ? "It was not answered, so it did not run." : undefined;
   const facts: [string, string | undefined][] = [
@@ -219,7 +222,8 @@ function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => voi
         <div className="note-acts acct-foot">
           {entry.invocationId.startsWith("revoke-") ? null : <CopyName name={entry.invocationId} label="Copy reference" className="btn" />}
           <button type="button" className="btn" onClick={onClose}>Close</button>
-          {to && onGo ? <button type="button" className="btn main" onClick={() => { onClose(); onGo(to[0], to[1]); }}>Open {to[2]}</button> : null}
+          {onGo && attach ? <button type="button" className="btn main" onClick={() => { onClose(); onGo("agents", entry.agent.label); seek("attach", true); }}>Attach {entry.agent.label} again</button>
+            : to && onGo ? <button type="button" className="btn main" onClick={() => { onClose(); onGo(to[0], to[1]); }}>Open {to[2]}</button> : null}
         </div>
       </div>
     </Sheet>,
