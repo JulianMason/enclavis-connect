@@ -41,9 +41,11 @@ export const runResetCommand = (args: readonly string[]): number => {
   const data = dataDirectory();
   if (!existsSync(databasePath())) { console.error("Connect has no saved data here. Nothing to reset."); return 1; }
   assertOwnedDataDirectory();
+  // Reading the harnesses opens the database, which leaves its -wal and -shm files, so the list of what moves comes after it.
+  const harnesses = harnessLines();
   const moving = productData(data);
   if (!args.includes("--apply")) {
-    process.stdout.write(`A reset moves your connections, harnesses, history, sign in and files into a backup folder in ${data}/backups.\n${moving.map((path) => `  ${basename(path)}`).join("\n")}\n${harnessLines()}Nothing was moved. Stop Connect, then run enclavis-connect reset --apply.\n`);
+    process.stdout.write(`A reset moves your connections, harnesses, history, sign in and files into a backup folder in ${data}/backups.\n${moving.map((path) => `  ${basename(path)}`).join("\n")}\n${harnesses}Nothing was moved. Stop Connect, then run enclavis-connect reset --apply.\n`);
     return 0;
   }
   let lock: OwnerLock;
@@ -52,7 +54,6 @@ export const runResetCommand = (args: readonly string[]): number => {
   try {
     const backup = join(data, "backups", new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, ""));
     mkdirSync(backup, { recursive: true, mode: 0o700 });
-    const harnesses = harnessLines();
     for (const path of moving) renameSync(path, join(backup, basename(path)));
     process.stdout.write(`Moved your Connect data to ${backup}\n${harnesses}Start Connect to begin again. To go back, stop Connect and move these files back.\n`);
     return 0;
