@@ -247,7 +247,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             : installPackageFlow(world);
   const menuActions = menuFor(stage.health, signed, stage.who).filter((action) => !readOnly || action.run !== "Remove Connect");
   const actions = readOnly && !desktop
-    ? menuActions.map((action) => action.host ? { ...action, off: "These need the Connect app." } : action)
+    ? menuActions.map((action) => action.host ? { ...action, off: "Open the Connect app to use this." } : action)
     : limitTo(menuActions, !readOnly && !!stage.limited);
   const onAttend = (item: Attend) => {
     if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }

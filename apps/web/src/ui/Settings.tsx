@@ -88,7 +88,6 @@ export function Settings({ actions, health, onAction }: {
   return (
     <div className="panel settings" key="settings">
       <div className="body-top"><h3 tabIndex={-1}>Settings</h3></div>
-      {off ? <p className="line">{off}</p> : null}
       <section>
         <h2>Account</h2>
         <div className="list">
@@ -121,13 +120,13 @@ export function Settings({ actions, health, onAction }: {
       <section>
         <h2>Connect service</h2>
         <div className="list">
-          <div className="set" data-find="set-service">{ICONS.power}<span>{SERVICE[health]}</span>
+          <div className="set" data-find="set-service">{ICONS.power}<span>{SERVICE[health]}{power?.off ? <small>{power.off}</small> : null}</span>
             {button(restart, "Restart")}
             {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}
           </div>
           <HarnessPort />
           <CommandLine off={off} />
-          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates</span>{button(update, "Check for updates")}</div>
+          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{update?.off ? <small>{update.off}</small> : null}</span>{button(update, "Check for updates")}</div>
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
       </section>
