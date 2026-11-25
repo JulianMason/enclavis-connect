@@ -4,7 +4,7 @@ import { defaultToolkitId } from "../../contracts/types.js";
 import { findLiveAttachment, insertStagedAttachment, lastAttachmentGeneration, releaseLiveAttachment, settleStagedAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
 
 /**
- * The one caller the Enclavis chat assistant uses when it reads with this Mac's tools.
+ * The one caller the Enclavis chat assistant uses when it calls this Mac's tools.
  *
  * It is an attachment row like a harness, so Activity, Pause and tool scopes treat it the same
  * way, but it holds no pass: nothing on this Mac can call as it. Only the remote authority

@@ -2,6 +2,7 @@ import { startedBy, startedByWords } from "../persistence/trial-store.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { ApprovalCardV1, ApprovalRuleV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
+import { enclavisChatAgentId, enclavisChatDisplayName } from "../agents/enclavis-chat-caller.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../agents/external-mcp-client.js";
 import { signedInAppName } from "../persistence/oauth-client-store.js";
 import { isDestructiveToolRecipe, policyForToolRecipe } from "../catalogue/tool-policy.js";
@@ -60,9 +61,13 @@ const namer = (database: DatabaseSync) => {
   };
 };
 
+const agentOf = (database: DatabaseSync, attachmentId: string): { agent_id: string } | undefined =>
+  database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined;
+
 const harnessOf = (database: DatabaseSync, attachmentId: string): string => {
-  const agent = database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined;
+  const agent = agentOf(database, attachmentId);
   if (agent?.agent_id === externalMcpAgentId) return externalMcpDisplayName;
+  if (agent?.agent_id === enclavisChatAgentId) return enclavisChatDisplayName;
   return (agent === undefined ? undefined : agentDisplayName(agent.agent_id) ?? signedInAppName(database, agent.agent_id)) ?? "A harness";
 };
 
@@ -85,7 +90,7 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const built = names.built(address.connectionId, tool?.deliveryRecipe);
     const connection = built === undefined ? names.connection(address.connectionId) : undefined;
     const label = tool?.label ?? humanised(address.operationKey);
-    const card: ApprovalCardV1 = { harness, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
+    const card: ApprovalCardV1 = { harness, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: agentOf(database, frozen.attachment_id)?.agent_id !== enclavisChatAgentId, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
     return { ...approval, card };
   });
 };

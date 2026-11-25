@@ -42,7 +42,7 @@ export const TRUST = {
   end_allow_on_change: { label: "End Always allow when a built tool changes", kind: "switch", value: false, levels: ["home"], looser: "off" },
   ask_scheduled_runs: { label: "Ask on scheduled runs", kind: "switch", value: true, levels: ["home", "harness", "schedule"], looser: "off" },
   confirm_triggers: { label: "Confirm before a schedule or webhook trigger turns on", kind: "switch", value: false, levels: ["home", "harness"], looser: "off" },
-  enclavis_chat_reads: { label: "Enclavis chat can read with this Mac's tools", kind: "switch", value: true, levels: ["home"], looser: "on" },
+  enclavis_chat_reads: { label: "Enclavis chat can use this Mac's tools", kind: "switch", value: true, levels: ["home"], looser: "on" },
   ask_to_connect: { label: "Harnesses can ask you to connect a service", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
   code_mode_changes: { label: "Code mode may change things directly", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
   idle_access_end: { label: "Tool access ends after a time without use", kind: "duration", value: null, levels: ["home", "harness", "connection"], looser: "longer" },

@@ -46,7 +46,7 @@ export interface EnclavisAuthorityAdapter {
   retryRefused(): Promise<void>;
   /** Asks Enclavis once per agent it refused for want of the owner's yes, and returns the page where the owner decides. Undefined when no agent waits. */
   allowRefused(agentName: (attachmentId: string) => string | undefined): Promise<string | undefined>;
-  /** Lets Enclavis chat read with this Mac's tools while the owner allows it. */
+  /** Lets Enclavis chat use this Mac's tools while the owner allows it; a change waits for the owner. */
   startCatalogueServe(options: Omit<CatalogueServeOptions, "channel" | "accountReady">): void;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;

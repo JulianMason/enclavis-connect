@@ -1,15 +1,17 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDestructiveToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { trustAmount, trustOn, type TrustPlace } from "../internal/trust/trust-settings.js";
+import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
 
 /**
  * The source minimum after the person's trust choices. A call that changes
  * something asks only when they want it to: deletes by one switch, other
  * changes by another, and a scheduled run by its own. A Toolkit rule that
- * asks still asks, since it is resolved after this.
+ * asks still asks, since it is resolved after this. Enclavis chat calls from
+ * the cloud, so a change from it always asks, whatever these switches say.
  */
 export const trustedSourcePolicy = (database: DatabaseSync, source: ToolPolicy, recipe: string | undefined, place: TrustPlace): ToolPolicy => {
-  if (source !== "require_approval") return source;
+  if (source !== "require_approval" || place.agentId === enclavisChatAgentId) return source;
   if (place.scheduleId !== undefined && !trustOn(database, "ask_scheduled_runs", place)) return "allow";
   return trustOn(database, isDestructiveToolRecipe(recipe) ? "ask_deletes" : "ask_changes", place) ? source : "allow";
 };

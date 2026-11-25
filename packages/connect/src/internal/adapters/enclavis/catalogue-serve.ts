@@ -4,15 +4,16 @@ import type { CatalogueServeKindV1, JsonV1 } from "@enclavis/connect-sdk/contrac
 import type { Catalogue } from "../../../catalogue/index.js";
 import type { InvocationFailureReasonV1, InvocationOutcomeV1, InvocationOutputV1, InvocationRequestV1, ResourceAddressV1, SearchPageV1 } from "../../../contracts/types.js";
 import type { ArtifactStore } from "../../artifacts/local-owner.js";
+import { waitForOwner } from "../../agents/approval-wait.js";
 import { ensureEnclavisChatCaller, releaseEnclavisChatCaller } from "../../agents/enclavis-chat-caller.js";
 import { trustOn } from "../../trust/trust-settings.js";
 import type { CatalogueServeHandlerV1, RemoteChannel } from "./remote-channel.js";
 
 /**
- * Enclavis chat reads with this Mac's tools. Enclavis asks over the channel this Mac already holds
+ * Enclavis chat uses this Mac's tools. Enclavis asks over the channel this Mac already holds
  * open; Connect answers from its own catalogue as the Enclavis chat caller, whatever caller the ask
- * names. Only local tools that read are found, described or run. A call that would wait for the
- * owner is refused, never parked, and no code from Enclavis runs here.
+ * names. Only local tools are found, described or run. A call that changes things waits for the
+ * owner's answer in Connect within its budget, like any harness call, and no code from Enclavis runs here.
  */
 export interface CatalogueServeOptions {
   readonly database: DatabaseSync;
@@ -89,17 +90,17 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
     const asked = object(payload) ? payload.clientRequestId : undefined;
     if (object(payload) && payload.schema === "ConductorRunRequestV1") return failed(asked, "invalid_request", "Enclavis chat cannot run code on this Mac. Ask for one tool at a time.");
     if (!object(payload) || payload.schema !== "InvocationRequestV1" || !text(asked) || !count(payload.catalogueRevision) || !object(payload.input)) return failed(asked, "invalid_request", "Connect could not read this call.");
-    if (!isAddress(payload.address)) return failed(asked, "permission_denied", "Enclavis chat can use only the tools on this Mac that read.");
+    if (!isAddress(payload.address)) return failed(asked, "permission_denied", "Enclavis chat can use only the tools on this Mac.");
     const attachmentId = caller();
     if (attachmentId === undefined) return failed(asked, "permission_denied", off);
     if (signal.aborted) return failed(asked, "cancelled", "Enclavis stopped asking before the call started.");
     const budgetMs = budgetOf(payload);
     // Only the fields of the call itself go on; the caller is always this Mac's own Enclavis chat row.
     const request: InvocationRequestV1 = { schema: "InvocationRequestV1", clientRequestId: asked, address: payload.address, attachmentId, catalogueRevision: payload.catalogueRevision, input: payload.input };
-    const outcome = await catalogue.invoke(request, budgetMs);
+    const outcome = await waitForOwner(database, await catalogue.invoke(request, budgetMs), budgetMs, () => signal.aborted);
     if (outcome.status === "continuation") {
       await catalogue.cancel({ schema: "InvocationInspectRequestV1", invocationId: outcome.invocationId, continuationId: outcome.continuationId }).catch(() => undefined);
-      return failed(asked, "permission_denied", "This call would wait for the owner's yes, so Enclavis chat cannot make it. Run it from Connect instead.");
+      return failed(asked, "permission_denied", "This call needs a step only Connect can take, so Enclavis chat cannot make it. Run it from Connect instead.");
     }
     return output(outcome);
   };
@@ -120,7 +121,7 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
       return json(await catalogue.describe(address, revision, attachmentId));
     }
     if (kind === "invocation.start") return json(await start(payload, signal));
-    // A read never waits for the owner, so there is nothing to look at, resume or cancel.
+    // A call waits for the owner inside its own start, so nothing is left to look at, resume or cancel.
     if (kind === "invocation.inspect") return object(payload) && payload.schema === "RemoteInvocationResultRequestV1" ? json(failed(payload.invocationId, "invalid_request", "No call from Enclavis chat waits on this Mac.")) : json({ schema: "InvocationInspectionV1", status: "ready", continuations: [] });
     if (kind === "invocation.resume") return json(failed(object(payload) ? payload.invocationId : undefined, "invalid_request", "No call from Enclavis chat waits on this Mac."));
     return json({ schema: "InvocationContinuationResultV1", status: "unsupported", operation: "cancel", reason: "owner_not_supported" });
