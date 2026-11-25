@@ -3,7 +3,7 @@ import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequ
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { TRUST, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
-import { builtToolRecipe, builtToolRows, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, isBuiltToolsConnection, listBuiltTools, ownsKey, recordBuiltToolEvent, saveBuiltToolProposal, toolActions, toolNameOf, toolNeeds } from "../internal/persistence/built-tool-store.js";
+import { builtToolRecipe, builtToolRows, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, isBuiltToolsConnection, listBuiltTools, needsOf, ownsKey, recordBuiltToolEvent, saveBuiltToolProposal, toolActions, toolNameOf, toolNeeds } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
@@ -172,8 +172,11 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
   const action = pinned?.action === undefined || typeof actions !== "object" ? undefined : actions.find((each) => each.name === pinned.action);
   const reads = (action?.class ?? tool?.class) === "read";
   if (pinned === undefined || tool === undefined || egress === undefined || pinned.readOnly !== reads || (pinned.action !== undefined) !== (action !== undefined)) return { outcome: "refused", message: "This built tool version is not available." };
-  const uses = new Map(tool.connections.map((use) => [use.connectionId, use]));
-  const aliases = new Map(tool.connections.map((use) => [use.alias, use]));
+  /* An alias runs on the connection its need is bound to now, with the placement this version saved. */
+  const bound = needsOf(database, tool);
+  const connections = tool.connections.map((use) => ({ ...use, connectionId: bound?.find((need) => need.alias === use.alias)?.connectionId ?? use.connectionId }));
+  const uses = new Map(connections.map((use) => [use.connectionId, use]));
+  const aliases = new Map(connections.map((use) => [use.alias, use]));
   const needs = toolNeeds(tool.files);
   /* The program names a connection only by an alias it declared. Anything else, an id included, is refused before it reaches the egress owner. */
   const declared = (input: unknown): Readonly<Record<string, unknown>> => {

@@ -79,16 +79,19 @@ export const toolNeeds = (files: Readonly<Record<string, string>>): readonly Nee
   return needs;
 };
 
-/** Each need of a version, with the connection that meets it: the connected one the tool names, else a connected one at the same address. */
+/**
+ * Each need of a version, with the connection that meets it: the connected one the tool names, else a
+ * connected one at the same address. A need the version names by its alias is bound to that one, so a
+ * connection removed and connected again from the tool's sheet serves the same version.
+ */
 export const needsOf = (db: DatabaseSync, tool: Pick<BuiltToolV1, "files" | "connections">): readonly (BuiltToolNeedV1 & { readonly connectionId?: string })[] | undefined => {
   const needs = toolNeeds(tool.files);
   if (typeof needs !== "object") return undefined;
   const connected = listToolConnections(db).filter((row) => row.lifecycleState === "connected");
   return needs.map((need) => {
-    const named = tool.connections.find((use) => use.alias === need.alias && connected.some((row) => row.connectionId === use.connectionId));
-    if (named !== undefined) return { ...need, state: "named" as const, connectionId: named.connectionId };
-    const there = connected.find((row) => sameAddress(row.source, need.address));
-    return there === undefined ? { ...need, state: "missing" as const } : { ...need, state: "connected" as const, connectionId: there.connectionId };
+    const use = tool.connections.find((each) => each.alias === need.alias);
+    const there = connected.find((row) => row.connectionId === use?.connectionId) ?? connected.find((row) => sameAddress(row.source, need.address));
+    return there === undefined ? { ...need, state: "missing" as const } : { ...need, state: use === undefined ? "connected" as const : "named" as const, connectionId: there.connectionId };
   });
 };
 
