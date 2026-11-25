@@ -27,9 +27,10 @@ export type PlannedChange =
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
-  | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
+  | { readonly kind: "disconnect"; readonly draft: DisconnectDraft }
+  | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined };
 
-type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" }>;
+type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" | "edit_connection" }>;
 type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" };
 
 /** Keeps key-shaped input out of configuration and canonicalizes local endpoints. */
@@ -107,6 +108,25 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const targets = immutableTargets(command.targets);
     const policy = immutablePolicy(command.policy);
     return { change: { kind: "model_route", routeId, generation, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`, ...(command.policy.failover === undefined ? [] : [`move to the next target when the upstream answers ${command.policy.failover.statuses.join(", ")}${command.policy.failover.cooldownSeconds === undefined ? "" : ` and rest that target ${command.policy.failover.cooldownSeconds} seconds`}`])] };
+  }
+  if (command.kind === "edit_connection") {
+    const model = state.models.find((row) => row.connectionId === command.connectionId);
+    const source = model === undefined ? state.toolSources.find((row) => row.connectionId === command.connectionId) : undefined;
+    const row = model ?? source;
+    // A sign in is bound to its address and changes through Sign in again; a program, a package or Built tools has no address to type.
+    if (row === undefined || isOAuthAccountLabel(row.accountLabel) || source !== undefined && (source.protocol === "executable" || isBuiltToolsConnection(source) || source.source === AGENTCARD_MCP_ENDPOINT || parseStdioSource(source.source) !== undefined)) return { reason: "invalid_command" };
+    const before = model?.endpoint ?? source!.source;
+    const address = command.address === undefined ? before : normalizedAddress(command.address.trim());
+    if (address === undefined || secret !== undefined && row.credentialKind !== "api_key" || address === before && secret === undefined || carriesSecret(secret, [address, command.address ?? ""])) return { reason: "invalid_command" };
+    const draft: ConnectionDraft | undefined = model !== undefined
+      ? { kind: "add_model", provider: model.provider, endpoint: address, label: model.label, ...(model.modelKey === undefined ? {} : { modelKey: model.modelKey }), wireProfile: model.wireProfile }
+      : source !== undefined && source.protocol !== "executable" ? { kind: "add_tool_source", protocol: source.protocol, source: address, label: source.label } : undefined;
+    if (draft === undefined) return { reason: "invalid_command" };
+    return {
+      change: { kind: "edit", draft, connectionId: row.connectionId, generation: row.generation, revision: row.revision, secret },
+      command: { kind: "edit_connection", connectionId: row.connectionId, ...(address === before ? {} : { address }), ...(secret === undefined ? {} : { credential: { kind: "api_key" as const } }) },
+      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : ["replace its API key in the macOS credential store"]), "keep its history, tools and rules", "check the new details answer before saving anything"],
+    };
   }
   if (command.kind === "disconnect") {
     const model = state.models.find((row) => row.connectionId === command.connectionId);

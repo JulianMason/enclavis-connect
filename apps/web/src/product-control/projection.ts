@@ -312,6 +312,9 @@ type ToolSourceStatus = ControlStatusV1["product"]["connections"]["toolSources"]
 /* Connect files the tools the owner made live here. It is not something they added, so it cannot be removed, and with no live tool it is not shown. */
 const builtTools = (source: ToolSourceStatus): boolean => source.authorityId === "local" && source.protocol === "custom" && source.detail?.source === "connect://built-tools";
 
+/* A key or address can change in place; a sign in, a program or Built tools cannot. */
+const editsOf = (authorityId: string, address: string | undefined, method: string | undefined, other = false) => authorityId === "local" && address !== undefined && !other && (method === "api_key" || method === "none") ? { edits: { address, keyed: method === "api_key" } } : {};
+
 const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,
   ...catalogueFace(row),
@@ -320,7 +323,7 @@ const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: Retu
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   ...(source.authorityId === "local" && source.detail?.source.startsWith("stdio:") && source.detail.source.includes(BROWSE_BINARY_SHA256) ? { browser: true as const } : {}),
-  control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), signsInAgain: source.authorityId === "enclavis" ? source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token" : toolState(source) === "Sign in again", ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
+  control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), ...editsOf(source.authorityId, source.detail?.source, source.detail?.credentialMethod, builtTools(source) || source.protocol === "executable" || source.detail?.source.startsWith("stdio:")), signsInAgain: source.authorityId === "enclavis" ? source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token" : toolState(source) === "Sign in again", ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: row?.reaches ?? row?.name ?? source.label,
   ...(row?.address !== undefined && row.address === source.detail?.source ? { listed: row.name } : {}),
@@ -576,7 +579,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     const ways = [...new Set(connections.map(signInWord))];
     const modelKeys = new Set(connections.flatMap((item) => item.detail?.models.map((model) => model.operationKey) ?? []));
     const modelCount = modelKeys.size || Math.max(0, ...connections.map((item) => item.detail?.modelCount ?? 0));
-    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}), ...(item.detail?.lastCheckFailed ? { lastCheckFailed: item.detail.lastCheckFailed } : {}) });
+    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...editsOf(item.authorityId, item.detail?.endpoint, item.detail?.credentialMethod, item.detail?.subscriptionProfile !== undefined), ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}), ...(item.detail?.lastCheckFailed ? { lastCheckFailed: item.detail.lastCheckFailed } : {}) });
     return {
       name: providerName(first),
       ...(connections.length === 1 && first.label !== providerName(first) ? { typed: first.label } : {}),

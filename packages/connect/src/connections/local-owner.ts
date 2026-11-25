@@ -52,6 +52,7 @@ import { createCustomManifestProtocolAdapter } from "../internal/protocols/custo
 import { createGovernedWebsiteProtocolAdapter } from "../internal/protocols/website.js";
 import { recheckConnection, startConnectionMaintenance } from "./model-catalogue-maintenance.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
+import { editConnectionInPlace } from "./connection-edit.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -630,11 +631,11 @@ export const createLocalConnections = ({
       if (signIn !== undefined && "cause" in signIn) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: signIn.cause, fix: signIn.fix };
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
-      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
+      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route" && command.kind !== "edit_connection") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
       // meant to type a space into is more likely a paste accident than a key.
-      const credential = command.kind === "disconnect" || command.kind === "select_model" || command.kind === "reauthorize" || command.kind === "configure_model_route" ? { kind: "none" as const } : command.credential;
+      const credential = command.kind === "edit_connection" ? command.credential ?? { kind: "none" as const } : command.kind === "disconnect" || command.kind === "select_model" || command.kind === "reauthorize" || command.kind === "configure_model_route" ? { kind: "none" as const } : command.credential;
       if ((credential.kind === "api_key" || credential.kind === "agentcard_user_token") && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
       const secret = credential.kind === "api_key" || credential.kind === "agentcard_user_token" ? credential.value : undefined;
 
@@ -766,6 +767,7 @@ export const createLocalConnections = ({
               throw error;
             }
           }
+          if (plan.change.kind === "edit") return editConnectionInPlace({ database, credentials, probe, protocols: protocolRegistry, artifacts, recheck: (id) => recheckConnection(maintenanceParts, id) }, plan, plan.change, at);
           if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
           if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
           if (plan.change.kind === "model_route") return configureModelRoute(plan, plan.change, state, at);

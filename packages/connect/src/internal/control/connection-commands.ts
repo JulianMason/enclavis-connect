@@ -125,6 +125,11 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
     }
     case "select_model":
       return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", ...authority, connectionId: value.connectionId, modelKey: value.modelKey } : undefined;
+    case "edit_connection": {
+      const credential = value.credential === undefined ? undefined : parseConnectionCredential(value.credential);
+      if (!text(value.connectionId) || value.address !== undefined && !text(value.address) || value.credential !== undefined && credential?.kind !== "api_key" || value.address === undefined && value.credential === undefined) return undefined;
+      return { kind: "edit_connection", ...authority, connectionId: value.connectionId, ...(value.address === undefined ? {} : { address: value.address }), ...(credential?.kind === "api_key" ? { credential } : {}) };
+    }
     case "reauthorize":
     case "enable":
     case "disable":

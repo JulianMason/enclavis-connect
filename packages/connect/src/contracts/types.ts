@@ -107,6 +107,8 @@ export type ConnectionCommandV1 = (
   | { readonly kind: "add_agentcard"; readonly label?: string; readonly credential: Extract<ConnectionCredentialInputV1, { readonly kind: "agentcard_user_token" }> }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly modelKey: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
+  /** Changes a connection's address or API key in place, so its history, tools and rules stay. */
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
   | { readonly kind: "disconnect"; readonly connectionId: string }) & { readonly authorityId?: AuthorityIdV1 };
@@ -118,7 +120,8 @@ export type RedactedConnectionCommandV1 =
   | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1; readonly packageBinding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string } }
   | { readonly kind: "add_agentcard"; readonly label: string; readonly credential: { readonly kind: "agentcard_user_token" }; readonly providerContractDigest: string; readonly purchaseStatus: "setup_required" }
-  | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" }>;
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key" } }
+  | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" } | { readonly kind: "edit_connection" }>;
 
 export type OwnerDecisionV1 = "approve" | "deny";
 

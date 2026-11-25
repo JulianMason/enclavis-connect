@@ -89,6 +89,7 @@ const snapshotValidation = (owner: string, status: "ready" | "empty" | "degraded
 const requestedConnectionId = (action: { readonly kind: string; readonly connectionId?: string }): string | undefined => {
   switch (action.kind) {
     case "select_model":
+    case "edit_connection":
     case "reauthorize":
     case "enable":
     case "disable":
