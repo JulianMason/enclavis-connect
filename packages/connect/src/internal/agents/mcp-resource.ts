@@ -24,6 +24,8 @@ import { supportedProtocolVersions } from "../upstream/mcp-client.js";
  * needs it. An approval is never asked here: the owner answers it in Connect.
  */
 export const mcpProtocolVersion = "2025-06-18";
+/** The version Connect speaks with a harness that asks for `asked`: that one when Connect speaks it, else its own. */
+export const negotiatedVersion = (asked: unknown): string => typeof asked === "string" && supportedProtocolVersions.has(asked) ? asked : mcpProtocolVersion;
 /** A fresh session id for an initialize answer, and the one a later message carries back when it is well formed. */
 export const newMcpSession = (): string => randomBytes(16).toString("hex");
 export const mcpSessionOf = (value: unknown): string | undefined => typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
@@ -279,7 +281,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     // An agent that asks for a version Connect speaks is answered in it; any
     // other is offered the newest, and an agent that cannot speak it stops.
     const asked = params.protocolVersion;
-    const protocolVersion = typeof asked === "string" && supportedProtocolVersions.has(asked) ? asked : mcpProtocolVersion;
+    const protocolVersion = negotiatedVersion(asked);
     return result(id, { protocolVersion, capabilities: { tools: { listChanged: false }, events: {} }, serverInfo: { name: serverName, version: serverVersion } });
   }
   // A notification carries no identifier and expects no answer.

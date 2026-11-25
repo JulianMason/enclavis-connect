@@ -13,7 +13,7 @@ import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js"
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
-import { answerMcpMessage, mcpProtocolVersion, mcpSessionOf, newMcpSession, type McpAnswer } from "./mcp-resource.js";
+import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
 import { anthropicToChatCompletion, chatToAnthropic, speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
@@ -333,6 +333,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           send(response, 200, { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: answer === undefined ? asked!.text : JSON.stringify(answer) }], ...(answer === undefined ? {} : { structuredContent: answer }), isError: answer === undefined } });
           return;
         }
+        // Every answer names the version this session speaks: the one initialize settled on, which the harness then sends back.
+        const version = negotiatedVersion(asks(message, "initialize") ? (message as { params?: { protocolVersion?: unknown } }).params?.protocolVersion : request.headers["mcp-protocol-version"]);
         const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : principal.kind === "token" ? `token:${principal.tokenId}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;
         // The harness took back a request: its waiting approval or held send ends; a call already sent upstream runs on.
         if (asks(message, "notifications/cancelled")) {
@@ -342,13 +344,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             const ended = heldCallsSince(database, open.attachmentId, open.since).filter((invocationId) => endHeldCall(database, invocationId, "cancelled", HARNESS_STOPPED_TEXT, new Date().toISOString()));
             if (ended.length > 0) projectionChanged(database);
           }
-          response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return;
+          response.writeHead(202, { ...headers, "mcp-protocol-version": version, "content-length": 0 }); response.end(); return;
         }
         if (stopped !== undefined && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list") && !asks(message, "ping")) {
           send(response, 403, { jsonrpc: "2.0", id: typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null, error: { code: -32003, message: stopped.text, data: { reason: stopped.code } } });
           return;
         }
-        if (elicitations.settles(principalKey, message)) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
+        if (elicitations.settles(principalKey, message)) { response.writeHead(202, { ...headers, "mcp-protocol-version": version, "content-length": 0 }); response.end(); return; }
         elicitations.observe(principalKey, message, principal.isCurrent);
         if (attachment?.lifecycleState === "staging" && isExternalMcpAttachment(attachment)
           && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list")) {
@@ -360,7 +362,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // model call does, so the same bound answers both.
         if (carrying >= maximumCallsAtOnce) { send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }); return; }
         carrying += 1;
-        const stream = elicitations.open(principalKey, request, response, headers, mcpProtocolVersion, principal.budgetMs);
+        const stream = elicitations.open(principalKey, request, response, headers, version, principal.budgetMs);
         let gone = false;
         response.once("close", () => { gone = true; });
         const requestKey = typeof message === "object" && message !== null && "id" in message ? `${principalKey}\n${JSON.stringify((message as { id?: unknown }).id ?? null)}` : undefined;
@@ -414,9 +416,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         }
         if (answered && completedInvocation && calledTool === "invoke") witness?.saw(token, "tool", calledTool);
         if (stream.finish(answer.value)) return;
-        if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
+        if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": version, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);
-        response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, ...(asks(message, "initialize") ? { "mcp-session-id": newMcpSession() } : {}), "content-length": Buffer.byteLength(body) });
+        response.writeHead(answer.status, { ...headers, "mcp-protocol-version": version, ...(asks(message, "initialize") ? { "mcp-session-id": newMcpSession() } : {}), "content-length": Buffer.byteLength(body) });
         response.end(body);
         return;
       }
@@ -427,7 +429,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // at this address.
       if (isMcpRequest && (request.method === "GET" || request.method === "DELETE")) {
         const body = JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect answers on the request that asked. It holds no stream open." } });
-        response.writeHead(405, { ...headers, allow: "POST", "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
+        response.writeHead(405, { ...headers, allow: "POST", "mcp-protocol-version": negotiatedVersion(request.headers["mcp-protocol-version"]), "content-length": Buffer.byteLength(body) });
         response.end(body);
         return;
       }
