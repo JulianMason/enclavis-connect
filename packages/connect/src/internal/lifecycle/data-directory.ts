@@ -57,6 +57,8 @@ export const isConnectOwnedDataPath = (candidate: string, data = dataDirectory()
   if (value === "updates" || value.startsWith(`updates${sep}`)) return true;
   // Each built tool's own data.
   if (value === "tool-data" || value.startsWith(`tool-data${sep}`)) return true;
+  // What a reset moved aside.
+  if (value === "backups" || value.startsWith(`backups${sep}`)) return true;
   const socket = relativePath(data, socketPath(data));
   return socket !== undefined && value === socket;
 };
