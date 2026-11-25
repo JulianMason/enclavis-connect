@@ -51,6 +51,8 @@ const sendBack = (response: ServerResponse, redirectUri: string, answer: Record<
   response.end();
 };
 const waitingText = "Open Enclavis Connect to allow or deny this sign in. This page goes on by itself when you answer.";
+/* The waiting page names its app and address too, so a sign in that ended can still send the app its error. */
+const waitLink = (request: SignInRequest): string => `/oauth/authorize/wait?${new URLSearchParams({ request: request.requestId, client_id: request.clientId, redirect_uri: request.redirectUri, ...(request.state === null ? {} : { state: request.state }) })}`;
 const challengeOf = (verifier: string): string => createHash("sha256").update(verifier).digest("base64url");
 
 /** Where an MCP app that holds no pass learns how to sign in to this Connect. */
@@ -109,14 +111,20 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
     const requestId = randomUUID();
     requests.set(requestId, { requestId, clientId: client.clientId, name: client.name, redirectUri, state, codeChallenge, expiresAtMs: Date.now() + 600_000 });
     projectionChanged(database);
-    page(response, 200, waitingText, `/oauth/authorize/wait?request=${requestId}`);
+    page(response, 200, waitingText, waitLink(requests.get(requestId)!));
     return true;
   }
   if (request.method === "GET" && path === "/oauth/authorize/wait") {
     sweep();
     const waiting = requests.get(url.searchParams.get("request") ?? "");
-    if (waiting === undefined) { page(response, 400, "This sign in ended. Go back to the app and sign in again."); return true; }
-    if (waiting.answer === undefined) { page(response, 200, waitingText, `/oauth/authorize/wait?request=${waiting.requestId}`); return true; }
+    if (waiting === undefined) {
+      // A sign in ends when Connect restarts or after ten minutes. The app hears that as a standard error, sent only to an address it registered.
+      const client = findOAuthClient(database, url.searchParams.get("client_id"));
+      const back = url.searchParams.get("redirect_uri");
+      if (client !== undefined && back !== null && client.redirectUris.includes(back)) { sendBack(response, back, { error: "temporarily_unavailable", error_description: "This sign in ended before anyone answered it in Enclavis Connect. Sign in again.", state: url.searchParams.get("state") }); return true; }
+      page(response, 400, "This sign in ended. Go back to the app and sign in again."); return true;
+    }
+    if (waiting.answer === undefined) { page(response, 200, waitingText, waitLink(waiting)); return true; }
     requests.delete(waiting.requestId);
     if (waiting.answer === "denied") { sendBack(response, waiting.redirectUri, { error: "access_denied", error_description: "The person denied this sign in in Enclavis Connect.", state: waiting.state }); return true; }
     const code = randomBytes(32).toString("base64url");
