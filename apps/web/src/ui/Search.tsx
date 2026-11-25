@@ -110,7 +110,7 @@ export function Search({ open, onOpenChange, world, health, packages, commands, 
   const change = (next: TrustChangeV1, done: string) => { void trust?.change(next).then(() => { toast(done); setTick((value) => value + 1); }, (error: unknown) => toast(said(error))); };
 
   const groups = useMemo(() => {
-    const owned = (key: SectionKey, rows: Thing[], icon: string, named = (row: Thing) => key === "connections" ? titleOf(row) : row.typed ?? row.name, saying = (row: Thing) => row.typed ? row.name : row.state): Found[] =>
+    const owned = (key: SectionKey, rows: Thing[], icon: string, named = (row: Thing) => key === "connections" ? titleOf(row) : row.typed ?? row.name, saying = (row: Thing) => row.typed ? row.name : row.kind ?? row.state): Found[] =>
       rows.map((row) => ({ id: `${key}:${row.id ?? row.name}`, name: named(row), say: saying(row) === named(row) ? undefined : saying(row), icon, lead: true, open: () => onThing(key, row.id ?? row.name) }));
     const providers = marksOf(world, "models");
     const providerOf = (row: Thing) => { const mark = providers.find((item) => item.name === row.from); return mark?.typed ?? row.from ?? row.state; };

@@ -98,6 +98,8 @@ export interface Thing {
   control?: { authorityId: "local" | "enclavis"; connectionId: string; signsInAgain?: boolean; /** Connect keeps it; the owner cannot remove it. */ fixed?: boolean; lastChecked?: string; lastCheckFailed?: "no_answer" | "credential_rejected"; /** The address it reaches, where the owner can change it and its key in place. */ edits?: { address: string; keyed: boolean } };
   /** The name the owner typed for it, where that is not the provider's own name. */
   typed?: string;
+  /** What kind of provider it is, where its name is the owner's own and says nothing of that. */
+  kind?: string;
   /** Each sign in behind one provider, when it has more than one, so each can
    *  be told apart and removed on its own. */
   signIns?: { label: string; way: string; added?: string; newest?: boolean; state: string; control: { authorityId: "local" | "enclavis"; connectionId: string; lastChecked?: string; lastCheckFailed?: "no_answer" | "credential_rejected" } }[];

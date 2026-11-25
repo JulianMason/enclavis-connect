@@ -23,7 +23,7 @@ import { Deeds, type Deed } from "./Deeds";
 /** One row: the service, the account under it, where it stands on the right. */
 export const ThingRow = ({ row, on }: { row: Thing; on: () => void }) => {
   const link = !!row.link;
-  const under = link ? underOf(row) : row.typed ? row.name : row.fix ?? null;
+  const under = link ? underOf(row) : row.typed ? row.name : row.kind ?? row.fix ?? null;
   return (
     <li className="go">
       <button type="button" className="go-btn" onClick={on} onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}>

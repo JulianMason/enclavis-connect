@@ -143,8 +143,9 @@ const providerFace = (model: ModelConnection): { logo: string } | { mark: string
 /* The provider's own name, as the list of providers spells it, so a sign in
    to "ollama" and the Ollama in that list are the same thing. A provider id
    that names no provider in that list, such as openai_compatible, is never
-   shown: the sign in's own label stands in for it. */
+   shown: the sign in's own label stands in for it, and its kind goes under. */
 const providerName = (model: ModelConnection): string => placeOf(model)?.name ?? (model.provider.includes("_") ? model.label : model.provider);
+const PROVIDER_KINDS = new Map([["openai_compatible", "OpenAI compatible"]]);
 const addedTime = (model: ModelConnection): number => Date.parse(model.detail?.addedAt ?? "");
 const addedOn = (model: ModelConnection): string | undefined => {
   const at = addedTime(model);
@@ -585,6 +586,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     return {
       name: providerName(first),
       ...(connections.length === 1 && first.label !== providerName(first) ? { typed: first.label } : {}),
+      ...(placeOf(first) === undefined && PROVIDER_KINDS.has(first.provider) ? { kind: PROVIDER_KINDS.get(first.provider)! } : {}),
       icon: "models",
       ...providerFace(first),
       state,

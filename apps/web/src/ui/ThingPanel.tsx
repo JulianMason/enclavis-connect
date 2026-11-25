@@ -291,7 +291,7 @@ export function ThingPanel({
   /* A provider the owner named reads as the list row does: the typed name first, the kind under it. */
   const typed = thing.link ? undefined : thing.typed;
   const heading = typed ?? titleOf(thing);
-  const kind = typed === undefined ? undefined : thing.name;
+  const kind = typed === undefined ? thing.kind : thing.name;
   /* On a page the buttons sit in the header in its button style; in a sheet they stay under the name. */
   const page = head !== undefined;
   const look = (tone: "main" | "quiet" | "danger") => page ? (tone === "main" ? "btn main" : tone === "danger" ? "btn danger" : "btn") : tone === "main" ? "say-do" : tone;
