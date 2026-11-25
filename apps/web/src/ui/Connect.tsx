@@ -499,6 +499,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             onBench={() => { if (readOnly) openWorkspace("new"); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
             onWorkspace={readOnly && desktop && onProductIntent ? openWorkspace : undefined}
             recent={onToolCalls}
+            unused={usageSnapshot?.status === "empty"}
           />
         ) : settings ? (
           <Settings actions={actions} health={stage.health} onAction={runAction} />

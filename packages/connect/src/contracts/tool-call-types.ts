@@ -26,8 +26,8 @@ export interface ToolCallLogEntryV1 {
   readonly builtTool?: { readonly event: BuiltToolEventKindV1; readonly version: number };
   /** A schedule started this call, as the harness it belongs to. */
   readonly scheduled?: true;
-  /** What started this call when no harness asked: a schedule, a webhook, or a trial the person ran from the review sheet. */
-  readonly startedBy?: "schedule" | "webhook" | "trial" | "hand" | "screen";
+  /** What started this call when no harness asked: a schedule, a webhook, a trial the person ran from the review sheet, or the check Connect runs while it attaches a harness. */
+  readonly startedBy?: "schedule" | "webhook" | "trial" | "hand" | "screen" | "check";
   /** A built tool run that is going: Stop takes its power away at its next step, wait or change. */
   readonly stoppable?: true;
   /** A change to a trust setting: what it is now, and at which level, in the person's words. */

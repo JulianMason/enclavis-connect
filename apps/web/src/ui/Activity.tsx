@@ -30,7 +30,7 @@ const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
 const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, string> = {
   proposed: "Proposed", made_live: "Made live", declined: "Declined", rolled_back: "Rolled back", retired: "Retired", allow_ended: "Asks again",
 };
-const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial", hand: "By hand", screen: "Its screen" };
+const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial", hand: "By hand", screen: "Its screen", check: "Connection check" };
 const PAGE = 100;
 type GoKey = "built" | "connections" | "agents";
 /* The page a call belongs to: the built tool it ran, the connection it went through, or the harness that asked. */

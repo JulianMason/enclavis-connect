@@ -28,7 +28,7 @@ import { normalizeModelRequest } from "./model-contract.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
-import { currentModelAttempt } from "../persistence/invocation-store.js";
+import { currentModelAttempt, markConnectionCheck } from "../persistence/invocation-store.js";
 import { externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
 import { receiveWebhook } from "../../catalogue/webhook-trigger.js";
@@ -381,7 +381,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // old literal was only a pre-Toolkit compatibility fallback.
           open.attachmentId = currentAttachment?.attachmentId ?? "local-agent";
           if (requestKey !== undefined) openRequests.set(requestKey, open);
-          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped), mcpSessionOf(request.headers["mcp-session-id"]));
+          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); if (watchedStagingCredential) markConnectionCheck(database, outcome.invocationId); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped), mcpSessionOf(request.headers["mcp-session-id"]));
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
@@ -534,6 +534,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
             affinityKey,
             transport: async (lease, output): Promise<ModelPhysicalResultV1> => {
+              if (watchedStagingCredential) markConnectionCheck(database, invocationId);
               const targetConnection = listModelConnections(database).find((candidate) => candidate.connectionId === lease.target.connectionId && candidate.generation === lease.target.connectionGeneration && candidate.lifecycleState === "connected" && candidate.enabled);
               if (targetConnection === undefined) return { outcome: "proved_not_dispatched", reason: "target_stale_before_send" };
               const assertDispatchable = (): void => { if (!principal.isCurrent() || (principal.kind === "grant" ? grants.remainingMs(token) <= 0 : principal.budgetMs <= 0)) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant", "not_sent"); lease.assertDispatchable(); };

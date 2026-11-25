@@ -23,7 +23,7 @@ const CIRCLES: readonly { key: SectionKey; label: string }[] = [
 /* Home is the same shape on the first launch and the thousandth: the four sets,
    what wants you, and what ran last. A broken Connect says so in one line. */
 export function Home({
-  world, stage, wants, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace, recent,
+  world, stage, wants, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace, recent, unused,
 }: {
   world: World;
   stage: Stage;
@@ -37,6 +37,8 @@ export function Home({
   onBench: () => void;
   onWorkspace?: (view: "new" | "all" | "resume", workspaceId?: string) => void;
   recent?: RecentRead;
+  /** Nothing but the attach check has used Connect yet. */
+  unused?: boolean;
 }) {
   const saved = useWorkspaces(onWorkspace !== undefined)?.workspaces ?? [];
   const holds = useHolds();
@@ -55,6 +57,7 @@ export function Home({
   const nudge = nudgeOf(world);
   const bare = SECTION_KEYS.every((key) => world[key].marks.length === 0);
   const advise = nudge && !wants.length && !down && !bare;
+  const first = !nudge && ready && unused && !wants.length && !down;
   const flagged = (key: SectionKey) => wants.some((want) => want.to?.open === key);
   return (
     <div className="panel home-page" key="home">
@@ -100,6 +103,11 @@ export function Home({
       {advise && nudge ? (
         <p className="banner quiet"><span>{nudge.say}</span>
           <button type="button" className="btn sm" onClick={() => onAct(nudge.to as SectionKey)}>{nudge.act}</button>
+        </p>
+      ) : null}
+      {first ? (
+        <p className="banner quiet"><span>Everything is in. Send your first prompt.</span>
+          <button type="button" className="btn sm" onClick={onBench}>Open the pane</button>
         </p>
       ) : null}
       {stage.update ? (

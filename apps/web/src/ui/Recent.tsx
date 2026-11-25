@@ -29,7 +29,7 @@ export function Recent({ read, onAll }: { read: RecentRead; onAll: () => void })
         {entries.map((entry) => (
           <button key={entry.invocationId} type="button" className="row" onClick={onAll}>
             <AgentFace name={entry.agent.label} />
-            <span className="what"><b>{toolCallName(entry.tool)}</b><span>{[entry.agent.label, entry.account?.label].filter(Boolean).join(", ")}</span></span>
+            <span className="what"><b>{toolCallName(entry.tool)}</b><span>{[entry.startedBy === "check" ? `Connection check, as ${entry.agent.label}` : entry.agent.label, entry.account?.label].filter(Boolean).join(", ")}</span></span>
             <span className={`state${entry.outcome === "failed" || entry.outcome === "effect_unknown" ? " bad" : ""}`}>{WORD[entry.outcome]}</span>
             <span className="time num">{clock(Date.parse(entry.occurredAt))}</span>
           </button>

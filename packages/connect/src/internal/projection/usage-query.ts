@@ -49,7 +49,7 @@ const harnessOf = (row: string): string => `coalesce(attachment.agent_id, CASE W
 const uses = `
 model_row AS (
   SELECT invocation.*, CASE WHEN json_valid(invocation.model_attempts_json) AND json_type(invocation.model_attempts_json) = 'array' THEN invocation.model_attempts_json ELSE '[]' END AS attempts
-  FROM invocations AS invocation WHERE invocation.model_attempt_format = 'lease_v1' AND invocation.created_at >= :earliest AND invocation.created_at < :to AND invocation.updated_at >= :from
+  FROM invocations AS invocation WHERE invocation.connection_check = 0 AND invocation.model_attempt_format = 'lease_v1' AND invocation.created_at >= :earliest AND invocation.created_at < :to AND invocation.updated_at >= :from
 ),
 model_use AS (
   SELECT 'model' AS kind, model_row.invocation_id, model_row.attachment_id, model_row.route_id, model_row.route_generation,
@@ -74,7 +74,7 @@ model_use AS (
 ),
 tool_row AS (
   SELECT invocation.*, CASE WHEN json_valid(invocation.resource_address) THEN invocation.resource_address ELSE '{}' END AS address
-  FROM invocations AS invocation WHERE invocation.model_attempt_format = 'legacy' AND invocation.created_at >= :from AND invocation.created_at < :to
+  FROM invocations AS invocation WHERE invocation.connection_check = 0 AND invocation.model_attempt_format = 'legacy' AND invocation.created_at >= :from AND invocation.created_at < :to
 ),
 tool_use AS (
   SELECT 'tool' AS kind, tool_row.invocation_id, tool_row.attachment_id, NULL AS route_id, NULL AS route_generation, 0 AS attempt, tool_row.created_at AS occurred_at,
@@ -239,4 +239,4 @@ export const usageLedgerMalformed = (database: DatabaseSync): boolean => (databa
 
 /** When the first model or tool call in the ledger began, or nothing when there is none. */
 export const usageAvailableFrom = (database: DatabaseSync): string | undefined => (database.prepare(`SELECT min(created_at) AS first FROM invocations
-  WHERE model_attempt_format = 'lease_v1' OR (model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")})`).get() as { first: string | null }).first ?? undefined;
+  WHERE connection_check = 0 AND (model_attempt_format = 'lease_v1' OR (model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}))`).get() as { first: string | null }).first ?? undefined;

@@ -389,6 +389,8 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
   return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
 };
 
+/** The attach check's own call: it stays in Activity under its own name and counts for no usage. */
+export const markConnectionCheck = (db: DatabaseSync, invocationId: string): void => { db.prepare("UPDATE invocations SET connection_check = 1 WHERE invocation_id = ?").run(invocationId); };
 export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
 export const replayInvocation = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined ? undefined : replay(existing); };
 /** A harness reads its own call back; a request id from an approval needs no continuation id. */
