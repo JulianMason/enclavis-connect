@@ -90,7 +90,7 @@ type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: strin
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[]; readonly always?: readonly string[] };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "notices_read" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
-type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
+type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "network_port_set"; readonly port: number } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type AgentTerminalStartRequestV1 = { readonly kind: "agent_terminal_start"; readonly agentId: string };
 type ConnectionRecheckRequestV1 = { readonly kind: "connection_recheck"; readonly connectionId: string } | { readonly kind: "skill_copies_inspect" };
@@ -436,6 +436,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   }
   if (id === "models.set_enabled" && operation === "commit" && exact(item, ["connectionId", "enabled", "operationKey"]) && boundedId(item.connectionId) && typeof item.enabled === "boolean" && (item.operationKey === undefined || isWireText(item.operationKey) && item.operationKey.length <= 256)) return { kind: "models_switch", switch: { connectionId: item.connectionId, enabled: item.enabled, ...(item.operationKey === undefined ? {} : { operationKey: item.operationKey }) } };
   if (id === "product.network" && operation === "query" && exact(item, [])) return { kind: "network_proxy_status" };
+  if (id === "product.network" && operation === "commit" && exact(item, ["port"]) && Number.isInteger(item.port) && Number(item.port) >= 1024 && Number(item.port) <= 65_535) return { kind: "network_port_set", port: Number(item.port) };
   if (id === "product.network" && operation === "commit" && exact(item, ["setting"])) { const setting = item.setting === null ? null : parseOutboundProxySetting(item.setting); return setting === undefined ? undefined : { kind: "network_proxy_set", setting }; }
   if (id.startsWith("workspaces.")) return parseWorkspaceAction(id, operation, value);
   if (id === "workbench.open" && operation === "commit" && exact(item, ["agentKind", "folderHandle"]) && boundedId(item.agentKind) && boundedId(item.folderHandle)) return { kind: "workbench_open", agentKind: item.agentKind, folderHandle: item.folderHandle };
@@ -630,7 +631,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify(Object.fromEntries(Object.entries(typed).filter(([key]) => key !== "kind"))))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
-  if (typed.kind === "network_proxy_status" || typed.kind === "network_proxy_set") return (await execute(typed.kind === "network_proxy_status" ? "/network/query" : "/network/apply", JSON.stringify(typed.kind === "network_proxy_set" ? { setting: typed.setting } : {}))) ?? error(404, "not_found");
+  if (typed.kind === "network_proxy_status" || typed.kind === "network_proxy_set" || typed.kind === "network_port_set") return (await execute(typed.kind === "network_proxy_status" ? "/network/query" : "/network/apply", JSON.stringify(typed.kind === "network_proxy_set" ? { setting: typed.setting } : typed.kind === "network_port_set" ? { port: typed.port } : {}))) ?? error(404, "not_found");
   if (typed.kind === "models_switch") return (await execute("/models/switch", JSON.stringify(typed.switch))) ?? error(404, "not_found");
   // Just the pause, read from the owner database, so the menu bar row never waits on a full status.
   if (typed.kind === "connect_paused") return (await execute("/paused", "{}")) ?? error(404, "not_found");

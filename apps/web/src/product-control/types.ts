@@ -43,5 +43,6 @@ export interface ControlTransport {
     restart(): Promise<void>;
     openLog(): Promise<void>;
     relaunch(): Promise<void>;
+    quit(): Promise<void>;
   };
 }

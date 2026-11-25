@@ -33,6 +33,8 @@ import { readHostedApprovals } from "./control-status.js";
 import { setToolScope } from "../persistence/tool-scope-store.js";
 import { renameToolConnection } from "../persistence/tool-connection-store.js";
 import { outboundProxyStatus, setOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
+import { rememberedPort, rememberPort } from "../agents/model-endpoint-primitives.js";
+import { connectAgentAddressFile } from "../lifecycle/data-directory.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import { EnclavisSigningOutError } from "../adapters/enclavis/account-session.js";
@@ -43,6 +45,9 @@ import { createAttachSkills } from "./attach-skills.js";
 import { createHeldRemovals, type HeldRemovalRequestV1 } from "./held-removals.js";
 import { handleBuiltTools, type WebhookPlace } from "./built-tool-commands.js";
 import { handleTrust } from "./trust-commands.js";
+
+/** The proxy setting, and the port harnesses reach Connect at from the next start. */
+const networkStatus = () => { const record = rememberedPort(connectAgentAddressFile()); return { ...outboundProxyStatus(), ...(record.kind === "port" ? { harnessPort: record.port } : {}) }; };
 
 type CommandSource = "desktop-window" | "desktop-browser";
 /** Whose newer plan replaces an older one: each browser page, and the Connect window. A caller with no surface replaces none. */
@@ -180,8 +185,13 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     }
     if (path === "/tool-calls/query") return toolCalls === undefined ? unavailable("usage_unavailable") : { status: 200, body: JSON.stringify(await toolCalls(JSON.parse(raw) as ToolCallLogQueryV1)) };
     if (path === "/models/switch") return database === undefined ? unavailable("models_unavailable") : switchModels(database, JSON.parse(raw) as ModelSwitchV1, new Date().toISOString());
-    if (path === "/network/query") return { status: 200, body: JSON.stringify(outboundProxyStatus()) };
-    if (path === "/network/apply") { const setting = (JSON.parse(raw) as { setting: OutboundProxySettingV1 | null }).setting; return { status: 200, body: JSON.stringify(setOutboundProxySetting(setting ?? undefined)) }; }
+    if (path === "/network/query") return { status: 200, body: JSON.stringify(networkStatus()) };
+    if (path === "/network/apply") {
+      const asked = JSON.parse(raw) as { setting?: OutboundProxySettingV1 | null; port?: number };
+      // A port is written where the endpoint reads its address at start, so it takes effect at the next restart.
+      if (asked.port !== undefined) rememberPort(connectAgentAddressFile(), asked.port); else setOutboundProxySetting(asked.setting ?? undefined);
+      return { status: 200, body: JSON.stringify(networkStatus()) };
+    }
     if (path === "/update/prepare") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.prepare(session)) };
     if (path === "/update/apply") { if (updater === undefined) return unavailable("updater_unavailable"); const { planId, planDigest, decision } = JSON.parse(raw) as { planId: string; planDigest: string; decision: "approve" | "deny" }; return { status: 200, body: JSON.stringify(await updater.apply({ planId, planDigest, decision })) }; }
     if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);

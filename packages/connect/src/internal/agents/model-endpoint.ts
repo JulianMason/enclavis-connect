@@ -752,10 +752,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   const wanted = record.kind === "port" ? record.port : undefined;
   const kept = wanted !== undefined && await bindLoopback(server, wanted);
   const giveBack = async (): Promise<void> => { await new Promise<void>((resolve) => server.close(() => resolve())); };
-  if (!kept && liveAttachments(database).some((row) => row.agentId !== enclavisChatAgentId)) {
-    await giveBack();
-    throw new Error("Connect could not recover the remembered harness endpoint while live attachments still exist; detach and reattach those harnesses to recover safely");
-  }
+  // Another program holds the address attached harnesses name. Connect serves on a free one, and
+  // each of those harnesses shows Repair, which writes the new address into its file.
+  const stranded = !kept && liveAttachments(database).some((row) => row.agentId !== enclavisChatAgentId);
   if (!kept && !(await bindLoopback(server, 0))) throw new Error("connectd could not open the harness model endpoint");
   const address = server.address();
   if (address === null || typeof address === "string") { await giveBack(); throw new Error("connectd could not open the harness model endpoint"); }
@@ -774,7 +773,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // Moved means an agent attached before now names an address this daemon is
     // not at. A record it cannot read counts the same as one naming another
     // port: neither can be shown to match the address now being served.
-    moved: record.kind === "lost" || (wanted !== undefined && address.port !== wanted),
+    moved: stranded || record.kind === "lost" || (wanted !== undefined && address.port !== wanted),
     close: () => new Promise<void>((resolve, reject) => { server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }),
   };
 };

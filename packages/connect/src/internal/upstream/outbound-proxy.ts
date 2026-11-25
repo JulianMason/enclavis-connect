@@ -13,6 +13,8 @@ export interface OutboundProxyStatusV1 {
   readonly httpsProxy?: string;
   readonly httpProxy?: string;
   readonly bypass?: string;
+  /** The port harnesses reach Connect at from the next start. Read and set through the same network action. */
+  readonly harnessPort?: number;
 }
 
 const settingPath = (): string => join(dataDirectory(), "network.json");

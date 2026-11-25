@@ -62,3 +62,9 @@ pub fn connect_relaunch(app: AppHandle) {
     tauri_plugin_single_instance::destroy(&app);
     app.restart();
 }
+
+/// Quits Connect's window. The service keeps running.
+#[tauri::command]
+pub fn connect_quit(app: AppHandle) {
+    app.exit(0);
+}

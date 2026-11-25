@@ -281,6 +281,7 @@ const tauriTransport = (): ControlTransport => {
         catch (error) { throw new Error(typeof error === "string" && error.length > 0 ? error : "Console could not open the log."); }
       },
       relaunch: async () => { await invoke("connect_relaunch"); },
+      quit: async () => { await invoke("connect_quit"); },
     },
   };
 };

@@ -19,8 +19,8 @@ const command = process.argv[2] ?? "open";
  * Connect's daemon-owned launch profile selects Connect without altering the
  * owner's normal agent login.
  */
-if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|stop|uninstall --preserve|--remove]");
+if (!["open", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|service get port|service set port <number>|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "log") {
   try { process.exitCode = await runLogCommand(process.argv.slice(3)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
@@ -147,6 +147,30 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   } catch (error) {
     console.error(error instanceof Error ? error.message : "connectd start failed");
     process.exitCode = 1;
+  }
+} else if (command === "restart") {
+  try {
+    await invokePackagedLifecycle(["restart"]);
+    process.stdout.write("connectd restarted\n");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "connectd restart failed");
+    process.exitCode = 1;
+  }
+} else if (command === "service") {
+  // The port harnesses reach Connect at. A new port takes effect at the next restart.
+  const [verb, key, value] = process.argv.slice(3);
+  const port = Number(value);
+  if (key !== "port" || !(verb === "get" || (verb === "set" && Number.isInteger(port) && port >= 1024 && port <= 65_535))) {
+    console.error("Usage: enclavis-connect service get port | service set port <number from 1024 to 65535>");
+    process.exitCode = 2;
+  } else {
+    try {
+      const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { port }) as { readonly harnessPort?: number };
+      process.stdout.write(verb === "get" ? `${network.harnessPort ?? "Connect picks a free port at its next start."}\n` : `Harnesses reach Connect at port ${network.harnessPort} after you restart Connect. Then repair each attached harness.\n`);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd service failed");
+      process.exitCode = 1;
+    }
   }
 } else if (command === "stop") {
   try {

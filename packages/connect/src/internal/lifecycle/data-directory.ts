@@ -155,3 +155,5 @@ export const connectDataMarkerPath = (data = dataDirectory()): string => markerP
 export const connectDataLifecycleLockPath = (data = dataDirectory()): string => lifecycleLockPath(data);
 export const connectDataRuntimeRoot = (data = dataDirectory()): string => runtimeRoot(data);
 export const connectDataSocketPath = (data = dataDirectory()): string => socketPath(data);
+/** The port harnesses reach Connect at, as the last start served it or as the owner set it for the next start. */
+export const connectAgentAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "agent-endpoint.json");

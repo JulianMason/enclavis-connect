@@ -30,6 +30,10 @@ export interface Holds {
   /** A harness's named tokens. Making one answers the token, shown once; a refusal throws with Connect's reason. */
   tokens(agentId: string): Promise<HarnessTokensV1>;
   changeTokens(change: HarnessTokenChangeV1): Promise<{ readonly token?: string }>;
+  /** The port harnesses reach Connect at now, and the one it serves on from the next start. */
+  harnessPort(): Promise<{ readonly now?: number; readonly next?: number }>;
+  /** Sets the port for the next start; answers Connect's reason when it did not. */
+  setHarnessPort(port: number): Promise<string | undefined>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -50,6 +54,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
   const scopes = status?.toolScopes;
   const notes = status?.connectionNotes;
   const rules = status?.approvalRules;
+  const origin = status?.agent.modelOrigin;
   /* A held send has the same toast: its Undo cancels the call before it runs. */
   useEffect(() => {
     if (heldCalls === undefined) return;
@@ -125,5 +130,14 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     },
     tokens: async (agentId) => transport.action<HarnessTokensV1>({ schema: "connect.control.v1", actionId: "tokens.read", operation: "query", input: { agentId } }),
     changeTokens: async (change) => transport.action<{ token?: string }>({ schema: "connect.control.v1", actionId: "tokens.change", operation: "commit", input: { ...change } }),
-  }), [status?.paused, held, holding, scopes, notes, rules, refresh, transport]);
+    harnessPort: async () => {
+      const network = await transport.action<{ harnessPort?: number }>({ schema: "connect.control.v1", actionId: "product.network", operation: "query", input: {} });
+      const now = origin ? Number(new URL(origin).port) || undefined : undefined;
+      return { ...(now === undefined ? {} : { now }), ...(network.harnessPort === undefined ? {} : { next: network.harnessPort }) };
+    },
+    setHarnessPort: async (port) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "product.network", operation: "commit", input: { port } }); return undefined; }
+      catch (error) { return said(error); }
+    },
+  }), [status?.paused, held, holding, scopes, notes, rules, origin, refresh, transport]);
 }

@@ -21,7 +21,7 @@ import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persist
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
-import { connectDataRuntimeRoot, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
+import { connectAgentAddressFile, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { holdCredentials } from "../credentials/held-credentials.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
@@ -309,13 +309,13 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
         if (settled) await registrationsChanged();
         return settled;
       },
-      addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json"),
+      addressFile: connectAgentAddressFile(),
     });
     agent = startedAgent;
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.
-    if (startedAgent.moved) console.error("Connect is serving harnesses at a new address because the one it used before was taken. Attach each harness again.");
+    if (startedAgent.moved) console.error("Connect is serving harnesses at a new address because the one it used before was taken. Repair each harness.");
     // What the last run of this daemon did not finish is undone before anything
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.

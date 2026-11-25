@@ -6,13 +6,13 @@ import { ICONS } from "./icons";
 /** What the window knows when a read of the service fails. */
 export interface ServiceFailure { readonly code: string; readonly message: string }
 
-type Act = "retry" | "start" | "restart" | "log" | "relaunch";
+type Act = "retry" | "start" | "restart" | "log" | "relaunch" | "quit";
 interface Said { readonly what: string; readonly todo: string; readonly code?: string; readonly wait?: boolean; readonly acts?: readonly Act[] }
 
 /** A wait longer than this is not a wait. The window says what to do instead. */
 const WAIT_LIMIT_MS = 60_000;
 
-const ACT_WORDS: Record<Act, string> = { retry: "Try again", start: "Start the service", restart: "Restart the service", log: "Open the log", relaunch: "Quit and reopen" };
+const ACT_WORDS: Record<Act, string> = { retry: "Try again", start: "Start the service", restart: "Restart the service", log: "Open the log", relaunch: "Quit and reopen", quit: "Quit" };
 
 const WAITING: Readonly<Record<string, Said>> = {
   starting: { what: "The Connect service is starting.", todo: "Wait. This window shows Connect when the service is ready.", code: "CONNECT_SVC_START", wait: true },
@@ -67,11 +67,15 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
     : WAITING[cause] ? (late ? LATE[cause]! : WAITING[cause]!)
     : ACTION[cause] ?? UNKNOWN;
 
+  /* The window can always quit, whatever else it offers. */
+  const acts: readonly Act[] = [...said.acts ?? [], ...(service ? ["quit" as const] : [])];
+
   const act = async (which: Act) => {
     setBusy(which); setNote(null);
     try {
       if (which === "log") await service?.openLog();
       else if (which === "relaunch") await service?.relaunch();
+      else if (which === "quit") { await service?.quit(); return; }
       else if (which === "start") await service?.start();
       else if (which === "restart") await service?.restart();
       if (which !== "log") await onRetry();
@@ -85,10 +89,10 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
       {said.wait ? <span className="well starting"><i></i></span> : <span className="unavailable-mark">{ICONS["warn"]}</span>}
       <span className="unavailable-what">{said.what}</span>
       <span className="lifting-why">{said.todo}</span>
-      {said.acts ? (
+      {acts.length > 0 ? (
         <span className="unavailable-acts">
-          {said.acts.map((which, index) => (
-            <button key={which} className={index === 0 ? "add" : "add quiet"} type="button" disabled={busy !== null} onClick={() => void act(which)}>
+          {acts.map((which, index) => (
+            <button key={which} className={index === 0 && which !== "quit" ? "add" : "add quiet"} type="button" disabled={busy !== null} onClick={() => void act(which)}>
               {busy === which && which !== "log" ? "Working…" : ACT_WORDS[which]}
             </button>
           ))}

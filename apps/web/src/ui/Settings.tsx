@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
+
 import type { Health } from "../data/types";
+import { useHolds } from "../product-control/Holds";
 import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
 import { Switch } from "./Switch";
@@ -10,6 +13,29 @@ const SERVICE: Record<Health, string> = {
   Ready: "Connect is running", Starting: "Connect is starting", Stopped: "Connect is stopped",
   Recovering: "Connect is recovering", "Needs attention": "Connect needs attention",
 };
+
+/** The port harnesses reach Connect at. A new one takes effect when Connect restarts. */
+function HarnessPort() {
+  const holds = useHolds();
+  const [port, setPort] = useState<{ readonly now?: number; readonly next?: number }>();
+  const [typed, setTyped] = useState("");
+  const [refused, setRefused] = useState<string>();
+  const ready = holds !== null;
+  useEffect(() => {
+    if (!holds) return;
+    void holds.harnessPort().then((read) => { setPort(read); setTyped(String(read.next ?? read.now ?? "")); }, () => undefined);
+  }, [ready]);
+  if (!holds || port === undefined) return null;
+  const wanted = Number(typed);
+  const save = async () => { setRefused(await holds.setHarnessPort(wanted)); setPort(await holds.harnessPort()); };
+  const line = refused ?? (port.next !== undefined && port.next !== port.now ? `Restart Connect to use port ${port.next}. Then repair each harness.` : port.now === undefined ? "Connect picks a free port when it starts." : `Harnesses reach Connect at port ${port.now}.`);
+  return (
+    <div className="set" data-find="set-port">{ICONS.agents}<span id="set-port">Harness port<small>{line}</small></span>
+      <input className="sched-num" type="number" min={1024} max={65535} aria-labelledby="set-port" value={typed} onChange={(event) => setTyped(event.target.value)} />
+      <button type="button" className="btn" disabled={!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535 || wanted === (port.next ?? port.now)} onClick={() => void save()}>Save</button>
+    </div>
+  );
+}
 
 /** Everything the old corner menu held, as one page of settings. Each row runs
  *  the same action the menu row ran, so its guards and its flows are unchanged. */
@@ -77,6 +103,7 @@ export function Settings({ actions, health, onAction }: {
             {button(restart, "Restart")}
             {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}
           </div>
+          <HarnessPort />
           <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates</span>{button(update, "Check for updates")}</div>
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
