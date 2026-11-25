@@ -369,7 +369,11 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     settings: (find) => { openList("settings"); seekRow(find); },
   };
   useEffect(() => {
-    const to = (event: Event) => { const { agentId, find } = (event as CustomEvent<{ agentId: string; find: string }>).detail; const owner = (world.agents.rows ?? world.agents.marks).find((row) => row.agentControl?.agentId === agentId); if (owner) { openThing("agents", owner.name); seekRow(find); } };
+    const to = (event: Event) => {
+      const { agentId, connection, caller } = (event as CustomEvent<{ agentId: string; connection: string; caller?: string }>).detail;
+      const owner = (world.agents.rows ?? world.agents.marks).find((row) => row.agentControl?.agentId === agentId);
+      if (owner) { openThing("agents", owner.name); seekRow(`scope:${connection}`); } else if (caller) { openThing("connections", connection); seekRow(`scope:${caller}`); }
+    };
     window.addEventListener("connect-scope", to); return () => window.removeEventListener("connect-scope", to);
   });
   const quitFlow = (done: Running) => {

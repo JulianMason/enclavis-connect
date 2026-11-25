@@ -10,7 +10,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
-import { scopeKey, ToolScopeRows, type ScopeDraft } from "../ui/ToolScope";
+import { openScope, scopeKey, ToolScopeRows, type ScopeDraft } from "../ui/ToolScope";
 import { useHolds } from "./Holds";
 import { useOnce } from "../ui/use-once";
 import { showTerminal } from "../ui/workspaces-live";
@@ -737,7 +737,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             </MenuContent>
           </Menu> : null}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
-          {intent.kind === "resume_approval" ? <button className="a-more" type="button" onClick={() => { leave(); openTrust(); }}>Edit permissions</button> : null}
+          {intent.kind === "resume_approval" ? <button className="pill" type="button" onClick={() => { const access = intent.card?.access; leave(); if (access) openScope(access.agentId, access.connection, intent.card?.harness); else openTrust(); }}>Edit permissions</button> : null}
           {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
         </div>

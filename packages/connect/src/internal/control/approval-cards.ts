@@ -61,11 +61,12 @@ const namer = (database: DatabaseSync) => {
   };
 };
 
-const harnessOf = (database: DatabaseSync, attachmentId: string): string => {
-  const agent = database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined;
-  if (agent?.agent_id === externalMcpAgentId) return externalMcpDisplayName;
-  if (agent?.agent_id === enclavisChatAgentId) return enclavisChatDisplayName;
-  return (agent === undefined ? undefined : agentDisplayName(agent.agent_id) ?? signedInAppName(database, agent.agent_id)) ?? "A harness";
+const agentOf = (database: DatabaseSync, attachmentId: string): string | undefined =>
+  (database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined)?.agent_id;
+const harnessOf = (database: DatabaseSync, agentId: string | undefined): string => {
+  if (agentId === externalMcpAgentId) return externalMcpDisplayName;
+  if (agentId === enclavisChatAgentId) return enclavisChatDisplayName;
+  return (agentId === undefined ? undefined : agentDisplayName(agentId) ?? signedInAppName(database, agentId)) ?? "A harness";
 };
 
 /** Builds the card for each local approval from the frozen call: who asks, which tool, and each argument as label and value. */
@@ -75,7 +76,8 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
   return approvals.map((approval) => {
     const frozen = frozenInvocation(database, approval.invocationId);
     if (frozen === undefined) return approval;
-    const harness = harnessOf(database, frozen.attachment_id);
+    const agentId = agentOf(database, frozen.attachment_id);
+    const harness = harnessOf(database, agentId);
     const address = record(parsed(frozen.resource_address));
     if (address?.schema !== "ResourceAddressV1" || typeof address.connectionId !== "string" || typeof address.operationKey !== "string") {
       const card: ApprovalCardV1 = { harness, tool: "Program", fields: frozen.request_inline === null ? [] : [{ label: "Code", value: shown("code", frozen.request_inline) }], remember: false, sends: true };
@@ -87,7 +89,9 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const built = names.built(address.connectionId, tool?.deliveryRecipe);
     const connection = built === undefined ? names.connection(address.connectionId) : undefined;
     const label = tool?.label ?? humanised(address.operationKey);
-    const card: ApprovalCardV1 = { harness, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
+    const where = names.connection(address.connectionId);
+    const access = agentId === undefined || where === undefined ? {} : { access: { agentId, connection: where } };
+    const card: ApprovalCardV1 = { harness, ...access, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
     return { ...approval, card };
   });
 };

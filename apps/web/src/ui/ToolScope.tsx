@@ -26,8 +26,8 @@ const canNow = (kind: Kind, names: readonly string[], target: AccessTarget, alwa
   return `Only ${named(chosen.map((action) => action.label))}${chosen.some((action) => action.sourceFloor !== "allow" && !always.includes(action.operationKey)) ? changes : ""}`;
 };
 
-/** Opens a harness's page at one connection's row of its Tool access. */
-export const openScope = (agentId: string, connection: string): void => { window.dispatchEvent(new CustomEvent("connect-scope", { detail: { agentId, find: `scope:${connection}` } })); };
+/** Opens a harness's page at one connection's row of its Tool access. A caller with no harness page, such as Enclavis chat, opens at its row in the connection's Harness access. */
+export const openScope = (agentId: string, connection: string, caller?: string): void => { window.dispatchEvent(new CustomEvent("connect-scope", { detail: { agentId, connection, caller } })); };
 
 /** The connections whose tools a pick on this page can scope. */
 export const scopeTargets = (control: AccessControl): readonly AccessTarget[] =>
