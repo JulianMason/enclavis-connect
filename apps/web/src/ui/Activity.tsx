@@ -204,6 +204,8 @@ function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => voi
     ["Approval", entry.approval && entry.approval.status !== "pending" ? APPROVAL[entry.approval.status] : undefined],
     ["When", when(entry.occurredAt)],
     ["Took", entry.durationMs === undefined || outcome.denied ? undefined : secs(entry.durationMs)],
+    ["Waiting on the tool", entry.upstreamMs === undefined ? undefined : secs(entry.upstreamMs)],
+    ["Connect's own time", entry.upstreamMs === undefined || entry.durationMs === undefined || entry.approval ? undefined : secs(entry.durationMs - entry.upstreamMs)],
   ];
   return createPortal(
     <Sheet label={name} onClose={onClose}>

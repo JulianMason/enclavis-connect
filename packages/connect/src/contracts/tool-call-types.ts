@@ -20,6 +20,8 @@ export interface ToolCallLogEntryV1 {
   readonly outcome: ToolCallOutcomeV1;
   readonly failure?: { readonly reason: string; readonly message: string };
   readonly durationMs?: number;
+  /** Of that time, how long the call waited on the tool itself. */
+  readonly upstreamMs?: number;
   readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered"; readonly via?: "notification" };
   readonly parentInvocationId?: string;
   /** A tool a harness built: the version a run used, or what happened to the tool. */

@@ -27,7 +27,7 @@ import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } fr
 import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
-import { beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -396,7 +396,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
       const full = runningLimitRefusal(database, place, request.attachmentId);
       if (full !== undefined) return finish(failed(invocationId, "permission_denied", full));
+      const sentAt = Date.now();
       const delivered = await counted(place, request.attachmentId, async () => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs }));
+      recordUpstreamWait(database, invocationId, Date.now() - sentAt);
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
       if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);

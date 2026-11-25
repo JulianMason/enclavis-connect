@@ -390,6 +390,8 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
 };
 
 /** The attach check's own call: it stays in Activity under its own name and counts for no usage. */
+/** How long a call waited on the tool itself, added up over its tries, so Activity can tell it apart from Connect's own time. */
+export const recordUpstreamWait = (db: DatabaseSync, invocationId: string, ms: number): void => { db.prepare("UPDATE invocations SET upstream_ms = COALESCE(upstream_ms, 0) + ? WHERE invocation_id = ?").run(Math.max(0, Math.round(ms)), invocationId); };
 export const markConnectionCheck = (db: DatabaseSync, invocationId: string): void => { db.prepare("UPDATE invocations SET connection_check = 1 WHERE invocation_id = ?").run(invocationId); };
 export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
 export const replayInvocation = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined ? undefined : replay(existing); };

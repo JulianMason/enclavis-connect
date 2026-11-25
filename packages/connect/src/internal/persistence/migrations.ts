@@ -616,6 +616,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   // "A yes needs your own click or key" is off unless the person turns it on; a yes kept from when it was on by default goes.
   { version: 90, statements: ["DELETE FROM trust_settings WHERE scope = 'home' AND key = 'press_for_yes' AND value_json = 'true'"] },
   { version: 91, statements: ["ALTER TABLE invocations ADD COLUMN connection_check INTEGER NOT NULL DEFAULT 0 CHECK (connection_check IN (0, 1))"] },
+  { version: 92, statements: ["ALTER TABLE invocations ADD COLUMN upstream_ms INTEGER CHECK (upstream_ms IS NULL OR upstream_ms >= 0)"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
