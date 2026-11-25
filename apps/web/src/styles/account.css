@@ -105,6 +105,8 @@
 .acct-line.is-hunk { padding: 6px 14px 2px 28px; color: var(--ink3); }
 .acct-line.is-hunk:first-child { padding-top: 0; }
 .acct-foot { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+/* The footer's line closes the fields, so the last field draws none of its own. */
+.scroll:has(+ .acct-foot) > .fields:last-child > div:last-child { border-bottom: 0; }
 .acct-note .field-act { flex: none; margin-left: auto; align-self: center; padding-left: 12px; }
 
 /* What an agent may do, one row per audience. The two choices sit in fixed
