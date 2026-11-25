@@ -14,5 +14,7 @@ if (process.argv[2] === "node-package") {
   runMain(process.argv[1]);
 } else {
   process.on("uncaughtException", fail);
+  // A command whose reader stops early, as `enclavis-connect status | head` does, has nobody left to tell, so it ends quietly.
+  if (process.argv[2] !== undefined) for (const stream of [process.stdout, process.stderr]) stream.on("error", (error: NodeJS.ErrnoException) => error.code === "EPIPE" ? process.exit(0) : fail(error));
   import("./main.js").then((daemon) => daemon.startDaemon(() => { serving = true; })).catch(fail);
 }
