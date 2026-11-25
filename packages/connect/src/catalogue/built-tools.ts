@@ -11,7 +11,7 @@ import { listToolConnections, type CatalogueToolRow, type ToolConnectionRow } fr
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import type { ToolCallResult } from "../internal/upstream/mcp-client.js";
-import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
+import { runConductor } from "../internal/conductor/conductor-runtime-loader.js";
 import { builtToolSteps, changeFingerprint, STEP_RUN_MS, STOPPED_TEXT, usesSteps } from "./built-tool-steps.js";
 import { codeModeEgress, declaredHosts } from "./code-mode-egress.js";
 import { bundled, checkedFolder, checkedMessage, saveRequest } from "./built-tool-folder.js";
@@ -227,7 +227,6 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
   const events = eventRecorder(database, tool, invocationId, agentId);
   recordBuiltToolEvent(database, "ran", tool.name, tool.version, agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
-    const { runConductor } = await loadConductorRuntime();
     const result = await runConductor({ code, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call, emit: events.emit });
     if (result.status === "completed") { events.keep(); return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } }; }
     const message = result.status === "failed" ? result.message : "The tool stopped.";

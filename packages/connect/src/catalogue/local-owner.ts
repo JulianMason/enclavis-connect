@@ -50,7 +50,7 @@ import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy }
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
-import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
+import { runConductor } from "../internal/conductor/conductor-runtime-loader.js";
 import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
 import { checkAlone, checkToolSource } from "../connections/tool-source-maintenance.js";
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
@@ -92,8 +92,6 @@ const maximumConductorOutputBytes = maximumInlineBytes;
 /** A small fixed page makes an attached agent's catalogue reads predictable. */
 const searchPageSize = 50;
 
-type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
-const loadConductor = (): Promise<ConductorRuntime> => loadConductorRuntime();
 export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
@@ -565,7 +563,6 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         refuseOutsideScope(found.address);
         return { address: found.address, catalogueRevision: found.catalogueRevision, identity: { target: path ?? digest(canonicalJson(found.address) ?? "") } };
       };
-      const { runConductor } = await loadConductor();
       const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true), recheck: checkOnce });
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         ...http,
