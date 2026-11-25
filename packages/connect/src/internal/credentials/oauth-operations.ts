@@ -485,7 +485,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
           // An ended sign in keeps its material without the refresh token, so the connection stays, asks to sign in again and sends nothing more.
           if (ended) try { const { refreshToken: _ended, ...kept } = current; await credentials.put(grantLocator, JSON.stringify(kept)); } catch { /* the next refusal says the same */ }
           if (!mark(operationId, error instanceof KnownOAuthExchangeFailure ? "failed" : "effect_unknown", error instanceof KnownOAuthExchangeFailure ? "exchange_failed" : "effect_unknown", ["dispatching"])) return { status: "unavailable", reason: "effect_unknown" };
-          if (!ended && earlyMs === undefined && current.expiresAt !== undefined && Date.parse(current.expiresAt) > now().getTime()) return { status: "current" };
+          // A renewal that failed while the token still works leaves the sign in usable until it really runs out; the next pass tries again.
+          if (!ended && current.expiresAt !== undefined && Date.parse(current.expiresAt) > now().getTime()) return { status: "current" };
           return { status: "unavailable", reason: ended ? "grant_ended" : "refresh_failed" };
         }
       });

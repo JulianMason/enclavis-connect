@@ -166,7 +166,7 @@ const toolState = (source: ControlStatusV1["product"]["connections"]["toolSource
   if (health === "disabled" || !source.enabled) return "Disabled";
   if (health === "staging") return "Connecting";
   if (health === "disconnected") return "Disconnected";
-  return "Ready";
+  return source.detail?.renewalFailed ? "Renewal failed, will retry" : "Ready";
 };
 
 const selectorMatches = (rule: AccessControl["toolkit"]["rules"][number], authorityId: "local" | "enclavis", connectionId: string, operationKey: string): boolean => {

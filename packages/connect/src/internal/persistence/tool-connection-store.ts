@@ -378,6 +378,7 @@ export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly Cat
   revision: row.revision,
   identity: identityProjection(check?.at),
   ...(check?.outcome === "no_answer" || check?.outcome === "credential_rejected" ? { lastCheckFailed: check.outcome } : {}),
+  ...(check?.renewalFailed ? { renewalFailed: true as const } : {}),
   operationCount: catalogue.length,
   operations: catalogue.map((tool) => ({ operationKey: tool.operationKey, label: tool.label, description: tool.description, provenance: "canonical_catalogue" as const, sourceMinimum: policyForToolRecipe(tool.deliveryRecipe) })),
 });

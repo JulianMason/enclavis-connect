@@ -260,12 +260,16 @@ export const listUnpurgedModelConnections = (db: DatabaseSync): readonly ModelCo
 const health = (row: Pick<ModelConnectionRow, "enabled" | "lifecycleState">): ConnectionHealthV1 => row.lifecycleState === "connected" ? row.enabled ? "ready" : "disabled" : row.lifecycleState;
 const unavailable = <Value>(provenance: ConnectionFactV1<Value>["provenance"]): ConnectionFactV1<Value> => ({ status: "unavailable", reason: "not_stored", provenance });
 /** When Connect last asked a connection's upstream and how that ended, by model or tool connection id. Read once per snapshot. */
-export type ConnectionCheckRecord = { readonly at: string; readonly outcome?: "answered" | "no_answer" | "credential_rejected" };
+export type ConnectionCheckRecord = { readonly at: string; readonly outcome?: "answered" | "no_answer" | "credential_rejected"; readonly renewalFailed?: true };
 export const recordConnectionCheck = (db: DatabaseSync, connectionId: string, at: string, outcome: NonNullable<ConnectionCheckRecord["outcome"]>): void => {
   db.prepare("INSERT INTO connection_checks (connection_id, checked_at, outcome) VALUES (?, ?, ?) ON CONFLICT (connection_id) DO UPDATE SET checked_at = excluded.checked_at, outcome = excluded.outcome").run(connectionId, at, outcome);
 };
-export const connectionChecks = (db: DatabaseSync): ReadonlyMap<string, ConnectionCheckRecord> =>
-  new Map((db.prepare("SELECT connection_id, checked_at, outcome FROM connection_checks").all() as Array<{ connection_id: string; checked_at: string; outcome: ConnectionCheckRecord["outcome"] | null }>).map((row) => [row.connection_id, { at: row.checked_at, ...(row.outcome ? { outcome: row.outcome } : {}) }]));
+// A sign in whose newest renewal failed and that nothing has renewed or signed in since.
+const renewalFailedSql = "SELECT DISTINCT o.connection_id FROM oauth_operations o WHERE o.operation_kind = 'refresh' AND o.lifecycle_state IN ('failed', 'effect_unknown') AND o.connection_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM oauth_operations n WHERE n.connection_id = o.connection_id AND n.lifecycle_state = 'succeeded' AND n.created_at > o.created_at)";
+export const connectionChecks = (db: DatabaseSync): ReadonlyMap<string, ConnectionCheckRecord> => {
+  const renewalFailed = new Set((db.prepare(renewalFailedSql).all() as Array<{ connection_id: string }>).map((row) => row.connection_id));
+  return new Map((db.prepare("SELECT connection_id, checked_at, outcome FROM connection_checks").all() as Array<{ connection_id: string; checked_at: string; outcome: ConnectionCheckRecord["outcome"] | null }>).map((row) => [row.connection_id, { at: row.checked_at, ...(row.outcome ? { outcome: row.outcome } : {}), ...(renewalFailed.has(row.connection_id) ? { renewalFailed: true as const } : {}) }]));
+};
 export const identityProjection = (lastChecked: string | undefined): ConnectionIdentityProjectionV1 => ({
   account: unavailable("canonical_connection_row"),
   workspace: unavailable("canonical_connection_row"),

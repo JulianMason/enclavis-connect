@@ -206,6 +206,8 @@ export interface ToolSourceDetailProjectionV1 {
   readonly identity: ConnectionIdentityProjectionV1;
   /** Present only when the last check of this connection failed: the server did not answer or refused its key or sign in. */
   readonly lastCheckFailed?: "no_answer" | "credential_rejected";
+  /** Present only when the newest renewal of this sign in failed; the token still in hand stays in use until it runs out. */
+  readonly renewalFailed?: true;
   readonly operationCount: number;
   readonly operations: readonly ConnectionToolOperationDetailV1[];
 }
