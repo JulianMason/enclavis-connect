@@ -260,7 +260,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
-      if (await answerSignIn(request, response, path, origin)) return;
+      if (await answerSignIn(request, response, path, origin, database)) return;
       // A webhook trigger: a signed call from a program on this Mac starts a built tool run, under the rules of a schedule.
       const webhook = /^\/webhooks\/([0-9a-f-]{36})$/.exec(path);
       if (webhook !== null) { const body = request.method === "POST" ? await readBody(request).catch(() => undefined) : undefined; const answer = body === undefined ? { status: request.method === "POST" ? 413 : 405, message: request.method === "POST" ? "Send a JSON body of at most 64 KiB." : "Send a POST." } : await receiveWebhook(database, credentials, webhook[1]!, request.headers, body); send(response, answer.status, { message: answer.message }); return; }

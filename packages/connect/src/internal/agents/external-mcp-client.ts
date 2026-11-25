@@ -22,3 +22,7 @@ export const isExternalMcpAttachment = (row: Pick<AttachmentRow, "agentId" | "bi
 
 export const externalMcpScopedPath = (toolkitId: string): string => `/mcp/toolkits/${encodeURIComponent(toolkitId)}`;
 
+
+/** An MCP app that signed in by itself is its own harness, known by the client id it registered. */
+export const signedInAppAgentId = (clientId: string): string => `mcp-app-${clientId}`;
+export const signedInAppClientId = (agentId: string): string | undefined => /^mcp-app-([0-9a-f-]{36})$/.exec(agentId)?.[1];
