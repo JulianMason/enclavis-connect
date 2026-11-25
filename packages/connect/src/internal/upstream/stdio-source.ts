@@ -47,6 +47,8 @@ export const environmentOf = (secret: string | undefined): Record<string, string
 
 export interface StdioSession {
   send(payload: Record<string, unknown>, id: number | undefined, budgetMs: number): Promise<OutboundResponse>;
+  /** True once the program has said its tool list changed. */
+  toolsChanged(): boolean;
   close(): void;
 }
 
@@ -78,6 +80,7 @@ export const openStdio = async (source: string, secret: string | undefined): Pro
   child.stdin.on("error", failAll);
   child.on("exit", () => { running.delete(child); failAll(new Error("the local tool program stopped")); });
   let buffered = "";
+  let toolsChanged = false;
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
     buffered += chunk;
@@ -86,14 +89,17 @@ export const openStdio = async (source: string, secret: string | undefined): Pro
     while ((end = buffered.indexOf("\n")) >= 0) {
       const line = buffered.slice(0, end).trim();
       buffered = buffered.slice(end + 1);
-      let id: unknown;
-      try { id = (JSON.parse(line) as { id?: unknown }).id; } catch { continue; }
+      let message: { id?: unknown; method?: unknown };
+      try { message = JSON.parse(line) as typeof message; } catch { continue; }
+      if (message.method === "notifications/tools/list_changed") toolsChanged = true;
+      const id = message.id;
       if (typeof id !== "number") continue;
       waiting.get(id)?.resolve(line);
       waiting.delete(id);
     }
   });
   return {
+    toolsChanged: () => toolsChanged,
     send: (payload, id, budgetMs) => new Promise((resolve, reject) => {
       if (failure !== undefined) { reject(failure); return; }
       child.stdin.write(`${JSON.stringify(payload)}\n`);

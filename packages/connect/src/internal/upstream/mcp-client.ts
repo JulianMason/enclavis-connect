@@ -102,6 +102,7 @@ interface Conversation {
   sessionId?: string;
   negotiatedVersion: string;
   readonly endsAt: number | undefined;
+  toolsChanged?: true;
   stdio?: StdioSession;
 }
 
@@ -145,6 +146,8 @@ const ask = async (talk: Conversation, id: number, method: string, params: Recor
   if (response.status >= 400 && response.status < 500) throw Object.assign(new Error(`the tool source answered ${response.status}`), { code: -32000 });
   if (response.status < 200 || response.status > 299 || (talk.secret !== undefined && carriesSecret(response.body, talk.secret))) return undefined;
   const envelope = answerFor(response, id);
+  // A source may say its tool list changed inside the stream of any answer.
+  if ((response.headers["content-type"] ?? "").includes("text/event-stream") && eventEnvelopes(response.body).some((event) => event.method === "notifications/tools/list_changed")) talk.toolsChanged = true;
   if (envelope?.jsonrpc !== "2.0") return undefined;
   if (envelope.error !== undefined) {
     const error = asRecord(envelope.error);
@@ -308,7 +311,7 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
  * other three, because a caller told "failed" will try again.
  */
 export type ToolCallResult =
-  | { readonly outcome: "answered"; readonly result: Readonly<Record<string, unknown>> }
+  | { readonly outcome: "answered"; readonly result: Readonly<Record<string, unknown>>; readonly toolsChanged?: true }
   | { readonly outcome: "refused"; readonly message: string }
   | { readonly outcome: "unreachable"; readonly message: string }
   | { readonly outcome: "uncertain"; readonly message: string };
@@ -354,7 +357,7 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       const received = await ask(talk, 2, "tools/call", { name: operationKey, arguments: input });
       if (received === undefined) return { outcome: "uncertain", message: "the tool source answered without a result" };
       if (received.isError === true) return { outcome: "refused", message: "the tool source refused this call" };
-      return { outcome: "answered", result: received };
+      return { outcome: "answered", result: received, ...(talk.toolsChanged || talk.stdio?.toolsChanged() ? { toolsChanged: true as const } : {}) };
     } catch (error) {
       // Once Client.callTool has started, a transport failure cannot tell us
       // whether a write ran. Preserve that ambiguity for the invocation owner.

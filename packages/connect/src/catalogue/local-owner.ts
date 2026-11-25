@@ -401,6 +401,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       recordUpstreamWait(database, invocationId, Date.now() - sentAt);
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
+      // The source said its tools changed, so they are read again now rather than at the next periodic check.
+      if (answer.outcome === "answered" && answer.toolsChanged === true) void checkOnce(connection);
       if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);
       if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "effect_unknown") {
         return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: "connection_lost" }, new Date().toISOString(), providerEffect);
