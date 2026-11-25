@@ -367,6 +367,10 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     call: (invocationId) => { openList("activity"); seekRow(`call:${invocationId}`); },
     settings: (find) => { openList("settings"); seekRow(find); },
   };
+  useEffect(() => {
+    const to = (event: Event) => { const { agentId, find } = (event as CustomEvent<{ agentId: string; find: string }>).detail; const owner = (world.agents.rows ?? world.agents.marks).find((row) => row.agentControl?.agentId === agentId); if (owner) { openThing("agents", owner.name); seekRow(find); } };
+    window.addEventListener("connect-scope", to); return () => window.removeEventListener("connect-scope", to);
+  });
   const quitFlow = (done: Running) => {
     if (done.becomes) onHealth(done.becomes);
     setFlow(null);

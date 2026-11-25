@@ -34,11 +34,17 @@ export const HARNESS_LEFT_TEXT = "The harness stopped waiting for this approval,
 /** Where the person fixes a run that could not happen: the harness's Tool access, Give access back, the schedule's Edit, or Run now. */
 export type RunFixV1 = "scope" | "access_ended" | "edit" | "run";
 
-/** A tool access refusal a harness reads, said for the person, or undefined when the message is not one. */
+/** One action of a built tool, as a person says it: "Notes: Add". */
+export const actionWords = (tool: string, action: string): string => `${toolWords(tool)}: ${toolWords(action)}`;
+
+/** A refusal a harness reads, said for the person with the names, or undefined when the message is not one. The code stays in what the harness reads. */
 export const refusalForPerson = (message: string, who: { readonly agent: string; readonly account: string; readonly tool: string }): { readonly text: string; readonly fix: RunFixV1 } | undefined => {
   if (message.startsWith("connect_paused:")) return { text: "Connect was paused, so this call did not run.", fix: "run" };
   if (message.startsWith("harness_detached:")) return { text: `${who.agent} was detached from Connect, so this call did not run.`, fix: "run" };
   if (message.startsWith("access_ended:")) { const idle = /went (.{1,40}?) without using/.exec(message)?.[1] ?? "too long"; return { text: `${who.agent} went ${idle} without using ${who.account}, so its access ended.`, fix: "access_ended" }; }
+  if (message.startsWith("running_limit:")) return { text: `${who.agent} already has as many calls running as you allow. Wait for one to finish, then try again.`, fix: "run" };
+  if (message.startsWith("read_only:")) return { text: `${who.agent} may use only tools that read, and ${who.tool} makes changes.`, fix: "run" };
+  if (message.startsWith("code_mode_reads_only:")) return { text: `You let code mode only read, so ${who.tool} did not run. Call it directly instead.`, fix: "run" };
   if (!message.startsWith("outside_tool_scope:")) return undefined;
-  return { text: message.includes("that read") ? `You gave ${who.agent} only the tools of ${who.account} that read, and ${who.tool} changes things.` : `You gave ${who.agent} only chosen tools of ${who.account}, and ${who.tool} is not one of them.`, fix: "scope" };
+  return { text: message.includes("that read") ? `${who.agent} may not use ${who.tool}. You set ${who.account} to Read only, and it makes changes.` : `${who.agent} may not use ${who.tool}. You set it to Never.`, fix: "scope" };
 };

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import type { BuiltToolDecisionV1, BuiltToolFilesV1, BuiltToolRunV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
-import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
+import { actionWords, refusalForPerson, toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import type { ToolCallReader } from "./Activity";
 import type { BuiltToolControl } from "./BuiltTools";
 import { CopyName, WarnNote } from "./Note";
@@ -14,6 +14,7 @@ import { CLASS, Code, DONE, STATE, Trial, fieldsOf, useAction, fileOf, keysOf, l
 import { DataTab } from "./ToolData";
 import { ScreenTab } from "./ToolScreen";
 import { FilesTab, FolderDiff, HistoryTab, RunsTab, SkillsTab } from "./ToolTabs";
+import { openScope } from "./ToolScope";
 import { openTrust } from "./Trust";
 
 /* Three tabs: what it is and when it runs, what it is made of, and what it keeps. Its screen opens from its own button. */
@@ -21,6 +22,8 @@ const TABS = ["Overview", "Files", "Data"] as const;
 type Tab = (typeof TABS)[number] | "Screen";
 const part = (name: string, body: ReactNode) => <section className="tool-part" aria-label={name}><h4 className="a-head">{name}</h4>{body}</section>;
 const RAN: Record<BuiltToolRunV1["status"], string> = { completed: "Done", failed: "Failed", waiting: "Waits for your answer", running: "Still running", unknown: "Did not finish cleanly" };
+/* The connection built tools sit under, as the harness page names it. */
+const BUILT_TOOLS = "Built tools";
 const asJson = "Write the input as a JSON object, such as {}.";
 /* A result that is JSON reads better spread over lines. */
 const spread = (text: string): string => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
@@ -38,6 +41,8 @@ function RunByHand({ tool, schema: toolSchema, actions, control, onClose }: { to
     if (!formed || mode === "form") return read();
     try { const parsed = JSON.parse(json) as unknown; return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : asJson; } catch { return asJson; }
   };
+  // A refusal reads with the names; its code stays in Copy reference and in what the harness reads.
+  const person = ran?.status === "failed" ? refusalForPerson(ran.message ?? "", { agent: tool.proposerLabel, account: BUILT_TOOLS, tool: action ? actionWords(tool.name, action) : toolWords(tool.name) }) : undefined;
   const toJson = () => { const input = read(); if (typeof input !== "string") setJson(JSON.stringify(input, null, 2)); setMode("json"); };
   const run = async () => {
     const input = inputOf();
@@ -78,11 +83,12 @@ function RunByHand({ tool, schema: toolSchema, actions, control, onClose }: { to
         <section className="acct-diff wraps" aria-label="Result">
           <h4>Result · {RAN[ran.status]}</h4>
           <div className="note-acts">
+            {person && person.fix !== "run" ? <button type="button" className="pill" onClick={() => openScope(tool.proposerAgent, BUILT_TOOLS)}>Change {tool.proposerLabel} access</button> : null}
             {ran.result === undefined ? null : <CopyName name={ran.result} label="Copy result" className="pill" />}
-            {ran.reference === undefined ? null : <CopyName name={ran.reference} label="Copy reference" className="pill" />}
+            {ran.reference === undefined ? null : <CopyName name={person ? `${ran.reference} ${ran.message}` : ran.reference} label="Copy reference" className="pill" />}
           </div>
           {ran.result === undefined ? null : <Code lines={plain(spread(ran.result))} />}
-          <p className="k-said">{ran.message ? `${ran.message} ` : ""}Activity shows this run as By hand, as {tool.proposerLabel}.</p>
+          <p className="k-said">{person ? `${person.text} ` : ran.message ? `${ran.message} ` : ""}Activity shows this run as By hand, as {tool.proposerLabel}.</p>
         </section>
       ) : null}
     </>

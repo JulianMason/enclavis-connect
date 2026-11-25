@@ -26,6 +26,9 @@ const canNow = (kind: Kind, names: readonly string[], target: AccessTarget, alwa
   return `Only ${named(chosen.map((action) => action.label))}${chosen.some((action) => action.sourceFloor !== "allow" && !always.includes(action.operationKey)) ? changes : ""}`;
 };
 
+/** Opens a harness's page at one connection's row of its Tool access. */
+export const openScope = (agentId: string, connection: string): void => { window.dispatchEvent(new CustomEvent("connect-scope", { detail: { agentId, find: `scope:${connection}` } })); };
+
 /** The connections whose tools a pick on this page can scope. */
 export const scopeTargets = (control: AccessControl): readonly AccessTarget[] =>
   control.targets.filter((target) => target.selected && target.disabledReason === undefined && target.authorityId === "local");
@@ -60,7 +63,7 @@ export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { co
           else void holds.setToolScope(agentId, target.connectionId, next, chosen, allowed);
         };
         const pick = (next: string) => set(next as Kind, next === "selected" && kind !== "selected" ? (kind === "all" ? target.actions : reads(target)).map((action) => action.operationKey) : names);
-        return <div key={`${agentId}-${target.connectionId}`} className="set wrap">
+        return <div key={`${agentId}-${target.connectionId}`} className="set wrap" data-find={`scope:${target.label}`}>
           <span>{target.label}<small>{scope?.ended ? `Ended after ${saved?.endsAfter ?? "a time"} without use` : `${canNow(kind, names, target, always)}${saved?.endsAfter ? `. Ends after ${saved.endsAfter} without use` : ""}`}</small></span>
           {scope?.ended
             ? <button type="button" className="btn sm" onClick={() => set(kind)}>Give access back</button>
