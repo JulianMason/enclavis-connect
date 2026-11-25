@@ -24,7 +24,7 @@ const connectedTarget = (target: ModelRouteTargetV1, state: AuthorityState, data
 
 export type PlannedChange =
   | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
-  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string }
+  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
@@ -66,15 +66,22 @@ const executableBinding = (source: string, registrations: ExecutableIntegrationR
 };
 
 /** Builds a redacted, authority-bound change; lifecycle ownership stays local-owner. */
-export const buildConnectionPlan = ({ database, protocolRegistry, state, command, secret, executableIntegrations }: {
+export const buildConnectionPlan = ({ database, protocolRegistry, state, command, secret, executableIntegrations, signIn }: {
   readonly database: DatabaseSync;
   readonly protocolRegistry: ProtocolRegistry;
   readonly state: AuthorityState;
   readonly command: PlannedCommand;
   readonly secret: string | undefined;
   readonly executableIntegrations?: ExecutableIntegrationRegistrationMap;
+  /** How a tool source signs in today, read from its address as when it was added. */
+  readonly signIn?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }>;
 }): PlannedOutcome => {
   if (command.kind === "reauthorize") {
+    const source = state.toolSources.find((candidate) => candidate.connectionId === command.connectionId);
+    if (source !== undefined) {
+      if (signIn === undefined || !isOAuthAccountLabel(source.accountLabel) || source.credentialLocator === undefined) return { reason: "conflict" };
+      return { change: { kind: "reauthorize", connectionId: source.connectionId, generation: source.generation, revision: source.revision, provider: signIn.provider, profile: "generic_oauth", locator: source.credentialLocator, oauth: signIn }, command, changes: [`reauthorize ${source.label}`, "preserve its existing connection, tools and rules", "authorize in your system browser", "replace its existing grant only after success"] };
+    }
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
     if (row === undefined || !isOAuthAccountLabel(row.accountLabel) || row.credentialLocator === undefined) return { reason: "conflict" };
     return { change: { kind: "reauthorize", connectionId: row.connectionId, generation: row.generation, revision: row.revision, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };

@@ -156,8 +156,12 @@ const addedAtTime = (model: ModelConnection): string | undefined => {
   const at = addedTime(model);
   return Number.isNaN(at) ? undefined : `${dayName(at)} at ${new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
+/* A sign in the provider ended reads as the one thing that mends it. The connection, its tools and its rules stay. */
+const signedOut = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): boolean =>
+  source.detail?.lastCheckFailed === "credential_rejected" && source.detail.credentialMethod === "oauth";
 const toolState = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): string => {
   const health = source.detail?.health;
+  if (health === "verification_required" && signedOut(source)) return "Sign in again";
   if (health === "verification_required") return "Needs attention";
   if (health === "disabled" || !source.enabled) return "Disabled";
   if (health === "staging") return "Connecting";
@@ -312,11 +316,11 @@ const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: Retu
   name: source.label,
   ...catalogueFace(row),
   state: toolState(source),
-  warn: toolState(source) === "Needs attention",
+  warn: toolState(source) === "Needs attention" || toolState(source) === "Sign in again",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   ...(source.authorityId === "local" && source.detail?.source.startsWith("stdio:") && source.detail.source.includes(BROWSE_BINARY_SHA256) ? { browser: true as const } : {}),
-  control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token"), ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
+  control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), signsInAgain: source.authorityId === "enclavis" ? source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token" : toolState(source) === "Sign in again", ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: row?.reaches ?? row?.name ?? source.label,
   ...(row?.address !== undefined && row.address === source.detail?.source ? { listed: row.name } : {}),

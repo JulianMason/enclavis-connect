@@ -439,7 +439,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const current = storedGrant(await credentials.read(grantLocator));
       if (current === undefined) return { status: "unavailable", reason: "missing_grant" };
       if (!needsRefresh(current, now(), earlyMs)) return { status: "current" };
-      if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return { status: "unavailable", reason: "refresh_unavailable" };
+      // A sign in that cannot renew still works until it runs out, however early a background pass asks.
+      if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return earlyMs !== undefined && !needsRefresh(current, now()) ? { status: "current" } : { status: "unavailable", reason: "refresh_unavailable" };
       const authorization = database.prepare("SELECT provider, subscription_profile FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' AND lifecycle_state = 'succeeded' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { provider?: unknown; subscription_profile?: unknown } | undefined;
       const subscriptionProfile = normalizeOAuthSubscriptionProfile(typeof authorization?.subscription_profile === "string" ? authorization.subscription_profile : undefined);
       if (typeof authorization?.provider !== "string" || subscriptionProfile === undefined) return { status: "unavailable", reason: "missing_grant" };
@@ -481,7 +482,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
           // twice at once. If a lost answer had rotated it, the provider refuses
           // the old one as invalid_grant and the grant ends then.
           const ended = error instanceof KnownOAuthExchangeFailure && error.grantEnded;
-          if (ended) try { await credentials.remove(grantLocator); } catch { /* reconciliation repeats removal */ }
+          // An ended sign in keeps its material without the refresh token, so the connection stays, asks to sign in again and sends nothing more.
+          if (ended) try { const { refreshToken: _ended, ...kept } = current; await credentials.put(grantLocator, JSON.stringify(kept)); } catch { /* the next refusal says the same */ }
           if (!mark(operationId, error instanceof KnownOAuthExchangeFailure ? "failed" : "effect_unknown", error instanceof KnownOAuthExchangeFailure ? "exchange_failed" : "effect_unknown", ["dispatching"])) return { status: "unavailable", reason: "effect_unknown" };
           if (!ended && earlyMs === undefined && current.expiresAt !== undefined && Date.parse(current.expiresAt) > now().getTime()) return { status: "current" };
           return { status: "unavailable", reason: ended ? "grant_ended" : "refresh_failed" };

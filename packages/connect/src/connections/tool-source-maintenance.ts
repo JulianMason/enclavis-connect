@@ -71,9 +71,10 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
     // A sign in is renewed here, before it runs out, so no call waits on it. A renewal that fails puts the source in Needs you.
     if (oauth !== undefined && isOAuthAccountLabel(source.accountLabel) && source.credentialLocator !== undefined) {
       const kept = await oauth.maintain({ connectionId: source.connectionId, grantLocator: { kind: "oauth_grant", account: source.credentialLocator }, ...(renewEarlyMs === undefined ? {} : { earlyMs: renewEarlyMs }) }).catch(() => undefined);
-      if (kept?.status === "unavailable" && (kept.reason === "grant_ended" || kept.reason === "refresh_failed" || kept.reason === "effect_unknown")) {
+      if (kept?.status === "unavailable" && (kept.reason === "grant_ended" || kept.reason === "refresh_unavailable" || kept.reason === "refresh_failed" || kept.reason === "effect_unknown")) {
         const stamp = now().toISOString();
-        const outcome = kept.reason === "grant_ended" ? "credential_rejected" : "no_answer";
+        // A sign in that ran out with nothing to renew it is over, the same as one the provider ended.
+        const outcome = kept.reason === "grant_ended" || kept.reason === "refresh_unavailable" ? "credential_rejected" : "no_answer";
         markToolSourceUnavailable(database, source, stamp);
         recordConnectionCheck(database, source.connectionId, stamp, outcome);
         return outcome;

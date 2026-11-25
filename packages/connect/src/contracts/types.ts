@@ -204,6 +204,8 @@ export interface ToolSourceDetailProjectionV1 {
   readonly health: ConnectionHealthV1;
   readonly revision: number;
   readonly identity: ConnectionIdentityProjectionV1;
+  /** Present only when the last check of this connection failed: the server did not answer or refused its key or sign in. */
+  readonly lastCheckFailed?: "no_answer" | "credential_rejected";
   readonly operationCount: number;
   readonly operations: readonly ConnectionToolOperationDetailV1[];
 }

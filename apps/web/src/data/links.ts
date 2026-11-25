@@ -212,7 +212,7 @@ export const LINK_DEED: Record<LinkState, string> = {
  *  is merely unfinished stays grey: colouring "not set up yet" like a failure
  *  teaches people to stop reading the colour. */
 export const linkTone = (state: string): string =>
-  state === "Needs attention" ? " warn"
+  state === "Needs attention" || state === "Sign in again" ? " warn"
     : state === "Setup required" || state === "Found on this Mac" ? " idle"
       : state === "Unsupported" ? " off"
         : "";

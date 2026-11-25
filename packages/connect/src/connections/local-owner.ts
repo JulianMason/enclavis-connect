@@ -63,7 +63,7 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
-import { resolveDetectedSignIn } from "../internal/credentials/oauth-discovery.js";
+import { discoverSignIn, resolveDetectedSignIn } from "../internal/credentials/oauth-discovery.js";
 import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js";
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
@@ -158,7 +158,7 @@ const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizatio
 const snapshotOf = (database: DatabaseSync, state: AuthorityState, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[] = []): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? snapshotWithPending(EMPTY_CONNECTIONS, pendingAuthorizations) : (() => {
   const checks = connectionChecks(database);
   const models = state.models.map((row) => modelSummary(row, modelDetail(row, listCatalogueModelsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId))));
-  const toolSources = state.toolSources.map((row) => toolSourceSummary(row, toolSourceDetail(row, listCatalogueToolsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId)?.at)));
+  const toolSources = state.toolSources.map((row) => toolSourceSummary(row, toolSourceDetail(row, listCatalogueToolsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId))));
   const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models, toolSources, generation: authorityRevision(state) };
   const snapshot = state.toolSources.some((source) => source.lifecycleState === "verification_required") ? { ...common, status: "degraded" as const, degradation: "source_unavailable" as const } : { ...common, status: "ready" as const };
   return snapshotWithPending(snapshot, pendingAuthorizations);
@@ -624,6 +624,10 @@ export const createLocalConnections = ({
       const planId = newId();
       const command = requested.kind === "add_tool_source" && requested.credential.kind === "detect" ? await resolveDetectedSignIn(requested, oauthRedirectFor("generic_oauth"), credentials) : requested;
       if ("cause" in command) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: command.cause, fix: command.fix };
+      // A tool source signs in again the way its address asks today, found as when it was added.
+      const again = command.kind === "reauthorize" && oauthRedirectFor("generic_oauth").length > 0 ? currentState().toolSources.find((row) => row.connectionId === command.connectionId) : undefined;
+      const signIn = again === undefined ? undefined : await discoverSignIn(again.source, new URL(oauthRedirectFor("generic_oauth")).toString(), credentials).catch(() => undefined);
+      if (signIn !== undefined && "cause" in signIn) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: signIn.cause, fix: signIn.fix };
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
@@ -635,7 +639,7 @@ export const createLocalConnections = ({
       const secret = credential.kind === "api_key" || credential.kind === "agentcard_user_token" ? credential.value : undefined;
 
       const normalizedCommand = command.kind === "configure_model_route" && command.routeId === undefined ? { ...command, routeId: newId() } : command;
-      const outcome = buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command: normalizedCommand, secret });
+      const outcome = buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command: normalizedCommand, secret, ...(signIn === undefined ? {} : { signIn }) });
       if ("reason" in outcome) return rejectedPlan(planId, outcome.reason);
 
       const state = currentState();
@@ -728,10 +732,11 @@ export const createLocalConnections = ({
 
           if (plan.change.kind === "reauthorize") {
             const change = plan.change;
-            const target = state.models.find((row) => row.connectionId === change.connectionId);
-            if (target === undefined || target.generation !== change.generation || target.revision !== change.revision || target.provider !== change.provider || target.subscriptionProfile !== change.profile || target.credentialLocator !== change.locator) return rejectedResult(planId, "generation_conflict");
+            const model = state.models.find((row) => row.connectionId === change.connectionId);
+            const target = change.oauth === undefined ? model : state.toolSources.find((row) => row.connectionId === change.connectionId);
+            if (target === undefined || target.generation !== change.generation || target.revision !== change.revision || model !== undefined && (model.provider !== change.provider || model.subscriptionProfile !== change.profile) || target.credentialLocator !== change.locator) return rejectedResult(planId, "generation_conflict");
             if (oauth === undefined) return rejectedResult(planId, "apply_failed");
-            const definition = oauthSubscriptionDefinition(plan.change.profile);
+            const definition = change.oauth ?? oauthSubscriptionDefinition(plan.change.profile);
             if (definition === undefined) return rejectedResult(planId, "apply_failed");
             const existing = await oauth.statusForConnection(change.connectionId);
             if (existing.status === "authorization_pending") {
@@ -740,13 +745,18 @@ export const createLocalConnections = ({
               reauthorizations.set(planId, challenge.operationId);
               return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
             }
-            if (existing.status === "succeeded" && reauthorizations.get(planId) === existing.operationId) { reauthorizations.delete(planId); return reauthorized(planId, plan.planDigest); }
+            if (existing.status === "succeeded" && reauthorizations.get(planId) === existing.operationId) {
+              reauthorizations.delete(planId);
+              // A tool source asks its server again with the new sign in, so its row is right before the owner looks.
+              if (change.oauth !== undefined) await recheckConnection(maintenanceParts, change.connectionId).catch(() => undefined);
+              return reauthorized(planId, plan.planDigest);
+            }
             try { await prepareOAuthCallback?.(plan.change.profile); } catch (error) {
               if (error instanceof Error) return rejectedResult(planId, "apply_failed");
               throw error;
             }
             try {
-              const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
+              const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, ...("publicClientId" in definition ? { clientId: definition.publicClientId } : { clientId: definition.clientId, clientSecret: definition.clientSecret, revocationEndpoint: definition.revocationEndpoint }), scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
               reauthorizations.set(planId, challenge.operationId);
               return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
             } catch (error) {

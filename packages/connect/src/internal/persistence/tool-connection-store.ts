@@ -7,7 +7,7 @@ import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } f
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { policyForToolRecipe } from "../catalogue/tool-policy.js";
-import { identityProjection } from "./model-connection-store.js";
+import { identityProjection, type ConnectionCheckRecord } from "./model-connection-store.js";
 
 /**
  * The typed reader and writer for `tool_connections` and `tool_catalogue`.
@@ -369,14 +369,15 @@ export const listCatalogueToolsForConnection = (db: DatabaseSync, connectionId: 
 /** The name of the one sealed sign in field a key or OAuth connection holds. */
 export const connectionSecretField = (row: ToolConnectionRow): string => !isOAuthAccountLabel(row.accountLabel) ? "api_key" : "access_token";
 
-export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[], lastChecked?: string): ToolSourceDetailProjectionV1 => ({
+export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[], check?: ConnectionCheckRecord): ToolSourceDetailProjectionV1 => ({
   source: row.source,
   credentialMethod: row.source === AGENTCARD_MCP_ENDPOINT ? "agentcard_user_token" : isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
   ...(row.credentialKind === "api_key" ? { credentialFields: [{ name: connectionSecretField(row), exposure: fieldExposure(connectionSecretField(row), []) }] } : {}),
   lifecycleState: row.lifecycleState,
   health: health(row),
   revision: row.revision,
-  identity: identityProjection(lastChecked),
+  identity: identityProjection(check?.at),
+  ...(check?.outcome === "no_answer" || check?.outcome === "credential_rejected" ? { lastCheckFailed: check.outcome } : {}),
   operationCount: catalogue.length,
   operations: catalogue.map((tool) => ({ operationKey: tool.operationKey, label: tool.label, description: tool.description, provenance: "canonical_catalogue" as const, sourceMinimum: policyForToolRecipe(tool.deliveryRecipe) })),
 });
