@@ -7,6 +7,8 @@ import type { ArtifactStore } from "../../artifacts/local-owner.js";
 import { waitForOwner } from "../../agents/approval-wait.js";
 import { ensureEnclavisChatCaller, releaseEnclavisChatCaller } from "../../agents/enclavis-chat-caller.js";
 import { trustOn } from "../../trust/trust-settings.js";
+import { policyForToolRecipe } from "../../catalogue/tool-policy.js";
+import { listCatalogueTools } from "../../persistence/tool-connection-store.js";
 import type { CatalogueServeHandlerV1, RemoteChannel } from "./remote-channel.js";
 
 /**
@@ -110,7 +112,11 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
       const attachmentId = caller();
       if (attachmentId === undefined) return json(emptyPage);
       const page = await catalogue.search({ ...(text(query.text, 2_000) ? { text: query.text } : {}), ...(text(query.sourceLabel) ? { sourceLabel: query.sourceLabel } : {}), ...(text(query.cursor, 2_048) ? { cursor: query.cursor } : {}), ...(count(query.limit) ? { limit: query.limit } : {}), resourceKind: "tool", attachmentId });
-      return json({ ...page, items: page.items.filter((item) => item.address.authorityId === "local") });
+      // Each tool says whether it only reads or makes a change, by the same mark that decides whether its call asks first.
+      const recipes = new Map(listCatalogueTools(database).map((row) => [`${row.connectionId}\u0000${row.operationKey}`, row.deliveryRecipe]));
+      const marked = page.items.filter((item) => item.address.authorityId === "local").map((item) => item.address.resourceKind !== "tool" ? item
+        : { ...item, effect: policyForToolRecipe(recipes.get(`${item.address.connectionId}\u0000${item.address.operationKey}`)) === "allow" ? "read" as const : "change" as const });
+      return json({ ...page, items: marked });
     }
     if (kind === "catalogue.describe") {
       const address = object(payload) ? payload.address : undefined;

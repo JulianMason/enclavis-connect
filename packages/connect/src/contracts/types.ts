@@ -346,6 +346,8 @@ export interface ResourceSummaryV1 {
   readonly description: string;
   /** A tool's short path, such as "scratch_notes.create_note"; invoke and describe take it in place of the address. */
   readonly path?: string;
+  /** Set only on the page Enclavis chat gets: whether the tool only reads or makes a change. No mark means read. */
+  readonly effect?: "read" | "change";
 }
 
 export interface EmptySearchPageV1 {
