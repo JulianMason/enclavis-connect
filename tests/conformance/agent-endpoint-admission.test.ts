@@ -301,8 +301,10 @@ describe("endpoint admission and provider wire behavior", () => {
     const refused = await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } });
     expect(refused.status).toBe(503);
     await Promise.all(slow.map((request) => new Promise<void>((resolve) => { request.once("finish", resolve); request.end('"}]}'); })));
-    await new Promise<void>((resolve) => setTimeout(resolve, 50));
-    expect((await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } })).status).toBe(200);
+    // Each slot comes back when Connect reads that body to its end, which a client cannot see, so ask until it does.
+    let models = 503;
+    while (models === 503) models = (await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } })).status;
+    expect(models).toBe(200);
     expect(server.seen).toEqual([]);
   });
 
@@ -470,6 +472,7 @@ describe("endpoint admission and provider wire behavior", () => {
     expect(await (await fetch(String(textWithOpenCodeOmission.result.structuredContent.uri), { headers: { authorization: `Bearer ${token}` } })).text()).toBe("first version");
     expect(textArtifact.mediaType).toBe("text/plain");
 
+    // Compared byte for byte with Buffer.equals: a deep toEqual walks all 300 KiB one element at a time, about a second each.
     const binary = Buffer.alloc(300 * 1024, 0x5a);
     const created = await askMcp(1, "artifact_create", { contentBase64: binary.toString("base64"), mediaType: "application/octet-stream", label: "Agent binary" });
     const first = created.result.structuredContent.output as { artifactId: string; sha256: string };
@@ -477,7 +480,7 @@ describe("endpoint admission and provider wire behavior", () => {
     expect(first.sha256).toMatch(/^[0-9a-f]{64}$/);
     const initiallyDelivered = await fetch(firstUri, { headers: { authorization: `Bearer ${token}` } });
     expect(initiallyDelivered.status).toBe(200);
-    expect(Buffer.from(await initiallyDelivered.arrayBuffer())).toEqual(binary);
+    expect(Buffer.from(await initiallyDelivered.arrayBuffer()).equals(binary)).toBe(true);
 
     const restarted = await connect.restart();
     origin = restarted.origin;
@@ -486,7 +489,7 @@ describe("endpoint admission and provider wire behavior", () => {
     const shown = await askMcp(2, "artifact_show", { artifactId: first.artifactId });
     const replayUri = String(shown.result.structuredContent.uri);
     expect(shown.result.structuredContent).toMatchObject({ artifactId: first.artifactId, sha256: first.sha256, uri: replayUri });
-    expect(Buffer.from(await (await fetch(replayUri, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
+    expect(Buffer.from(await (await fetch(replayUri, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer()).equals(binary)).toBe(true);
 
     const updated = await askMcp(3, "artifact_update", { artifactId: first.artifactId, content: "second version", mediaType: "text/plain", label: "Agent note v2" });
     const second = updated.result.structuredContent.output as { artifactId: string; sha256: string };
@@ -495,7 +498,7 @@ describe("endpoint admission and provider wire behavior", () => {
     expect(second.sha256).not.toBe(first.sha256);
     expect(connect.artifacts.read(first.artifactId)?.sha256).toBe(first.sha256);
     expect(connect.artifacts.readCurrent(first.artifactId)?.artifactId).toBe(second.artifactId);
-    expect(Buffer.from(await (await fetch(`${origin}/artifacts/${first.artifactId}`, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
+    expect(Buffer.from(await (await fetch(`${origin}/artifacts/${first.artifactId}`, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer()).equals(binary)).toBe(true);
     expect(await (await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).text()).toBe("second version");
 
     // Only the current lineage version has authority to mutate its current

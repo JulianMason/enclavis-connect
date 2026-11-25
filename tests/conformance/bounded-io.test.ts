@@ -113,7 +113,8 @@ describe("bounded observer and owned-process I/O", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-disposable-wrapper-"));
     const marker = join(root, `${signal}.txt`);
     const leafCode = "setInterval(() => {}, 1_000)";
-    const wrapperCode = "const fs=require('node:fs'); const leaf=Number(process.argv[1]); const marker=process.argv[2]; let started=false; const append=(value)=>fs.appendFileSync(marker, value+'\\n'); const dispose=()=>{ if(started)return; started=true; append('DISPOSER_STARTED'); setTimeout(function waitForLeaf(){ try { process.kill(-leaf, 0); setTimeout(waitForLeaf, 10); } catch { append('DISPOSER_FINISHED'); process.exit(0); } }, 1_500); try { process.kill(-leaf, 'SIGTERM'); } catch {} }; process.on('SIGTERM', dispose); process.on('SIGINT', dispose); append('READY'); setInterval(() => {}, 1_000);";
+    // The disposer waits for the leaf group to go and no longer. A slow disposer inside its allowance is the nested settlement test's to prove, with no child scheduling in the margin.
+    const wrapperCode = "const fs=require('node:fs'); const leaf=Number(process.argv[1]); const marker=process.argv[2]; let started=false; const append=(value)=>fs.appendFileSync(marker, value+'\\n'); const dispose=()=>{ if(started)return; started=true; append('DISPOSER_STARTED'); try { process.kill(-leaf, 'SIGTERM'); } catch {} (function waitForLeaf(){ try { process.kill(-leaf, 0); setTimeout(waitForLeaf, 10); } catch { append('DISPOSER_FINISHED'); process.exit(0); } })(); }; process.on('SIGTERM', dispose); process.on('SIGINT', dispose); append('READY'); setInterval(() => {}, 1_000);";
     const scope = createLifecycleScope({ label: `real ${signal} disposable wrapper`, deadlineMs: absoluteDeadline(undefined, 4_000, `real ${signal} disposable wrapper`), cleanupMs: 2_000 });
     let leaf;
     let wrapper;
@@ -151,7 +152,8 @@ describe("bounded observer and owned-process I/O", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-disposable-wrapper-deadline-"));
     const marker = join(root, "deadline.txt");
     const leaf = spawnOwnedChild(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], { stdio: "ignore", label: "deadline disposable leaf" });
-    const wrapper = spawnOwnedChild(process.execPath, ["-e", "const fs=require('node:fs'); const leaf=Number(process.argv[1]); const marker=process.argv[2]; process.on('SIGTERM',()=>{fs.appendFileSync(marker,'DISPOSER_STARTED\\n'); setTimeout(function waitForLeaf(){try{process.kill(-leaf,0);setTimeout(waitForLeaf,10)}catch{fs.appendFileSync(marker,'DISPOSER_FINISHED\\n');process.exit(0)}},1500); try{process.kill(-leaf,'SIGTERM')}catch{}}); fs.appendFileSync(marker,'READY\\n'); setInterval(()=>{},1000)", String(leaf.pid), marker], { stdio: "ignore", label: "deadline disposable wrapper" });
+    // The disposer waits for the leaf group to go and no longer. A slow disposer inside its allowance is the nested settlement test's to prove, with no child scheduling in the margin.
+    const wrapper = spawnOwnedChild(process.execPath, ["-e", "const fs=require('node:fs'); const leaf=Number(process.argv[1]); const marker=process.argv[2]; process.on('SIGTERM',()=>{fs.appendFileSync(marker,'DISPOSER_STARTED\\n'); try{process.kill(-leaf,'SIGTERM')}catch{} (function waitForLeaf(){try{process.kill(-leaf,0);setTimeout(waitForLeaf,10)}catch{fs.appendFileSync(marker,'DISPOSER_FINISHED\\n');process.exit(0)}})();}); fs.appendFileSync(marker,'READY\\n'); setInterval(()=>{},1000)", String(leaf.pid), marker], { stdio: "ignore", label: "deadline disposable wrapper" });
     // READY is written only once the disposer is in place, so the deadline cannot reach a wrapper that would die on SIGTERM without it.
     await waitForMarker(marker, 5_000);
     const scope = createLifecycleScope({ label: "deadline disposable wrapper", deadlineMs: absoluteDeadline(undefined, 100, "deadline disposable wrapper"), cleanupMs: 2_000 });
