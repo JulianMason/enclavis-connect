@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
+import { isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { listCatalogueTools, listToolConnections, markToolSourceUnavailable, publishRefreshedToolSource, restoreToolSource, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import { recordConnectionCheck } from "../internal/persistence/model-connection-store.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
@@ -37,7 +39,7 @@ const appDigest = (tool: { readonly appResource?: { readonly bytes: Buffer }; re
 const toolDigest = (tools: readonly { readonly operationKey: string; readonly label: string; readonly description: string; readonly inputSchema: string; readonly deliveryRecipe?: string; readonly appResource?: { readonly bytes: Buffer }; readonly appArtifactId?: string }[], artifacts: ArtifactStore | undefined): string =>
   digest([...tools].map((tool) => [tool.operationKey, tool.label, tool.description, tool.inputSchema, tool.deliveryRecipe ?? "", appDigest(tool, artifacts)]).sort((left, right) => left[0].localeCompare(right[0])));
 
-export type ToolCheckParts = { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly protocols: ProtocolRegistry; readonly artifacts?: ArtifactStore; readonly now?: () => Date };
+export type ToolCheckParts = { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly protocols: ProtocolRegistry; readonly artifacts?: ArtifactStore; readonly now?: () => Date; readonly oauth?: OAuthOperations; readonly renewEarlyMs?: number };
 
 export type ConnectionCheckOutcome = ConnectionCheckOutcomeV1;
 
@@ -60,12 +62,23 @@ export const checkAlone = <T>(database: DatabaseSync, connectionId: string, chec
 };
 
 /** Asks one accepted tool source what it serves now and records when Connect asked. */
-export const checkToolSource = async ({ database, credentials, protocols, artifacts, now = () => new Date() }: ToolCheckParts, source: ToolConnectionRow): Promise<ConnectionCheckOutcome> => {
+export const checkToolSource = async ({ database, credentials, protocols, artifacts, now = () => new Date(), oauth, renewEarlyMs }: ToolCheckParts, source: ToolConnectionRow): Promise<ConnectionCheckOutcome> => {
     // Built tools has no server to ask; its tools change only when the owner decides.
     if (isBuiltToolsConnection(source)) return "not_checked";
     const startedAt = Date.now();
     const trace = (event: string, bytes = 0): void => console.error(JSON.stringify({ event, sourceId: source.connectionId, protocol: source.protocol, elapsedMs: Date.now() - startedAt, bytes }));
     trace("maintenance_start");
+    // A sign in is renewed here, before it runs out, so no call waits on it. A renewal that fails puts the source in Needs you.
+    if (oauth !== undefined && isOAuthAccountLabel(source.accountLabel) && source.credentialLocator !== undefined) {
+      const kept = await oauth.maintain({ connectionId: source.connectionId, grantLocator: { kind: "oauth_grant", account: source.credentialLocator }, ...(renewEarlyMs === undefined ? {} : { earlyMs: renewEarlyMs }) }).catch(() => undefined);
+      if (kept?.status === "unavailable" && (kept.reason === "grant_ended" || kept.reason === "refresh_failed" || kept.reason === "effect_unknown")) {
+        const stamp = now().toISOString();
+        const outcome = kept.reason === "grant_ended" ? "credential_rejected" : "no_answer";
+        markToolSourceUnavailable(database, source, stamp);
+        recordConnectionCheck(database, source.connectionId, stamp, outcome);
+        return outcome;
+      }
+    }
     let secret: string | undefined;
     // A key Connect cannot read means nothing is sent, so the source and its last check stay as they were.
     try { secret = await readConnectionSecret(credentials, source); } catch { return "not_checked"; }
@@ -97,7 +110,9 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
     return "answered";
 };
 
-export const createToolSourceMaintenance = (parts: ToolCheckParts, longestWaitMs = 5 * 60_000): ToolSourceMaintenance => {
+export const createToolSourceMaintenance = (given: ToolCheckParts, longestWaitMs = 5 * 60_000): ToolSourceMaintenance => {
+  // Each pass renews a sign in that would run out before the next one.
+  const parts = { ...given, renewEarlyMs: longestWaitMs };
   let running = false;
   let retrying = false;
   const waits = new Map<string, { readonly at: number; readonly wait: number }>();

@@ -42,6 +42,8 @@ export interface OAuthMaintenanceRequest {
   readonly connectionId: string;
   /** The connection-owned, opaque OS credential locator. */
   readonly grantLocator: CredentialLocator;
+  /** A background pass renews this much sooner, so the sign in never runs out before the next pass. A renewal it starts and that fails is said, not hidden. */
+  readonly earlyMs?: number;
 }
 
 export type OAuthMaintenanceResult =
@@ -213,8 +215,8 @@ const storedGrant = (value: string | undefined): StoredGrant | undefined => {
   } catch { return undefined; }
 };
 
-const needsRefresh = (grant: StoredGrant, now: Date): boolean =>
-  grant.expiresAt === undefined || Date.parse(grant.expiresAt) <= now.getTime() + refreshSkewMs;
+const needsRefresh = (grant: StoredGrant, now: Date, earlyMs = 0): boolean =>
+  grant.expiresAt === undefined || Date.parse(grant.expiresAt) <= now.getTime() + refreshSkewMs + earlyMs;
 
 /**
  * The private OAuth lifecycle beneath Connections.
@@ -433,10 +435,10 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       return { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, subscriptionProfile, expiresAt: raw.expires_at, authorizationUrl: authorization.toString() };
     },
 
-    maintain: async ({ connectionId, grantLocator }) => {
+    maintain: async ({ connectionId, grantLocator, earlyMs }) => {
       const current = storedGrant(await credentials.read(grantLocator));
       if (current === undefined) return { status: "unavailable", reason: "missing_grant" };
-      if (!needsRefresh(current, now())) return { status: "current" };
+      if (!needsRefresh(current, now(), earlyMs)) return { status: "current" };
       if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return { status: "unavailable", reason: "refresh_unavailable" };
       const authorization = database.prepare("SELECT provider, subscription_profile FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' AND lifecycle_state = 'succeeded' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { provider?: unknown; subscription_profile?: unknown } | undefined;
       const subscriptionProfile = normalizeOAuthSubscriptionProfile(typeof authorization?.subscription_profile === "string" ? authorization.subscription_profile : undefined);
@@ -481,7 +483,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
           const ended = error instanceof KnownOAuthExchangeFailure && error.grantEnded;
           if (ended) try { await credentials.remove(grantLocator); } catch { /* reconciliation repeats removal */ }
           if (!mark(operationId, error instanceof KnownOAuthExchangeFailure ? "failed" : "effect_unknown", error instanceof KnownOAuthExchangeFailure ? "exchange_failed" : "effect_unknown", ["dispatching"])) return { status: "unavailable", reason: "effect_unknown" };
-          if (!ended && current.expiresAt !== undefined && Date.parse(current.expiresAt) > now().getTime()) return { status: "current" };
+          if (!ended && earlyMs === undefined && current.expiresAt !== undefined && Date.parse(current.expiresAt) > now().getTime()) return { status: "current" };
           return { status: "unavailable", reason: ended ? "grant_ended" : "refresh_failed" };
         }
       });
