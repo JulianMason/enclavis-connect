@@ -32,6 +32,7 @@ import { currentModelAttempt, markConnectionCheck } from "../persistence/invocat
 import { externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
 import { receiveWebhook } from "../../catalogue/webhook-trigger.js";
+import { answerSignIn, signInChallenge } from "./oauth-server.js";
 
 import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
@@ -259,6 +260,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      if (await answerSignIn(request, response, path, origin)) return;
       // A webhook trigger: a signed call from a program on this Mac starts a built tool run, under the rules of a schedule.
       const webhook = /^\/webhooks\/([0-9a-f-]{36})$/.exec(path);
       if (webhook !== null) { const body = request.method === "POST" ? await readBody(request).catch(() => undefined) : undefined; const answer = body === undefined ? { status: request.method === "POST" ? 413 : 405, message: request.method === "POST" ? "Send a JSON body of at most 64 KiB." : "Send a POST." } : await receiveWebhook(database, credentials, webhook[1]!, request.headers, body); send(response, answer.status, { message: answer.message }); return; }
@@ -300,7 +302,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
-        response.writeHead(401, { ...headers, "content-length": Buffer.byteLength(body) });
+        response.writeHead(401, { ...headers, ...isMcpRequest ? { "www-authenticate": signInChallenge(origin) } : {}, "content-length": Buffer.byteLength(body) });
         response.end(body);
         return;
       }
