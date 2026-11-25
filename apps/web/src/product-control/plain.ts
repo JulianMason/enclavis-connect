@@ -1,3 +1,4 @@
+import { HARNESS_LEFT_TEXT, HARNESS_STOPPED_TEXT, refusalForPerson, STOPPED_TEXT } from "../../../../packages/connect/src/contracts/operation-label";
 import type { CanaryStopV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { listed } from "../data/say";
@@ -114,6 +115,17 @@ export const refused = (code: string): string => SAID[code] ?? "Connect could no
 export const plain = (reason: string | undefined | null): string => {
   if (!reason) return "Connect did not say what went wrong. Try again. If it happens again, open Diagnostics.";
   return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
+};
+
+/** A failed tool call in the person's words, the same on every surface that shows one: a harness that took its call back says so,
+ *  a refusal names what the person gave the harness, a built tool's own thrown error is its sentence, and any other failure says its reason plainly. */
+export const failureForPerson = (failure: { readonly reason: string; readonly message: string }, who: { readonly agent: string; readonly account: string; readonly tool: string }, scheduled = false): string => {
+  const { message } = failure;
+  if (message === HARNESS_STOPPED_TEXT || message === HARNESS_LEFT_TEXT) return message;
+  if (message.startsWith(STOPPED_TEXT)) return message.replace(STOPPED_TEXT, "You stopped this run.");
+  const said = /^Uncaught:?\s*(.+)$/s.exec(message)?.[1]?.trim();
+  return refusalForPerson(message, who)?.text
+    ?? (said ? `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? "" : "."}${scheduled ? " Try Run now when it is ready." : ""}` : plain(failure.reason));
 };
 
 /** A turned down plan said plainly. A Package plan detail already says what to fix, so it stands alone; other details add to the reason. */

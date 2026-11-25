@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { clock, count, dayName, money, secs } from "../data/say";
 import { Read } from "./charts";
 import { ICONS, markIn } from "./icons";
+import { failureForPerson } from "../product-control/plain";
 import { WarnNote } from "./Note";
 import { ProviderLimits } from "./ProviderLimits";
 import type { UsageFaces } from "./usage-faces";
@@ -102,7 +103,7 @@ export const useUsageReport = (onQuery: UsageQuery | undefined, query: UsageQuer
 
 /** One model or tool call: what it called, for whom, how it ended and when. */
 export const UsageCallRow = ({ call, faces }: { readonly call: UsageCallV1; readonly faces?: UsageFaces | undefined }) => {
-  const why = call.failure?.message.split(/(?<=[.!?])\s/)[0];
+  const why = call.failure === undefined ? undefined : call.kind === "tool" ? failureForPerson(call.failure, { agent: call.agent.label, account: call.connection?.label ?? "this connection", tool: call.tool.label }) : call.failure.message.split(/(?<=[.!?])\s/)[0];
   return <li>
     <span className="row-face"><span className="ava solo">{markIn(faces?.call(call) ?? { icon: call.kind === "model" ? "models" : "connections" })}</span>
       <span className="named"><h4>{call.kind === "model" ? call.model.upstreamModelId : call.tool.label}</h4><span className="s"><span className="kind">{ICONS[call.kind === "model" ? "models" : "connections"]}{call.kind === "model" ? "Model call" : "Tool call"}</span> · {call.agent.label}{call.connection ? ` · ${call.connection.label}` : ""}</span>{why === undefined ? null : <span className="s">{why}</span>}</span></span>

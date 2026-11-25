@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { HARNESS_LEFT_TEXT, HARNESS_STOPPED_TEXT, refusalForPerson, STOPPED_TEXT, toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import { clock, dayName, secs } from "../data/say";
-import { plain } from "../product-control/plain";
+import { failureForPerson } from "../product-control/plain";
 import { AgentFace } from "./RoomWakeRows";
 import { CopyName, WarnNote } from "./Note";
 import { Sheet } from "./Sheet";
@@ -64,13 +64,9 @@ const nest = (entries: readonly Entry[]): { entry: Entry; kids: Entry[] }[] => {
   return entries.filter((entry) => !entry.parentInvocationId || !ids.has(entry.parentInvocationId)).map((entry) => ({ entry, kids: kids.get(entry.invocationId) ?? [] }));
 };
 
-/* A tool access refusal names what the person gave the harness; a built tool's own thrown error is its sentence; any other failure says it plainly. */
-const thrown = (entry: Entry): string | undefined => {
-  const said = /^Uncaught:?\s*(.+)$/s.exec(entry.failure!.message)?.[1]?.trim();
-  return said ? `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? "" : "."}${entry.scheduled ? " Try Run now when it is ready." : ""}` : undefined;
-};
-const person = (entry: Entry) => entry.failure ? refusalForPerson(entry.failure.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) }) : undefined;
-const failed = (entry: Entry): string => byHarness(entry) ? entry.failure!.message : entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : person(entry)?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
+const who = (entry: Entry) => ({ agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) });
+const person = (entry: Entry) => entry.failure ? refusalForPerson(entry.failure.message, who(entry)) : undefined;
+const failed = (entry: Entry): string => failureForPerson(entry.failure!, who(entry), entry.scheduled === true);
 
 /* How a call ended, in one word and its tone. */
 const outcomeOf = (entry: Entry): { word: string; tone: string; denied: boolean } => {

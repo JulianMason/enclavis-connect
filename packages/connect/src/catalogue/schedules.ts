@@ -96,7 +96,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     const person = schedule === undefined ? undefined : refusalForPerson(message ?? "", { agent: agentDisplayName(schedule.agentId) ?? "The harness", account: BUILT_TOOLS_LABEL, tool: schedule.action === undefined ? toolWords(schedule.tool) : actionWords(schedule.tool, schedule.action) });
     if (person?.fix === "scope" || person?.fix === "access_ended") return invalid(scheduleId, runId, person.text, at, person.fix);
     if (code === "invalid_request") return invalid(scheduleId, runId, plain(message, "The tool did not accept its input."), at);
-    fail(scheduleId, runId, plain(message, "The run failed."), at);
+    fail(scheduleId, runId, person?.text ?? plain(message, "The run failed."), at);
   };
   const reconcile = (run: OpenScheduleRun, now: number, at: string): void => {
     const invocation = database.prepare("SELECT invocation_id, lifecycle_state, approval_decision, failure_reason, failure_message, effect_reason, continuation_id FROM invocations WHERE client_request_id = ?").get(requestId(run.scheduleId, run.runId)) as { invocation_id: string; lifecycle_state: string; approval_decision: string | null; failure_reason: string | null; failure_message: string | null; effect_reason: string | null; continuation_id: string | null } | undefined;
