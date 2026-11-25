@@ -509,7 +509,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
       const held = planned;
-      if (held === null || held.expiresAtMs <= Date.now() + 5_000) { await show(); return; }
+      if (held === null || held.expiresAtMs <= Date.now() + 5_000) {
+        const before = shown.current;
+        await show();
+        if (shown.current !== null && shown.current !== before) setMessage("That plan ran out, so Connect made it again. Check it, then confirm.");
+        return;
+      }
       shown.current = null; setPlanned(null);
       confirmed.current = held;
       await decide(held, "approve");
