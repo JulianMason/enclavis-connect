@@ -4,6 +4,7 @@ import type { BuiltToolProposalRequestV1, BuiltToolV1 } from "../contracts/built
 import { TRUST, trustAmount } from "../internal/trust/trust-settings.js";
 import { listBuiltTools, needsOf, toolActions } from "../internal/persistence/built-tool-store.js";
 import { mayCall } from "./tool-events.js";
+import { connectVersion } from "../internal/host/runtime-identity.js";
 
 /**
  * A built tool is a folder. main.js is its source and runs as the tool; any
@@ -114,6 +115,7 @@ export const toolFiles = (database: DatabaseSync, input: unknown): Readonly<Reco
     ...(needs === undefined ? {} : { needs: needs.map(({ connectionId, ...need }) => ({ ...need, ...(connectionId === undefined ? {} : { connection: connectionId }) })) }),
     ...(typeof record.path === "string" ? { files: Object.fromEntries(Object.entries(folderOf(tool)).filter(([path]) => path === record.path)), paths: Object.keys(folderOf(tool)) } : { files: folderOf(tool) }),
     skills: skillsOf(tool).map((skill) => skill.name),
+    connectVersion: connectVersion(),
   };
 };
 

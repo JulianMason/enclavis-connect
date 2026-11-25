@@ -62,7 +62,7 @@ import { createProductState, type ProductState } from "../control/product-state.
 import { createProductControlQuery } from "../control/product-control.js";
 import { createLocalChannelDelivery } from "../../channels/local-owner.js";
 import type { ChannelDelivery } from "../../channels/index.js";
-import { createRuntimeIdentity } from "../host/runtime-identity.js";
+import { connectVersion, createRuntimeIdentity } from "../host/runtime-identity.js";
 import { readConnectionSecret } from "../credentials/connection-secret.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { createEmptyCatalogue } from "../../catalogue/empty-owner.js";
@@ -149,7 +149,7 @@ export const listEnabledExecutableIntegrationCandidates = (database: DatabaseSyn
 export const composeProductionHost = async (): Promise<ProductionHost> => {
   const runtimeIdentity = createRuntimeIdentity(controlSocketPath());
   const daemonStartedAt = new Date().toISOString();
-  const daemonVersion = process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? connectProductControlCompatibilityV1.releaseId;
+  const daemonVersion = connectVersion();
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();

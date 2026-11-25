@@ -3,6 +3,7 @@ import { getAsset, isSea } from "node:sea";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RuntimeIdentityBindingV1, RuntimeIdentityV1 } from "../../contracts/types.js";
 import { canonicalJson } from "../canonical-json.js";
 
@@ -114,6 +115,9 @@ export interface RuntimeIdentitySource {
   setBrowserOrigin(origin: string): void;
   status(): RuntimeIdentityBindingV1;
 }
+
+/** The Connect version this process runs: the one the installed service names, else this build's release. */
+export const connectVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? connectProductControlCompatibilityV1.releaseId;
 
 export const createRuntimeIdentity = (controlSocket: string): RuntimeIdentitySource => {
   const portOverride = configuredPort();
