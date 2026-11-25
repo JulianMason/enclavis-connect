@@ -45,14 +45,14 @@ export const narrow = (groups: readonly Group[], query: string): [string, Found[
 type Change = (change: TrustChangeV1, done: string) => void;
 const doneWord = (setting: TrustSettingV1, value: TrustValueV1, label: string) => `${setting.label} for ${label}: ${words(setting, value)}.`;
 
-/** Every Trust setting for every harness, with its switch where it is one, every harness's own Trust tab, and the presets. */
+/** Every Permissions setting for every harness, with its switch where it is one, every harness's own Permissions tab, and the presets. */
 export const trustRows = (read: TrustReadV1, change: Change, open: (agentId: string | null, key?: string) => void): { settings: Found[]; actions: Found[] } => {
   const at = (setting: TrustSettingV1, scope: string, label: string, agentId: string | null): Found => {
     const choice = choiceAt(read, setting, scope, label);
     const turn = setting.kind === "switch" ? { sw: { on: choice.value === true, set: (on: boolean) => change({ scope, key: setting.key, value: on }, doneWord(setting, on, label)) } } : {};
     return {
-      id: `trust:${scope}:${setting.key}`, name: setting.label, icon: "trust", also: "trust",
-      say: `Trust, ${label}${setting.kind === "switch" ? "" : `: ${words(setting, choice.value)}`}`,
+      id: `trust:${scope}:${setting.key}`, name: setting.label, icon: "trust", also: "permissions trust",
+      say: `Permissions, ${label}${setting.kind === "switch" ? "" : `: ${words(setting, choice.value)}`}`,
       ...(scope === "home" && setting.kind === "switch" && setting.key === "ask_changes" ? { lead: true as const } : {}),
       ...turn, open: () => open(agentId, setting.key),
     };
@@ -61,10 +61,10 @@ export const trustRows = (read: TrustReadV1, change: Change, open: (agentId: str
   const home = shared.filter((setting) => setting.levels.includes("home")).map((setting) => at(setting, "home", "every harness", null));
   const each = read.harnesses.flatMap((harness) => shared.filter((setting) => setting.levels.includes("harness"))
     .map((setting) => at(setting, `harness:${harness.agentId}`, harness.label, harness.agentId)));
-  const tabs: Found[] = read.harnesses.map((harness) => ({ id: `trust-tab:${harness.agentId}`, name: `Edit ${harness.label} trust`, say: `Trust, ${harness.label}`, icon: "trust", also: "settings change", open: () => open(harness.agentId) }));
+  const tabs: Found[] = read.harnesses.map((harness) => ({ id: `trust-tab:${harness.agentId}`, name: `Edit ${harness.label} permissions`, say: `Permissions, ${harness.label}`, icon: "trust", also: "settings change trust", open: () => open(harness.agentId) }));
   const presets: Found[] = read.presets.map((preset) => {
     const name = PRESETS[preset] ?? preset;
-    return { id: `preset:${preset}`, name: `Use preset ${name}`, say: "Trust, every harness", icon: "trust", run: true, also: "trust preset", open: () => change({ preset }, `${name} is set for every harness.`) };
+    return { id: `preset:${preset}`, name: `Use preset ${name}`, say: "Permissions, every harness", icon: "trust", run: true, also: "permissions preset trust", open: () => change({ preset }, `${name} is set for every harness.`) };
   });
   return { settings: [...home, ...each], actions: [...tabs, ...presets] };
 };

@@ -68,7 +68,7 @@ const words = (value: unknown): string | undefined => typeof value === "string" 
 /* What the person does next, by the HTTP answer connectd gave. */
 const FIX: Readonly<Record<number, string>> = {
   401: "Make a new token on the harness's page in Connect, or attach the harness again.",
-  403: "Check the harness's Toolkit and Trust settings in Connect.",
+  403: "Check the harness's Toolkit and Permissions in Connect.",
   502: "Quit Enclavis Connect and open it again, then try again.",
 };
 /* The fix for a reason connectd names, which says more than its HTTP answer. */

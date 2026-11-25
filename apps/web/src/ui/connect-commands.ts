@@ -56,7 +56,7 @@ export const commandsFor = (hands: CommandHands): { wants: Found[]; actions: Fou
   ];
   const account = hands.actions.find((action) => action.go === "account");
   const pages: Found[] = [
-    ...[...PAGES, ...LOW_PAGES].map((page): Found => ({ id: `page:${page.key ?? "home"}`, name: page.label, say: "Page", icon: page.icon, also: "open go", open: () => hands.openList(page.key) })),
+    ...[...PAGES, ...LOW_PAGES].map((page): Found => ({ id: `page:${page.key ?? "home"}`, name: page.label, say: "Page", icon: page.icon, also: `open go ${"also" in page ? page.also ?? "" : ""}`, open: () => hands.openList(page.key) })),
     { id: "page:packages", name: "Packages", say: "Page, under Skills", icon: "packages", also: "open", open: () => hands.openList("packages") },
     { id: "page:account", name: account?.label ?? "Account", say: "Page, under Settings", icon: "who", also: "account enclavis sign in open", open: () => hands.openList("account") },
     { id: "page:diagnostics", name: "Diagnostics", say: "Health checks and the support file", icon: "doctor", also: "open doctor support export", open: () => hands.openList("diagnostics") },

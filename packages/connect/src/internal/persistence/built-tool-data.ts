@@ -64,7 +64,7 @@ const open = (name: string, limitBytes: number, readOnly = false): Store | undef
 
 const plainError = (error: unknown, limitBytes: number): Error => {
   const text = error instanceof Error ? error.message : String(error);
-  if (/full/i.test(text)) return refusal(`This tool's data is full: it may keep ${Math.round(limitBytes / (1024 * 1024))} MiB. The person can change this on the Trust page.`);
+  if (/full/i.test(text)) return refusal(`This tool's data is full: it may keep ${Math.round(limitBytes / (1024 * 1024))} MiB. The person can change this on the Permissions page.`);
   if (/not authorized/i.test(text)) return refusal("A tool's data refuses ATTACH, PRAGMA, virtual tables and changes to connect_migrations.");
   return refusal(`The data call failed: ${text.slice(0, 300)}`);
 };

@@ -320,7 +320,7 @@ export function ThingPanel({
       {harness.needsDetach || (harness.attached && !harness.needsRepair) ? null : <button className={look("main")} type="button" onClick={() => onAgentAction!(thing, "attach")}>{page ? null : ICONS["agents"]}<span>{harness.needsRepair ? "Repair" : "Attach"}</span></button>}
       {addTools ? <button className={look("main")} type="button" onClick={addTools}>{ICONS.plus}<span>Add tools</span></button> : null}
       {harness.updateAvailable && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "update")}>Update</button> : null}
-      {harness.attached ? <button className={look("quiet")} type="button" onClick={() => openTrust(harness.agentId)}>Edit trust</button> : null}
+      {harness.attached ? <button className={look("quiet")} type="button" onClick={() => openTrust(harness.agentId)}>Edit permissions</button> : null}
       {harness.attached && !harness.needsRepair && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "new_pass")}>New pass</button> : null}
       {harness.workbenchEligible && harness.attached && onWorkbench ? <button className={look("quiet")} type="button" onClick={() => onWorkbench(thing)}>Open pane</button> : null}
       {/* A setup that is still pending or needs repair is still Connect's to take out. It takes something away, so it is red and last. */}

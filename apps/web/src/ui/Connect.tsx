@@ -65,7 +65,7 @@ import type { ConnectProps } from "./connect-props";
 /** The page header names fixed pages; section pages take their section label. */
 const TITLES: Record<string, string> = {
   settings: "Settings", account: "Account", diagnostics: "Diagnostics", attention: "Needs attention",
-  activity: "Activity", built: "Built tools", trust: "Trust", usage: "Usage",
+  activity: "Activity", built: "Built tools", trust: "Permissions", usage: "Usage",
   "add-connection": "Add connection", "add-provider": "Add provider",
 };
 /** The one main button in a list page header, by the page. Models and Connections open their catalogue page. */
@@ -528,7 +528,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             onAct={recover}
           />
         ) : activity ? (
-          <Activity read={onToolCalls} events={builtTools} onGo={(key, name) => key === "built" ? go({ open: "built", detail: name, spot: null }) : openThing(key, name)} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
+          <Activity read={onToolCalls} events={builtTools} onGo={(key, name) => key === "built" ? go({ open: "built", detail: name, spot: null }) : key === "trust" ? openList("trust") : openThing(key, name)} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
         ) : built ? (
           <BuiltTools control={builtTools} calls={onToolCalls} opens={detail ?? undefined} />
         ) : trusting ? (

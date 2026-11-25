@@ -148,8 +148,8 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   /* A search can open this page again on another tab while it is open. */
   useEffect(() => setTab(opens === undefined ? "home" : `harness:${opens}`), [opens]);
   const change = (next: TrustChangeV1, done: string) => { void control?.change(next).then(() => { toast(done); reread(); }, (error: unknown) => toast(said(error))); };
-  if (control === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Trust</h3></div><p className="a-none">Trust settings show when Connect is running.</p></div>;
-  if (read === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Trust</h3></div><p className="a-none" role="status">Reading trust settings.</p></div>;
+  if (control === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none">Permissions show when Connect is running.</p></div>;
+  if (read === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none" role="status">Reading permissions.</p></div>;
 
   const agent = read.harnesses.find((item) => `harness:${item.agentId}` === tab);
   const level = tab === "connection" ? "connection" : agent === undefined ? "home" : "harness";
@@ -189,8 +189,8 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
 
   return (
     <div className="panel trust" key="trust">
-      <div className="body-top"><h3 tabIndex={-1}>Trust</h3></div>
-      <div className="tabs" role="tablist" aria-label="Trust for">
+      <div className="body-top"><h3 tabIndex={-1}>Permissions</h3></div>
+      <div className="tabs" role="tablist" aria-label="Permissions for">
         {tabs.map(([value, name]) => (
           <button key={value} type="button" role="tab" aria-selected={tab === value || (value === "home" && level === "home")} className="tab" onClick={() => setTab(value)}>{name}</button>
         ))}

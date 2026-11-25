@@ -26,7 +26,7 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
   return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key)).flatMap((change): ToolCallLogEntryV1[] => {
     const key = change.key as TrustKey;
     const label = TRUST[key].label;
-    if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !"trust".includes(wanted)) return [];
+    if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !"permissions trust".includes(wanted)) return [];
     const value = JSON.parse(change.value) as TrustValue | "inherit";
     const harness = change.scope.startsWith("harness:") ? agentLabelFor(agents, change.scope.slice("harness:".length)) : "a harness";
     const said = change.origin === "harness"
@@ -37,7 +37,7 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
       occurredAt: change.at,
       agent: { attachmentId: change.origin, label: change.origin === "harness" ? harness : change.origin === "preset" ? "You, with a preset" : "You" },
       tool: { kind: "tool", operationKey: key, label },
-      account: { connectionId: "trust", label: "Trust" },
+      account: { connectionId: "trust", label: "Permissions" },
       outcome: "succeeded",
       trust: { said },
     }];

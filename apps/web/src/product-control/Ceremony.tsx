@@ -730,7 +730,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             </MenuContent>
           </Menu> : null}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
-          {intent.kind === "resume_approval" ? <button className="a-more" type="button" onClick={() => { leave(); openTrust(); }}>Edit trust</button> : null}
+          {intent.kind === "resume_approval" ? <button className="a-more" type="button" onClick={() => { leave(); openTrust(); }}>Edit permissions</button> : null}
           {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
         </div>

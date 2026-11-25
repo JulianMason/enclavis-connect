@@ -6,7 +6,7 @@ import { Mark } from "./Mark";
 import { Switch } from "./Switch";
 
 /** Every page the sidebar opens, in the order it lists them. Home is null. */
-export const PAGES: readonly { key: string | null; label: string; icon: string; count?: SectionKey }[] = [
+export const PAGES: readonly { key: string | null; label: string; icon: string; count?: SectionKey; also?: string }[] = [
   { key: null, label: "Home", icon: "home" },
   { key: "models", label: "Models", icon: "models", count: "models" },
   { key: "agents", label: "Harnesses", icon: "agents", count: "agents" },
@@ -14,7 +14,7 @@ export const PAGES: readonly { key: string | null; label: string; icon: string; 
   { key: "skills", label: "Skills", icon: "skills", count: "skills" },
   { key: "built", label: "Built tools", icon: "tools" },
   { key: "activity", label: "Activity", icon: "activity" },
-  { key: "trust", label: "Trust", icon: "trust" },
+  { key: "trust", label: "Permissions", icon: "trust", also: "trust" },
 ];
 export const LOW_PAGES: readonly { key: string; label: string; icon: string }[] = [
   { key: "usage", label: "Usage", icon: "usage" },

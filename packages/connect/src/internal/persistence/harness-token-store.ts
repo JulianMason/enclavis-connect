@@ -27,8 +27,8 @@ export const makeHarnessToken = (database: DatabaseSync, agentId: string, name: 
   if (findLiveAttachment(database, agentId) === undefined) return { refused: "Attach this harness before you make a token for it." };
   const cap = trustAmount(database, "token_lifetime", { agentId });
   if (lifetimeMs !== null && (!Number.isSafeInteger(lifetimeMs) || lifetimeMs < 60_000)) return { refused: "A token lasts at least one minute." };
-  if (lifetimeMs === null && cap !== undefined) return { refused: "Trust caps how long this harness's tokens last. Pick a lifetime." };
-  if (lifetimeMs !== null && cap !== undefined && lifetimeMs > cap) return { refused: "Trust caps how long this harness's tokens last. Pick a shorter lifetime." };
+  if (lifetimeMs === null && cap !== undefined) return { refused: "Permissions cap how long this harness's tokens last. Pick a lifetime." };
+  if (lifetimeMs !== null && cap !== undefined && lifetimeMs > cap) return { refused: "Permissions cap how long this harness's tokens last. Pick a shorter lifetime." };
   if ((database.prepare(`SELECT COUNT(*) AS count FROM harness_tokens WHERE agent_id = ? AND ${live}`).get(agentId, new Date().toISOString()) as { count: number }).count >= 20) return { refused: "This harness has 20 tokens. Revoke one first." };
   const token = `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
   const now = Date.now();

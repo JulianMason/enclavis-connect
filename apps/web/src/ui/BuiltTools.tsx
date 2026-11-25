@@ -166,7 +166,7 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
             </span>
           </p>
         ) : null}
-        <p className="a-note after">A harness can build a tool for itself. It runs only on the addresses it names, and it never sees a key. Turn on Review before a built tool goes live in Trust to decide each one first.</p>
+        <p className="a-note after">A harness can build a tool for itself. It runs only on the addresses it names, and it never sees a key. Turn on Review before a built tool goes live in Permissions to decide each one first.</p>
         {read && read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
         {control && read ? <button type="button" className="a-more" onClick={() => setBringing(true)}>Bring in a tool</button> : null}
       </div>

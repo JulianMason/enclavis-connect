@@ -29,7 +29,7 @@ const maximumOpen = 16;
 const maximumResultBytes = 192 * 1024;
 const tickMs = 5_000;
 const lookupDeadlineMs = 4_000;
-const off = "Enclavis chat is turned off on this Mac. The owner can turn it on in Connect, under Trust.";
+const off = "Enclavis chat is turned off on this Mac. The owner can turn it on in Connect, under Permissions.";
 const object = (value: unknown): value is Readonly<Record<string, unknown>> => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, maximum = 256): value is string => typeof value === "string" && value.length > 0 && value.length <= maximum;
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;

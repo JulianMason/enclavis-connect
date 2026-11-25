@@ -1,4 +1,4 @@
-//! "A yes needs your own click or key": off until the person turns it on in Trust.
+//! "A yes needs your own click or key": off until the person turns it on in Permissions.
 //!
 //! While it is on, a yes from the window (Allow, a built tool going live, a trust change that gives
 //! protection away) goes to connectd at once only when a fresh press from the mouse sent it: macOS
@@ -66,7 +66,7 @@ pub(crate) fn admit(envelope: &serde_json::Value, seen: Option<Seen>, at: Option
     Ok(())
 }
 
-/// Whether a yes needs the person's own press. Only when they turned it on in Trust.
+/// Whether a yes needs the person's own press. Only when they turned it on in Permissions.
 fn press_needed() -> bool {
     crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) == Some(true)
 }

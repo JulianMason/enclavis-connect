@@ -10,7 +10,7 @@
 //! it works with the window closed and when the press started Connect. Deny always answers. A
 //! press on a notice's button is the person's own press, so Allow once and Always allow answer
 //! from the notice too; when Touch ID for approvals asks for this call, Touch ID runs first. A
-//! person who turns off "Approve from the notification" in Trust gets the card instead of a yes.
+//! person who turns off "Approve from the notification" in Permissions gets the card instead of a yes.
 //! An approval with no card to name the call carries Open only. A press on one already answered
 //! says so and changes nothing.
 //!
@@ -144,7 +144,7 @@ fn answer<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
     }
 }
 
-/// Whether Allow answers from the notice. It is on unless the person turned it off in Trust.
+/// Whether Allow answers from the notice. It is on unless the person turned it off in Permissions.
 fn yes_from_notice() -> bool {
     crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("approve_from_notification")?.as_bool()) != Some(false)
 }

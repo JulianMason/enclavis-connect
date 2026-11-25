@@ -6,7 +6,7 @@
 //! tool and kind are read from connectd, not from the web view, and the
 //! answer goes on with the seat key only after the check passes. Reads stay
 //! one click and Deny never asks. It is off until the person turns it on, as
-//! every Trust setting that holds a harness back is, and turning it off again
+//! every Permissions setting that holds a harness back is, and turning it off again
 //! needs Touch ID itself.
 
 use std::path::PathBuf;
@@ -65,7 +65,7 @@ pub(crate) fn yes_of(envelope: &serde_json::Value) -> Option<(String, bool)> {
         // Connect says whether this change gives less protection. An answer it cannot read counts as one that does.
         let preview = ask_connect("trust.preview", input.clone());
         if preview.as_ref().and_then(|preview| preview.get("loosens")?.as_bool()) == Some(false) { return None; }
-        let label = preview.as_ref().and_then(|preview| preview.get("label")?.as_str().map(str::to_string)).unwrap_or_else(|| "a trust setting".to_string());
+        let label = preview.as_ref().and_then(|preview| preview.get("label")?.as_str().map(str::to_string)).unwrap_or_else(|| "a permission".to_string());
         return Some((format!("change {label}"), true));
     }
     let always = input.get("remember").and_then(serde_json::Value::as_bool) == Some(true);

@@ -32,7 +32,7 @@ export const checkedFolder = (database: DatabaseSync, agentId: string, source: s
   const most = trustAmount(database, "tool_files", { agentId }) ?? TRUST.tool_files.value;
   const room = (trustAmount(database, "tool_size", { agentId }) ?? TRUST.tool_size.value) * 1024;
   const entries = Object.entries(given).sort(([a], [b]) => a.localeCompare(b));
-  if (entries.length + 1 > most) return `A built tool may hold ${most} files, main.js included. The person can change this on the Trust page.`;
+  if (entries.length + 1 > most) return `A built tool may hold ${most} files, main.js included. The person can change this on the Permissions page.`;
   let size = bytes(source);
   if (size > MAIN_MOST) return `main.js holds ${Math.ceil(size / 1024)} KiB and may hold ${MAIN_MOST / 1024} KiB. Move code into modules beside it, such as lib/part.js, and load them with use.`;
   for (const [path, text] of entries) {
@@ -41,7 +41,7 @@ export const checkedFolder = (database: DatabaseSync, agentId: string, source: s
     if (typeof text !== "string") return `${path} must be text.`;
     size += bytes(text);
   }
-  if (size > room) return `The folder holds ${Math.ceil(size / 1024)} KiB and a built tool may hold ${room / 1024} KiB. The person can change this on the Trust page.`;
+  if (size > room) return `The folder holds ${Math.ceil(size / 1024)} KiB and a built tool may hold ${room / 1024} KiB. The person can change this on the Permissions page.`;
   return Object.fromEntries(entries as [string, string][]);
 };
 
@@ -135,7 +135,7 @@ export const saveRequest = (database: DatabaseSync, attachmentId: string, input:
   }
   const room = (trustAmount(database, "tool_size", { agentId: base.proposerAgent }) ?? TRUST.tool_size.value) * 1024;
   const size = Object.values(folder).reduce((sum, text) => sum + bytes(text), 0);
-  if (size > room) { drafts.delete(key); return `The folder would hold ${Math.ceil(size / 1024)} KiB and a built tool may hold ${room / 1024} KiB. Connect let go of the parts it held. The person can change this on the Trust page.`; }
+  if (size > room) { drafts.delete(key); return `The folder would hold ${Math.ceil(size / 1024)} KiB and a built tool may hold ${room / 1024} KiB. Connect let go of the parts it held. The person can change this on the Permissions page.`; }
   if (record.stage === true) {
     drafts.set(key, { folder, parts: draft.parts + 1, at: now });
     return { staged: `Connect holds ${draft.parts + 1 === 1 ? "one part" : `${draft.parts + 1} parts`} of this change, ${Math.ceil(size / 1024)} KiB in all, for 10 minutes. Send the next part with stage: true, or call save_tool without stage to save them as one version.` };

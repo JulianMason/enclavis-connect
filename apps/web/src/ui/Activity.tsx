@@ -32,10 +32,11 @@ const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, st
 };
 const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial", hand: "By hand", screen: "Its screen", check: "Connection check" };
 const PAGE = 100;
-type GoKey = "built" | "connections" | "agents";
-/* The page a call belongs to: the built tool it ran, the connection it went through, or the harness that asked. */
+type GoKey = "built" | "connections" | "agents" | "trust";
+/* The page a call belongs to: Permissions for a changed setting, the built tool it ran, the connection it went through, or the harness that asked. */
 const whereOf = (entry: Entry): readonly [GoKey, string, string] | undefined =>
-  entry.builtTool || entry.account?.connectionId === "built-tools" ? ["built", entry.tool.operationKey, toolCallName(entry.tool)]
+  entry.trust ? ["trust", "", "Permissions"]
+  : entry.builtTool || entry.account?.connectionId === "built-tools" ? ["built", entry.tool.operationKey, toolCallName(entry.tool)]
     : entry.account && !entry.invocationId.startsWith("revoke-") ? ["connections", entry.account.label, entry.account.label]
       : entry.agent.attachmentId !== "owner" ? ["agents", entry.agent.label, entry.agent.label] : undefined;
 /** The harness took back its own request, or left while it waited: it says so, not that nobody answered. */
