@@ -201,9 +201,13 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         if ("reason" in found || !found.supported) continue;
         const source = await adapter.readSource(found);
         if (!adapter.holdsOwnFragment(source) || !adapter.holdsConnect(source, modelOrigin())) continue;
-        const removal = adapter.removeManagedFragment(found, source, { fileExistedBefore: true, sourceMatchesManaged: false, modelOrigin: modelOrigin() });
+        // A harness that takes out only what a record proves, such as Claude Code,
+        // gives back nothing here; its leftovers, when each is exactly Connect's, are taken instead.
+        const leftovers = adapter.leftovers?.(found, source);
+        const exact = leftovers !== undefined && leftovers.found.length > 0 && leftovers.found.every((piece) => piece.exact) ? leftovers : undefined;
+        const removal = adapter.removeManagedFragment(found, source, { fileExistedBefore: true, sourceMatchesManaged: false, modelOrigin: modelOrigin() }) ?? exact;
         if (removal === undefined) continue;
-        const files = new Set([found.configPath, ...adapter.leftovers?.(found, source)?.found.map((piece) => piece.file) ?? []]);
+        const files = new Set([found.configPath, ...leftovers?.found.map((piece) => piece.file) ?? []]);
         for (const file of files) if (existsSync(file)) keepCopy(file, `${file}.before-connect-${stamp}`);
         await adapter.applyManagedFragment(found, removal.bytes, source);
       } catch { /* the file stays as it is, and an attach still clears it */ }
