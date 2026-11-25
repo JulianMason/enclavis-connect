@@ -79,7 +79,7 @@ const parseJson = (body: string): unknown => {
   try { return JSON.parse(body) as unknown; } catch { return undefined; }
 };
 
-const supportedProtocolVersions = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
+export const supportedProtocolVersions = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
 
 /** Every complete SSE message, including a final event without a blank line. */
 const eventEnvelopes = (body: string): Array<Record<string, unknown>> => body.replace(/\r\n/g, "\n").split("\n\n").flatMap((block) => {

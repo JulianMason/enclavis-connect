@@ -6,6 +6,7 @@ import { completeInputByElicitation, type Elicit } from "./mcp-elicitation.js";
 import { proposalFrom } from "../../catalogue/built-tools.js";
 import { missingText, type LocatedToolV1 } from "../../catalogue/tool-path.js";
 import { TOOL_APPS } from "./tool-apps-guidance.js";
+import { supportedProtocolVersions } from "../upstream/mcp-client.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -275,9 +276,11 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
   const params = asRecord(envelope.params) ?? {};
 
   if (method === "initialize") {
-    // The version the agent asked for is answered with the one this server
-    // speaks. An agent that cannot speak it will say so and stop.
-    return result(id, { protocolVersion: mcpProtocolVersion, capabilities: { tools: { listChanged: false }, events: {} }, serverInfo: { name: serverName, version: serverVersion } });
+    // An agent that asks for a version Connect speaks is answered in it; any
+    // other is offered the newest, and an agent that cannot speak it stops.
+    const asked = params.protocolVersion;
+    const protocolVersion = typeof asked === "string" && supportedProtocolVersions.has(asked) ? asked : mcpProtocolVersion;
+    return result(id, { protocolVersion, capabilities: { tools: { listChanged: false }, events: {} }, serverInfo: { name: serverName, version: serverVersion } });
   }
   // A notification carries no identifier and expects no answer.
   if (id === undefined || id === null) return { status: 202 };
