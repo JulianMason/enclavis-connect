@@ -6,43 +6,62 @@ use std::os::unix::process::CommandExt;
 use tauri::AppHandle;
 
 const DIAGNOSIS_LIMIT: Duration = Duration::from_secs(8);
-const DIAGNOSIS_BYTES: u64 = 4 * 1024;
+const RESET_LIMIT: Duration = Duration::from_secs(30);
+const ANSWER_BYTES: u64 = 16 * 1024;
 
-/// Why the window cannot reach the service. The packaged service reads launchd, its socket
-/// and its logs; a missing service file means the app itself is damaged.
-#[tauri::command]
-pub async fn connect_service_state(app: AppHandle) -> Result<serde_json::Value, String> {
-    let sidecar = super::sidecar_path(&app)?;
-    if !sidecar.exists() { return Ok(serde_json::json!({ "schema": "ConnectServiceDiagnosisV1", "cause": "app_damaged" })); }
+/// Runs the service binary once on this app's data folder and socket. It returns whether the run
+/// ended well and what it wrote, or an error naming `what` when it does not end within `limit`.
+fn run_sidecar(app: &AppHandle, args: &[&str], limit: Duration, what: &str) -> Result<(bool, String), String> {
+    let sidecar = super::sidecar_path(app)?;
     let mut command = Command::new(&sidecar);
     command
-        .args(["lifecycle", "diagnose"])
+        .args(args)
         .env("ENCLAVIS_CONNECT_SIDECAR", &sidecar)
         .env("ENCLAVIS_CONNECT_DATA_DIR", super::data_dir()?)
         .env("ENCLAVIS_CONNECT_SOCKET", super::socket_path()?)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(unix)]
     command.process_group(0);
-    let mut child = command.spawn().map_err(|error| format!("service diagnosis could not start: {error}"))?;
-    let deadline = Instant::now() + DIAGNOSIS_LIMIT;
-    loop {
+    let mut child = command.spawn().map_err(|error| format!("{what} could not start: {error}"))?;
+    let deadline = Instant::now() + limit;
+    let status = loop {
         match child.try_wait().map_err(|error| error.to_string())? {
-            Some(_) => break,
+            Some(status) => break status,
             None if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("service diagnosis took too long".to_string());
+                return Err(format!("{what} took too long"));
             }
             None => std::thread::sleep(Duration::from_millis(20)),
         }
-    }
+    };
     let mut said = String::new();
-    child.stdout.take().ok_or_else(|| "service diagnosis gave no answer".to_string())?.take(DIAGNOSIS_BYTES).read_to_string(&mut said).map_err(|error| error.to_string())?;
+    child.stdout.take().ok_or_else(|| format!("{what} gave no answer"))?.take(ANSWER_BYTES).read_to_string(&mut said).map_err(|error| error.to_string())?;
+    Ok((status.success(), said))
+}
+
+/// Why the window cannot reach the service. The packaged service reads launchd, its socket
+/// and its logs; a missing service file means the app itself is damaged.
+#[tauri::command]
+pub async fn connect_service_state(app: AppHandle) -> Result<serde_json::Value, String> {
+    if !super::sidecar_path(&app)?.exists() { return Ok(serde_json::json!({ "schema": "ConnectServiceDiagnosisV1", "cause": "app_damaged" })); }
+    let (_, said) = run_sidecar(&app, &["lifecycle", "diagnose"], DIAGNOSIS_LIMIT, "service diagnosis")?;
     let value: serde_json::Value = serde_json::from_str(said.trim()).map_err(|_| "service diagnosis gave an invalid answer".to_string())?;
     if value.get("schema").and_then(serde_json::Value::as_str) != Some("ConnectServiceDiagnosisV1") || !value.get("cause").is_some_and(serde_json::Value::is_string) {
         return Err("service diagnosis gave an invalid answer".to_string());
     }
     Ok(value)
+}
+
+/// What a reset of Connect's data moves, the same text `enclavis-connect reset` prints. With `apply`
+/// it moves them into a dated backup folder; the service must be stopped first.
+#[tauri::command]
+pub async fn connect_reset(app: AppHandle, apply: bool) -> Result<String, String> {
+    let args: &[&str] = if apply { &["owner", "reset", "--apply"] } else { &["owner", "reset"] };
+    match run_sidecar(&app, args, RESET_LIMIT, "data reset")? {
+        (true, said) => Ok(said),
+        (false, _) => Err("The reset did not finish.".to_string()),
+    }
 }
 
 /// Opens the service error log in Console.

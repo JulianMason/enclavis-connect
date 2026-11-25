@@ -31,7 +31,7 @@
 .acct-note.warn { color: var(--warn); }
 .acct-note.warn strong { color: var(--warn); }
 
-.acct-say { margin: 0 0 18px; font-size: 12.5px; line-height: 1.6; color: var(--ink3); max-width: 60ch; }
+.acct-say { margin: 0 0 18px; font-size: 12.5px; line-height: 1.6; color: var(--ink3); max-width: 60ch; white-space: pre-line; }
 .fields + .acct-stays { margin-top: 14px; }
 .acct-face .icon { width: 17px; height: 17px; }
 

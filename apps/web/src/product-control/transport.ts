@@ -279,6 +279,16 @@ const tauriTransport = (): ControlTransport => {
       start: async () => { await invoke("connect_lifecycle", { action: "start" }); },
       // A service that runs but does not answer still holds its data, so Start alone refuses it.
       restart: async () => { await invoke("connect_lifecycle", { action: "stop" }); await invoke("connect_lifecycle", { action: "start" }); },
+      resetPreview: async () => {
+        const said = await invoke("connect_reset", { apply: false });
+        if (typeof said !== "string") throw new Error("invalid reset preview");
+        return said;
+      },
+      // The reset moves data only while the service is stopped, and the service starts again either way.
+      reset: async () => {
+        await invoke("connect_lifecycle", { action: "stop" });
+        try { await invoke("connect_reset", { apply: true }); } finally { await invoke("connect_lifecycle", { action: "start" }); }
+      },
       openLog: async () => {
         try { await invoke("connect_open_log"); }
         catch (error) { throw new Error(typeof error === "string" && error.length > 0 ? error : "Console could not open the log."); }

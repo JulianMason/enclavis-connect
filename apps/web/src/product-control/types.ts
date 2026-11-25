@@ -41,6 +41,10 @@ export interface ControlTransport {
     diagnose(): Promise<string>;
     start(): Promise<void>;
     restart(): Promise<void>;
+    /** What a reset of Connect's data moves, in the words of `enclavis-connect reset`. */
+    resetPreview(): Promise<string>;
+    /** Stops the service, moves its data into a backup folder, and starts it again. */
+    reset(): Promise<void>;
     openLog(): Promise<void>;
     relaunch(): Promise<void>;
     quit(): Promise<void>;

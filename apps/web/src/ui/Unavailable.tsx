@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
 
 import type { ControlTransport } from "../product-control/types";
+import { Confirm } from "./AccountSheets";
 import { ICONS } from "./icons";
 
 /** What the window knows when a read of the service fails. */
 export interface ServiceFailure { readonly code: string; readonly message: string }
 
-type Act = "retry" | "start" | "restart" | "log" | "relaunch" | "quit";
+type Act = "retry" | "start" | "restart" | "reset" | "log" | "relaunch" | "quit";
 interface Said { readonly what: string; readonly todo: string; readonly code?: string; readonly wait?: boolean; readonly acts?: readonly Act[] }
 
 /** A wait longer than this is not a wait. The window says what to do instead. */
 const WAIT_LIMIT_MS = 60_000;
 
-const ACT_WORDS: Record<Act, string> = { retry: "Try again", start: "Start the service", restart: "Restart the service", log: "Open the log", relaunch: "Quit and reopen", quit: "Quit" };
+const ACT_WORDS: Record<Act, string> = { retry: "Try again", start: "Start the service", restart: "Restart the service", reset: "Reset data", log: "Open the log", relaunch: "Quit and reopen", quit: "Quit" };
 
 const WAITING: Readonly<Record<string, Said>> = {
   starting: { what: "The Connect service is starting.", todo: "Wait. This window shows Connect when the service is ready.", code: "CONNECT_SVC_START", wait: true },
@@ -52,6 +53,7 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
   const [cause, setCause] = useState<string | null>(null);
   const [busy, setBusy] = useState<Act | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
 
   /* Each failed read gives a new failure, so the cause is read again on the same beat. */
   useEffect(() => {
@@ -67,8 +69,8 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
     : WAITING[cause] ? (late ? LATE[cause]! : WAITING[cause]!)
     : ACTION[cause] ?? UNKNOWN;
 
-  /* The window can always quit, whatever else it offers. */
-  const acts: readonly Act[] = [...said.acts ?? [], ...(service ? ["quit" as const] : [])];
+  /* The window can always quit, whatever else it offers. When it is not waiting, it can also start over with empty data. */
+  const acts: readonly Act[] = [...said.acts ?? [], ...(service && !said.wait ? ["reset" as const] : []), ...(service ? ["quit" as const] : [])];
 
   const act = async (which: Act) => {
     setBusy(which); setNote(null);
@@ -78,28 +80,38 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
       else if (which === "quit") { await service?.quit(); return; }
       else if (which === "start") await service?.start();
       else if (which === "restart") await service?.restart();
+      /* The last line of the preview tells a terminal how to apply it; here the dialog does that. */
+      else if (which === "reset") { setPreview((await service!.resetPreview()).trimEnd().split("\n").slice(0, -1).join("\n")); return; }
       if (which !== "log") await onRetry();
     } catch {
-      setNote(which === "log" ? "Console could not open the log. Open Console from Applications, then search for Enclavis Connect." : "The service did not start. Open the log to see why.");
+      setNote(which === "log" ? "Console could not open the log. Open Console from Applications, then search for Enclavis Connect." : which === "reset" ? "Connect could not read what a reset moves. Try again." : "The service did not start. Open the log to see why.");
     } finally { setBusy(null); }
   };
 
+  const reset = async () => {
+    try { await service!.reset(); setPreview(null); await onRetry(); }
+    catch { setPreview(null); setNote("The reset did not finish. Try again."); }
+  };
+
   return (
-    <p className="lifting alone unavailable" role="status" aria-live="polite">
-      {said.wait ? <span className="well starting"><i></i></span> : <span className="unavailable-mark">{ICONS["warn"]}</span>}
-      <span className="unavailable-what">{said.what}</span>
-      <span className="lifting-why">{said.todo}</span>
-      {acts.length > 0 ? (
-        <span className="unavailable-acts">
-          {acts.map((which, index) => (
-            <button key={which} className={index === 0 && which !== "quit" ? "add" : "add quiet"} type="button" disabled={busy !== null} onClick={() => void act(which)}>
-              {busy === which && which !== "log" ? "Working…" : ACT_WORDS[which]}
-            </button>
-          ))}
-        </span>
-      ) : null}
-      {note ? <span className="lifting-why unavailable-note">{note}</span> : null}
-      {said.code ? <span className="unavailable-code">{said.code}</span> : null}
-    </p>
+    <>
+      <p className="lifting alone unavailable" role="status" aria-live="polite">
+        {said.wait ? <span className="well starting"><i></i></span> : <span className="unavailable-mark">{ICONS["warn"]}</span>}
+        <span className="unavailable-what">{said.what}</span>
+        <span className="lifting-why">{said.todo}</span>
+        {acts.length > 0 ? (
+          <span className="unavailable-acts">
+            {acts.map((which, index) => (
+              <button key={which} className={index === 0 && which !== "quit" ? "add" : "add quiet"} type="button" disabled={busy !== null} onClick={() => void act(which)}>
+                {busy === which && which !== "log" ? "Working…" : ACT_WORDS[which]}
+              </button>
+            ))}
+          </span>
+        ) : null}
+        {note ? <span className="lifting-why unavailable-note">{note}</span> : null}
+        {said.code ? <span className="unavailable-code">{said.code}</span> : null}
+      </p>
+      {preview !== null ? <Confirm title="Reset data?" say={`${preview}\nConnect stops, moves it, and starts again empty.`} act="Reset data" onConfirm={reset} onClose={() => setPreview(null)} /> : null}
+    </>
   );
 }
