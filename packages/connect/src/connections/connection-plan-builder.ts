@@ -9,7 +9,7 @@ import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
-import { parseStdioSource, stdioSource } from "../internal/upstream/stdio-source.js";
+import { isStdioEnvironment, parseStdioSource, stdioSource } from "../internal/upstream/stdio-source.js";
 
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
@@ -114,7 +114,9 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const source = model === undefined ? state.toolSources.find((row) => row.connectionId === command.connectionId) : undefined;
     const row = model ?? source;
     // A sign in is bound to its address and changes through Sign in again; a program, a package or Built tools has no address to type.
-    if (row === undefined || isOAuthAccountLabel(row.accountLabel) || source !== undefined && (source.protocol === "executable" || isBuiltToolsConnection(source) || source.source === AGENTCARD_MCP_ENDPOINT || parseStdioSource(source.source) !== undefined)) return { reason: "invalid_command" };
+    // A local program keeps its command and may only replace the environment it was imported with.
+    const program = source !== undefined && parseStdioSource(source.source) !== undefined;
+    if (row === undefined || isOAuthAccountLabel(row.accountLabel) || source !== undefined && (source.protocol === "executable" || isBuiltToolsConnection(source) || source.source === AGENTCARD_MCP_ENDPOINT) || program && (command.address !== undefined || !isStdioEnvironment(secret))) return { reason: "invalid_command" };
     const before = model?.endpoint ?? source!.source;
     const address = command.address === undefined ? before : normalizedAddress(command.address.trim());
     if (address === undefined || secret !== undefined && row.credentialKind !== "api_key" || address === before && secret === undefined || carriesSecret(secret, [address, command.address ?? ""])) return { reason: "invalid_command" };
@@ -125,7 +127,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     return {
       change: { kind: "edit", draft, connectionId: row.connectionId, generation: row.generation, revision: row.revision, secret },
       command: { kind: "edit_connection", connectionId: row.connectionId, ...(address === before ? {} : { address }), ...(secret === undefined ? {} : { credential: { kind: "api_key" as const } }) },
-      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : ["replace its API key in the macOS credential store"]), "keep its history, tools and rules", "check the new details answer before saving anything"],
+      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : [`replace its ${program ? "environment" : "API key"} in the macOS credential store`]), "keep its history, tools and rules", "check the new details answer before saving anything"],
     };
   }
   if (command.kind === "disconnect") {

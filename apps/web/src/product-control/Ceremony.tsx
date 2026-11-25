@@ -47,7 +47,7 @@ export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string; readonly browser?: true }
   | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly newPass?: true; readonly unavailableReason?: string; readonly repairWhy?: string; readonly inPlace?: true }
@@ -429,7 +429,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   };
   const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
   const draft = useMemo(() => {
-    const credential = secret ? { kind: "api_key" as const, value: secret } : { kind: "none" as const };
+    const typed = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) ?? "" : secret;
+    const credential = typed ? { kind: "api_key" as const, value: typed } : { kind: "none" as const };
     if (intent.kind === "add_model") {
       const named = label.trim() ? { label: label.trim() } : {};
       if (signIn === undefined) return { actionId: "connections.add", label: provider.trim() || "the provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...named, ...(intent.wireProfile ? { wireProfile: intent.wireProfile } : {}), credential } };
@@ -482,7 +483,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [checking, setChecking] = useState(false);
   const checkKeychain = () => { setChecking(true); void refresh().finally(() => setChecking(false)); };
   useEffect(() => { if (blocked) checkKeychain(); }, [intent]);
-  const valid = intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret)) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
+  const valid = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) !== undefined : intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret)) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (newest: () => boolean = () => true): Promise<Pending | "expired" | undefined> => {
     if (!draft) return undefined;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -671,6 +672,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             {elsewhere(source, intent.domain)}
             {unfolded ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
           </>}
+        </> : intent.kind === "edit_connection" && intent.environment ? <>
+          {say("Put one NAME=value on each line. They replace the saved ones.")}
+          <Box id="cer-env" label="Environment variables"><textarea id="cer-env" value={secret} onChange={(event) => setSecret(event.target.value)} placeholder="NAME=value" autoComplete="off" spellCheck={false} /></Box>
         </> : intent.kind === "edit_connection" ? <>
           {say("Connect checks the new details answer before it saves them. Calls and rules stay.")}
           <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} autoComplete="url" spellCheck={false} /></Box>
@@ -748,6 +752,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
 const elsewhere = (source: string, domain: string | undefined): ReactNode => {
   const host = domain ? hostOfAddress(source.trim()) : undefined;
   return host && domain && !atOwnDomain(host, domain) ? <p className="field-note">This address is at {host}, not {domain}.</p> : null;
+};
+
+/** NAME=value lines as the JSON a local program's environment is kept in, or undefined while a line is not that. */
+const environmentText = (text: string): string | undefined => {
+  const pairs = text.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line));
+  return pairs.length > 0 && pairs.every((pair) => pair !== null) ? JSON.stringify(Object.fromEntries(pairs.map((pair) => [pair![1], pair![2]]))) : undefined;
 };
 
 const Box = ({ id, label, note, children }: { id: string; label: string; note?: string; children: ReactNode }) => <>

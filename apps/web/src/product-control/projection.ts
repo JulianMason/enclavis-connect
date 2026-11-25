@@ -316,7 +316,8 @@ type ToolSourceStatus = ControlStatusV1["product"]["connections"]["toolSources"]
 const builtTools = (source: ToolSourceStatus): boolean => source.authorityId === "local" && source.protocol === "custom" && source.detail?.source === "connect://built-tools";
 
 /* A key or address can change in place; a sign in, a program or Built tools cannot. */
-const editsOf = (authorityId: string, address: string | undefined, method: string | undefined, other = false) => authorityId === "local" && address !== undefined && !other && (method === "api_key" || method === "none") ? { edits: { address, keyed: method === "api_key" } } : {};
+/* A local program keeps its command; one imported with an environment may replace it. */
+const editsOf = (authorityId: string, address: string | undefined, method: string | undefined, other = false) => authorityId === "local" && address !== undefined && !other && (method === "api_key" || method === "none") ? { edits: { address, keyed: method === "api_key", ...(address.startsWith("stdio:") ? { environment: true as const } : {}) } } : {};
 
 const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,
@@ -326,7 +327,7 @@ const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: Retu
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   ...(source.authorityId === "local" && source.detail?.source.startsWith("stdio:") && source.detail.source.includes(BROWSE_BINARY_SHA256) ? { browser: true as const } : {}),
-  control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), ...editsOf(source.authorityId, source.detail?.source, source.detail?.credentialMethod, builtTools(source) || source.protocol === "executable" || source.detail?.source.startsWith("stdio:")), signsInAgain: source.authorityId === "enclavis" ? source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token" : toolState(source) === "Sign in again", ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
+  control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), ...editsOf(source.authorityId, source.detail?.source, source.detail?.credentialMethod, builtTools(source) || source.protocol === "executable" || source.detail?.source.startsWith("stdio:") && (source.detail.credentialMethod !== "api_key" || source.detail.source.includes(BROWSE_BINARY_SHA256))), signsInAgain: source.authorityId === "enclavis" ? source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token" : toolState(source) === "Sign in again", ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: row?.reaches ?? row?.name ?? source.label,
   ...(row?.address !== undefined && row.address === source.detail?.source ? { listed: row.name } : {}),

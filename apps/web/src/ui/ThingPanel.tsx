@@ -313,7 +313,7 @@ export function ThingPanel({
       else start(deed.run());
     }}>{page ? null : ICONS["agents"]}<span>{deed.word}</span></button> : null}
     {linked?.signsInAgain ? <button className={look("main")} type="button" onClick={() => onConnectionIntent!("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>Sign in again</span></button> : null}
-    {(section.key === "connections" || section.key === "models") && thing.control?.edits && onConnectionIntent ? <button className={look("quiet")} type="button" onClick={() => onConnectionIntent("edit", thing)}>Change key or address</button> : null}
+    {(section.key === "connections" || section.key === "models") && thing.control?.edits && onConnectionIntent ? <button className={look("quiet")} type="button" onClick={() => onConnectionIntent("edit", thing)}>{thing.control.edits.environment ? "Change environment" : "Change key or address"}</button> : null}
     {page && held && section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <button className="btn" type="button" onClick={() => setRenaming(true)}>Rename</button> : null}
     {harness ? <>
       {harness.needsDetach ? <button className={look("main")} type="button" onClick={() => onAgentAction!(thing, "detach")}>{page ? null : ICONS["agents"]}<span>Detach</span></button> : null}

@@ -45,6 +45,12 @@ export const environmentOf = (secret: string | undefined): Record<string, string
   } catch { return {}; }
 };
 
+/** True for an environment a person typed: at least one NAME, each with a string value. */
+export const isStdioEnvironment = (secret: string | undefined): boolean => {
+  const names = Object.keys(environmentOf(secret));
+  return names.length > 0 && names.length === Object.keys(JSON.parse(secret!) as object).length && names.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+};
+
 export interface StdioSession {
   send(payload: Record<string, unknown>, id: number | undefined, budgetMs: number): Promise<OutboundResponse>;
   /** True once the program has said its tool list changed. */
