@@ -1,13 +1,14 @@
+import { existsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import { attachmentCredentialLocator } from "../internal/agents/attachment-credentials.js";
 import { isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { detachedAttachments, findLiveAttachment, recordAttachmentLeftChanged, releaseStagedAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { detachedAttachments, findLiveAttachment, lastAttachmentGeneration, recordAttachmentLeftChanged, releaseStagedAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import type { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
-import { sourceDigest } from "./agent-access-primitives.js";
+import { keepCopy, sourceDigest } from "./agent-access-primitives.js";
 import { recoverRepairs } from "./running-harness.js";
 
 interface AttachmentRecoveryOptions {
@@ -183,5 +184,30 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
       } catch { /* leave the marked file and history for an explicit repair */ }
     }
   };
-  return { restore, recoverStaged, reconcileDetached };
+  /**
+   * Takes Connect's lines out of a harness this store has no record of.
+   *
+   * After a reset a harness file still sends its harness to this Connect, which
+   * no longer knows it, so the harness fails each time it starts. Lines that
+   * point at this Connect, for a harness never attached here, are Connect's
+   * own to take back. A copy of each file is kept beside it first.
+   */
+  const clearUnrecorded = async (): Promise<void> => {
+    const stamp = now().toISOString().replaceAll(/[:.]/g, "-");
+    for (const adapter of adapters) {
+      if (lastAttachmentGeneration(database, adapter.agentId) !== 0) continue;
+      try {
+        const found = await installationFor(adapter, false);
+        if ("reason" in found || !found.supported) continue;
+        const source = await adapter.readSource(found);
+        if (!adapter.holdsOwnFragment(source) || !adapter.holdsConnect(source, modelOrigin())) continue;
+        const removal = adapter.removeManagedFragment(found, source, { fileExistedBefore: true, sourceMatchesManaged: false, modelOrigin: modelOrigin() });
+        if (removal === undefined) continue;
+        const files = new Set([found.configPath, ...adapter.leftovers?.(found, source)?.found.map((piece) => piece.file) ?? []]);
+        for (const file of files) if (existsSync(file)) keepCopy(file, `${file}.before-connect-${stamp}`);
+        await adapter.applyManagedFragment(found, removal.bytes, source);
+      } catch { /* the file stays as it is, and an attach still clears it */ }
+    }
+  };
+  return { restore, recoverStaged, reconcileDetached, clearUnrecorded };
 };

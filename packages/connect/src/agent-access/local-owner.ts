@@ -160,7 +160,7 @@ export const createLocalAgentAccess = ({
    * what a change left behind.
    */
   const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recoverStaged); };
-  const { restore, recoverStaged, reconcileDetached } = createAttachmentRecovery({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor, credentials });
+  const { restore, recoverStaged, reconcileDetached, clearUnrecorded } = createAttachmentRecovery({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor, credentials });
 
   const packageProjectionOwner = createPackageProjectionOwner({ database, byId, initialDiscovery, newId });
   const { packageProjectionTargets, packageTargetRefusal, preparePackageProjection, applyPackageProjection } = packageProjectionOwner;
@@ -206,7 +206,7 @@ export const createLocalAgentAccess = ({
   let attachmentLeaf: NonNullable<AgentAccess["attachmentLeaf"]>;
   return {
     // Recovery and the pass cache touch only harnesses with a record, so start waits for their version checks alone.
-    recover: async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
+    recover: async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); void initialDiscovery.then(() => serialize(clearUnrecorded)).catch(() => undefined); },
     packageProjectionTargets,
     packageTargetRefusal,
     agentDisplayName: (agentId: string) => byId.get(agentId)?.displayName,

@@ -1,5 +1,10 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { agentDisplayName } from "../agents/agent-adapter.js";
+import { shownPath } from "../agents/adapters/owned-file.js";
+import { isExternalMcpAttachment } from "../agents/external-mcp-client.js";
+import { liveAttachments } from "../persistence/attachment-store.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { databasePath, dataDirectory } from "../persistence/owner-database.js";
@@ -15,6 +20,23 @@ const productData = (data: string): readonly string[] => {
   return [database, `${database}-wal`, `${database}-shm`, `${database}-journal`, ...["agents", "artifacts", "room-wake", "tool-data"].map((name) => join(data, name))].filter((path) => existsSync(path));
 };
 
+/**
+ * The harness files that send a harness to this Connect, and what becomes of them.
+ * The next start finds Connect's lines in them with no record behind them and takes them out.
+ */
+const harnessLines = (): string => {
+  let database: DatabaseSync | undefined;
+  try {
+    database = new DatabaseSync(databasePath(), { readOnly: true });
+    const rows = liveAttachments(database);
+    const files = rows.flatMap((row) => { const name = agentDisplayName(row.agentId); return name === undefined ? [] : [`  ${name}: ${shownPath(row.configPath)}`]; });
+    return [
+      ...files.length === 0 ? [] : ["These harnesses use Connect now:", ...files, "When Connect starts again it takes its lines out of these files and keeps a copy of each. Attach them again on Home."],
+      ...rows.some(isExternalMcpAttachment) ? ["Other apps that hold a key from Connect lose it and need a new one."] : [],
+    ].map((line) => `${line}\n`).join("");
+  } catch { return ""; } finally { database?.close(); }
+};
+
 /** Moves this Mac's Connect data into a dated backup folder. Connect must be stopped first. */
 export const runResetCommand = (args: readonly string[]): number => {
   if (args.some((arg) => arg !== "--apply")) { console.error("Usage: enclavis-connect reset [--apply]"); return 2; }
@@ -23,7 +45,7 @@ export const runResetCommand = (args: readonly string[]): number => {
   assertOwnedDataDirectory();
   const moving = productData(data);
   if (!args.includes("--apply")) {
-    process.stdout.write(`A reset moves your connections, harnesses, history, sign in and files into a backup folder in ${data}/backups.\n${moving.map((path) => `  ${basename(path)}`).join("\n")}\nNothing was moved. Stop Connect, then run enclavis-connect reset --apply.\n`);
+    process.stdout.write(`A reset moves your connections, harnesses, history, sign in and files into a backup folder in ${data}/backups.\n${moving.map((path) => `  ${basename(path)}`).join("\n")}\n${harnessLines()}Nothing was moved. Stop Connect, then run enclavis-connect reset --apply.\n`);
     return 0;
   }
   let lock: OwnerLock;
@@ -32,8 +54,9 @@ export const runResetCommand = (args: readonly string[]): number => {
   try {
     const backup = join(data, "backups", new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, ""));
     mkdirSync(backup, { recursive: true, mode: 0o700 });
+    const harnesses = harnessLines();
     for (const path of moving) renameSync(path, join(backup, basename(path)));
-    process.stdout.write(`Moved your Connect data to ${backup}\nStart Connect to begin again. To go back, stop Connect and move these files back.\n`);
+    process.stdout.write(`Moved your Connect data to ${backup}\n${harnesses}Start Connect to begin again. To go back, stop Connect and move these files back.\n`);
     return 0;
   } finally { lock.release(); }
 };
