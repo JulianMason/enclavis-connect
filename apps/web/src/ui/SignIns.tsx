@@ -39,7 +39,7 @@ function SignInRow({ row, onRemove }: { row: Row; onRemove?: (named: string) => 
           <span className="k-said">{row.label}</span>
           <span className="k-tail" title={tail}>{tail}</span>
           {row.newest ? <span className="k-home">Newest</span> : null}
-          <span className={`k-word state${row.state === "Ready" ? "" : " warn"}`}>{row.state}</span>
+          <span className={`k-word state${row.state === "Ready" ? "" : row.state === "Disabled" ? " idle" : " warn"}`}>{row.state}</span>
         </span>
         {local ? (
           <button type="button" className="field-act" aria-label={`Check ${named} again`} aria-busy={busy} disabled={busy} onClick={() => void check()}>

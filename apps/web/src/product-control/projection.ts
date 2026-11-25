@@ -133,7 +133,7 @@ const signInWord = (model: ModelConnection): string => {
 /* The provider in the list of providers this sign in belongs to: the one of
    the same name, or for a plan sign in the provider whose plan it is, so a
    Claude plan is Anthropic and a ChatGPT plan is OpenAI, listed once. */
-const placeOf = (model: ModelConnection) => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())
+const placeOf = (model: ModelConnection) => PLACES.find((place) => place.name.toLowerCase() === model.provider.replaceAll("_", " ").toLowerCase())
   ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLACES.find((place) => place.signIn === model.detail?.subscriptionProfile));
 const providerFace = (model: ModelConnection): { logo: string } | { mark: string } | Record<string, never> => {
   const place = placeOf(model);
@@ -141,8 +141,10 @@ const providerFace = (model: ModelConnection): { logo: string } | { mark: string
   return logo ? { logo } : place?.mark ? { mark: place.mark } : {};
 };
 /* The provider's own name, as the list of providers spells it, so a sign in
-   to "ollama" and the Ollama in that list are the same thing. */
-const providerName = (model: ModelConnection): string => placeOf(model)?.name ?? model.provider;
+   to "ollama" and the Ollama in that list are the same thing. A provider id
+   that names no provider in that list, such as openai_compatible, is never
+   shown: the sign in's own label stands in for it. */
+const providerName = (model: ModelConnection): string => placeOf(model)?.name ?? (model.provider.includes("_") ? model.label : model.provider);
 const addedTime = (model: ModelConnection): number => Date.parse(model.detail?.addedAt ?? "");
 const addedOn = (model: ModelConnection): string | undefined => {
   const at = addedTime(model);
@@ -586,7 +588,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
       icon: "models",
       ...providerFace(first),
       state,
-      ...(state === "Needs attention" ? { warn: true } : {}),
+      ...(state === "Needs attention" ? { warn: true } : state === "Disabled" ? { idle: true } : {}),
       meta: first.authorityId === "enclavis" ? "Your Enclavis account" : "Connected from this Mac",
       authority: first.authorityId === "enclavis" ? "Enclavis" : undefined,
       ...(connections.length === 1
