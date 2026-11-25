@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { durationWords, type TrustChangeV1, type TrustReadV1, type TrustSettingV1, type TrustValueV1 } from "../../../../packages/connect/src/contracts/trust-types";
+import { Confirm } from "./AccountSheets";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Switch } from "./Switch";
 import { useTouchId } from "./touchId";
@@ -141,6 +142,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   const [tab, setTab] = useState<string>(opens === undefined ? "home" : `harness:${opens}`);
   const [connection, setConnection] = useState<string>();
   const [touchId, flipTouchId] = useTouchId();
+  const [loosen, setLoosen] = useState<{ title: string; act: string; run: () => void }>();
   const reread = useCallback(() => { void control?.read().then(setRead, (error: unknown) => toast(said(error))); }, [control]);
   useEffect(reread, [reread]);
   /* A search can open this page again on another tab while it is open. */
@@ -170,7 +172,11 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
       <div key={setting.key} className="set wrap" data-find={`trust:${setting.key}`}>
         <span>{setting.label}</span>
         {setting.kind === "switch"
-          ? <Switch checked={choice.value === true} aria-label={`${setting.label} for ${label}`} onCheckedChange={set} />
+          ? <Switch
+            checked={choice.value === true} aria-label={`${setting.label} for ${label}`}
+            /* A switch that gives harnesses more room asks once; one that takes room away does not. */
+            onCheckedChange={(next) => setting.looser === (next ? "on" : "off") ? setLoosen({ title: `${next ? "Turn on" : "Turn off"} ${setting.label}`, act: next ? "Turn on" : "Turn off", run: () => set(next) }) : set(next)}
+          />
           : <Amount setting={setting} value={choice.value} label={`${setting.label} for ${label}`} said={choice.said} onSave={set} quiet />}
         {choice.mine ? <span className="changed">Changed for {label}<button type="button" className="btn sm" aria-label={`Reset ${setting.label} for ${label}`} onClick={() => set("inherit")}>Reset</button></span> : null}
         {from ? <span className="changed quiet">{from}</span> : null}
@@ -220,6 +226,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
         <section key={title}><h2>{title}</h2><div className="list">{rows.map(row)}</div></section>
       ))}
       <p className="line trust-foot">Only this window can turn a protection off, and each change shows in Activity.</p>
+      {loosen ? <Confirm title={loosen.title} say="Harnesses get more room once you confirm. You can change it back here." act={loosen.act} onConfirm={() => { loosen.run(); setLoosen(undefined); }} onClose={() => setLoosen(undefined)} /> : null}
     </div>
   );
 }
