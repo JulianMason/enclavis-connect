@@ -4,6 +4,7 @@ import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
+import { rebuildCanaryCandidateProjection } from "../internal/persistence/tool-connection-store.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
 import type { PlannedChange } from "./connection-plan-builder.js";
@@ -42,6 +43,8 @@ export const editConnectionInPlace = async ({ database, credentials, probe, prot
       const table = model === undefined ? "tool_connections SET source" : "model_connections SET endpoint";
       const changed = Number(database.prepare(`UPDATE ${table} = ?, revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ?`).run(address, nextAuthorityRevision(database), at.toISOString(), row.connectionId, row.generation, row.revision).changes);
       if (changed !== 1) throw new Error("connectd could not change the connection in place");
+      // The attach check tool is bound to the address it was read from, so it moves with it.
+      if (model === undefined) rebuildCanaryCandidateProjection(database);
       database.exec("COMMIT");
     } catch {
       try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
