@@ -468,6 +468,15 @@ const packageSkillRows = (item: PackageItem, agents: readonly AgentItem[]): Thin
   };
 });
 
+/* Which case it is, read from the last check each connection stored: one by name, several by count. */
+const TROUBLE = { ended: ["needs you to sign in again", "need you to sign in again"], key: ["did not accept its key", "did not accept their keys"], quiet: ["is not answering", "are not answering"] } as const;
+const troubleSaid = (connections: ControlStatusV1["product"]["connections"]): string => {
+  const hurt = [...connections.models, ...connections.toolSources].filter((item) => item.detail?.health === "verification_required" || item.detail?.lastCheckFailed !== undefined)
+    .map((item) => ({ label: item.label, said: item.detail?.lastCheckFailed !== "credential_rejected" ? TROUBLE.quiet : item.detail.credentialMethod === "api_key" ? TROUBLE.key : item.detail.credentialMethod === "none" ? TROUBLE.quiet : TROUBLE.ended }));
+  if (hurt.length === 0) return "One is not answering";
+  if (hurt.length === 1) return `${hurt[0]!.label} ${hurt[0]!.said[0]}`;
+  return hurt.every((item) => item.said === hurt[0]!.said) ? `${hurt.length} connections ${hurt[0]!.said[1]}` : `${hurt.length} connections need you`;
+};
 const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const product = status.product;
   const items: Attend[] = [];
@@ -478,7 +487,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
   if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, detail: keychain.code, ...(keychain.blocks ? { act: "Try again", controlAction: "check_keychain" as const } : { act: "Open", to: { open: "diagnostics" } }) });
-  if (product.connections.status === "degraded") add("connections", "Some connections need attention", "One is not answering", "Degraded", "connections");
+  if (product.connections.status === "degraded") add("connections", "Some connections need attention", troubleSaid(product.connections), "Degraded", "connections");
   const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
   if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some harnesses need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
