@@ -25,6 +25,14 @@ export const rememberApproval = (db: DatabaseSync, invocationId: string, at: str
     ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING`).run(randomUUID(), at, invocationId);
 };
 
+/** The tools of one connection this harness may always call with no card, as the owner set them on a tool row. Any other Always allow there ends. */
+export const setAlwaysAllowed = (db: DatabaseSync, agentId: string, connectionId: string, names: readonly string[], at: string): void => {
+  const kept = JSON.stringify([...new Set(names)]);
+  db.prepare("DELETE FROM held_removals WHERE kind = 'approval_rule' AND item_id IN (SELECT rule_id FROM approval_rules WHERE agent_id = ? AND connection_id = ?)").run(agentId, connectionId);
+  db.prepare("DELETE FROM approval_rules WHERE agent_id = ? AND connection_id = ? AND operation_key NOT IN (SELECT value FROM json_each(?))").run(agentId, connectionId, kept);
+  for (const name of new Set(names)) db.prepare("INSERT INTO approval_rules (rule_id, agent_id, connection_id, operation_key, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING").run(randomUUID(), agentId, connectionId, name, at);
+};
+
 /** Notes that the person answered this waiting call from a macOS notification. A call that no longer waits keeps what it had. */
 export const noteAnsweredFromNotification = (db: DatabaseSync, invocationId: string, at: string): void => {
   db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, 'notification', ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(at, invocationId);

@@ -548,7 +548,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       for (const target of intent.access.targets) {
         const agentId = intent.access.kind === "agent" ? intent.access.ownerId : target.agentId;
         const picked = agentId === undefined ? undefined : scopeDraft[scopeKey(agentId, target.connectionId)];
-        if (agentId !== undefined && picked !== undefined) await holds?.setToolScope(agentId, target.connectionId, picked.kind, picked.names);
+        if (agentId !== undefined && picked !== undefined) await holds?.setToolScope(agentId, target.connectionId, picked.kind, picked.names, picked.always);
       }
     }
     await settle(result, decision === "deny");

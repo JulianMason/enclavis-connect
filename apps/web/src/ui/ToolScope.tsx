@@ -1,13 +1,14 @@
 import type { AccessControl, AccessTarget } from "../data/types";
 import { useHolds } from "../product-control/Holds";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
-import { Switch } from "./Switch";
 
 type Kind = "all" | "read" | "selected";
 /** A scope picked in a sheet but not saved yet, keyed by harness and connection. */
-export type ScopeDraft = Readonly<Record<string, { readonly kind: Kind; readonly names: readonly string[] }>>;
+export type ScopeDraft = Readonly<Record<string, { readonly kind: Kind; readonly names: readonly string[]; readonly always?: readonly string[] }>>;
 export const scopeKey = (agentId: string, connectionId: string): string => `${agentId}\u0000${connectionId}`;
 const KINDS: readonly (readonly [Kind, string])[] = [["all", "All tools"], ["read", "Read only"], ["selected", "Selected tools"]];
+type Rule = "always" | "ask" | "never";
+const RULES: Readonly<Record<Rule, string>> = { always: "Always allow", ask: "Ask", never: "Never" };
 
 /* A tool reads when Connect knows it does. A tool it cannot tell about counts as one that makes changes. */
 const reads = (target: AccessTarget) => target.actions.filter((action) => action.sourceFloor === "allow");
@@ -15,13 +16,13 @@ const reads = (target: AccessTarget) => target.actions.filter((action) => action
 const named = (labels: readonly string[]) => labels.length <= 3 ? labels.join(", ") : `${labels.length} tools`;
 
 /* What the pick allows, in a few words under the row's name. */
-const canNow = (kind: Kind, names: readonly string[], target: AccessTarget): string => {
+const canNow = (kind: Kind, names: readonly string[], target: AccessTarget, always: readonly string[]): string => {
   const chosen = target.actions.filter((action) => names.includes(action.operationKey));
   const changes = target.limit === "read" ? ", no changes" : target.limit === "ask" ? ", asks before changes" : "";
   if (kind === "all") return `Every tool${changes}`;
   if (kind === "read") return reads(target).length === 0 ? "No tool here only reads" : `Reads only: ${named(reads(target).map((action) => action.label))}`;
   if (chosen.length === 0) return "No tools";
-  return `Only ${named(chosen.map((action) => action.label))}${chosen.some((action) => action.sourceFloor !== "allow") ? changes : ""}`;
+  return `Only ${named(chosen.map((action) => action.label))}${chosen.some((action) => action.sourceFloor !== "allow" && !always.includes(action.operationKey)) ? changes : ""}`;
 };
 
 /** The connections whose tools a pick on this page can scope. */
@@ -52,13 +53,14 @@ export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { co
         const scope = drafted === undefined ? saved : { ...drafted, ended: false };
         const kind: Kind = scope?.kind ?? "all";
         const names = scope?.names ?? [];
-        const set = (next: Kind, chosen: readonly string[] = names) => {
-          if (draft !== undefined && onDraft !== undefined) onDraft({ ...draft, [key]: { kind: next, names: [...chosen] } });
-          else void holds.setToolScope(agentId, target.connectionId, next, chosen);
+        const always = drafted?.always ?? holds.alwaysAllowed(agentId, target.connectionId);
+        const set = (next: Kind, chosen: readonly string[] = names, allowed = drafted?.always) => {
+          if (draft !== undefined && onDraft !== undefined) onDraft({ ...draft, [key]: { kind: next, names: [...chosen], ...(allowed === undefined ? {} : { always: [...allowed] }) } });
+          else void holds.setToolScope(agentId, target.connectionId, next, chosen, allowed);
         };
         const pick = (next: string) => set(next as Kind, next === "selected" && kind !== "selected" ? (kind === "all" ? target.actions : reads(target)).map((action) => action.operationKey) : names);
         return <div key={`${agentId}-${target.connectionId}`} className="set wrap">
-          <span>{target.label}<small>{scope?.ended ? `Ended after ${saved?.endsAfter ?? "a time"} without use` : `${canNow(kind, names, target)}${saved?.endsAfter ? `. Ends after ${saved.endsAfter} without use` : ""}`}</small></span>
+          <span>{target.label}<small>{scope?.ended ? `Ended after ${saved?.endsAfter ?? "a time"} without use` : `${canNow(kind, names, target, always)}${saved?.endsAfter ? `. Ends after ${saved.endsAfter} without use` : ""}`}</small></span>
           {scope?.ended
             ? <button type="button" className="btn sm" onClick={() => set(kind)}>Give access back</button>
             : <Select value={kind} onValueChange={pick}>
@@ -66,10 +68,19 @@ export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { co
               <SelectContent>{KINDS.map(([key, word]) => <SelectItem key={key} value={key}>{word}</SelectItem>)}</SelectContent>
             </Select>}
           {kind === "selected" && !scope?.ended ? <ul className="scope-tools">{target.actions.map((action) => {
-            const on = names.includes(action.operationKey);
-            return <li key={action.operationKey}>
+            // A tool that reads runs with no card anyway, and one the access level keeps to reads never runs, so neither offers Ask.
+            const op = action.operationKey;
+            const looks = action.sourceFloor === "allow";
+            const rules: readonly Rule[] = looks ? ["always", "never"] : target.limit === "read" ? ["never"] : ["always", "ask", "never"];
+            const rule: Rule = !names.includes(op) || !rules.includes("always") ? "never" : looks || always.includes(op) ? "always" : "ask";
+            const others = always.filter((name) => name !== op);
+            const choose = (next: string) => set("selected", next === "never" ? names.filter((name) => name !== op) : names.includes(op) ? names : [...names, op], next === "always" && !looks ? [...others, op] : others);
+            return <li key={op}>
               <span>{action.label}</span>
-              <Switch checked={on} aria-label={`${action.label} for ${who}`} onCheckedChange={(next) => set("selected", next ? [...names, action.operationKey] : names.filter((name) => name !== action.operationKey))} />
+              <Select value={rule} onValueChange={choose}>
+                <SelectTrigger className="scope-pick" aria-label={`${action.label} for ${who}`}><SelectValue /></SelectTrigger>
+                <SelectContent>{rules.map((each) => <SelectItem key={each} value={each}>{RULES[each]}</SelectItem>)}</SelectContent>
+              </Select>
             </li>;
           })}</ul> : null}
         </div>;

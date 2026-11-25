@@ -26,7 +26,7 @@ import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js
 import { parseUsageQuery } from "./usage-query-input.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 import { dispatchProductControl } from "./product-control.js";
-import { noteAnsweredFromNotification, rememberApproval } from "../persistence/approval-rule-store.js";
+import { noteAnsweredFromNotification, rememberApproval, setAlwaysAllowed } from "../persistence/approval-rule-store.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
 import { readNotices } from "./notice-commands.js";
 import { readHostedApprovals } from "./control-status.js";
@@ -112,7 +112,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/removals/undo") return held === undefined ? unavailable("removals_unavailable") : held.undo((JSON.parse(raw) as { holdId: string }).holdId);
     if (path === "/calls/undo") return held === undefined ? unavailable("removals_unavailable") : held.undoCall((JSON.parse(raw) as { invocationId: string }).invocationId);
     if (path === "/connections/rename") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { connectionId: string; label: string; description: string }; const refused = renameToolConnection(database, asked.connectionId, asked.label, asked.description, new Date().toISOString()); if (refused !== undefined) return { status: 409, body: JSON.stringify({ error: "connection_changed", message: refused }) }; projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ConnectionRenamedV1", connectionId: asked.connectionId }) }; }
-    if (path === "/connections/tool-scope") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { agentId: string; connectionId: string; scope: "all" | "read" | "selected"; names: string[] }; setToolScope(database, asked.agentId, asked.connectionId, asked.scope, asked.names, new Date().toISOString()); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ToolScopeV1", ...asked }) }; }
+    if (path === "/connections/tool-scope") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { agentId: string; connectionId: string; scope: "all" | "read" | "selected"; names: string[]; always?: string[] }; setToolScope(database, asked.agentId, asked.connectionId, asked.scope, asked.names, new Date().toISOString()); if (asked.always !== undefined) setAlwaysAllowed(database, asked.agentId, asked.connectionId, asked.always, new Date().toISOString()); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ToolScopeV1", ...asked }) }; }
     if (path.startsWith("/built-tools/")) return internal ? handleBuiltTools(path, raw, database, agents, localOwner, webhooks) : undefined;
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;

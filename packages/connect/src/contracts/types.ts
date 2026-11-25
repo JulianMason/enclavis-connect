@@ -528,7 +528,7 @@ export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocati
 /** What the owner reads on an approval card: names and labelled arguments, never ids or raw JSON. Secret shaped values arrive masked. */
 export interface ApprovalCardV1 { readonly harness: string; readonly tool: string; readonly connection?: string; readonly sendsTo?: string; readonly fields: readonly { readonly label: string; readonly value: string }[]; readonly remember: boolean; readonly sends: boolean; readonly destructive?: true }
 /** One "Always allow" the owner can forget from the harness detail. */
-export interface ApprovalRuleV1 { readonly ruleId: string; readonly agentId: string; readonly tool: string; readonly connection?: string }
+export interface ApprovalRuleV1 { readonly ruleId: string; readonly agentId: string; readonly connectionId: string; readonly operationKey: string; readonly tool: string; readonly connection?: string }
 export interface InvocationInspectionV1 { readonly schema: "InvocationInspectionV1"; readonly status: "ready"; readonly continuations: readonly PendingInvocationApprovalV1[] }
 export interface InvocationContinuationUnsupportedV1 { readonly schema: "InvocationContinuationResultV1"; readonly status: "unsupported"; readonly operation: "cancel" | "retry"; readonly reason: "owner_not_supported" }
 export interface RuntimeIdentityV1 { readonly schema_version: "enclavis-runtime-identity.v1"; readonly repo_path: string; readonly commit: string; readonly launch_config_digest: string; readonly public_entrypoints_digest: string; readonly executable_digest: string; readonly process_identity: { readonly kind: "pid"; readonly value: string } }

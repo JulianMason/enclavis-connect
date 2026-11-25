@@ -19,7 +19,10 @@ export interface Holds {
   setHoldsSends(connectionId: string, on: boolean): Promise<void>;
   /** Which tools of a connection a harness may use; nothing means every tool. */
   toolScope(agentId: string, connectionId: string): ToolScopeV1 | undefined;
-  setToolScope(agentId: string, connectionId: string, scope: ToolScopeV1["kind"], names: readonly string[]): Promise<void>;
+  /** `always` names the tools this harness may call there with no card; left out, those stay as they are. */
+  setToolScope(agentId: string, connectionId: string, scope: ToolScopeV1["kind"], names: readonly string[], always?: readonly string[]): Promise<void>;
+  /** The tools of a connection this harness may always call with no card. */
+  alwaysAllowed(agentId: string, connectionId: string): readonly string[];
   /** The line agents read about a connection, if the person wrote one. */
   note(connectionId: string): string;
   /** Renames a connection and sets its line for agents; answers Connect's reason when it did not. */
@@ -46,6 +49,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
   const holding = status?.holdingSends;
   const scopes = status?.toolScopes;
   const notes = status?.connectionNotes;
+  const rules = status?.approvalRules;
   /* A held send has the same toast: its Undo cancels the call before it runs. */
   useEffect(() => {
     if (heldCalls === undefined) return;
@@ -107,11 +111,12 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       finally { await refresh(); }
     },
     toolScope: (agentId, connectionId) => scopes?.find((scope) => scope.agentId === agentId && scope.connectionId === connectionId),
-    setToolScope: async (agentId, connectionId, scope, names) => {
-      try { await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope, names: [...names] } }); }
+    setToolScope: async (agentId, connectionId, scope, names, always) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope, names: [...names], ...(always === undefined ? {} : { always: [...always] }) } }); }
       catch (error) { toast(said(error)); }
       finally { await refresh(); }
     },
+    alwaysAllowed: (agentId, connectionId) => rules?.filter((rule) => rule.agentId === agentId && rule.connectionId === connectionId).map((rule) => rule.operationKey) ?? [],
     note: (connectionId) => notes?.find((item) => item.connectionId === connectionId)?.description ?? "",
     rename: async (connectionId, label, description) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "connections.rename", operation: "commit", input: { connectionId, label, description } }); return undefined; }
@@ -120,5 +125,5 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     },
     tokens: async (agentId) => transport.action<HarnessTokensV1>({ schema: "connect.control.v1", actionId: "tokens.read", operation: "query", input: { agentId } }),
     changeTokens: async (change) => transport.action<{ token?: string }>({ schema: "connect.control.v1", actionId: "tokens.change", operation: "commit", input: { ...change } }),
-  }), [status?.paused, held, holding, scopes, notes, refresh, transport]);
+  }), [status?.paused, held, holding, scopes, notes, rules, refresh, transport]);
 }

@@ -95,6 +95,6 @@ export const approvalRulesShown = (database: DatabaseSync): readonly ApprovalRul
   const names = namer(database);
   return rules.map((rule) => {
     const connection = names.connection(rule.connectionId);
-    return { ruleId: rule.ruleId, agentId: rule.agentId, tool: names.tool(rule.connectionId, rule.operationKey)?.label ?? humanised(rule.operationKey), ...(connection === undefined ? {} : { connection }) };
+    return { ruleId: rule.ruleId, agentId: rule.agentId, connectionId: rule.connectionId, operationKey: rule.operationKey, tool: names.tool(rule.connectionId, rule.operationKey)?.label ?? humanised(rule.operationKey), ...(connection === undefined ? {} : { connection }) };
   });
 };
