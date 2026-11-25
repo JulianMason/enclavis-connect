@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
-import { findOAuthClient, passForSignedInApp, registerOAuthClient } from "../persistence/oauth-client-store.js";
+import { findOAuthClient, passForSignedInApp, refreshSignedInApp, registerOAuthClient, signOutApp } from "../persistence/oauth-client-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { signedInAppAgentId } from "./external-mcp-client.js";
 import { readBody, send } from "./model-endpoint-primitives.js";
@@ -129,7 +129,13 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
     const form = new URLSearchParams(await readBody(request).catch(() => ""));
     const client = findOAuthClient(database, form.get("client_id"));
     if (client === undefined) { refuse(response, 401, "invalid_client", "Connect does not know this app. Sign in again."); return true; }
-    if (form.get("grant_type") !== "authorization_code") { refuse(response, 400, "unsupported_grant_type", "Connect gives passes for authorization_code only."); return true; }
+    if (form.get("grant_type") === "refresh_token") {
+      const pass = refreshSignedInApp(database, client.clientId, form.get("refresh_token"));
+      if ("refused" in pass) { refuse(response, 400, "invalid_grant", pass.refused); return true; }
+      send(response, 200, { access_token: pass.accessToken, token_type: "Bearer", expires_in: pass.expiresIn, refresh_token: pass.refreshToken });
+      return true;
+    }
+    if (form.get("grant_type") !== "authorization_code") { refuse(response, 400, "unsupported_grant_type", "Connect gives passes for authorization_code and refresh_token only."); return true; }
     sweep();
     const code = form.get("code") ?? "";
     const issued = codes.get(code);
@@ -138,7 +144,19 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
     if (issued === undefined || issued.clientId !== client.clientId || issued.redirectUri !== form.get("redirect_uri") || challengeOf(form.get("code_verifier") ?? "") !== issued.codeChallenge) { refuse(response, 400, "invalid_grant", "This sign in code is not valid. Sign in again."); return true; }
     const pass = passForSignedInApp(database, client.clientId);
     if ("refused" in pass) { refuse(response, 400, "invalid_grant", pass.refused); return true; }
-    send(response, 200, { access_token: pass.accessToken, token_type: "Bearer", expires_in: pass.expiresIn });
+    send(response, 200, { access_token: pass.accessToken, token_type: "Bearer", expires_in: pass.expiresIn, refresh_token: pass.refreshToken });
+    return true;
+  }
+  if (path === "/oauth/revoke") {
+    if (request.method !== "POST") { refuse(response, 405, "invalid_request", "Send a POST."); return true; }
+    const form = new URLSearchParams(await readBody(request).catch(() => ""));
+    const client = findOAuthClient(database, form.get("client_id"));
+    if (client === undefined) { refuse(response, 401, "invalid_client", "Connect does not know this app."); return true; }
+    const token = form.get("token");
+    if (!token) { refuse(response, 400, "invalid_request", "Send the token to revoke."); return true; }
+    signOutApp(database, client.clientId, token);
+    projectionChanged(database);
+    send(response, 200, {});
     return true;
   }
   return false;
