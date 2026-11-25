@@ -31,6 +31,8 @@ import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-cal
 import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 
 const ticketTtlMs = 60_000;
+// A window link may be printed for the owner to open by hand, so it lasts five minutes. It still works once.
+const windowTicketTtlMs = 5 * 60_000;
 const sessionTtlMs = 15 * 60_000;
 const maxBodyBytes = 8 * 1024;
 type Capability = { expiresAt: number };
@@ -285,7 +287,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
       const ticket = randomBytes(32).toString("base64url");
       const ticket_sha256 = createHash("sha256").update(ticket).digest("hex");
       const issued_at = new Date().toISOString();
-      const expiresAt = Date.now() + ticketTtlMs;
+      const expiresAt = Date.now() + windowTicketTtlMs;
       tickets.set(ticket, { expiresAt });
       receipts.set(ticket_sha256, { issued_at, expiresAt, session_issued: false });
       while (receipts.size > maxTicketReceipts) { const oldest = receipts.keys().next().value; if (oldest === undefined) break; receipts.delete(oldest); }

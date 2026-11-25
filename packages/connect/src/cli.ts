@@ -2,7 +2,7 @@
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
-import { requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
+import { requestControl, requestGrant, requestAttachmentCredential, requestBrowserTicket } from "./internal/control/control-client.js";
 import { AGENT_METADATA } from "./internal/agents/agent-adapter.js";
 import { runAgentCommand } from "./internal/cli/run-command.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "./contracts/types.js";
@@ -19,8 +19,8 @@ const command = process.argv[2] ?? "open";
  * Connect's daemon-owned launch profile selects Connect without altering the
  * owner's normal agent login.
  */
-if (!["open", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|service get port|service set port <number>|uninstall --preserve|--remove]");
+if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|service get port|service set port <number>|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "log") {
   try { process.exitCode = await runLogCommand(process.argv.slice(3)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
@@ -47,6 +47,16 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
     process.stdout.write(`${JSON.stringify(receipt)}\n`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Connect browser open failed");
+    process.exitCode = 1;
+  }
+} else if (command === "link") {
+  // The link alone goes to stdout. It opens the window once, within five minutes; run link again for a new one.
+  try {
+    const { origin, ticket } = await requestBrowserTicket();
+    process.stdout.write(`${origin}/#ticket=${ticket}\n`);
+    console.error("This link opens Connect once, within 5 minutes. Run link again for a new one.");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Connect link failed");
     process.exitCode = 1;
   }
 } else if (command === "token") {

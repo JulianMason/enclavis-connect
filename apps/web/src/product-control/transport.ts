@@ -150,9 +150,12 @@ const browserDownload = (name: string, body: string, mediaType: "text/csv" | "ap
   return "saved";
 };
 
+// One page holds one session. Its signed link works once, so every transport in the page shares the one exchange.
+let session: ControlSession | undefined;
+let sessionPromise: Promise<ControlSession> | undefined;
+
 const browserTransport = (): ControlTransport => {
-  let session: ControlSession | undefined = persistedSession();
-  let sessionPromise: Promise<ControlSession> | undefined;
+  session ??= persistedSession();
   const exchange = async (): Promise<ControlSession> => {
     const ticket = ticketFromHash();
     if (!ticket) throw new ControlTransportFailure("missing_ticket", "This page has no signed link from Connect, so it cannot start. Open it again from the Connect app.");
