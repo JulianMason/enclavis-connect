@@ -190,7 +190,8 @@ export function App() {
     events: async () => transport.action<EventHooksReadV1>({ schema: "connect.control.v1", actionId: "events.read", operation: "query", input: {} }),
     changeEvents: async (change) => transport.action<EventHookChangedV1>({ schema: "connect.control.v1", actionId: "events.change", operation: "commit", input: { ...change } }),
     trust: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },
-  }), [refresh, transport]);
+    connect: (need) => askIntent({ kind: "add_tool_source", protocol: need.protocol, source: need.address, label: need.name }),
+  }), [askIntent, refresh, transport]);
   const trust = useMemo<TrustControl>(() => ({
     read: async () => transport.action<TrustReadV1>({ schema: "connect.control.v1", actionId: "trust.read", operation: "query", input: {} }),
     change: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },

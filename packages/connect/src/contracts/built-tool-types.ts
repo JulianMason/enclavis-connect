@@ -37,6 +37,20 @@ export interface BuiltToolActionV1 {
   readonly inputSchema: string;
 }
 
+/**
+ * One connection a tool's needs.json says it needs, under the alias its
+ * program names it by. named: the tool names a connection for it. connected:
+ * a connection at this address is there, and the tool's next version can name
+ * it. missing: the person has not connected it yet.
+ */
+export interface BuiltToolNeedV1 {
+  readonly alias: string;
+  readonly name: string;
+  readonly address: string;
+  readonly protocol: "mcp" | "openapi" | "graphql";
+  readonly state: "named" | "connected" | "missing";
+}
+
 export type BuiltToolDecisionV1 = "make_live" | "decline" | "rollback" | "retire";
 export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "rolled_back" | "retired" | "ran" | "allow_ended";
 
@@ -51,6 +65,8 @@ export interface BuiltToolFilesV1 {
   readonly inputSchema: string;
   /** The actions operations.json names, when it names any. */
   readonly actions?: readonly BuiltToolActionV1[];
+  /** The connections needs.json names, when it names any. */
+  readonly needs?: readonly BuiltToolNeedV1[];
   /** main.js first, then every other file: its path, its size in bytes and a short digest, so two versions compare without their text. */
   readonly files: readonly (readonly [path: string, bytes: number, digest: string])[];
   /** Files left off the list for room. */

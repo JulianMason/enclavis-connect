@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BuiltToolFilesV1, BuiltToolSummaryV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
+import type { BuiltToolFilesV1, BuiltToolNeedV1, BuiltToolSummaryV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { toolActions } from "../persistence/built-tool-store.js";
 
 /* The Connect window takes an answer of at most 1 MiB. Each answer here stays under that with room for its envelope. */
@@ -58,7 +58,7 @@ export const fitVersions = <T extends BuiltToolSummaryV1>(versions: readonly T[]
 };
 
 /** One version's folder: its input, every file's size and digest, and the text of the files asked for, while they fit one answer. */
-export const toolFiles = (tool: BuiltToolV1, asked: "all" | "skills" | readonly string[] | undefined, other?: BuiltToolV1): BuiltToolFilesV1 => {
+export const toolFiles = (tool: BuiltToolV1, asked: "all" | "skills" | readonly string[] | undefined, other?: BuiltToolV1, needs?: readonly BuiltToolNeedV1[]): BuiltToolFilesV1 => {
   const folder = folderOf(tool);
   const theirs = other === undefined ? undefined : folderOf(other);
   const files: [string, number, string][] = [];
@@ -75,7 +75,7 @@ export const toolFiles = (tool: BuiltToolV1, asked: "all" | "skills" | readonly 
   const wanted = theirs !== undefined ? Object.keys(folder).filter((path) => folder[path] !== theirs[path])
     : asked === "all" ? Object.keys(folder) : asked === "skills" ? Object.keys(folder).filter((path) => /^skills\/[^/]+\.md$/.test(path)) : asked ?? [];
   const actions = toolActions(tool.files);
-  const named = typeof actions === "object" ? { actions } : {};
+  const named = { ...(typeof actions === "object" ? { actions } : {}), ...(needs === undefined ? {} : { needs }) };
   let room = ANSWER - listed - bytesOf(JSON.stringify(tool.inputSchema)) - bytesOf(JSON.stringify(named)) - 1024;
   const texts: Record<string, string> = {};
   let left = 0;

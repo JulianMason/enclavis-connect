@@ -3,7 +3,7 @@ import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequ
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { TRUST, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
-import { builtToolRecipe, builtToolRows, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, isBuiltToolsConnection, listBuiltTools, ownsKey, recordBuiltToolEvent, saveBuiltToolProposal, toolActions, toolNameOf } from "../internal/persistence/built-tool-store.js";
+import { builtToolRecipe, builtToolRows, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, isBuiltToolsConnection, listBuiltTools, ownsKey, recordBuiltToolEvent, saveBuiltToolProposal, toolActions, toolNameOf, toolNeeds } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
@@ -59,6 +59,8 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   if (typeof files === "string") return refused(files);
   const actions = toolActions(files);
   if (typeof actions === "string") return refused(actions);
+  const needs = toolNeeds(files);
+  if (typeof needs === "string") return refused(needs);
   if (request.class === "read" && actions?.some((action) => action.class === "write")) return refused("A read tool cannot hold a write action. Propose the tool as write.");
   const message = checkedMessage(request.message);
   if (typeof message === "object") return refused(message.refused);
@@ -67,7 +69,9 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   if (inputSchema === undefined || inputSchema.length > 65_536) return refused("inputSchema must be a JSON schema for an object.");
   if (request.class !== "read" && request.class !== "write") return refused("class must be read or write. A read tool may only send GET or HEAD.");
   const reads = request.class === "read";
-  if (!Array.isArray(request.connections) || request.connections.length === 0 || request.connections.length > 8) return refused("connections must list 1 to 8 entries of { alias, connection, placement }: alias is the short name the program passes, connection is the connectionId from search.");
+  /* A tool whose needs.json names what it needs may wait for the person to connect it, with no connection yet. */
+  const fewest = needs === undefined ? 1 : 0;
+  if (!Array.isArray(request.connections) || request.connections.length < fewest || request.connections.length > 8) return refused(`connections must list ${fewest} to 8 entries of { alias, connection, placement }: alias is the short name the program passes, connection is the connectionId from search.${fewest === 1 ? " A tool that waits for the person to connect a service names it in needs.json instead." : ""}`);
   const connected = listToolConnections(database).filter((row) => row.lifecycleState === "connected" && !isBuiltToolsConnection(row));
   const connections: BuiltToolConnectionV1[] = [];
   const reachable = new Set<string>();
@@ -85,9 +89,10 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
     connections.push({ alias, connectionId: connection.connectionId, placement });
     for (const host of declaredHosts(database, connection)) reachable.add(host);
   }
-  if (!Array.isArray(request.hosts) || request.hosts.length === 0 || request.hosts.length > 16) return refused("hosts must list 1 to 16 addresses the tool calls, such as https://api.example.com.");
+  const asked = request.hosts === undefined && connections.length === 0 ? [] : request.hosts;
+  if (!Array.isArray(asked) || asked.length < Math.min(1, connections.length) || asked.length > 16) return refused("hosts must list 1 to 16 addresses the tool calls, such as https://api.example.com.");
   const hosts = new Set<string>();
-  for (const host of request.hosts) {
+  for (const host of asked) {
     const url = typeof host === "string" ? urlOf(host) : undefined;
     if (url === undefined || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "") return refused(`${String(host)} is not an address such as https://api.example.com.`);
     if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback.has(url.hostname))) return refused(`${url.host} must use HTTPS. Plain HTTP is only for a connection on this computer.`);
@@ -169,10 +174,13 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
   if (pinned === undefined || tool === undefined || egress === undefined || pinned.readOnly !== reads || (pinned.action !== undefined) !== (action !== undefined)) return { outcome: "refused", message: "This built tool version is not available." };
   const uses = new Map(tool.connections.map((use) => [use.connectionId, use]));
   const aliases = new Map(tool.connections.map((use) => [use.alias, use]));
+  const needs = toolNeeds(tool.files);
   /* The program names a connection only by an alias it declared. Anything else, an id included, is refused before it reaches the egress owner. */
   const declared = (input: unknown): Readonly<Record<string, unknown>> => {
     const record = isObject(input) ? input : {};
     const use = typeof record.connection === "string" ? aliases.get(record.connection) : undefined;
+    const need = use === undefined && typeof record.connection === "string" && typeof needs === "object" ? needs.find((each) => each.alias === record.connection) : undefined;
+    if (need !== undefined) throw refusal(`${need.name} is not connected for this tool yet. The person connects it from the tool in Enclavis Connect; then save a version that names it, with tool_files and save_tool.`);
     if (use === undefined) throw refusal(`Name a connection by its alias: ${[...aliases.keys()].join(", ")}. This tool declared no other.`);
     return { ...Object.fromEntries(Object.entries(record).filter(([key]) => key !== "connection")), connectionId: use.connectionId };
   };

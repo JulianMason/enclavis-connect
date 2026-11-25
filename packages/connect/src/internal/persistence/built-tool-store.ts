@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { pauseSchedulesForTool } from "./schedule-store.js";
 import { trustOn } from "../trust/trust-settings.js";
-import type { BuiltToolActionV1, BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
+import type { BuiltToolActionV1, BuiltToolNeedV1, BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
 import { endApprovalRules } from "./approval-rule-store.js";
 import { nextAuthorityRevision } from "./authority-revision.js";
@@ -50,6 +50,46 @@ export const toolActions = (files: Readonly<Record<string, string>>): readonly B
     actions.push({ name, description: action.description, class: action.class, inputSchema: JSON.stringify(schema) });
   }
   return actions;
+};
+
+type Need = Omit<BuiltToolNeedV1, "state">;
+const sameAddress = (a: string, b: string): boolean => { try { return new URL(a).href === new URL(b).href; } catch { return false; } };
+/**
+ * The connections needs.json names, or why it is wrong; undefined when the
+ * folder has none. Each is { name, address, protocol } under the alias the
+ * program names it by. The person connects it with a key.
+ */
+export const toolNeeds = (files: Readonly<Record<string, string>>): readonly Need[] | string | undefined => {
+  const text = files["needs.json"];
+  if (text === undefined) return undefined;
+  const shape = "needs.json must be an object of 1 to 8 connections, such as { \"weather\": { \"name\": \"Weather\", \"address\": \"https://api.example.com/mcp\", \"protocol\": \"mcp\" } }. protocol is mcp, openapi or graphql.";
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return shape; }
+  if (!isObject(value) || Object.keys(value).length === 0 || Object.keys(value).length > 8) return shape;
+  const needs: Need[] = [];
+  for (const [alias, need] of Object.entries(value)) {
+    if (!/^[a-z][a-z0-9_]{0,31}$/.test(alias)) return `${alias}: an alias starts with a small letter and has only small letters, digits and underscores, at most 32.`;
+    if (!isObject(need) || typeof need.name !== "string" || need.name.trim() === "" || need.name.length > 60 || /[\r\n]/.test(need.name)) return `${alias}: name must be one line of at most 60 characters.`;
+    let url: URL | undefined;
+    try { url = typeof need.address === "string" ? new URL(need.address) : undefined; } catch { url = undefined; }
+    if (url === undefined || !(url.protocol === "https:" || url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))) return `${alias}: address must be an HTTPS address. Plain HTTP is only for a service on this computer.`;
+    if (need.protocol !== "mcp" && need.protocol !== "openapi" && need.protocol !== "graphql") return `${alias}: protocol must be mcp, openapi or graphql.`;
+    needs.push({ alias, name: need.name.trim(), address: need.address as string, protocol: need.protocol });
+  }
+  return needs;
+};
+
+/** Each need of a version, with the connection that meets it: the one the tool names, else a connected one at the same address. */
+export const needsOf = (db: DatabaseSync, tool: Pick<BuiltToolV1, "files" | "connections">): readonly (BuiltToolNeedV1 & { readonly connectionId?: string })[] | undefined => {
+  const needs = toolNeeds(tool.files);
+  if (typeof needs !== "object") return undefined;
+  const connected = listToolConnections(db).filter((row) => row.lifecycleState === "connected");
+  return needs.map((need) => {
+    const named = tool.connections.find((use) => use.alias === need.alias);
+    if (named !== undefined) return { ...need, state: "named" as const, connectionId: named.connectionId };
+    const there = connected.find((row) => sameAddress(row.source, need.address));
+    return there === undefined ? { ...need, state: "missing" as const } : { ...need, state: "connected" as const, connectionId: there.connectionId };
+  });
 };
 
 /** A tool's catalogue rows: one per action, each by its own path, or the tool itself when it names none. */

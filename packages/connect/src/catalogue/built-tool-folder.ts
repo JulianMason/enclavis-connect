@@ -2,13 +2,14 @@ import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolProposalRequestV1, BuiltToolV1 } from "../contracts/built-tool-types.js";
 import { TRUST, trustAmount } from "../internal/trust/trust-settings.js";
-import { listBuiltTools, toolActions } from "../internal/persistence/built-tool-store.js";
+import { listBuiltTools, needsOf, toolActions } from "../internal/persistence/built-tool-store.js";
 
 /**
  * A built tool is a folder. main.js is its source and runs as the tool; any
  * other .js or .ts file is a module the source loads with use("lib/x.js"),
  * TypeScript with its types taken out; operations.json names its actions,
- * each called by its own path; any other file is data that use returns as
+ * each called by its own path; needs.json names the services the person
+ * connects for it; any other file is data that use returns as
  * text, or parsed for .json; skills/*.md
  * are guidance for harnesses; migrations/*.sql shape the tool's own data and
  * ui/ is its screen. Neither is part of the program. How many files and how much text it may hold
@@ -90,18 +91,20 @@ const use = (asked) => {
 ${tool.source}`;
 };
 
-/** One version's folder for a harness that reads or changes it. It holds no key and no id but the connection a tool already names. */
+/** One version's folder for a harness that reads or changes it. It holds no key, and no id but the connections a tool names or a need of it can name. */
 export const toolFiles = (database: DatabaseSync, input: unknown): Readonly<Record<string, unknown>> => {
   const record = isObject(input) ? input : {};
   const versions = listBuiltTools(database).filter((tool) => tool.name === record.name);
   const tool = record.version === undefined ? versions.find((item) => item.status === "live") ?? versions[0] : versions.find((item) => item.version === record.version);
   if (tool === undefined) return { schema: "BuiltToolFilesV1", status: "refused", message: versions.length === 0 ? "No built tool has this name. Search for built tools, or propose one with propose_tool." : `This tool has versions ${versions.map((item) => item.version).join(", ")}.` };
   const actions = toolActions(tool.files);
+  const needs = needsOf(database, tool);
   return {
     schema: "BuiltToolFilesV1", status: "found", name: tool.name, version: tool.version, newest: versions[0]!.version, state: tool.status, ...(tool.message === undefined ? {} : { message: tool.message }),
     description: tool.description, inputSchema: JSON.parse(tool.inputSchema) as unknown, class: tool.class, hosts: tool.hosts,
     ...(typeof actions === "object" ? { actions: actions.map((action) => ({ path: `${tool.name}.${action.name}`, class: action.class })) } : {}),
     connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })),
+    ...(needs === undefined ? {} : { needs: needs.map(({ connectionId, ...need }) => ({ ...need, ...(connectionId === undefined ? {} : { connection: connectionId }) })) }),
     ...(typeof record.path === "string" ? { files: Object.fromEntries(Object.entries(folderOf(tool)).filter(([path]) => path === record.path)), paths: Object.keys(folderOf(tool)) } : { files: folderOf(tool) }),
     skills: skillsOf(tool).map((skill) => skill.name),
   };

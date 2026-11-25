@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
-import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolFilesV1, BuiltToolDecisionV1, BuiltToolScreenV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolFilesV1, BuiltToolNeedV1, BuiltToolDecisionV1, BuiltToolScreenV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import type { TrustChangeV1 } from "../../../../packages/connect/src/contracts/trust-types";
 import type { ToolCallReader } from "./Activity";
@@ -45,6 +45,8 @@ export interface BuiltToolControl {
   changeEvents(change: EventHookChangeV1): Promise<EventHookChangedV1>;
   /** One trust change, such as whether one schedule asks before each run. */
   trust(change: TrustChangeV1): Promise<void>;
+  /** Opens the add connection sheet filled in for one thing a tool needs. */
+  connect(need: BuiltToolNeedV1): void;
 }
 /* A tool someone shared with Copy to share, brought in for one harness. Connect checks it as it checks any proposal, and it waits for the person. */
 function BringIn({ harnesses, control, onDone, onClose }: { harnesses: BuiltToolsReadV1["harnesses"]; control: BuiltToolControl; onDone: (name: string) => void; onClose: () => void }) {

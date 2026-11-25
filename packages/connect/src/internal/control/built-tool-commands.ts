@@ -3,7 +3,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { changeSchedule } from "../../catalogue/schedules.js";
-import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, renameBuiltTool, savedByAll, toolActions, waitingBuiltTools } from "../persistence/built-tool-store.js";
+import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, needsOf, renameBuiltTool, savedByAll, toolActions, waitingBuiltTools } from "../persistence/built-tool-store.js";
 import type { BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { randomUUID } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
@@ -150,7 +150,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     const tool = findBuiltTool(database, asked.name, asked.version);
     const other = asked.against === undefined ? undefined : findBuiltTool(database, asked.name, asked.against);
     if (tool === undefined || asked.against !== undefined && other === undefined) return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: "This version changed. Look again." }) };
-    return { status: 200, body: JSON.stringify(toolFiles(tool, asked.texts, other)) };
+    return { status: 200, body: JSON.stringify(toolFiles(tool, asked.texts, other, needsOf(database, tool)?.map(({ connectionId: _id, ...need }) => need))) };
   }
   if (path === "/built-tools/schedule") {
     const change = JSON.parse(raw) as ScheduleChangeV1;

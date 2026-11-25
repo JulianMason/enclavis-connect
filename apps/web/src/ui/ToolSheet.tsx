@@ -90,6 +90,9 @@ function RunByHand({ tool, schema: toolSchema, actions, control, onClose }: { to
 }
 
 /** One built tool: what it does, its one main action, schedules, triggers and runs first; then its files, versions and skills; then its data. */
+/* What one need of the tool waits on, in a few words. */
+const NEED = { named: "The tool uses it", connected: "Waits for the tool to use it", missing: "Connect it with its key" } as const;
+
 export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, onClose }: { versions: readonly Version[]; read: BuiltToolsReadV1; control: BuiltToolControl; calls?: ToolCallReader; onDone: () => void; onRenamed: (name: string) => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("Overview");
   const [form, setForm] = useState<"rename" | "copy" | null>(null);
@@ -107,6 +110,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   const schemaOf = (got: typeof shown): string | undefined => got !== null && typeof got !== "string" ? got.inputSchema : undefined;
   const actionsOf = (got: typeof shown): BuiltToolFilesV1["actions"] => got !== null && typeof got !== "string" ? got.actions : undefined;
   const actions = actionsOf(shown);
+  const needs = shown !== null && typeof shown !== "string" ? shown.needs : undefined;
   const copy = async () => {
     try {
       const folder = await control.files(version.name, version.version, "all");
@@ -145,7 +149,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
         {version.message ? <div><dt>Message</dt><dd>{version.message}</dd></div> : null}
         {against ? <div><dt>Changes from version {against.version}</dt><dd className="said-value">{changes.length === 0 ? "Same reach. Only its files changed." : changes.join("\n")}</dd></div> : null}
         <div><dt>Does</dt><dd>{CLASS[version.class]}</dd></div>
-        <div><dt>Can reach</dt><dd className="said-value">{version.hosts.join("\n")}</dd></div>
+        {version.hosts.length === 0 ? null : <div><dt>Can reach</dt><dd className="said-value">{version.hosts.join("\n")}</dd></div>}
         {version.connections.length === 0 ? null : <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>}
         {actions ? <>
           <div><dt>Actions</dt><dd>{actions.length}</dd></div>
@@ -153,6 +157,13 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
             <span className="k-said">{toolWords(each.name)}</span><span className="k-tail">{each.description}</span><span className="k-word">{each.class === "write" ? "Changes things" : "Reads only"}</span>
           </li>)}</ul></div>
         </> : <div><dt>Input</dt><dd className="said-value">{schemaOf(shown) === undefined ? typeof shown === "string" ? shown : "Reading" : fieldsOf(schemaOf(shown)!)}</dd></div>}
+        {needs ? <>
+          <div><dt>Needs</dt><dd>{needs.length}</dd></div>
+          <div className="keys"><ul>{needs.map((need) => <li key={need.alias}><div className="k sign-in">
+            <span className="k-face"><span className="k-said">{need.name}</span><span className="k-tail">{NEED[need.state]}</span><span className={`k-word state${need.state === "missing" ? " warn" : ""}`}>{need.state === "missing" ? "Not connected" : "Connected"}</span></span>
+            {need.state === "missing" ? <button type="button" className="field-act" onClick={() => { onClose(); control.connect(need); }}>Connect {need.name}</button> : null}
+          </div></li>)}</ul></div>
+        </> : null}
         <div><dt>Each run</dt><dd>{limitWords(version)}</dd></div>
       </dl>
       {version.status === "proposed" && schemaOf(shown) !== undefined ? <Trial key={version.version} version={version} schema={schemaOf(shown)!} actions={actions} control={control} /> : null}
