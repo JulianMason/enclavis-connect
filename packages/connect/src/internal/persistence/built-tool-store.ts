@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { pauseSchedulesForTool } from "./schedule-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import type { BuiltToolActionV1, BuiltToolNeedV1, BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
-import { toolWords } from "../../contracts/operation-label.js";
+import { actionWords, toolWords } from "../../contracts/operation-label.js";
 import { endApprovalRules } from "./approval-rule-store.js";
 import { nextAuthorityRevision } from "./authority-revision.js";
 import { insertStagedToolConnection, listToolConnections, publishRefreshedToolSource, settleStagedToolConnection, type ToolConnectionRow } from "./tool-connection-store.js";
@@ -99,7 +99,7 @@ export const builtToolRows = (tool: BuiltToolV1): readonly { readonly operationK
     return [{ operationKey: tool.name, label: toolWords(tool.name), description: tool.description, inputSchema: tool.inputSchema, deliveryRecipe: JSON.stringify({ schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: tool.class === "read" } satisfies BuiltToolRecipeV1) }];
   }
   return actions.map((action) => ({
-    operationKey: `${tool.name}.${action.name}`, label: toolWords(`${tool.name}_${action.name}`), description: action.description, inputSchema: action.inputSchema,
+    operationKey: `${tool.name}.${action.name}`, label: actionWords(tool.name, action.name), description: action.description, inputSchema: action.inputSchema,
     deliveryRecipe: JSON.stringify({ schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: action.class === "read", action: action.name } satisfies BuiltToolRecipeV1),
   }));
 };
@@ -238,6 +238,15 @@ export const publishBuiltTools = (db: DatabaseSync, at: string): void => {
   const connection = builtToolsConnection(db, at);
   const live = listBuiltTools(db).filter((tool) => tool.status === "live");
   publishRefreshedToolSource(db, connection, live.flatMap(builtToolRows), at);
+};
+
+/** At start, live rows saved under older words take the current ones, in one publish. Nothing moves when every word already matches. */
+export const relabelBuiltTools = (db: DatabaseSync, at: string): void => {
+  const connection = listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
+  if (connection === undefined) return;
+  const stored = new Map((db.prepare("SELECT operation_key, label FROM tool_catalogue WHERE connection_id = ?").all(connection.connectionId) as { operation_key: string; label: string }[]).map((row) => [row.operation_key, row.label]));
+  const live = listBuiltTools(db).filter((tool) => tool.status === "live").flatMap(builtToolRows);
+  if (live.some((row) => stored.has(row.operationKey) && stored.get(row.operationKey) !== row.label)) publishBuiltTools(db, at);
 };
 
 type EventRaw = { seq: number; kind: BuiltToolEventKindV1; name: string; version: number; actor: string; invocation_id: string | null; at: string };

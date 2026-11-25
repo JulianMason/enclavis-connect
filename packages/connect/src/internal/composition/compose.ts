@@ -10,6 +10,7 @@ import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createModelDelivery } from "../../catalogue/model-delivery.js";
 import { startScheduleRunner } from "../../catalogue/schedules.js";
+import { relabelBuiltTools } from "../persistence/built-tool-store.js";
 import { startFollowingHarnessSettings } from "../trust/trust-inherit.js";
 import { TRUST, trustAmount } from "../trust/trust-settings.js";
 import { startEventSender } from "../../catalogue/event-hooks.js";
@@ -329,6 +330,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // A waiting approval belongs to the call that waited for it, and no call outlives the daemon.
     refusePendingApprovals(database.database, "Connect restarted before anyone answered this approval, so the call did not run.", new Date().toISOString());
     // Schedules start after the restart settled, so a run never meets a call the restart is still closing.
+    relabelBuiltTools(database.database, new Date().toISOString());
     startScheduleRunner(database.database, localCatalogue);
     startEventSender(database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.
