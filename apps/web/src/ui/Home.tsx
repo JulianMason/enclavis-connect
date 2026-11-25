@@ -49,7 +49,8 @@ export function Home({
     : hurt && stage.stale
       ? "Connect has paused itself. Nothing is running until this is settled."
       : paused && !down ? "Paused. Harnesses cannot use Connect." : null;
-  const ready = marksOf(world, "agents").some(canOpenPane);
+  /* The pane is offered once: Needs you installs it, Work opens it. */
+  const ready = marksOf(world, "agents").some(canOpenPane) && !wants.some((want) => want.id === "workbench-update" && want.act === "Install");
   const found = (world.agents.rows ?? world.agents.marks).filter((thing) => thing.agentControl?.installed && !thing.agentControl.attached).length;
   const nudge = nudgeOf(world);
   const bare = SECTION_KEYS.every((key) => world[key].marks.length === 0);
