@@ -370,7 +370,8 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     meta: version ? `Version ${version}` : item.installed ? "On this Mac" : "Not on this Mac",
     install,
     attach: attached,
-    pane: item.certified ? "certified" : "unavailable",
+    /* An outside MCP app talks to Connect over MCP and has no terminal to put in a pane. */
+    pane: item.certified && item.attachmentKind !== "external_mcp_client" ? "certified" : "unavailable",
     fresh: item.updateAvailable,
     drift: item.needsRepair,
     idle: !item.attached,
