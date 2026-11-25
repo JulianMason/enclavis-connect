@@ -30,7 +30,7 @@ import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";
 import { externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
-import { harnessWhoami } from "../persistence/tool-scope-store.js";
+import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
 import { receiveWebhook } from "../../catalogue/webhook-trigger.js";
 
 import { modelCards } from "./model-endpoint-cards.js";
@@ -326,10 +326,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // slowly enough that the pass it arrived with has since ended, and work
         // done after that is work nobody authorized.
         if (!principal.isCurrent()) { send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect authority ended before its message arrived." } }); return; }
-        // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer.
-        if (asks(message, "tools/call") && toolNamed(message) === "whoami") {
-          const whoami = harnessWhoami(database, principal.agentId, (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId)) ?? externalMcpDisplayName);
-          send(response, 200, { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: JSON.stringify(whoami) }], structuredContent: whoami, isError: false } });
+        // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link.
+        if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect")) {
+          const asked = toolNamed(message) === "ask_to_connect" ? askToConnect(database, principal.agentId, (message as { params?: { arguments?: { service?: unknown } } }).params?.arguments?.service) : undefined;
+          const answer = asked === undefined ? harnessWhoami(database, principal.agentId, (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId)) ?? externalMcpDisplayName) : asked.ok ? { link: asked.link, next: asked.text } : undefined;
+          send(response, 200, { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: answer === undefined ? asked!.text : JSON.stringify(answer) }], ...(answer === undefined ? {} : { structuredContent: answer }), isError: answer === undefined } });
           return;
         }
         const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : principal.kind === "token" ? `token:${principal.tokenId}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;

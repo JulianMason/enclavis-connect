@@ -153,7 +153,9 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const openThing = (key: SectionKey, name: string) => go({ open: key, detail: name, spot: null });
   const openList = (key: string) => go({ open: key, detail: null, spot: null });
   useEffect(() => { const to = (event: Event) => go({ open: "trust", detail: (event as CustomEvent<string | null>).detail, spot: null }); window.addEventListener("connect-trust", to); return () => window.removeEventListener("connect-trust", to); });
-  const linkedRun = useDesktopLink(accountSnapshot, open, (to) => go({ open: to, detail: null, spot: null }));
+  /* A service a harness asked the owner to connect: one Connect has opens, any other is searched in the shop, and only the owner's own Add starts it. */
+  const [asked, setAsked] = useState<string | null>(null);
+  const linkedRun = useDesktopLink(accountSnapshot, open, (to) => go({ open: to, detail: null, spot: null }), (service) => { setAsked(service); openList("add-connection"); });
   const [sheet, setSheet] = useState(false);
   const offerModel = (name: string, offer: string[] | "all" | null) => setWorld((w) => offerIn(w, name, offer));
   const homeKey = (name: string, tail: string) => setWorld((w) => homeKeyIn(w, name, tail));
@@ -303,6 +305,13 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
       value: { what: o },
     }));
   };
+  const pick = (o: Option) => (o.got ? openSheet(o.name) : o.connected ? openSheet(o.connected) : addService(o));
+  useEffect(() => {
+    if (asked === null) return;
+    if (open !== "add-connection") { setAsked(null); return; }
+    const named = [...mine, ...stock.filter((o) => o.connected)].find((o) => o.name.toLowerCase() === asked.toLowerCase());
+    if (named) { setAsked(null); pick(named); }
+  }, [asked, open, shop]);
   const openSheet = (name: string) => { setDetail(name); setSheet(true); };
   const shutSheet = () => { setSheet(false); setFlow(null); setDetail(null); };
   const fromSheet = (run: () => void) => { setSheet(false); setFlow(null); run(); };
@@ -560,7 +569,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
               />
             ) : section.key === "connections" && adding ? (
               <Browse
-                key="shop"
+                key={`shop:${asked ?? ""}`}
                 options={[...mine, ...stock]}
                 shelves={stockShelves}
                 seat={shop ? `Search ${commas(mine.length + stock.length)} services`
@@ -570,7 +579,8 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
                 page={100} wide={true}
                 act="Add"
                 menuFor={deedsFor}
-                onPick={(o) => (o.got ? openSheet(o.name) : o.connected ? openSheet(o.connected) : addService(o))}
+                start={asked ?? undefined}
+                onPick={pick}
                 foot={byHandCount ? (
                   <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
                     {showByHand ? "Hide" : "Show"} {commas(byHandCount)} without address

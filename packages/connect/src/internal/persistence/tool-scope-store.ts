@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ResourceAddressV1, ToolScopeV1 } from "../../contracts/types.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "./connect-hold-store.js";
-import { durationWords, trustAmount } from "../trust/trust-settings.js";
+import { durationWords, trustAmount, trustOn } from "../trust/trust-settings.js";
 import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 
 /*
@@ -71,11 +71,22 @@ export const harnessWhoami = (db: DatabaseSync, agentId: string | undefined, har
   const paused = connectPaused(db);
   const detached = agentId !== undefined && isHeld(db, "harness", agentId);
   const now = Date.now();
-  const rows = db.prepare("SELECT connection_id AS connectionId, label FROM tool_connections WHERE lifecycle_state = 'connected' AND enabled = 1 ORDER BY label").all() as { connectionId: string; label: string }[];
-  const connections = agentId === undefined ? [] : rows.map(({ connectionId, label }) => {
+  const rows = db.prepare("SELECT connection_id AS connectionId, label, protocol, enabled, lifecycle_state AS state FROM tool_connections WHERE lifecycle_state IN ('connected', 'disabled', 'verification_required') ORDER BY label").all() as { connectionId: string; label: string; protocol: string; enabled: number; state: string }[];
+  const connections = agentId === undefined ? [] : rows.map(({ connectionId, label, protocol, enabled, state }) => {
     const scope = scopeOf(db, agentId, connectionId, now);
-    return { connection: label, access: scope.ended ? `ended after ${scope.endsAfter} without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };
+    const health = enabled !== 1 || state === "disabled" ? "off" : state === "connected" ? "ready" : "needs the owner to sign in again";
+    return { connection: label, kind: protocol, health, access: scope.ended ? `ended after ${scope.endsAfter} without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };
   });
   const state = paused ? PAUSED_TEXT : detached ? "The owner detached this harness in Connect, so it cannot call tools." : "Ready to call tools.";
   return { schema: "ConnectWhoamiV1", harness, canCallTools: !paused && !detached, state, connections };
+};
+
+/** A link that opens one service's connect form in Connect. The harness connects nothing itself: only the owner can finish it there. */
+export const askToConnect = (db: DatabaseSync, agentId: string | undefined, service: unknown): { readonly ok: boolean; readonly text: string; readonly link?: string } => {
+  const name = typeof service === "string" ? service.trim() : "";
+  if (connectPaused(db)) return { ok: false, text: PAUSED_TEXT };
+  if (agentId !== undefined && isHeld(db, "harness", agentId)) return { ok: false, text: "The owner detached this harness in Connect." };
+  if (!trustOn(db, "ask_to_connect", agentId === undefined ? {} : { agentId })) return { ok: false, text: "The owner turned off asks to connect a service. Tell them what you need instead." };
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} .&+'()_-]{0,63}$/u.test(name)) return { ok: false, text: "Name the service in at most 64 letters, numbers and spaces, such as Linear." };
+  return { ok: true, link: `enclavis-connect://connect?service=${encodeURIComponent(name)}`, text: `Give the owner this link. It opens ${name} in Enclavis Connect, where they connect it. Call whoami once they say it is done.` };
 };

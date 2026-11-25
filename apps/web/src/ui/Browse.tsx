@@ -13,6 +13,8 @@ interface BrowseProps {
   shelves?: Array<{ name: string; held: number }> | undefined;
   /** What the search box says before you type at it. */
   seat?: string | undefined;
+  /** What the search box holds when the list first shows. */
+  start?: string | undefined;
   /** Rows that answer no search and stand on no shelf, kept under the list. */
   tail?: Option[] | undefined;
   /** How many rows a page holds. Unset means the whole list on one page. */
@@ -44,8 +46,8 @@ interface BrowseProps {
    It lives here rather than in the flow panel because the catalogue is now
    read in two places, and a catalogue that behaves differently depending on
    which door you came through is two catalogues. */
-export function Browse({ options, shelves, seat, tail, page: size, wide, act, menuFor, head, foot, onPick }: BrowseProps) {
-  const [text, setText] = useState("");
+export function Browse({ options, shelves, seat, start, tail, page: size, wide, act, menuFor, head, foot, onPick }: BrowseProps) {
+  const [text, setText] = useState(start ?? "");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [shown, setShown] = useState(false);
   const [page, setPage] = useState(0);

@@ -34,15 +34,15 @@ export const revealSkillFolder = async (agentId: string): Promise<void> => {
 };
 
 /** Where an enclavis-connect:// link asked the window to go. The host already checked the link and keeps only this. */
-type DesktopLink = { readonly harness?: unknown; readonly wake?: unknown };
+type DesktopLink = { readonly harness?: unknown; readonly wake?: unknown; readonly connect?: unknown };
 const takeLink = async (): Promise<DesktopLink | null> => {
   try { const got = await invoke()?.("connect_take_link"); return typeof got === "object" && got !== null ? got : null; }
   catch { return null; }
 };
 
-/** Follows a link to one harness's levels on Account. A harness this Mac does not have, or no harness, opens Home.
+/** Follows a link to one harness's levels on Account, or to a service a harness asked the owner to connect. A harness this Mac does not have, or no harness, opens Home.
  *  Answers the run the last link named, so its list shows it even when it is older than the rows shown. */
-export function useDesktopLink(account: EnclavisAccountSnapshotV1 | undefined, open: string | null, go: (open: string | null) => void): string | undefined {
+export function useDesktopLink(account: EnclavisAccountSnapshotV1 | undefined, open: string | null, go: (open: string | null) => void, connect: (service: string) => void): string | undefined {
   const [link, setLink] = useState<DesktopLink | null>(null);
   const [linked, setLinked] = useState<string>();
   useEffect(() => {
@@ -54,6 +54,7 @@ export function useDesktopLink(account: EnclavisAccountSnapshotV1 | undefined, o
   }, []);
   useEffect(() => {
     if (link === null) return;
+    if (typeof link.connect === "string") { setLink(null); connect(link.connect); return; }
     const harness = typeof link.harness === "string" ? link.harness : undefined;
     if (harness !== undefined && account === undefined) return;
     if (harness === undefined || !account?.roomWake?.agents.some((agent) => agent.agentKey === harness)) { setLink(null); if (open !== null) go(null); return; }
