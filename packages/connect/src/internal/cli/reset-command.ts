@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { agentDisplayName } from "../agents/agent-adapter.js";
 import { shownPath } from "../agents/adapters/owned-file.js";
 import { isExternalMcpAttachment } from "../agents/external-mcp-client.js";
@@ -8,6 +7,7 @@ import { liveAttachments } from "../persistence/attachment-store.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { databasePath, dataDirectory } from "../persistence/owner-database.js";
+import { readDatabase } from "../persistence/database-access.js";
 
 /**
  * What a reset moves aside: the database and the folders it points into.
@@ -25,16 +25,14 @@ const productData = (data: string): readonly string[] => {
  * The next start finds Connect's lines in them with no record behind them and takes them out.
  */
 const harnessLines = (): string => {
-  let database: DatabaseSync | undefined;
   try {
-    database = new DatabaseSync(databasePath(), { readOnly: true });
-    const rows = liveAttachments(database);
+    const rows = readDatabase(databasePath(), liveAttachments);
     const files = rows.flatMap((row) => { const name = agentDisplayName(row.agentId); return name === undefined ? [] : [`  ${name}: ${shownPath(row.configPath)}`]; });
     return [
       ...files.length === 0 ? [] : ["These harnesses use Connect now:", ...files, "When Connect starts again it takes its lines out of these files and keeps a copy of each. Attach them again on Home."],
       ...rows.some(isExternalMcpAttachment) ? ["Other apps that hold a key from Connect lose it and need a new one."] : [],
     ].map((line) => `${line}\n`).join("");
-  } catch { return ""; } finally { database?.close(); }
+  } catch { return ""; }
 };
 
 /** Moves this Mac's Connect data into a dated backup folder. Connect must be stopped first. */
