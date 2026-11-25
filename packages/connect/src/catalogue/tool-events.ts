@@ -87,11 +87,14 @@ export const mayHear = (database: DatabaseSync, agentId: string, row: Pick<ToolE
   if (attachment === undefined) return false;
   if (row.tool_name === "connect" && row.name !== "connect.data.changed") return row.agent_id === agentId;
   const tool = row.tool_name === "connect" ? String((JSON.parse(row.data_json) as { tool?: unknown }).tool ?? "") : row.tool_name;
-  const connection = builtToolsConnection(database);
   const live = listBuiltTools(database).find((item) => item.name === toolNameOf(tool) && item.status === "live");
-  if (connection === undefined || live === undefined) return false;
-  /* A tool with actions is heard while any of its actions is in scope. */
-  return builtToolRows(live).some((each) => toolScopeRefusal(database, attachment.attachment_id, { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: each.operationKey }, builtToolRecipe(each.deliveryRecipe)?.readOnly === true) === undefined);
+  return live !== undefined && mayCall(database, attachment.attachment_id, live);
+};
+
+/** Whether a harness may call this live tool: a tool with actions while any of its actions is in scope. */
+export const mayCall = (database: DatabaseSync, attachmentId: string, live: BuiltToolV1): boolean => {
+  const connection = builtToolsConnection(database);
+  return connection !== undefined && builtToolRows(live).some((each) => toolScopeRefusal(database, attachmentId, { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: each.operationKey }, builtToolRecipe(each.deliveryRecipe)?.readOnly === true) === undefined);
 };
 
 /** Whether an event selector a harness or a schedule names takes in this event: a whole name, every event of one tool (tool.*) or every event (*). */

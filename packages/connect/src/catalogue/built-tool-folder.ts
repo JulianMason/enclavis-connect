@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolProposalRequestV1, BuiltToolV1 } from "../contracts/built-tool-types.js";
 import { TRUST, trustAmount } from "../internal/trust/trust-settings.js";
 import { listBuiltTools, needsOf, toolActions } from "../internal/persistence/built-tool-store.js";
+import { mayCall } from "./tool-events.js";
 
 /**
  * A built tool is a folder. main.js is its source and runs as the tool; any
@@ -28,6 +29,12 @@ export const folderOf = (tool: Pick<BuiltToolV1, "source" | "files">): Readonly<
 /** The skills a tool carries, by name: skills/reply.md is reply. */
 export const skillsOf = (tool: Pick<BuiltToolV1, "files">): readonly { readonly name: string; readonly path: string; readonly text: string }[] =>
   Object.entries(tool.files).filter(([path]) => /^skills\/[^/]+\.md$/.test(path)).map(([path, text]) => ({ name: path.slice(7, -3), path, text }));
+
+/** The skills of the live tools this harness may call, named tool/skill, with the text only when asked by name. */
+export const toolSkills = (database: DatabaseSync, attachmentId: string, name?: string) =>
+  listBuiltTools(database).filter((tool) => tool.status === "live" && mayCall(database, attachmentId, tool)).flatMap((tool) => skillsOf(tool).map((skill) => ({
+    name: `${tool.name}/${skill.name}`, tool: tool.name, version: tool.version, ...(name === `${tool.name}/${skill.name}` ? { guidance: skill.text } : {}),
+  })));
 
 /** Whether a version names actions in operations.json. */
 export const hasActions = (tool: Pick<BuiltToolV1, "files">): boolean => tool.files["operations.json"] !== undefined;

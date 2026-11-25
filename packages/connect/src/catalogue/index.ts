@@ -29,6 +29,8 @@ export interface Catalogue {
   propose?(request: BuiltToolProposalRequestV1): Promise<BuiltToolProposalV1>;
   /** One version of a built tool as its folder: main.js, modules, data and skills. */
   toolFiles?(attachmentId: string, input: unknown): Promise<Readonly<Record<string, unknown>>>;
+  /** The skills of the live built tools this harness may call; the text of the one named. */
+  toolSkills?(attachmentId: string, name?: string): Promise<readonly { readonly name: string; readonly tool: string; readonly version: number; readonly guidance?: string }[]>;
   /** Saves a change to a built tool's folder as its next version; Review decides if it is live at once. */
   saveTool?(attachmentId: string, input: unknown): Promise<BuiltToolProposalV1 | BuiltToolStagedV1>;
   /** Saves a schedule for a built tool; it waits for the owner and does not run until they turn it on. */

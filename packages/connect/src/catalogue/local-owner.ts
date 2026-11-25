@@ -39,7 +39,7 @@ import { codeModeEgress } from "./code-mode-egress.js";
 import { locateTool, missingText, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, notReady, nextAttempt, ordered, removedUnder, storedInlineOutput } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
-import { toolFiles } from "./built-tool-folder.js";
+import { toolFiles, toolSkills } from "./built-tool-folder.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
 import { harnessEvents } from "./event-subscriptions.js";
@@ -654,6 +654,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     },
     propose: async (request) => proposeBuiltTool(database, request, httpGate),
     toolFiles: async (_attachmentId, input) => toolFiles(database, input),
+    toolSkills: async (attachmentId, name) => toolSkills(database, attachmentId, name),
     saveTool: async (attachmentId, input) => saveBuiltTool(database, attachmentId, input, httpGate),
     proposeSchedule: async (attachmentId, request) => proposeSchedule(database, attachmentId, request),
     events: async (attachmentId, ask) => harnessEvents(database, credentials, attachmentId, ask),
