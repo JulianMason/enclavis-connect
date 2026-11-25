@@ -39,7 +39,7 @@ export interface Holds {
   /** Whether connect and enclavis-connect are linked in ~/.local/bin, and whether the shell looks there. */
   commandLine(): Promise<CommandLineV1>;
   /** Links or removes them; answers Connect's reason when it did not. */
-  changeCommandLine(op: "link" | "remove"): Promise<string | undefined>;
+  changeCommandLine(op: "link" | "shell" | "remove"): Promise<string | undefined>;
 }
 
 const HoldContext = createContext<Holds | null>(null);

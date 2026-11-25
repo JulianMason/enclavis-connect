@@ -1,5 +1,5 @@
 import type { AgentAccess } from "../../agent-access/index.js";
-import { commandLine, linkCommand, unlinkCommand } from "../cli/command-link.js";
+import { addToShell, commandLine, linkCommand, unlinkCommand } from "../cli/command-link.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
 import type { Packages } from "../../packages/index.js";
@@ -197,7 +197,8 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     }
     if (path === "/command-line/query") return { status: 200, body: JSON.stringify(commandLine()) };
     if (path === "/command-line/apply") {
-      const done = (JSON.parse(raw) as { op: "link" | "remove" }).op === "link" ? linkCommand() : unlinkCommand();
+      const op = (JSON.parse(raw) as { op: "link" | "shell" | "remove" }).op;
+      const done = op === "link" ? linkCommand() : op === "shell" ? addToShell() : unlinkCommand();
       return "refused" in done ? { status: 409, body: JSON.stringify({ error: "command_link_refused", message: done.refused }) } : { status: 200, body: JSON.stringify(commandLine()) };
     }
     if (path === "/update/prepare") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.prepare(session)) };

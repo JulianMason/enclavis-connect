@@ -91,7 +91,7 @@ type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "unin
 type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[]; readonly always?: readonly string[] };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "notices_read" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "network_port_set"; readonly port: number } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
-type CommandLineActionV1 = { readonly kind: "command_line" } | { readonly kind: "command_line_change"; readonly op: "link" | "remove" };
+type CommandLineActionV1 = { readonly kind: "command_line" } | { readonly kind: "command_line_change"; readonly op: "link" | "shell" | "remove" };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type AgentTerminalStartRequestV1 = { readonly kind: "agent_terminal_start"; readonly agentId: string };
 type ConnectionRecheckRequestV1 = { readonly kind: "connection_recheck"; readonly connectionId: string } | { readonly kind: "skill_copies_inspect" };
@@ -440,7 +440,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "models.set_enabled" && operation === "commit" && exact(item, ["connectionId", "enabled", "operationKey"]) && boundedId(item.connectionId) && typeof item.enabled === "boolean" && (item.operationKey === undefined || isWireText(item.operationKey) && item.operationKey.length <= 256)) return { kind: "models_switch", switch: { connectionId: item.connectionId, enabled: item.enabled, ...(item.operationKey === undefined ? {} : { operationKey: item.operationKey }) } };
   if (id === "product.network" && operation === "query" && exact(item, [])) return { kind: "network_proxy_status" };
   if (id === "product.command_line" && operation === "query" && exact(item, [])) return { kind: "command_line" };
-  if (id === "product.command_line" && operation === "commit" && exact(item, ["op"]) && (item.op === "link" || item.op === "remove")) return { kind: "command_line_change", op: item.op };
+  if (id === "product.command_line" && operation === "commit" && exact(item, ["op"]) && (item.op === "link" || item.op === "shell" || item.op === "remove")) return { kind: "command_line_change", op: item.op };
   if (id === "product.network" && operation === "commit" && exact(item, ["port"]) && Number.isInteger(item.port) && Number(item.port) >= 1024 && Number(item.port) <= 65_535) return { kind: "network_port_set", port: Number(item.port) };
   if (id === "product.network" && operation === "commit" && exact(item, ["setting"])) { const setting = item.setting === null ? null : parseOutboundProxySetting(item.setting); return setting === undefined ? undefined : { kind: "network_proxy_set", setting }; }
   if (id.startsWith("workspaces.")) return parseWorkspaceAction(id, operation, value);
@@ -560,8 +560,8 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   }
   if (typed.kind === "command_line" || typed.kind === "command_line_change") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
-    // Linking writes in the person's home, so it takes the Connect window. Remove only takes the links away.
-    if (typed.kind === "command_line_change" && typed.op === "link" && !seat) return error(403, "connect_window_required");
+    // Linking and adding the shell line write in the person's home, so they take the Connect window. Remove only takes them away.
+    if (typed.kind === "command_line_change" && typed.op !== "remove" && !seat) return error(403, "connect_window_required");
     return (await execute(typed.kind === "command_line" ? "/command-line/query" : "/command-line/apply", JSON.stringify(typed.kind === "command_line" ? {} : { op: typed.op }))) ?? error(404, "not_found");
   }
   if (typed.kind === "tokens_read" || typed.kind === "tokens_change") {

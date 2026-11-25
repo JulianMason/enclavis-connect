@@ -5,6 +5,7 @@ import type { Health } from "../data/types";
 import { useHolds } from "../product-control/Holds";
 import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
+import { CopyName } from "./Note";
 import { Switch } from "./Switch";
 import { APPEARANCES, useAppearance } from "./theme";
 import { useTouchId } from "./touchId";
@@ -38,7 +39,7 @@ function HarnessPort() {
   );
 }
 
-/** Puts connect and enclavis-connect in ~/.local/bin, or takes them away. Linking takes the Connect window. */
+/** Puts connect and enclavis-connect in ~/.local/bin, adds the line that makes the shell look there, or takes both away. Adding takes the Connect window. */
 function CommandLine({ off }: { off?: string }) {
   const holds = useHolds();
   const [read, setRead] = useState<CommandLineV1>();
@@ -46,13 +47,18 @@ function CommandLine({ off }: { off?: string }) {
   const ready = holds !== null;
   useEffect(() => { if (holds) void holds.commandLine().then(setRead, () => undefined); }, [ready]);
   if (!holds || read === undefined || read.state === "no_app") return null;
-  const change = async (op: "link" | "remove") => { setRefused(await holds.changeCommandLine(op)); setRead(await holds.commandLine()); };
+  const change = async (op: "link" | "shell" | "remove") => { setRefused(await holds.changeCommandLine(op)); setRead(await holds.commandLine()); };
   const linked = read.state === "linked";
-  const line = refused ?? (!linked ? off ?? "Lets you run connect and enclavis-connect in Terminal."
+  const shell = linked && !read.onPath;
+  const line = refused !== undefined ? shell ? <>{refused} <code>{read.line}</code></> : refused : (!linked ? off ?? "Lets you run connect and enclavis-connect in Terminal."
+    : read.added ? `Connect added one line to ${read.profile} so your shell looks in ~/.local/bin. Open a new Terminal window to use connect.`
     : read.onPath ? "connect and enclavis-connect work in a new Terminal window."
+    : read.canAdd ? `Your shell does not look in ~/.local/bin yet. Connect can add one line to ${read.profile}.`
     : <>Your shell does not look in ~/.local/bin. Add this line to {read.profile}: <code>{read.line}</code></>);
   return (
     <div className="set" data-find="set-command">{ICONS.agents}<span id="set-command">Command line tool<small>{line}</small></span>
+      {shell && read.canAdd && refused === undefined ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change("shell"); }}>Add to my shell</button> : null}
+      {shell && (!read.canAdd || refused !== undefined) ? <CopyName name={read.line} label="Copy line" className="btn" /> : null}
       {linked ? <button type="button" className="btn" onClick={() => void change("remove")}>Remove</button>
         : <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change("link"); }}>Add to PATH</button>}
     </div>
