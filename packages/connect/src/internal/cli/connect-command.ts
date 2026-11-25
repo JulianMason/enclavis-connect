@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { request } from "node:http";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { controlSocketPath, requestControl, requestGrant } from "../control/control-client.js";
 import { AGENT_METADATA, agentIdNamed } from "../agents/agent-adapter.js";
 
@@ -20,9 +20,10 @@ const USAGE = `Usage: connect <command> [arguments] [--token TOKEN | --as HARNES
   call PATH [JSON]            call a tool with JSON input
   execute FILE                run a JavaScript program that calls tools (FILE - reads standard input)
   resume REQUEST              wait for the person's answer to a paused call, then its result
-  skills [NAME]               Connect's guidance: catalogue, artifacts, composition, tool_apps
+  skills [NAME]               Connect's guidance, and the skills of built tools you may call
   tools                       your built tools
   create DIR                  propose a built tool from a folder (tool.json, main.js and its files)
+  source NAME [VERSION] --out DIR  write a built tool's folder, the live one if no version, for connect save
   save NAME DIR -m MESSAGE    save a folder as the next version of a built tool
   history NAME                a built tool's versions
   restore NAME VERSION        save an older version again as the newest
@@ -40,7 +41,7 @@ const parseArgs = (args: readonly string[]): { readonly words: string[]; readonl
   const flags = new Map<string, string>();
   for (let index = 0; index < args.length; index += 1) {
     const word = args[index]!;
-    if (["--token", "--as", "-m", "--message"].includes(word)) { const value = args[index + 1]; if (value === undefined) throw new Refusal(`${word} needs a value.`); flags.set(word === "--message" ? "-m" : word, value); index += 1; }
+    if (["--token", "--as", "-m", "--message", "--out"].includes(word)) { const value = args[index + 1]; if (value === undefined) throw new Refusal(`${word} needs a value.`); flags.set(word === "--message" ? "-m" : word, value); index += 1; }
     else words.push(word);
   }
   return { words, flags };
@@ -173,6 +174,22 @@ const commands: Readonly<Record<string, (who: Who, words: string[], flags: Map<s
     const { meta, files } = folder(directory);
     const { "main.js": source, ...rest } = files;
     return await tool(who, "propose_tool", { name: meta.name, ...shape(meta), source, files: rest, ...(typeof meta.message === "string" ? { message: meta.message } : {}) });
+  },
+  source: async (who, [name, asked], flags) => {
+    const out = flags.get("--out");
+    const version = asked === undefined ? undefined : Number(asked);
+    if (name === undefined || out === undefined || (version !== undefined && (!Number.isSafeInteger(version) || version < 1))) throw new Refusal("connect source NAME [VERSION] --out DIR");
+    const root = resolve(out);
+    if (existsSync(root) && readdirSync(root).length > 0) throw new Refusal(`${out} is not empty. Name a new or empty folder.`);
+    const found = await versionOf(who, name, version);
+    const files = { ...found.files as Record<string, string>, "tool.json": `${JSON.stringify({ name, ...shape(found) }, null, 2)}\n` };
+    for (const [path, text] of Object.entries(files)) {
+      const at = resolve(root, path);
+      if (!at.startsWith(root + sep)) throw new Refusal(`${path} is not a path inside the folder.`);
+      mkdirSync(dirname(at), { recursive: true });
+      writeFileSync(at, text, { flag: "wx" });
+    }
+    return { name, version: found.version, state: found.state, folder: root, files: Object.keys(files).length };
   },
   save: async (who, [name, directory], flags) => {
     const message = flags.get("-m");
