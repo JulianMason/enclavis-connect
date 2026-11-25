@@ -8,6 +8,7 @@ import { listApprovalRules } from "../persistence/approval-rule-store.js";
 import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection } from "../persistence/built-tool-store.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
 import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
+import { trustAmount } from "../trust/trust-settings.js";
 
 const secretKey = /pass(word)?|secret|token|api[_ -]?key|auth|credential|private[_ -]?key|cookie|session/i;
 const secretValue = /^(sk-|ghp_|gho_|github_pat_|xox[abpr]-|eyJ)|^[A-Za-z0-9_\-+/=]{40,}$/;
@@ -88,13 +89,17 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
   });
 };
 
-/** Every "Always allow" the owner has not forgotten, named for the harness detail. */
+/** Every "Always allow" still in force, named for the harness detail, with when it ends if its harness's Always allow lasts a set time. */
 export const approvalRulesShown = (database: DatabaseSync): readonly ApprovalRuleV1[] => {
   const rules = listApprovalRules(database);
   if (rules.length === 0) return [];
   const names = namer(database);
-  return rules.map((rule) => {
+  return rules.flatMap((rule) => {
+    // The same sum a call checks, so a rule shown as Always allow is one a call honours.
+    const lifetime = trustAmount(database, "always_allow_lifetime", { agentId: rule.agentId });
+    const endsAt = lifetime === undefined ? undefined : new Date(Date.parse(rule.createdAt) + lifetime).toISOString();
+    if (endsAt !== undefined && endsAt <= new Date().toISOString()) return [];
     const connection = names.connection(rule.connectionId);
-    return { ruleId: rule.ruleId, agentId: rule.agentId, connectionId: rule.connectionId, operationKey: rule.operationKey, tool: names.tool(rule.connectionId, rule.operationKey)?.label ?? humanised(rule.operationKey), ...(connection === undefined ? {} : { connection }) };
+    return [{ ruleId: rule.ruleId, agentId: rule.agentId, connectionId: rule.connectionId, operationKey: rule.operationKey, tool: names.tool(rule.connectionId, rule.operationKey)?.label ?? humanised(rule.operationKey), ...(connection === undefined ? {} : { connection }), ...(endsAt === undefined ? {} : { endsAt }) }];
   });
 };

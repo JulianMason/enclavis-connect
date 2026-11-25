@@ -2,6 +2,8 @@ import { useState } from "react";
 
 import type { ApprovalRuleV1 } from "../../../../packages/connect/src/contracts/types";
 import { useHolds } from "../product-control/Holds";
+import { operationName } from "../product-control/tool-words";
+import { ago } from "./RoomWakeRows";
 
 /** On a harness's page, each call the owner chose to always allow, with Stop allowing on each. It has the same Undo as a removal. */
 export function AlwaysAllowed({ rules }: { readonly rules: readonly ApprovalRuleV1[] }) {
@@ -15,7 +17,7 @@ export function AlwaysAllowed({ rules }: { readonly rules: readonly ApprovalRule
       <div className="list">
         {rules.map((rule) => (
           <div key={rule.ruleId} className="set">
-            <span>{rule.tool}{rule.connection ? <small>{rule.connection}</small> : null}</span>
+            <span>{operationName({ operationKey: rule.operationKey, label: rule.tool })}{rule.connection || rule.endsAt ? <small>{[rule.connection, rule.endsAt ? `ends ${ago(rule.endsAt)}` : undefined].filter(Boolean).join(", ")}</small> : null}</span>
             <button className="btn sm" type="button" aria-label={`Stop allowing ${rule.tool}`} onClick={() => void forget(rule)}>Stop allowing</button>
           </div>
         ))}

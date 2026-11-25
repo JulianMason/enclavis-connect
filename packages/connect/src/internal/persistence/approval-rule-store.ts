@@ -11,7 +11,7 @@ const live = "NOT EXISTS (SELECT 1 FROM held_removals h WHERE h.kind = 'approval
 const sessionRules = new Set<string>();
 const sessionKey = (attachmentId: string, connectionId: string, operationKey: string): string => JSON.stringify([attachmentId, connectionId, operationKey]);
 
-/** Remembers the harness, tool and connection of one waiting call. A program has no such key, so it is never remembered. */
+/** Remembers the harness, tool and connection of one waiting call, from now, so one that had ended starts again. A program has no such key, so it is never remembered. */
 export const rememberApproval = (db: DatabaseSync, invocationId: string, at: string, session = false): void => {
   if (session) {
     const call = db.prepare("SELECT attachment_id AS attachmentId, json_extract(resource_address, '$.connectionId') AS connectionId, json_extract(resource_address, '$.operationKey') AS operationKey FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND json_extract(resource_address, '$.schema') = 'ResourceAddressV1'").get(invocationId) as { attachmentId: string; connectionId: string; operationKey: string } | undefined;
@@ -22,12 +22,13 @@ export const rememberApproval = (db: DatabaseSync, invocationId: string, at: str
     SELECT ?, a.agent_id, json_extract(i.resource_address, '$.connectionId'), json_extract(i.resource_address, '$.operationKey'), ?
     FROM invocations i JOIN attachments a ON a.attachment_id = i.attachment_id
     WHERE i.invocation_id = ? AND i.lifecycle_state = 'approval_pending' AND json_extract(i.resource_address, '$.schema') = 'ResourceAddressV1'
-    ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING`).run(randomUUID(), at, invocationId);
+    ON CONFLICT (agent_id, connection_id, operation_key) DO UPDATE SET created_at = excluded.created_at`).run(randomUUID(), at, invocationId);
 };
 
-/** The tools of one connection this harness may always call with no card, as the owner set them on a tool row. Any other Always allow there ends. */
-export const setAlwaysAllowed = (db: DatabaseSync, agentId: string, connectionId: string, names: readonly string[], at: string): void => {
+/** The tools of one connection this harness may always call with no card, as the owner set them on a tool row. Any other Always allow there ends. One that already ended starts again from now. */
+export const setAlwaysAllowed = (db: DatabaseSync, agentId: string, connectionId: string, names: readonly string[], at: string, lifetimeMs?: number): void => {
   const kept = JSON.stringify([...new Set(names)]);
+  if (lifetimeMs !== undefined) db.prepare("DELETE FROM approval_rules WHERE agent_id = ? AND connection_id = ? AND created_at < ?").run(agentId, connectionId, new Date(Date.parse(at) - lifetimeMs).toISOString());
   db.prepare("DELETE FROM held_removals WHERE kind = 'approval_rule' AND item_id IN (SELECT rule_id FROM approval_rules WHERE agent_id = ? AND connection_id = ?)").run(agentId, connectionId);
   db.prepare("DELETE FROM approval_rules WHERE agent_id = ? AND connection_id = ? AND operation_key NOT IN (SELECT value FROM json_each(?))").run(agentId, connectionId, kept);
   for (const name of new Set(names)) db.prepare("INSERT INTO approval_rules (rule_id, agent_id, connection_id, operation_key, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING").run(randomUUID(), agentId, connectionId, name, at);

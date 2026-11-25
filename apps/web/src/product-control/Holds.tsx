@@ -23,6 +23,8 @@ export interface Holds {
   setToolScope(agentId: string, connectionId: string, scope: ToolScopeV1["kind"], names: readonly string[], always?: readonly string[]): Promise<void>;
   /** The tools of a connection this harness may always call with no card. */
   alwaysAllowed(agentId: string, connectionId: string): readonly string[];
+  /** When one tool's Always allow ends, if its harness's Always allow lasts a set time. */
+  alwaysAllowEnds(agentId: string, connectionId: string, operationKey: string): string | undefined;
   /** The line agents read about a connection, if the person wrote one. */
   note(connectionId: string): string;
   /** Renames a connection and sets its line for agents; answers Connect's reason when it did not. */
@@ -122,6 +124,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       finally { await refresh(); }
     },
     alwaysAllowed: (agentId, connectionId) => rules?.filter((rule) => rule.agentId === agentId && rule.connectionId === connectionId).map((rule) => rule.operationKey) ?? [],
+    alwaysAllowEnds: (agentId, connectionId, operationKey) => rules?.find((rule) => rule.agentId === agentId && rule.connectionId === connectionId && rule.operationKey === operationKey)?.endsAt,
     note: (connectionId) => notes?.find((item) => item.connectionId === connectionId)?.description ?? "",
     rename: async (connectionId, label, description) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "connections.rename", operation: "commit", input: { connectionId, label, description } }); return undefined; }

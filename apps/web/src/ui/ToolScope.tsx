@@ -1,5 +1,6 @@
 import type { AccessControl, AccessTarget } from "../data/types";
 import { useHolds } from "../product-control/Holds";
+import { ago } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 
 type Kind = "all" | "read" | "selected";
@@ -67,16 +68,20 @@ export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { co
               <SelectTrigger className="scope-pick" aria-label={`Tools ${who} can use in ${where}`}><SelectValue /></SelectTrigger>
               <SelectContent>{KINDS.map(([key, word]) => <SelectItem key={key} value={key}>{word}</SelectItem>)}</SelectContent>
             </Select>}
-          {kind === "selected" && !scope?.ended ? <ul className="scope-tools">{target.actions.map((action) => {
+          {(kind === "selected" || kind === "all") && !scope?.ended ? <ul className="scope-tools">{target.actions.map((action) => {
             // A tool that reads runs with no card anyway, and one the access level keeps to reads never runs, so neither offers Ask.
+            // Under All tools every tool is in; Never on one makes the rest Selected tools.
             const op = action.operationKey;
             const looks = action.sourceFloor === "allow";
+            const inScope = kind === "all" ? target.actions.map((each) => each.operationKey) : names;
             const rules: readonly Rule[] = looks ? ["always", "never"] : target.limit === "read" ? ["never"] : ["always", "ask", "never"];
-            const rule: Rule = !names.includes(op) || !rules.includes("always") ? "never" : looks || always.includes(op) ? "always" : "ask";
+            const rule: Rule = !inScope.includes(op) || !rules.includes("always") ? "never" : looks || always.includes(op) ? "always" : "ask";
             const others = always.filter((name) => name !== op);
-            const choose = (next: string) => set("selected", next === "never" ? names.filter((name) => name !== op) : names.includes(op) ? names : [...names, op], next === "always" && !looks ? [...others, op] : others);
+            const choose = (next: string) => next === "never" ? set("selected", inScope.filter((name) => name !== op), others) : set(kind, kind === "all" || names.includes(op) ? names : [...names, op], next === "always" && !looks ? [...others, op] : others);
+            // The same end a call checks, so the row and the rule never disagree. Saved rules only: a new one starts when it is saved.
+            const ends = rule === "always" && !looks && drafted === undefined ? holds.alwaysAllowEnds(agentId, target.connectionId, op) : undefined;
             return <li key={op}>
-              <span>{action.label}</span>
+              <span>{action.label}{ends ? <small>{`Always allow ends ${ago(ends)}`}</small> : null}</span>
               <Select value={rule} onValueChange={choose}>
                 <SelectTrigger className="scope-pick" aria-label={`${action.label} for ${who}`}><SelectValue /></SelectTrigger>
                 <SelectContent>{rules.map((each) => <SelectItem key={each} value={each}>{RULES[each]}</SelectItem>)}</SelectContent>
