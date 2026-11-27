@@ -34,6 +34,7 @@ export type RemoteAuthorityRequestKindV1 =
   | "artifact.cancel"
   | "ping"
   | RoomWakeRequestKindV1
+  | "invocation.input"
   | "response";
 export type RemoteAuthorityServerKindV1 = "response" | "stream.event" | "stream.terminal" | "pong" | "auth.required" | "overload" | "protocol.error" | "wake.offer" | "wake.cancel" | "levels.lower" | CatalogueServeKindV1;
 
@@ -57,6 +58,8 @@ export const roomWakeStageCapabilityV1 = "room-wake.stage.v1" as const;
 export const roomWakeLandedCapabilityV1 = "room-wake.landed.v1" as const;
 /** Opts in to the server asking this Mac: the server may send the six catalogue and invocation kinds below, each with a requestId, and Connect answers with a ``response`` on that requestId. Payloads are the V1 ones; reverse ``invocation.start`` may add ``budgetMs``. */
 export const catalogueServeCapabilityV1 = "catalogue-serve.v1" as const;
+/** Opts in to ``invocation.input``: a model request too large for one message goes as pieces, then a start that names them. The result then carries ``invocationInput``. */
+export const invocationInputCapabilityV1 = "invocation-input.v1" as const;
 export const catalogueServeKindsV1 = Object.freeze(["catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel"] as const);
 export type CatalogueServeKindV1 = typeof catalogueServeKindsV1[number];
 export interface RoomWakeStageV1 { readonly schema: "RoomWakeStageV1"; readonly wakeId: string; readonly stage: "started" | "reading" | "command" | "writing" }
@@ -120,7 +123,14 @@ export interface RemoteAuthorityHandshakeResultV1 {
   readonly maximumFrameBytes: number;
   readonly heartbeatMs: number;
   readonly maximumInflight: number;
+  /** Present only when ``invocation-input.v1`` was granted. */
+  readonly invocationInput?: RemoteAuthorityInvocationInputLimitsV1;
 }
+
+export interface RemoteAuthorityInvocationInputLimitsV1 { readonly maximumTotalBytes: number; readonly maximumPieceBytes: number; readonly maximumPendingInputs: number }
+/** One piece of a model request body, sent in order before the start that names the pieces. */
+export interface RemoteAuthorityInvocationInputV1 { readonly schema: "RemoteAuthorityInvocationInputV1"; readonly invocationId: string; readonly index: number; readonly count: number; readonly totalBytes: number; readonly contentBase64: string }
+export interface RemoteAuthorityInvocationInputAcceptedV1 { readonly schema: "RemoteAuthorityInvocationInputAcceptedV1"; readonly invocationId: string; readonly index: number; readonly receivedBytes: number }
 
 export interface RemoteAuthorityRegistrationV1 {
   readonly schema: "RemoteAuthorityRegistrationV1";
@@ -159,7 +169,7 @@ export interface RemoteAuthorityModelInvocationV1 {
   readonly schema: "RemoteAuthorityModelInvocationV1";
   readonly identity: RemoteAuthorityInvocationIdentityV1;
   readonly attachmentGeneration: number;
-  readonly request: { readonly path: string; readonly search: string; readonly body: string };
+  readonly request: { readonly path: string; readonly search: string; readonly body: string } | { readonly path: string; readonly search: string; readonly bodyPieces: { readonly count: number; readonly totalBytes: number } };
   readonly stream: boolean;
 }
 

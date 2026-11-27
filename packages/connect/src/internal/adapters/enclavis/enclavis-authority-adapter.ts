@@ -5,7 +5,8 @@ import type { Connections } from "../../../connections/index.js";
 import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, EnclavisSignInChallengeV1, InvocationInspectRequestV1, InvocationInspectionV1, InvocationOutcomeV1, InvocationRequestV1, OwnerConfirmationV1, ResourceAddressV1, ResourceDescriptionV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../../../contracts/types.js";
 import { sendOutbound } from "../../upstream/http-request.js";
 import type { EnclavisAccountSession } from "./account-session.js";
-import { createRemoteChannel, type CatalogueServeHandlerV1, type RemoteChannel } from "./remote-channel.js";
+import { createRemoteChannel, RemoteRefusalError, type CatalogueServeHandlerV1, type RemoteChannel } from "./remote-channel.js";
+import { createRemoteInput } from "./remote-input.js";
 import { catalogueServeBusy, startCatalogueServe, type CatalogueServeOptions } from "./catalogue-serve.js";
 import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
 import type { RoomWakeChangeV1 } from "./room-wake-project.js";
@@ -58,6 +59,7 @@ export interface EnclavisAuthorityAdapter {
 
 export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string, deviceName: () => Promise<string | undefined> = async () => undefined): EnclavisAuthorityAdapter => {
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
+  const input = createRemoteInput(channel);
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
   let roomWake: RoomWakeOwner | undefined;
   let catalogueServe: { serve: CatalogueServeHandlerV1; close(): void } | undefined;
@@ -164,12 +166,14 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
     streamModel: async (payload, onEvent, signal) => {
       try {
-        await synchronizeRegistrations(); const { terminal } = await channel.stream("invocation.start", payload, onEvent, signal);
+        await synchronizeRegistrations(); const { terminal } = await input.startModel(payload, onEvent, signal);
         refusedCall(object(payload) && object(payload.identity) ? payload.identity.attachmentId : undefined, terminal); return terminal;
       }
       catch (error) {
-        if (signal?.aborted === true) throw error;
-        return remote("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: payload });
+        // A refusal is an answer: Enclavis started nothing, so there is nothing to reconcile.
+        if (signal?.aborted === true || error instanceof RemoteRefusalError) throw error;
+        // Enclavis reads only the identity, and the request body may be too large for one message.
+        return remote("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: { identity: (object(payload) ? payload.identity : undefined) ?? null } });
       }
     },
     readArtifact: async (reference) => {

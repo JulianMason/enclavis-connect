@@ -3,10 +3,11 @@ import type { ServerResponse } from "node:http";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { ResourceSummaryV1 } from "../../contracts/types.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import { RemoteRefusalError } from "../adapters/enclavis/remote-channel.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { allowedContentType } from "./egress-guard.js";
 import { isWireNumber, isWireObject, isWireText, type WireObject } from "./wire-value.js";
-import { failure, headers, maximumStreamBytes, send, type AuthenticatedPrincipal } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, failure, headers, maximumStreamBytes, send, type AuthenticatedPrincipal } from "./model-endpoint-primitives.js";
 
 export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | undefined, witness: EndpointWitness | undefined) => {
   const hostedModels = async () => {
@@ -57,7 +58,11 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
       if (streamedBytes > maximumStreamBytes) throw new Error("Hosted model stream exceeded its bound");
       if (!started) { response.writeHead(200, { ...headers, "content-type": asked.stream === true ? "text/event-stream" : "application/json" }); started = true; }
       response.write(bytes);
-    }, signal);
+    }, signal).catch((error: unknown) => {
+      if (!(error instanceof RemoteRefusalError)) throw error;
+      const status = error.code === "input_too_large" ? 413 : error.code === "input_busy" ? 503 : 502;
+      throw new EndpointRefusal(status, error.message, status === 413 ? "invalid_request" : "upstream_unavailable", "not_sent");
+    });
     if (!isWireObject(terminal)) throw new Error("Hosted model terminal is invalid");
     const status = isWireNumber(terminal.status) && Number.isSafeInteger(terminal.status) && terminal.status >= 100 && terminal.status <= 599 ? terminal.status : 200;
     const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);

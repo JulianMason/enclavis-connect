@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import WebSocket from "ws";
-import { catalogueServeCapabilityV1, catalogueServeKindsV1, decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, roomWakeWorksCapabilityV1, type CatalogueServeKindV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
+import { catalogueServeCapabilityV1, catalogueServeKindsV1, decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, invocationInputCapabilityV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, roomWakeWorksCapabilityV1, type CatalogueServeKindV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityInvocationInputLimitsV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
 
@@ -9,6 +9,10 @@ export interface RemoteChannelSnapshotV1 { readonly schema: "RemoteChannelSnapsh
 /** Enclavis answered a registration with a refusal. Connect keeps it out until sign in changes or the owner asks again. */
 export interface RemoteRegistrationRefusalV1 { readonly code: string; readonly registrations: number; readonly attachmentIds: readonly string[] }
 export interface RemoteStreamResultV1 { readonly streamId: string; readonly terminal: JsonV1 }
+/** What the current socket's handshake allows: every message stays within maximumFrameBytes; input is set only when invocation-input.v1 was granted. */
+export interface RemoteChannelLimitsV1 { readonly maximumFrameBytes: number; readonly input?: RemoteAuthorityInvocationInputLimitsV1 }
+/** Enclavis refused one request, or Connect did before sending it. The socket stays up; the message is Connect's own words. */
+export class RemoteRefusalError extends Error { constructor(readonly code: string, message: string) { super(message); } }
 type Waiter = { readonly generation: number; readonly resolve: (value: JsonV1) => void; readonly reject: (error: Error) => void; readonly timer: NodeJS.Timeout };
 type Stream = { generation: number; readonly streamId: string; readonly cancelKind: "invocation.cancel" | "artifact.cancel"; lastSequence: number; readonly digests: Map<number, string>; readonly onEvent: (value: JsonV1) => void; readonly resolve: (value: RemoteStreamResultV1) => void; readonly reject: (error: Error) => void };
 type Queued = { readonly generation: number; readonly requestId: string; readonly bytes: string };
@@ -18,7 +22,10 @@ export interface RemoteChannel {
   acquireLease(): () => void;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   request(kind: RemoteAuthorityRequestKindV1, payload: JsonV1, timeoutMs?: number, priority?: boolean): Promise<JsonV1>;
-  stream(kind: "invocation.start" | "stream.replay" | "artifact.open", payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal): Promise<RemoteStreamResultV1>;
+  /** opened runs once Enclavis has answered the open, whatever the answer. */
+  stream(kind: "invocation.start" | "stream.replay" | "artifact.open", payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal, opened?: () => void): Promise<RemoteStreamResultV1>;
+  /** The limits of the ready socket, after connecting if needed. */
+  limits(): Promise<RemoteChannelLimitsV1>;
   /** Declares refused registrations again, once, because the owner asked. */
   retryRefused(): Promise<void>;
   /** The registrations Enclavis refused with this code, as they were declared. */
@@ -51,8 +58,11 @@ const maximumIdleMs = 90_000;
 const maximumEarlyPushes = 16;
 // A server that refuses an optional capability gets the next smaller set; the full set is asked
 // again on the first connect after an hour.
-const optionalCapabilityTiers: readonly (readonly string[])[] = [[roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1], [roomWakeCapabilityV1], []];
+const optionalCapabilityTiers: readonly (readonly string[])[] = [[roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1, invocationInputCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1], [roomWakeCapabilityV1], []];
 const optionalCapabilityRetryMs = 60 * 60_000;
+const defaultFrameBytes = 256 * 1024;
+const sizeWords = (bytes: number): string => bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MiB` : `${Math.floor(bytes / 1024)} KiB`;
+const positive = (value: JsonV1 | undefined): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 class RemoteStreamReplayUnavailableError extends Error {}
 class RemoteRegistrationRefusedError extends Error {}
 const increment = (value: number): number => Math.min(Number.MAX_SAFE_INTEGER, value + 1);
@@ -115,7 +125,10 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let capabilityRetryAt = 0;
   // The tier the last ready connection used. A refused top tier after a ready connection drops straight back to it, so an old Enclavis costs one extra handshake per reconnect.
   let readyTier: number | undefined;
+  // A handshake refused for its optional capabilities is asked again at once with the smaller set, so an old Enclavis never waits on backoff.
+  let tierLowered = false;
   let negotiated = new Set<string>();
+  let limits: RemoteChannelLimitsV1 = { maximumFrameBytes: defaultFrameBytes };
   let lastFrameAt = 0;
   let pingPending = false;
   let pingFailures = 0;
@@ -151,7 +164,10 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     const queue = important ? priority : ordinary;
     const limit = important ? maximumPriorityQueue : maximumQueue;
     if (queue.length >= limit) throw new Error(important ? "Enclavis priority queue is full" : "Enclavis request queue is full");
-    queue.push({ generation: frame.socketGeneration, requestId: frame.requestId, bytes: encodeRemoteAuthorityClientEnvelopeV1(frame) }); observeQueue(); flush();
+    // Enclavis closes the socket on a message over its frame size, which would end every other call on it, so Connect never sends one.
+    const bytes = encodeRemoteAuthorityClientEnvelopeV1(frame);
+    if (Buffer.byteLength(bytes) > limits.maximumFrameBytes) throw new RemoteRefusalError("frame_too_large", `Enclavis accepts messages up to ${sizeWords(limits.maximumFrameBytes)}.`);
+    queue.push({ generation: frame.socketGeneration, requestId: frame.requestId, bytes }); observeQueue(); flush();
   };
   // A request that timed out while still queued is never sent, so it neither holds a slot nor skews the in flight count.
   const unqueue = (requestId: string): void => { for (const queue of [ordinary, priority]) { const index = queue.findIndex((entry) => entry.requestId === requestId); if (index >= 0) queue.splice(index, 1); } };
@@ -266,7 +282,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     if (incoming.kind === "protocol.error") {
       const message = errorMessage(incoming.payload);
       if (state === "handshaking" && message.includes("capabilities") && capabilityTier < optionalCapabilityTiers.length - 1) {
-        capabilityTier = readyTier !== undefined && capabilityTier < readyTier ? readyTier : capabilityTier + 1; capabilityRetryAt = Date.now() + optionalCapabilityRetryMs;
+        capabilityTier = readyTier !== undefined && capabilityTier < readyTier ? readyTier : capabilityTier + 1; capabilityRetryAt = Date.now() + optionalCapabilityRetryMs; tierLowered = true;
         console.error(JSON.stringify({ event: "remote_capabilities_refused", retryWith: optionalCapabilityTiers[capabilityTier] }));
       }
       socket?.close(1002, message.slice(0, 120)); return;
@@ -320,7 +336,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     }
     const session = `${accountSnapshot.principal}\u0000${accountSnapshot.sessionGeneration}`;
     if (session !== refusedSession) { refused.clear(); refusedSession = session; }
-    generation += 1; const actorGeneration = generation; state = "connecting"; negotiated = new Set(); early = [];
+    generation += 1; const actorGeneration = generation; state = "connecting"; negotiated = new Set(); early = []; limits = { maximumFrameBytes: defaultFrameBytes };
     if (capabilityTier > 0 && Date.now() >= capabilityRetryAt) capabilityTier = 0;
     const ws = new WebSocket(deploymentSocketUrl(accountSnapshot.deployment!), { headers: { authorization: `Bearer ${token}` }, maxPayload: 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs }); socket = ws;
     try {
@@ -338,6 +354,9 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       if (!object(handshake) || handshake.schema !== "RemoteAuthorityHandshakeResultV1" || handshake.protocolVersion !== remoteAuthorityProtocolVersionV1 || handshake.principal !== accountSnapshot.principal || handshake.accountSessionGeneration !== accountSnapshot.sessionGeneration || capabilities === undefined || !remoteAuthorityCapabilitiesV1.every((capability) => capabilities.includes(capability)) || !Number.isSafeInteger(handshake.maximumInflight) || Number(handshake.maximumInflight) < 1 || !Number.isSafeInteger(handshake.heartbeatMs) || Number(handshake.heartbeatMs) < 1_000) { ws.close(1002, "incompatible handshake"); throw new Error("Enclavis remote authority handshake is incompatible"); }
       negotiated = new Set(capabilities.filter((capability): capability is string => typeof capability === "string"));
       negotiatedInflight = Math.min(256, Number(handshake.maximumInflight)); negotiatedHeartbeatMs = Math.min(60_000, Number(handshake.heartbeatMs));
+      // An announced frame size below 16 KiB is not usable and is read as the V1 size. Input limits count only when the capability was granted.
+      const input = negotiated.has(invocationInputCapabilityV1) && object(handshake.invocationInput) ? handshake.invocationInput : undefined;
+      limits = { maximumFrameBytes: Number.isSafeInteger(handshake.maximumFrameBytes) && Number(handshake.maximumFrameBytes) >= 16 * 1024 ? Number(handshake.maximumFrameBytes) : defaultFrameBytes, ...(input !== undefined && positive(input.maximumTotalBytes) && positive(input.maximumPieceBytes) && positive(input.maximumPendingInputs) ? { input: { maximumTotalBytes: input.maximumTotalBytes, maximumPieceBytes: input.maximumPieceBytes, maximumPendingInputs: input.maximumPendingInputs } } : {}) };
       // Once ready, the next connection asks for every tier again: Enclavis may have restarted with a newer release. The hour long hold only spans refusals with no ready connection between them.
       await replayRegistrations(); await replayStreams(); state = "ready"; readyTier = capabilityTier; capabilityRetryAt = 0; startHeartbeat(); flush(); if (negotiated.has(roomWakeCapabilityV1)) roomWake?.ready();
       for (const incoming of early.splice(0)) push(incoming);
@@ -355,7 +374,9 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     if (closed) throw new Error("Enclavis remote authority channel is closed");
     if (state === "ready" && socket?.readyState === WebSocket.OPEN) return;
     if (connectFlight === undefined && Date.now() < retryAt) throw new Error("Enclavis is reconnecting");
-    return connectFlight ??= connect().catch((error: unknown) => { scheduleReconnect(); throw error; }).finally(() => { connectFlight = undefined; });
+    // Each lowering moves to a smaller tier, so this asks at most once per tier.
+    const attempt = async (): Promise<void> => { tierLowered = false; try { await connect(); } catch (error) { if (!tierLowered || closed) throw error; await attempt(); } };
+    return connectFlight ??= attempt().catch((error: unknown) => { scheduleReconnect(); throw error; }).finally(() => { connectFlight = undefined; });
   };
   const request = async (kind: RemoteAuthorityRequestKindV1, payload: JsonV1, timeout = requestTimeoutMs, important = false): Promise<JsonV1> => { await ensureReady(); return exchangeReady(kind, payload, timeout, important); };
   return {
@@ -392,9 +413,12 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       }
     },
     request,
-    stream: async (kind, payload, onEvent, signal) => {
+    stream: async (kind, payload, onEvent, signal, onOpened) => {
       await ensureReady();
-      const opened = await exchangeReady(kind, payload); if (!object(opened) || typeof opened.streamId !== "string" || opened.streamId.length === 0 || opened.streamId.length > 256) throw new Error("Enclavis did not return a valid stream identity");
+      const opened = await exchangeReady(kind, payload).finally(onOpened);
+      // A refusal with a code is an answer for this request only.
+      if (object(opened) && opened.schema === "RemoteAuthorityErrorV1" && typeof opened.code === "string") throw new RemoteRefusalError(opened.code.slice(0, 64), "Enclavis refused this request.");
+      if (!object(opened) || typeof opened.streamId !== "string" || opened.streamId.length === 0 || opened.streamId.length > 256) throw new Error("Enclavis did not return a valid stream identity");
       const streamId = opened.streamId; const actorGeneration = generation;
       return new Promise<RemoteStreamResultV1>((resolve, reject) => {
         let active: Stream;
@@ -414,6 +438,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       });
     },
     negotiated: (capability) => state === "ready" && negotiated.has(capability),
+    limits: async () => { await ensureReady(); return limits; },
     onRoomWake: (handler) => { roomWake = handler; if (state === "ready" && negotiated.has(roomWakeCapabilityV1)) handler.ready(); },
     onServe: (handler) => { serveHandler = handler; },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); refused.clear(); socket?.close(1000, "signed out"); state = "idle"; },

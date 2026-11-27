@@ -496,7 +496,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           response.once("close", halt);
           carrying += 1;
           try { await relayHostedModel(response, principal, path, askedUrl.search, asked, model, token, idempotencyKey, stop.signal); }
-          catch { if (!response.headersSent) send(response, 502, failure("The hosted model did not answer.", "upstream_unavailable")); else if (!response.writableEnded) response.destroy(); }
+          catch (error) { if (!response.headersSent) send(response, error instanceof EndpointRefusal ? error.status : 502, error instanceof EndpointRefusal ? failure(error.plain, error.kind) : failure("The hosted model did not answer.", "upstream_unavailable")); else if (!response.writableEnded) response.destroy(); }
           finally { response.off("close", halt); carrying -= 1; }
           return;
         }
