@@ -262,7 +262,7 @@ describe("endpoint admission and provider wire behavior", () => {
     expect(server.seen).toEqual([]);
   });
 
-  it("returns a typed refusal for a model request over one MiB without provider dispatch", async () => {
+  it("returns a typed refusal for a model request over 32 MiB without provider dispatch", async () => {
     const server = await upstream(() => { throw new Error("oversized request must not reach a provider"); });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
@@ -270,11 +270,11 @@ describe("endpoint admission and provider wire behavior", () => {
     const response = await fetch(`${connect.origin}/v1/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
-      body: JSON.stringify({ model: "small", messages: [{ role: "user", content: "x".repeat(1024 * 1024) }] }),
+      body: JSON.stringify({ model: "small", messages: [{ role: "user", content: "x".repeat(32 * 1024 * 1024) }] }),
     });
 
     expect(response.status).toBe(413);
-    expect(await response.json()).toMatchObject({ error: { type: "invalid_request" } });
+    expect(await response.json()).toMatchObject({ error: { type: "invalid_request", message: "Connect accepts requests up to 32 MiB." } });
     expect(server.seen).toEqual([]);
   });
 
@@ -283,6 +283,8 @@ describe("endpoint admission and provider wire behavior", () => {
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
     const grant = connect.grants.issue();
+    // One buffer over the cap, shared by every request, so the test holds 32 MiB and not a copy per request.
+    const overflow = Buffer.alloc(32 * 1024 * 1024, "x");
     const openOverflow = (): Promise<ClientRequest> => new Promise((resolve, reject) => {
       const request = httpRequest(`${connect.origin}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` } }, async (response) => {
         try {
@@ -295,7 +297,7 @@ describe("endpoint admission and provider wire behavior", () => {
       });
       request.once("error", reject);
       request.write('{"model":"small","messages":[{"role":"user","content":"');
-      request.write("x".repeat(1024 * 1024));
+      request.write(overflow);
     });
     const slow = await Promise.all(Array.from({ length: 32 }, openOverflow));
     const refused = await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } });

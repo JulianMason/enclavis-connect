@@ -466,12 +466,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const geminiCall = geminiNativeCall(path);
       const upstreamPath = relayedPaths[path] ?? (geminiCall === undefined ? undefined : path);
       if (upstreamPath !== undefined && request.method === "POST") {
-        let raw: string;
-        try { raw = await readBody(request); }
-        catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         let asked: ReturnType<typeof parseWireObject>;
-        try { asked = parseWireObject(JSON.parse(raw)); }
-        catch { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
+        try { asked = parseWireObject(JSON.parse(await readBody(request, maximumRequestBytes))); }
+        catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (geminiCall !== undefined) asked = { ...asked, model: geminiCall.model, stream: geminiCall.method === "streamGenerateContent" };
         const normalized = geminiCall === undefined ? normalizeModelRequest(path, asked) : { model: geminiCall.model };
@@ -528,10 +525,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           const attachmentId = principal.kind === "attachment" ? principal.attachmentId : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId) ?? `grant:${principal.agentId ?? "local"}`;
           const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
           const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
-          const body = JSON.stringify(asked);
-          if (Buffer.byteLength(body) > maximumRequestBytes) { response.off("close", halt); send(response, 413, failure("Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
           const delivery: Parameters<ModelDeliveryOwnerV1["deliver"]>[0] = {
-            identity: { invocationId, request: { attachmentId, clientRequestId: idempotencyKey.length > 0 ? idempotencyKey : invocationId, catalogueRevision: route!.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route!.routeId, routeGeneration: route!.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) },
+            identity: { invocationId, request: { attachmentId, clientRequestId: idempotencyKey.length > 0 ? idempotencyKey : invocationId, catalogueRevision: route!.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route!.routeId, routeGeneration: route!.generation, modelId: model }), inputDigest: createHash("sha256").update(JSON.stringify(asked)).digest("hex"), requestInline: null, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) },
             modelId: model,
             routeId: route!.routeId,
             routeGeneration: route!.generation,

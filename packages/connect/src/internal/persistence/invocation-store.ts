@@ -25,7 +25,7 @@ interface InvocationRow {
 }
 export interface InvocationIdentity {
   readonly invocationId: string; readonly request: { readonly attachmentId: string; readonly clientRequestId: string; readonly catalogueRevision: number };
-  readonly resourceAddress: string; readonly inputDigest: string; /** Bounded request input/program source needed for durable resume. */ readonly requestInline: string;
+  readonly resourceAddress: string; readonly inputDigest: string; /** Bounded request input/program source needed for durable resume. A model request is null: nothing sends it again, and the digest proves a retry is the same request. */ readonly requestInline: string | null;
   readonly policyContext: string;
   readonly parentInvocationId?: string; readonly childOrdinal?: number;
 }
@@ -115,7 +115,7 @@ const rejectHostedConductorProjection = (db: DatabaseSync, outcome: InvocationRe
   const invocation = row(db, outcome.invocationId);
   if (invocation !== undefined && conductorAddress(invocation.resource_address) && containsHostedSummary(outcome.output.canonicalJson)) throw new Error("connectd refused to persist hosted catalogue summaries in a Conductor invocation");
 };
-const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || value.request_inline === identity.requestInline);
+const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || identity.requestInline === null || value.request_inline === identity.requestInline);
 const continuation = (value: InvocationRow): InvocationContinuationV1 | undefined => value.lifecycle_state === "approval_pending" && value.continuation_id !== null && value.continuation_kind === "approval" && value.continuation_digest !== null && value.continuation_prompt !== null ? { schema: "InvocationContinuationV1", status: "continuation", invocationId: value.invocation_id, continuationId: value.continuation_id, continuationKind: "approval", decisionDigest: value.continuation_digest, prompt: value.continuation_prompt } : undefined;
 const replay = (value: InvocationRow): InvocationOutcomeV1 => {
   const pending = continuation(value); if (pending !== undefined) return pending;

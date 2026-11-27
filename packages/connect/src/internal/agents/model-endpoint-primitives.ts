@@ -203,7 +203,8 @@ const usageFromBody = (body: string): ModelUsageV1 | undefined => {
 
 /** The one tool address. An agent's configuration names this and nothing else. */
 const toolPath = "/mcp";
-const maximumRequestBytes = 1024 * 1024;
+/** One model request on every model route. A long coding session with its history, tool output and images passes 1 MiB easily. */
+const maximumRequestBytes = 32 * 1024 * 1024;
 const maximumAnswerBytes = 8 * 1024 * 1024;
 /** A streamed answer is passed straight on, so its size is a transfer bound, not memory. */
 const maximumStreamBytes = 64 * 1024 * 1024;
@@ -224,8 +225,8 @@ const maximumCallsAtOnce = 8;
 /**
  * How many requests this endpoint reads at once.
  *
- * A request is counted before its body is read, because a body may be a
- * megabyte and the cost of holding it starts long before the call it asks for
+ * A request is counted before its body is read, because a model request may
+ * be 32 MiB and the cost of holding it starts long before the call it asks for
  * is admitted.
  */
 const maximumRequestsAtOnce = 32;
@@ -309,7 +310,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return presented.every((key) => key === presented[0]) ? presented[0] : undefined;
 };
 
-const readBody = (request: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
+const readBody = (request: IncomingMessage, maximumBytes = 1024 * 1024): Promise<string> => new Promise((resolve, reject) => {
   const chunks: Buffer[] = [];
   let read = 0;
   let refused = false;
@@ -319,7 +320,7 @@ const readBody = (request: IncomingMessage): Promise<string> => new Promise((res
     // in proportion to the square of what they sent.
     if (refused) return;
     read += chunk.byteLength;
-    if (read > maximumRequestBytes) { refused = true; request.resume(); reject(new EndpointRefusal(413, "Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
+    if (read > maximumBytes) { refused = true; request.resume(); reject(new EndpointRefusal(413, `Connect accepts requests up to ${maximumBytes / (1024 * 1024)} MiB.`, "invalid_request")); return; }
     chunks.push(chunk);
   });
   request.on("end", () => {
