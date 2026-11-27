@@ -63,8 +63,9 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
       const status = error.code === "input_too_large" ? 413 : error.code === "input_busy" ? 503 : 502;
       throw new EndpointRefusal(status, error.message, status === 413 ? "invalid_request" : "upstream_unavailable", "not_sent");
     });
-    if (!isWireObject(terminal)) throw new Error("Hosted model terminal is invalid");
-    const status = isWireNumber(terminal.status) && Number.isSafeInteger(terminal.status) && terminal.status >= 100 && terminal.status <= 599 ? terminal.status : 200;
+    // Only a model answer carries a status. Any other terminal, such as a reconcile that found no answer, is a failure.
+    if (!isWireObject(terminal) || !isWireNumber(terminal.status) || !Number.isSafeInteger(terminal.status) || terminal.status < 100 || terminal.status > 599) throw new EndpointRefusal(502, "Enclavis did not finish this request. Ask again.", "upstream_unavailable");
+    const status = terminal.status;
     const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);
     if (terminalBody.byteLength + streamedBytes > maximumStreamBytes) throw new Error("Hosted model answer exceeded its bound");
     if (!started) {
