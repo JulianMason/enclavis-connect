@@ -296,6 +296,15 @@ export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, man
   return changed;
 };
 
+/** Records the version an attached agent now reports after it updated itself
+ * in place, only while the row is still attached at the generation it was
+ * read with. No digest holds the version, so nothing else moves. */
+export const recordAttachedBinaryVersion = (db: DatabaseSync, row: AttachmentRow, binaryVersion: string, at: string): boolean => {
+  const changed = Number(db.prepare("UPDATE attachments SET binary_version = ?, updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND binary_version = ?").run(binaryVersion, at, row.attachmentId, row.generation, row.binaryVersion).changes) === 1;
+  if (changed) projectionChanged(db);
+  return changed;
+};
+
 /** Turns a staged change into an attachment. A model-only generation carries
  * `skipped`; it never represents that value as a passed tool canary. When the
  * agent rewrote its file while proving itself, `rewritten` records those bytes

@@ -224,8 +224,9 @@ export const createLocalAgentAccess = ({
         const installation = await adapter.detect();
         if (installation === undefined || !installation.supported
           || installation.binaryPath !== row.binaryPath
-          || installation.binaryVersion !== row.binaryVersion
-          || installation.configPath !== row.configPath) return undefined;
+          || installation.configPath !== row.configPath
+          // A version the agent moved to by itself is checked and recorded where every pass is.
+          || (installation.binaryVersion !== row.binaryVersion && await attestedAttachment(row) === undefined)) return undefined;
         const source = await adapter.readSource(installation);
         if (!adapter.holdsConnect(source, modelOrigin(), row.generation)) return undefined;
         const runtime = agentId === "pi" ? (() => { const path = process.env.ENCLAVIS_CONNECT_PI_EXTENSION; return path !== undefined && isAbsolute(path) ? { piExtensionPath: path } : undefined; })() : undefined;

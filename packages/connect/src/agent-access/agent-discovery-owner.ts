@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
-import { liveAttachments, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { liveAttachments, recordAttachedBinaryVersion, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
 import { attachmentCredentialEffectDigest, packagedHelperCommand, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
@@ -59,16 +59,25 @@ const attachmentCredentials = new Map<string, CachedAttachmentCredential>();
 const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | undefined> => {
   try {
     const adapter = byId.get(row.agentId);
-    const discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
+    let discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
+    // An agent that updated itself in place left a new binary at the path it
+    // was found at. That binary is asked its version again rather than refused.
+    const seen = discovery?.status === "ready" ? discovery.installation : undefined;
+    const onDisk = seen === undefined ? undefined : binaryIdentity(seen.binaryPath);
+    if (adapter !== undefined && discovery?.status === "ready" && onDisk !== undefined && onDisk !== discovery.binaryIdentity) { await discover(adapter); discovery = discoveries.get(row.agentId); }
     const installation = discovery?.status === "ready" ? discovery.installation : undefined;
-    if (adapter === undefined || installation === undefined || discovery?.status !== "ready" || discovery.binaryIdentity === undefined || discovery.binaryIdentity !== binaryIdentity(installation.binaryPath) || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return undefined;
+    // A new version is the same attachment only while Connect still supports it.
+    const sameVersion = installation?.binaryVersion === row.binaryVersion;
+    if (adapter === undefined || installation === undefined || discovery?.status !== "ready" || discovery.binaryIdentity === undefined || discovery.binaryIdentity !== binaryIdentity(installation.binaryPath) || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || !(sameVersion || (installation.supported && row.lifecycleState === "attached"))) return undefined;
     // The stable helper link is resolved again at every delivery, so a link
     // moved since this daemon started no longer names its own sidecar.
     if (adapter.attachmentCredentialLeaf !== undefined && adapter.attachmentCredentialLeaf.command !== packagedHelperCommand()) return undefined;
     // Every address that would carry the pass must still be this daemon's, for
     // this generation. The owner's own settings beside Connect's lines are
     // theirs to change, and changing one does not move where the pass goes.
-    return adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row.generation) ? adapter : undefined;
+    if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row.generation)) return undefined;
+    if (!sameVersion && recordAttachedBinaryVersion(database, row, installation.binaryVersion, new Date().toISOString())) console.error(JSON.stringify({ event: "attachment_binary_updated", agentId: row.agentId, generation: row.generation, from: row.binaryVersion, to: installation.binaryVersion }));
+    return adapter;
   } catch { return undefined; }
 };
 

@@ -5,7 +5,7 @@ import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
-import { launchLeafIsSound } from "../agents/agent-adapter.js";
+import { agentDisplayName, launchLeafIsSound } from "../agents/agent-adapter.js";
 
 export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
@@ -92,7 +92,13 @@ export const requestAttachmentCredential = (agentId: string, generation: number,
   const suffix = `&generation=${generation}`;
   const req = request({ socketPath, path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}${suffix}`, method: "GET", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 32_768) req.destroy(new Error("credential response exceeded limit")); });
-    res.on("end", () => { trace("credential_helper_response_status", res.statusCode ?? 0); res.statusCode === 200 ? resolve(body) : reject(new Error("attachment credential unavailable")); });
+    res.on("end", () => {
+      trace("credential_helper_response_status", res.statusCode ?? 0);
+      if (res.statusCode === 200) { resolve(body); return; }
+      // A refused pass tells the owner, beside the trace lines, the one thing to do.
+      if (res.statusCode === 404) console.error(`Connect needs to repair its link to ${agentDisplayName(agentId) ?? "this harness"}. Open Enclavis Connect and choose Repair.`);
+      reject(new Error("attachment credential unavailable"));
+    });
   });
   req.once("socket", () => trace("credential_helper_socket_assigned"));
   req.setTimeout(timeoutMs, () => { trace("credential_helper_timeout"); req.destroy(new Error("credential helper timed out")); });
