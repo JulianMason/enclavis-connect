@@ -101,7 +101,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     return output.emit(bytes, () => { commit(); return response.write(bytes); });
   };
   let settlementReported = false;
-  const reportSettlement = (settlementClass: StreamSettlementClass): void => {
+  const reportSettlement = (settlementClass: StreamSettlementClass, error?: unknown): void => {
     if (settlementReported) return;
     settlementReported = true;
     console.error(JSON.stringify({
@@ -116,6 +116,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
       responseDoneObserved,
       lastEventClass,
       lastEventContractValid,
+      ...(error instanceof OutboundTransportError ? { transportCode: error.code ?? "none", transportPhase: error.phase ?? "none", dispatch: error.dispatch } : {}),
     }));
   };
   try {
@@ -210,7 +211,8 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     // Preserve failures proven before dispatch for Catalogue's bounded
     // retry grammar. Once output has started, or once the request may have
     // left Connect, the outer transport maps the error to effect_unknown.
-    if (!started && (error instanceof OutboundTransportError && error.dispatch === "not_sent" || error instanceof ModelDispatchabilityError || error instanceof EndpointRefusal && error.dispatch === "not_sent")) throw error;
+    if (!started && error instanceof OutboundTransportError && error.dispatch === "not_sent") { reportSettlement("transport_error", error); throw error; }
+    if (!started && (error instanceof ModelDispatchabilityError || error instanceof EndpointRefusal && error.dispatch === "not_sent")) throw error;
     // Codex hangs up once it holds a valid response.completed, while an
     // upstream that sends no [DONE] is still open. That answer was whole.
     if (completedForwarded && rewrite === undefined && (call.path === "/responses" || call.path === "/responses/compact") && explicitFailure === undefined && !malformed && response.destroyed && !(error instanceof EndpointRefusal)) {
@@ -228,7 +230,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
               : response.destroyed ? "downstream_closed"
                 : error instanceof OutboundTransportError ? "transport_error"
                   : "unexpected");
-    reportSettlement(settlementClass);
+    reportSettlement(settlementClass, error);
     if (started && !buffer) response.destroy();
     else if (output === undefined && error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
     else if (output === undefined) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));

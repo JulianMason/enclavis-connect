@@ -684,7 +684,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 witness?.saw(token, "model", model);
                 return { outcome: "completed", completion: "json", providerRequestId: answerProviderRequestId, usage: answerUsage };
               } catch (error) {
-                if (error instanceof OutboundTransportError) return error.dispatch === "not_sent" ? { outcome: "proved_not_dispatched", reason: "transport_not_sent" } : { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
+                if (error instanceof OutboundTransportError) return error.dispatch === "not_sent" ? { outcome: "proved_not_dispatched", reason: "transport_not_sent", ...(error.phase === undefined || error.code === "stopped" ? {} : { message: `Connect could not reach ${targetConnection.label}. Check the network connection.` }) } : { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
                 if (error instanceof ModelDispatchabilityError) return { outcome: "proved_not_dispatched", reason: error.reason };
                 if (error instanceof EndpointRefusal && error.dispatch === "not_sent") return { outcome: "proved_not_dispatched", reason: error.kind === "invalid_grant" ? "authority_changed_before_send" : error.kind === "credential_unavailable" || error.kind === "subscription_unavailable" ? "credential_unavailable_before_send" : error.kind === "unsupported_model_dialect" ? "unsupported_dialect_before_send" : "unsafe_endpoint_before_send", message: error.plain };
                 return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };

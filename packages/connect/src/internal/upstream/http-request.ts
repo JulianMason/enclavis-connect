@@ -2,19 +2,28 @@ import { request as insecureRequest } from "node:http";
 import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
+import { isIP } from "node:net";
+import { TLSSocket } from "node:tls";
 import { outboundAgent } from "./outbound-proxy.js";
 import { literalAddressIsPublic, publicLookup } from "./public-address.js";
 
 export type OutboundDispatchState = "not_sent" | "possibly_sent";
+/** The step a call was on when it failed. Before `request_written` no byte of the request had left Connect. */
+export type OutboundPhase = "lookup" | "connect" | "secure_connect" | "request_written" | "response_head";
 /** Why a call that had to reach a checked address did not go. */
 export type OutboundRefusal = "address_not_public" | "proxy_cannot_check";
 
 /** A transport failure carries the point at which the request could have left Connect. */
 export class OutboundTransportError extends Error {
-  constructor(message: string, readonly dispatch: OutboundDispatchState, readonly cause?: Error, readonly refusal?: OutboundRefusal) {
+  constructor(message: string, readonly dispatch: OutboundDispatchState, readonly cause?: Error, readonly refusal?: OutboundRefusal, readonly phase?: OutboundPhase) {
     super(message, { cause });
   }
+
+  /** The platform's error code, such as ENOTFOUND or ECONNREFUSED, or the name of Connect's own clock. */
+  get code(): string | undefined { return (this.cause as NodeJS.ErrnoException | undefined)?.code; }
 }
+
+const coded = (message: string, code: string): Error => Object.assign(new Error(message), { code });
 
 /**
  * The one outbound HTTP client.
@@ -129,7 +138,9 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     // destroyed request raises afterwards; that raise must not overturn an
     // answer this call already gave.
     let settled = false;
-    let dispatch: OutboundDispatchState = "not_sent";
+    const started = Date.now();
+    const host = target.hostname.replace(/^\[|\]$/g, "");
+    let phase: OutboundPhase = isIP(host) === 0 ? "lookup" : "connect";
     const send = target.protocol === "https:" ? secureRequest : insecureRequest;
     // Several standards-compliant public APIs (notably GitHub's published
     // OpenAPI 3.1 server) reject an otherwise valid request with no
@@ -145,16 +156,13 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     if (requireCheckedAddress === true && agent !== undefined) { reject(new OutboundTransportError("Connect cannot check this address through your proxy", "not_sent", undefined, "proxy_cannot_check")); return; }
     let request: ClientRequest;
     try {
-      // A synchronous constructor failure happens before request.end() and
-      // before this request can write a byte. Keep it retryable as not-sent;
-      // dispatch becomes possibly-sent immediately before request.end().
       request = send(
       {
         protocol: target.protocol,
         // An address written in IPv6 form arrives with its brackets. The core
         // client wants the address without them, and would otherwise look up
         // the brackets as if they were a name.
-        hostname: target.hostname.replace(/^\[|\]$/g, ""),
+        hostname: host,
         port: target.port,
         path: `${target.pathname}${target.search}`,
         method,
@@ -166,7 +174,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         ...(requireCheckedAddress !== undefined ? { agent: agent ?? false, lookup: publicLookup } : { agent }),
       },
       (response) => {
-        dispatch = "possibly_sent";
+        phase = "response_head";
         const received: Record<string, string> = {};
         for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
         // The bytes are kept as they arrived and read as text once, at the end.
@@ -251,9 +259,13 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     }
 
     function rejectTransport(error: Error): void {
-      // publicLookup refuses before any connection opens, so nothing was sent.
+      // Until the connection is open, and secure where it must be, no byte of
+      // the request can have left Connect, so the call is proved not sent.
+      const sent = phase === "request_written" || phase === "response_head";
       const notPublic = (error as NodeJS.ErrnoException).code === "ENOTPUBLIC";
-      reject(new OutboundTransportError(error.message, notPublic ? "not_sent" : dispatch, error, notPublic ? "address_not_public" : undefined));
+      const failed = new OutboundTransportError(error.message, sent ? "possibly_sent" : "not_sent", error, notPublic ? "address_not_public" : undefined, phase);
+      console.error(JSON.stringify({ event: "outbound_transport_failed", host, phase, code: failed.code ?? "none", dispatch: failed.dispatch, elapsedMs: Date.now() - started }));
+      reject(failed);
     }
 
     function fail(error: Error): void {
@@ -266,17 +278,23 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
 
     // Three clocks: one for a socket that goes quiet, one for the whole call,
     // and the socket's own. The middle one is never reset, so an upstream that
-    // answers one slow byte at a time still ends.
-    const expire = (): void => { request.destroy(new Error("the address did not answer in time")); };
+    // answers one slow byte at a time still ends. Each failure names its clock.
+    // The socket's own clock is the agent's while the socket connects: five
+    // seconds for Node's shared agent.
+    const expire = (): void => { request.destroy(coded("the address did not answer in time", "quiet_timeout")); };
     let deadline = setTimeout(expire, timeoutMs);
-    const ceiling = overallTimeoutMs === undefined ? undefined : setTimeout(() => { request.destroy(new Error("the call reached the longest time allowed")); }, overallTimeoutMs);
-    request.setTimeout(timeoutMs, expire);
+    const ceiling = overallTimeoutMs === undefined ? undefined : setTimeout(() => { request.destroy(coded("the call reached the longest time allowed", "call_timeout")); }, overallTimeoutMs);
+    request.setTimeout(timeoutMs, () => { request.destroy(coded("the address did not answer in time", "socket_timeout")); });
     request.on("error", fail);
-    stop?.addEventListener("abort", () => { request.destroy(new Error("the call was stopped")); }, { once: true });
+    request.once("socket", (socket) => {
+      // A kept socket is already open and secure.
+      if (!socket.connecting) { phase = "request_written"; return; }
+      socket.once("lookup", (error: Error | null) => { if (error === null) phase = "connect"; });
+      socket.once("connect", () => { phase = socket instanceof TLSSocket ? "secure_connect" : "request_written"; });
+      socket.once("secureConnect", () => { phase = "request_written"; });
+    });
+    stop?.addEventListener("abort", () => { request.destroy(coded("the call was stopped", "stopped")); }, { once: true });
 
-    // Calling end hands the request to Node's socket machinery. From here on,
-    // even a synchronous throw cannot prove that no provider effect occurred.
-    dispatch = "possibly_sent";
     try { request.end(body ?? undefined); } catch (error) { fail(error instanceof Error ? error : new Error("the outbound call failed")); }
   });
 
