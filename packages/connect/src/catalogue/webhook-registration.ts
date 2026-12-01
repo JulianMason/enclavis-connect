@@ -26,7 +26,7 @@ const TRIES = 14;
 const later = (tries: number): number => Math.min(5_000 * 2 ** tries, CHECK_MS);
 
 type Answer = { readonly status: number; readonly json: any };
-// ponytail: an address given in the environment is used only on this Mac's loopback, for a stand in; every real call keeps the address check, so a proxy that cannot be checked refuses it.
+// ponytail: an address given in the environment is used only on this Mac's loopback, for a stand in. A real provider's fixed host is checked as public on a direct call, and goes through the owner's proxy as the proxy resolves it, like a host the owner named.
 const apiOf = (provider: WebhookProvider): { readonly base: string; readonly checked: boolean } => {
   const given = process.env[`ENCLAVIS_CONNECT_PROVIDER_API_${provider.toUpperCase()}`];
   try { const url = new URL(given ?? ""); if (url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)) return { base: url.origin, checked: false }; } catch { /* the real address */ }
@@ -37,7 +37,7 @@ const call = async (provider: WebhookProvider, token: string, method: "GET" | "P
   const auth = provider === "linear" && token.startsWith("lin_api_") ? token : `Bearer ${token}`;
   const headers: Record<string, string> = { authorization: auth, accept: provider === "github" ? "application/vnd.github+json" : "application/json", "user-agent": "Enclavis-Connect", ...(provider === "github" ? { "x-github-api-version": "2022-11-28" } : {}) };
   if (body !== undefined) headers["content-type"] = form ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8";
-  const response = await sendOutbound({ url: `${base}${path}`, method, headers, ...(body === undefined ? {} : { body: form ? String(body) : JSON.stringify(body) }), timeoutMs: 10_000, overallTimeoutMs: 15_000, maximumBytes: 1_048_576, ...(checked ? { requireCheckedAddress: true as const } : {}) });
+  const response = await sendOutbound({ url: `${base}${path}`, method, headers, ...(body === undefined ? {} : { body: form ? String(body) : JSON.stringify(body) }), timeoutMs: 10_000, overallTimeoutMs: 15_000, maximumBytes: 1_048_576, ...(checked ? { requireCheckedAddress: "when_direct" as const } : {}) });
   let json: unknown;
   try { json = JSON.parse(response.body); } catch { json = undefined; }
   return { status: response.status, json };
