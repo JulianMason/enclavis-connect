@@ -59,7 +59,7 @@ function Telemetry() {
   const typed = address.trim();
   return (
     <div className="set wrap" data-find="set-telemetry">{ICONS.doctor}<span id="set-telemetry">Traces and logs<small>{line}</small></span>
-      <span className="changed quiet"><input className="sched-time" aria-label="Collector address" placeholder="http://localhost:4318" value={address} onChange={(event) => { setAddress(event.target.value); setSaid(undefined); }} spellCheck={false} autoComplete="off" />
+      <span className="changed quiet"><input className="sched-time grow" aria-label="Collector address" placeholder="http://localhost:4318" value={address} onChange={(event) => { setAddress(event.target.value); setSaid(undefined); }} spellCheck={false} autoComplete="off" />
       <input className="sched-time" type="password" aria-label="Headers" placeholder={now.headersSaved ? "Saved headers kept" : "Headers, as name=value"} value={headers} onChange={(event) => { setHeaders(event.target.value); setSaid(undefined); }} autoComplete="off" />
       <button type="button" className="btn" disabled={typed === "" || (typed === (now.source === "setting" ? now.endpoint : undefined) && headers === "")} onClick={() => void save({ endpoint: typed, ...(headers.trim() ? { headers: headers.trim() } : {}) })}>Save</button>
       {now.source !== "none" ? <button type="button" className="btn" onClick={() => void test()}>Send a test</button> : null}
