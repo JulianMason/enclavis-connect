@@ -1,4 +1,4 @@
-import { sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operations.js";
 
 /** The error codes with which a provider says this grant has ended (RFC 6749 5.2 invalid_grant, and the aliases some services use). */
@@ -11,6 +11,19 @@ export class KnownOAuthExchangeFailure extends Error {
 
 const errorCode = (body: string): string | undefined => {
   try { const code = (JSON.parse(body) as { error?: unknown }).error; return typeof code === "string" ? code.toLowerCase() : undefined; } catch { return undefined; }
+};
+
+/** The provider's own error and error_description (RFC 6749 5.2), cut to one short plain line. */
+const providerWords = (body: string): string | undefined => {
+  let answer: { error?: unknown; error_description?: unknown };
+  try { answer = JSON.parse(body) as typeof answer; } catch { return undefined; }
+  const words = [answer.error, answer.error_description].filter((part): part is string => typeof part === "string" && part.trim().length > 0).map((part) => part.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300));
+  return words.length === 0 ? undefined : words.join(": ");
+};
+/** RFC 6749 2.3.1: each part is form encoded before it joins the Basic header. */
+const basicCredentials = (clientId: string, clientSecret: string): string => {
+  const encoded = (value: string): string => new URLSearchParams([["", value]]).toString().slice(1);
+  return `Basic ${Buffer.from(`${encoded(clientId)}:${encoded(clientSecret)}`).toString("base64")}`;
 };
 
 const maximumJwtLength = 16 * 1024;
@@ -59,14 +72,17 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const accessField = ["access", "_token"].join("");
   const refreshField = ["refresh", "_token"].join("");
   const refreshGrant = ["refresh", "_token"].join("");
-  const isClaude = request.subscriptionProfile === "claude_subscription";
-  const form = request.kind === "authorization_code"
+  const isClaude = request.subscriptionProfile === "claude_subscription" && request.kind !== "client_credentials";
+  const form = request.kind === "client_credentials"
+    ? new URLSearchParams({ grant_type: "client_credentials", ...(request.scopes.length === 0 ? {} : { scope: request.scopes.join(" ") }), ...(request.audience === undefined ? {} : { audience: request.audience }), ...(request.clientAuthentication === "body" ? { client_id: request.clientId, client_secret: request.clientSecret } : {}) }).toString()
+    : request.kind === "authorization_code"
     ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
     : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), [refreshGrant]: request.refreshToken, ...(request.subscriptionProfile === "codex_subscription" ? { scope: "openid profile email" } : {}) }).toString();
+  if (request.kind === "client_credentials" && !mayCarryCredential(request.tokenEndpoint)) throw new KnownOAuthExchangeFailure("The token address must start with https, or be on this computer.");
   const response = await sendOutbound({
     url: request.tokenEndpoint,
     method: "POST",
-    headers: isClaude ? { "content-type": "application/json", accept: "application/json, text/plain, */*" } : { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    headers: isClaude ? { "content-type": "application/json", accept: "application/json, text/plain, */*" } : { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...(request.kind === "client_credentials" && request.clientAuthentication === "basic" ? { authorization: basicCredentials(request.clientId, request.clientSecret) } : {}) },
     body: isClaude ? JSON.stringify(request.kind === "authorization_code" ? { grant_type: "authorization_code", client_id: request.clientId, redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier, ...(request.state === undefined ? {} : { state: request.state }) } : { client_id: request.clientId, grant_type: refreshGrant, refresh_token: request.refreshToken, scope: "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload" }) : form,
     timeoutMs: 15_000,
     overallTimeoutMs: 30_000,
@@ -75,6 +91,10 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   // Providers commonly serve an HTML error document for a rejected or expired
   // code.  Classify the definite HTTP rejection before parsing a success
   // payload, so an error page never obscures the actual OAuth outcome.
+  if (request.kind === "client_credentials" && (response.status < 200 || response.status >= 300)) {
+    const words = providerWords(response.body);
+    throw new KnownOAuthExchangeFailure(words === undefined ? `The token address refused the client ID and secret (HTTP ${response.status}).` : `The token address said ${words.replace(/[.!]?$/, ".")}`);
+  }
   if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(`OAuth token endpoint rejected the ${request.kind === "authorization_code" ? "authorization code" : "refresh token"}`, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""));
   let body: Record<string, unknown>;
   try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("OAuth token endpoint returned invalid JSON"); }

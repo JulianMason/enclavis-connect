@@ -167,7 +167,7 @@ export const createGraphqlProtocolAdapter = (): ProtocolAdapter => ({
     try {
       const answer = await sendOutbound({ url: operation.endpoint, method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) }, body: JSON.stringify({ query: operation.query, variables: Object.keys(input).length === 0 ? undefined : input }), timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 });
       const response = parse(answer.body);
-      if (answer.status >= 400 && answer.status < 500) return { outcome: "refused", message: `The GraphQL endpoint returned HTTP ${answer.status}.` };
+      if (answer.status >= 400 && answer.status < 500) return { outcome: "refused", message: `The GraphQL endpoint returned HTTP ${answer.status}.`, ...(answer.status === 401 ? { unauthorized: true as const } : {}) };
       if (answer.status < 200 || answer.status > 299 || response === undefined) return { outcome: "uncertain", message: "The GraphQL endpoint did not return a complete JSON response." };
       if (Array.isArray(response.errors) && response.errors.length > 0) return operation.kind === "query" ? { outcome: "refused", message: "The GraphQL endpoint refused this query." } : { outcome: "uncertain", message: "The GraphQL mutation returned errors after dispatch." };
       const data = record(response.data);

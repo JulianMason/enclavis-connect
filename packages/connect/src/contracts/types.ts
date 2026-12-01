@@ -89,6 +89,8 @@ export type ConnectionCredentialInputV1 =
   /** A personal AgentCard connection token. It is kept in the OS credential store under the ordinary Connection lifecycle. */
   | { readonly kind: "agentcard_user_token"; readonly value: string }
   | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; /** Optional provider client material. It crosses this input boundary only and is stored in Keychain with the grant. */ readonly clientSecret?: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** The provider's RFC 7009 revocation endpoint. When it is set, removing the connection ends the grant at the provider too. */ readonly revocationEndpoint?: string; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
+  /** A machine to machine sign in (OAuth 2.0 client_credentials). The secret is stored in Keychain with each token Connect fetches. */
+  | { readonly kind: "client_credentials"; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret: string; readonly scopes: readonly string[]; readonly audience?: string; /** How the client proves itself: an HTTP Basic header (the default) or form body fields. */ readonly clientAuthentication?: "basic" | "body"; readonly deliveryAudience?: string }
   | { readonly kind: "none" }
   /** A tool source added by address: Connect asks the address whether it needs a sign in and, when it does, finds how from the provider's metadata. */
   | { readonly kind: "detect" };
@@ -108,7 +110,7 @@ export type ConnectionCommandV1 = (
   | { readonly kind: "select_model"; readonly connectionId: string; readonly modelKey: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   /** Changes a connection's address or API key in place, so its history, tools and rules stay. */
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } | Extract<ConnectionCredentialInputV1, { readonly kind: "client_credentials" }> }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
   | { readonly kind: "disconnect"; readonly connectionId: string }) & { readonly authorityId?: AuthorityIdV1 };
@@ -120,7 +122,7 @@ export type RedactedConnectionCommandV1 =
   | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1; readonly packageBinding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string } }
   | { readonly kind: "add_agentcard"; readonly label: string; readonly credential: { readonly kind: "agentcard_user_token" }; readonly providerContractDigest: string; readonly purchaseStatus: "setup_required" }
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key" } }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key" | "client_credentials" } }
   | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" } | { readonly kind: "edit_connection" }>;
 
 export type OwnerDecisionV1 = "approve" | "deny";
@@ -166,7 +168,7 @@ export interface ConnectionIdentityProjectionV1 {
 
 export type ConnectionHealthV1 = "ready" | "disabled" | "verification_required" | "staging" | "disconnected";
 export type ConnectionLifecycleStateV1 = "staging" | "connected" | "disabled" | "verification_required" | "disconnected";
-export type ConnectionCredentialMethodV1 = "api_key" | "oauth" | "agentcard_user_token" | "none";
+export type ConnectionCredentialMethodV1 = "api_key" | "oauth" | "client_credentials" | "agentcard_user_token" | "none";
 
 export interface ConnectionToolOperationDetailV1 {
   readonly operationKey: string;

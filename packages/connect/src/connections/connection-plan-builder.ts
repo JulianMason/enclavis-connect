@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
-import { normalizeOAuthAudience, oauthAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCredentialRefV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
+import { normalizeOAuthAudience, oauthAccountLabel, isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
@@ -22,13 +22,14 @@ const connectedTarget = (target: ModelRouteTargetV1, state: AuthorityState, data
   return connection.modelKey === target.upstreamModelId || listCatalogueModels(database).some((row) => row.connectionId === target.connectionId && row.connectionGeneration === target.connectionGeneration && row.operationKey === target.upstreamModelId);
 };
 
+type ClientCredentialsInput = Extract<ConnectionCredentialInputV1, { readonly kind: "client_credentials" }>;
 export type PlannedChange =
-  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
+  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> | ClientCredentialsInput }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft }
-  | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined };
+  | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: ClientCredentialsInput };
 
 type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" | "edit_connection" }>;
 type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" };
@@ -80,7 +81,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   if (command.kind === "reauthorize") {
     const source = state.toolSources.find((candidate) => candidate.connectionId === command.connectionId);
     if (source !== undefined) {
-      if (signIn === undefined || !isOAuthAccountLabel(source.accountLabel) || source.credentialLocator === undefined) return { reason: "conflict" };
+      if (signIn === undefined || !isOAuthAccountLabel(source.accountLabel) || isClientCredentialsAccountLabel(source.accountLabel) || source.credentialLocator === undefined) return { reason: "conflict" };
       return { change: { kind: "reauthorize", connectionId: source.connectionId, generation: source.generation, revision: source.revision, provider: signIn.provider, profile: "generic_oauth", locator: source.credentialLocator, oauth: signIn }, command, changes: [`reauthorize ${source.label}`, "preserve its existing connection, tools and rules", "authorize in your system browser", "replace its existing grant only after success"] };
     }
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
@@ -116,18 +117,22 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     // A sign in is bound to its address and changes through Sign in again; a program, a package or Built tools has no address to type.
     // A local program keeps its command and may only replace the environment it was imported with.
     const program = source !== undefined && parseStdioSource(source.source) !== undefined;
-    if (row === undefined || isOAuthAccountLabel(row.accountLabel) || source !== undefined && (source.protocol === "executable" || isBuiltToolsConnection(source) || source.source === AGENTCARD_MCP_ENDPOINT) || program && (command.address !== undefined || !isStdioEnvironment(secret))) return { reason: "invalid_command" };
+    // A machine to machine sign in has no browser step, so its client ID and secret change here like a key.
+    const machine = source !== undefined && isClientCredentialsAccountLabel(source.accountLabel);
+    const clientCredentials = command.credential?.kind === "client_credentials" ? command.credential : undefined;
+    if (clientCredentials !== undefined && (!machine || clientCredentials.deliveryAudience !== undefined) || machine && secret !== undefined) return { reason: "invalid_command" };
+    if (row === undefined || isOAuthAccountLabel(row.accountLabel) && !machine || source !== undefined && (source.protocol === "executable" || isBuiltToolsConnection(source) || source.source === AGENTCARD_MCP_ENDPOINT) || program && (command.address !== undefined || !isStdioEnvironment(secret))) return { reason: "invalid_command" };
     const before = model?.endpoint ?? source!.source;
     const address = command.address === undefined ? before : normalizedAddress(command.address.trim());
-    if (address === undefined || secret !== undefined && row.credentialKind !== "api_key" || address === before && secret === undefined || carriesSecret(secret, [address, command.address ?? ""])) return { reason: "invalid_command" };
+    if (address === undefined || secret !== undefined && row.credentialKind !== "api_key" || address === before && secret === undefined && clientCredentials === undefined || carriesSecret(secret ?? clientCredentials?.clientSecret, [address, command.address ?? "", clientCredentials?.tokenEndpoint ?? "", clientCredentials?.clientId ?? ""])) return { reason: "invalid_command" };
     const draft: ConnectionDraft | undefined = model !== undefined
       ? { kind: "add_model", provider: model.provider, endpoint: address, label: model.label, ...(model.modelKey === undefined ? {} : { modelKey: model.modelKey }), wireProfile: model.wireProfile }
       : source !== undefined && source.protocol !== "executable" ? { kind: "add_tool_source", protocol: source.protocol, source: address, label: source.label } : undefined;
     if (draft === undefined) return { reason: "invalid_command" };
     return {
-      change: { kind: "edit", draft, connectionId: row.connectionId, generation: row.generation, revision: row.revision, secret },
-      command: { kind: "edit_connection", connectionId: row.connectionId, ...(address === before ? {} : { address }), ...(secret === undefined ? {} : { credential: { kind: "api_key" as const } }) },
-      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : [`replace its ${program ? "environment" : "API key"} in the macOS credential store`]), "keep its history, tools and rules", "check the new details answer before saving anything"],
+      change: { kind: "edit", draft, connectionId: row.connectionId, generation: row.generation, revision: row.revision, secret, ...(clientCredentials === undefined ? {} : { clientCredentials }) },
+      command: { kind: "edit_connection", connectionId: row.connectionId, ...(address === before ? {} : { address }), ...(secret === undefined ? {} : { credential: { kind: "api_key" as const } }), ...(clientCredentials === undefined ? {} : { credential: { kind: "client_credentials" as const } }) },
+      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : [`replace its ${program ? "environment" : "API key"} in the macOS credential store`]), ...(clientCredentials === undefined ? [] : [`fetch a token from ${hostOf(clientCredentials.tokenEndpoint) ?? "the token address"} with the new client ID and secret`, "replace them in the macOS credential store"]), "keep its history, tools and rules", "check the new details answer before saving anything"],
     };
   }
   if (command.kind === "disconnect") {
@@ -153,7 +158,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const wireProfile: ModelWireProfile = command.wireProfile ?? "openai_compatible";
     const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
     const subscription = profile === undefined ? undefined : oauthSubscriptionDefinition(profile);
-    if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "agentcard_user_token" || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
+    if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "agentcard_user_token" || command.credential.kind === "client_credentials" || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
     if (holdsSubscription(database, state, profile)) return { reason: "already_connected" };
     return {
       change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : {}) },
@@ -189,7 +194,10 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   if (source === undefined) return { reason: "invalid_command" };
   const label = (command.label ?? defaultSourceLabel(source)).trim();
   if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
-  const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
+  const deliveryAudience = command.credential.kind === "oauth" || command.credential.kind === "client_credentials" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
+  // A machine to machine sign in reaches a tool source over http: MCP by address, OpenAPI or GraphQL.
+  const client = command.credential.kind === "client_credentials" ? command.credential : undefined;
+  if (client !== undefined && (!["mcp", "openapi", "graphql"].includes(command.protocol) || stdio !== undefined || client.deliveryAudience !== undefined && deliveryAudience === undefined || carriesSecret(client.clientSecret, [source, label, command.source, client.tokenEndpoint, client.clientId, client.audience ?? "", ...client.scopes]))) return { reason: "invalid_command" };
   // AgentCard is a user-token surface. OAuth discovery and organization
   // credentials are not valid admission paths for this exact endpoint.
   if (source === AGENTCARD_MCP_ENDPOINT || command.credential.kind === "agentcard_user_token") return { reason: "invalid_command" };
@@ -198,14 +206,18 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   const packageBinding = command.protocol === "executable" ? executableBinding(source, executableIntegrations) : undefined;
   if (command.protocol === "executable" && packageBinding === undefined) return { reason: "conflict" };
   const credential = command.credential.kind === "oauth" ? { ...command.credential, subscriptionProfile: profile! } : command.credential;
+  const signedIn = credential.kind === "oauth" || credential.kind === "client_credentials";
+  const ref: ConnectionCredentialRefV1 = credential.kind === "oauth" ? { kind: "oauth", provider: credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: profile! }
+    : credential.kind === "client_credentials" ? { kind: "oauth", provider: hostOf(credential.tokenEndpoint) ?? "token address", ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: "generic_oauth" }
+      : { kind: credential.kind as "api_key" | "none" };
   const draft: ConnectionDraft = command.protocol === "executable"
     ? { kind: "add_tool_source", protocol: "executable", source, label, packageBinding: packageBinding! }
     : { kind: "add_tool_source", protocol: command.protocol, source, label };
   return {
-    change: { kind: "add", draft, credentialKind: credential.kind === "oauth" ? "api_key" : credential.kind, secret, ...(credential.kind === "oauth" ? { oauth: credential } : {}) },
+    change: { kind: "add", draft, credentialKind: signedIn ? "api_key" : credential.kind, secret, ...(signedIn ? { oauth: credential } : {}) },
     command: command.protocol === "executable"
-      ? { kind: "add_tool_source", protocol: "executable", source, label, credential: credential.kind === "oauth" ? { kind: "oauth", provider: credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: profile! } : { kind: credential.kind }, packageBinding: packageBinding! }
-      : { kind: "add_tool_source", protocol: command.protocol, source, label, credential: credential.kind === "oauth" ? { kind: "oauth", provider: credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: profile! } : { kind: credential.kind as "api_key" | "none" } },
-    changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
+      ? { kind: "add_tool_source", protocol: "executable", source, label, credential: ref, packageBinding: packageBinding! }
+      : { kind: "add_tool_source", protocol: command.protocol, source, label, credential: ref },
+    changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : client !== undefined ? `fetch a token from ${hostOf(client.tokenEndpoint) ?? "the token address"} with your client ID and secret, and keep both in the macOS credential store` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
   };
 };

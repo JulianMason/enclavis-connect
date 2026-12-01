@@ -143,7 +143,7 @@ const post = async (talk: Conversation, payload: Record<string, unknown>, id?: n
 
 const ask = async (talk: Conversation, id: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
   const response = await post(talk, { jsonrpc: "2.0", id, method, params }, id);
-  if (response.status >= 400 && response.status < 500) throw Object.assign(new Error(`the tool source answered ${response.status}`), { code: -32000 });
+  if (response.status >= 400 && response.status < 500) throw Object.assign(new Error(`the tool source answered ${response.status}`), { code: -32000, status: response.status });
   if (response.status < 200 || response.status > 299 || (talk.secret !== undefined && carriesSecret(response.body, talk.secret))) return undefined;
   const envelope = answerFor(response, id);
   // A source may say its tool list changed inside the stream of any answer.
@@ -312,7 +312,8 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
  */
 export type ToolCallResult =
   | { readonly outcome: "answered"; readonly result: Readonly<Record<string, unknown>>; readonly toolsChanged?: true }
-  | { readonly outcome: "refused"; readonly message: string }
+  /** unauthorized: the source answered 401, so no tool ran and a fresh sign in may be tried once. */
+  | { readonly outcome: "refused"; readonly message: string; readonly unauthorized?: true }
   | { readonly outcome: "unreachable"; readonly message: string }
   | { readonly outcome: "uncertain"; readonly message: string };
 
@@ -350,7 +351,7 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       try {
         if (await openConversation(talk) === undefined) return { outcome: "refused", message: "the tool source did not open a session" };
       } catch (error) {
-        return { outcome: "refused", message: error instanceof Error ? `the tool source did not open a session: ${error.message}` : "the tool source did not open a session" };
+        return { outcome: "refused", message: error instanceof Error ? `the tool source did not open a session: ${error.message}` : "the tool source did not open a session", ...((error as { status?: unknown } | undefined)?.status === 401 ? { unauthorized: true as const } : {}) };
       }
       const remaining = timeLeft(endsAt, toolCallTimeoutMs);
       if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
@@ -364,7 +365,7 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       const code = (error as { code?: unknown } | undefined)?.code;
       if (typeof code === "number" && Number.isInteger(code) && code < 0) {
         const message = error instanceof Error ? error.message.replace(/^MCP error -?\d+:\s*/, "") : "the tool source refused this call";
-        return { outcome: "refused", message };
+        return { outcome: "refused", message, ...((error as { status?: unknown }).status === 401 ? { unauthorized: true as const } : {}) };
       }
       return failureOf(error);
     } finally {

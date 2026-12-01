@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionResultV1, ResultRejectReasonV1 } from "../contracts/types.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
+import { isClientCredentialsAccountLabel } from "../internal/credentials/oauth-audience.js";
+import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { rebuildCanaryCandidateProjection } from "../internal/persistence/tool-connection-store.js";
@@ -11,28 +13,35 @@ import type { PlannedChange } from "./connection-plan-builder.js";
 import { authorityDigest, authorityRevision, connectionWrite, readAuthorityState } from "./connection-writes.js";
 
 type Edit = Extract<PlannedChange, { readonly kind: "edit" }>;
-export type EditParts = { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly probe: UpstreamProbe; readonly protocols: ProtocolRegistry; readonly artifacts?: ArtifactStore; readonly recheck: (connectionId: string) => Promise<unknown> };
+export type EditParts = { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly oauth?: OAuthOperations; readonly probe: UpstreamProbe; readonly protocols: ProtocolRegistry; readonly artifacts?: ArtifactStore; readonly recheck: (connectionId: string) => Promise<unknown> };
 
 /**
- * Changes a connection's address or API key and keeps the connection itself, so
+ * Changes a connection's address, API key, or client ID and secret and keeps the connection itself, so
  * its calls, tools and rules stay with it. The new details are asked first;
  * nothing is stored unless they answer.
  */
-export const editConnectionInPlace = async ({ database, credentials, probe, protocols, artifacts, recheck }: EditParts, plan: { readonly planId: string; readonly planDigest: string }, change: Edit, at: Date): Promise<ConnectionResultV1> => {
+export const editConnectionInPlace = async ({ database, credentials, oauth, probe, protocols, artifacts, recheck }: EditParts, plan: { readonly planId: string; readonly planDigest: string }, change: Edit, at: Date): Promise<ConnectionResultV1> => {
   const refused = (reason: ResultRejectReasonV1, detail?: string): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId: plan.planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) }) as ConnectionResultV1;
   const state = readAuthorityState(database);
   const model = state.models.find((row) => row.connectionId === change.connectionId);
   const row = model ?? state.toolSources.find((candidate) => candidate.connectionId === change.connectionId);
   if (row === undefined || row.generation !== change.generation || row.revision !== change.revision) return refused("generation_conflict");
-  const locator = row.credentialKind === "api_key" ? credentialLocator(row.connectionId, "api_key", row.generation) : undefined;
+  const machine = isClientCredentialsAccountLabel(row.accountLabel);
+  const locator = row.credentialKind === "api_key" ? credentialLocator(row.connectionId, machine ? "oauth_grant" : "api_key", row.generation) : undefined;
+  // A machine to machine sign in fetches a token with the new client ID and secret first; the old grant goes back if anything after refuses.
+  const client = change.clientCredentials;
+  const grant = client !== undefined && locator !== undefined ? await credentials.read(locator).catch(() => undefined) : undefined;
+  const fetched = !machine || locator === undefined || oauth === undefined ? undefined : client === undefined ? await oauth.maintain({ connectionId: row.connectionId, grantLocator: locator })
+    : await oauth.acquire({ connectionId: row.connectionId, grantLocator: locator, tokenEndpoint: client.tokenEndpoint, clientId: client.clientId, clientSecret: client.clientSecret, scopes: client.scopes, ...(client.audience === undefined ? {} : { audience: client.audience }), clientAuthentication: client.clientAuthentication ?? "basic" });
+  if (client !== undefined && fetched?.status !== "refreshed") return refused("credential_rejected", fetched?.status === "unavailable" ? fetched.detail : undefined);
+  const restore = async (): Promise<void> => { if (grant !== undefined && locator !== undefined) await credentials.put(locator, grant).catch(() => undefined); };
   const kept = change.secret === undefined ? await readConnectionCredential(credentials, row).then((read) => read.secret, () => undefined) : undefined;
   const secret = change.secret ?? kept;
   if (locator !== undefined && secret === undefined) return refused("apply_failed");
   const write = connectionWrite(change.draft, { database, models: probe, protocols, artifacts, planId: plan.planId, planDigest: plan.planDigest, connectionId: row.connectionId, generation: row.generation, revision: row.revision, credentialKind: row.credentialKind, credentialLocator: row.credentialLocator, ...(model === undefined ? {} : { subscriptionProfile: model.subscriptionProfile, wireProfile: model.wireProfile }) });
   const verified = await write.verify(secret).catch(() => false as const);
-  if (verified === "credential_rejected") return refused(verified);
-  if (typeof verified === "object") return refused("source_refused", verified.refusal);
-  if (verified !== true) return refused("verification_failed");
+  const failed = verified === "credential_rejected" ? refused(verified) : typeof verified === "object" ? refused("source_refused", verified.refusal) : verified !== true ? refused("verification_failed") : undefined;
+  if (failed !== undefined) { await restore(); return failed; }
   const address = change.draft.kind === "add_model" ? change.draft.endpoint : change.draft.source;
   const before = model?.endpoint ?? ("source" in row ? row.source : undefined);
   const old = change.secret === undefined || locator === undefined ? undefined : await credentials.read(locator).catch(() => undefined);
@@ -50,6 +59,7 @@ export const editConnectionInPlace = async ({ database, credentials, probe, prot
       try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
       // The key goes back as it was, so a refused change leaves the connection whole.
       if (old !== undefined && locator !== undefined) await credentials.put(locator, old).catch(() => undefined);
+      await restore();
       return refused("apply_failed");
     }
   }

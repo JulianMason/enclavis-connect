@@ -20,6 +20,7 @@ import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
 import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
+import { Box, ClientCredentialsFields, clientCredential, EMPTY_CLIENT, type ClientDraft } from "./ClientCredentials";
 import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
 import { policyFor } from "./tool-words";
@@ -47,7 +48,7 @@ export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true; readonly clientCredentials?: true }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string; readonly browser?: true }
   | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly newPass?: true; readonly unavailableReason?: string; readonly repairWhy?: string; readonly inPlace?: true }
@@ -285,7 +286,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [protocol, setProtocol] = useState<ToolProtocolV1>(intent.kind === "add_tool_source" && intent.protocol ? intent.protocol : "mcp");
   const [source, setSource] = useState(intent.kind === "add_tool_source" ? intent.source ?? "" : intent.kind === "edit_connection" ? intent.address : "");
   const [secret, setSecret] = useState("");
-  const [way, setWay] = useState<"plan" | "key">(intent.kind === "add_model" && intent.signIn ? "plan" : "key");
+  const wayOf = (next: ProductIntent): "plan" | "key" | "client" => next.kind === "add_model" && next.signIn ? "plan" : next.kind === "edit_connection" && next.clientCredentials ? "client" : "key";
+  const [way, setWay] = useState(wayOf(intent));
+  const [client, setClient] = useState<ClientDraft>(EMPTY_CLIENT);
   const [more, setMore] = useState(false);
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
@@ -332,7 +335,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
     }
     setScopeDraft({});
-    setSecret(""); setWay(intent.kind === "add_model" && intent.signIn ? "plan" : "key"); setMore(false);
+    setSecret(""); setWay(wayOf(intent)); setClient(EMPTY_CLIENT); setMore(false);
   }, [intent]);
 
   /* A harness change lists the lines it writes before it is confirmed, so its
@@ -430,6 +433,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     setMessage(outcome.message ?? "Connect is waiting for another step.");
   };
   const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
+  /* A tool source over http may sign in machine to machine with a client ID and secret instead of a key. */
+  const signsIn = intent.kind === "add_tool_source" && ["mcp", "openapi", "graphql"].includes(protocol);
+  const machine = useMemo(() => way === "client" && (signsIn || intent.kind === "edit_connection" && intent.clientCredentials) ? clientCredential(client) : undefined, [client, intent, signsIn, way]);
   const draft = useMemo(() => {
     const typed = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) ?? "" : secret;
     const credential = typed ? { kind: "api_key" as const, value: typed } : { kind: "none" as const };
@@ -440,9 +446,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters };
       return { actionId: "connections.add", label: signIn.provider, input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
     }
-    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: secret ? credential : { kind: "detect" } } };
+    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: machine ?? (secret ? credential : { kind: "detect" }) } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
-    if (intent.kind === "edit_connection") return { actionId: "connections.edit", label: intent.label, input: { kind: "edit_connection", authorityId: intent.authorityId, connectionId: intent.connectionId, ...(source.trim() === intent.address ? {} : { address: source.trim() }), ...(secret ? { credential } : {}) } };
+    if (intent.kind === "edit_connection") return { actionId: "connections.edit", label: intent.label, input: { kind: "edit_connection", authorityId: intent.authorityId, connectionId: intent.connectionId, ...(source.trim() === intent.address ? {} : { address: source.trim() }), ...(machine ? { credential: machine } : secret ? { credential } : {}) } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId, ...(intent.newPass ? { newPass: true } : {}) } };
     if (intent.kind === "access_change") return { actionId: "toolkits.configure", label: intent.access.ownerLabel, input: accessCommand(intent.access, accessSelected, accessLimits) };
     if (intent.kind === "workbench_update") return { actionId: "workbench.update", label: "Harness Orchestration Pane", input: {} };
@@ -467,7 +473,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       return { actionId: "packages.install", label: intent.label, input };
     }
     return null;
-  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, signIn, source]);
+  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, machine, protocol, provider, secret, signIn, source]);
   /* A harness change with no lines to show cannot be confirmed: the owner
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
@@ -480,12 +486,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
      only Try again and Close. Connect looks at the keychain again when the
      sheet opens and on Try again, so an owner who has just unlocked it goes on
      without a restart. */
-  const keychainSay = keychain && (intent.kind === "add_model" || intent.kind === "add_tool_source" || intent.kind === "reauthorize" || intent.kind === "edit_connection" && intent.keyed) && !("unavailableReason" in intent && intent.unavailableReason) ? keychain : undefined;
+  const keychainSay = keychain && (intent.kind === "add_model" || intent.kind === "add_tool_source" || intent.kind === "reauthorize" || intent.kind === "edit_connection" && (intent.keyed || intent.clientCredentials)) && !("unavailableReason" in intent && intent.unavailableReason) ? keychain : undefined;
   const blocked = keychainSay?.blocks === true;
   const [checking, setChecking] = useState(false);
   const checkKeychain = () => { setChecking(true); void refresh().finally(() => setChecking(false)); };
   useEffect(() => { if (blocked) checkKeychain(); }, [intent]);
-  const valid = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) !== undefined : intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret)) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
+  const valid = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) !== undefined : intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret) || machine !== undefined) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) && (way !== "client" || !signsIn || machine !== undefined) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (newest: () => boolean = () => true): Promise<Pending | "expired" | undefined> => {
     if (!draft) return undefined;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -625,7 +631,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const keyHost = hostOfAddress((intent.kind === "add_model" ? endpoint : source).trim()) || undefined;
   const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : intent.kind === "edit_connection" ? "New API key (optional)" : "API key (optional)"} note={keyHost ? `Saved in your Mac keychain and sent only to ${keyHost}. Harnesses never see it.` : "Saved in your Mac keychain. Harnesses never see it."}><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
   const moreRow = <button type="button" className="a-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button>;
-  const keyFirst = listed ? <>{keyBox}{moreRow}</> : null;
+  const wayRow = signsIn ? <div className="field"><label id="cer-sign">How to connect</label><div className="seg" role="group" aria-labelledby="cer-sign">{([["key", "API key"], ["client", "Client ID and secret"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => setWay(key)}>{word}</button>)}</div></div> : null;
+  const credentialBox = <>{wayRow}{signsIn && way === "client" ? <ClientCredentialsFields draft={client} onDraft={setClient} /> : keyBox}</>;
+  const keyFirst = listed ? <>{credentialBox}{moreRow}</> : null;
 
   if (quiet) return null;
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
@@ -680,7 +688,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         </> : intent.kind === "edit_connection" ? <>
           {say("Connect checks the new details answer before it saves them. Calls and rules stay.")}
           <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} autoComplete="url" spellCheck={false} /></Box>
-          {intent.keyed ? keyBox : null}
+          {intent.clientCredentials ? <ClientCredentialsFields draft={client} onDraft={setClient} replacing /> : intent.keyed ? keyBox : null}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(intent.browser ? "Harnesses stop using Browser. Chrome removes the Browse extension at its next start." : intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[agentStep(intent)] ? <p className="ask" role="status">{AGENT_TESTING[agentStep(intent)]}</p> : intent.newPass && !intent.unavailableReason ? null : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
@@ -726,7 +734,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           </>}
         {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
           {unfolded && account ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]]) : null}
-          {listed ? null : keyBox}
+          {listed ? null : credentialBox}
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
@@ -761,11 +769,6 @@ const environmentText = (text: string): string | undefined => {
   const pairs = text.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line));
   return pairs.length > 0 && pairs.every((pair) => pair !== null) ? JSON.stringify(Object.fromEntries(pairs.map((pair) => [pair![1], pair![2]]))) : undefined;
 };
-
-const Box = ({ id, label, note, children }: { id: string; label: string; note?: string; children: ReactNode }) => <>
-  <div className="field"><label htmlFor={id}>{label}</label>{children}</div>
-  {note ? <p className="field-note">{note}</p> : null}
-</>;
 
 /** What the other app needs to reach Connect, and nothing it does not. */
 const handoff = (detail: Record<string, unknown>): (readonly [string, string, string])[] => {

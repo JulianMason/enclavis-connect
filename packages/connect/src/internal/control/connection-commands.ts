@@ -46,6 +46,9 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
     const credential: ConnectionCredentialInputV1 = { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, subscriptionProfile: value.subscriptionProfile === undefined ? "generic_oauth" : value.subscriptionProfile };
     return { ...credential, ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }), ...(value.revocationEndpoint === undefined ? {} : { revocationEndpoint: value.revocationEndpoint }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }), ...(Object.keys(parameters).length === 0 ? {} : { authorizationParameters: parameters }) };
   }
+  if (value.kind === "client_credentials" && text(value.tokenEndpoint) && text(value.clientId) && text(value.clientSecret) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.audience === undefined || text(value.audience)) && (value.clientAuthentication === undefined || value.clientAuthentication === "basic" || value.clientAuthentication === "body") && (value.deliveryAudience === undefined || text(value.deliveryAudience))) {
+    return { kind: "client_credentials", tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, clientSecret: value.clientSecret, scopes: value.scopes, clientAuthentication: value.clientAuthentication ?? "basic", ...(value.audience === undefined ? {} : { audience: value.audience }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }) };
+  }
   return undefined;
 };
 
@@ -127,8 +130,8 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
       return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", ...authority, connectionId: value.connectionId, modelKey: value.modelKey } : undefined;
     case "edit_connection": {
       const credential = value.credential === undefined ? undefined : parseConnectionCredential(value.credential);
-      if (!text(value.connectionId) || value.address !== undefined && !text(value.address) || value.credential !== undefined && credential?.kind !== "api_key" || value.address === undefined && value.credential === undefined) return undefined;
-      return { kind: "edit_connection", ...authority, connectionId: value.connectionId, ...(value.address === undefined ? {} : { address: value.address }), ...(credential?.kind === "api_key" ? { credential } : {}) };
+      if (!text(value.connectionId) || value.address !== undefined && !text(value.address) || value.credential !== undefined && credential?.kind !== "api_key" && credential?.kind !== "client_credentials" || value.address === undefined && value.credential === undefined) return undefined;
+      return { kind: "edit_connection", ...authority, connectionId: value.connectionId, ...(value.address === undefined ? {} : { address: value.address }), ...(credential?.kind === "api_key" || credential?.kind === "client_credentials" ? { credential } : {}) };
     }
     case "reauthorize":
     case "enable":

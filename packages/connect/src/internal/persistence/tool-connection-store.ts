@@ -5,7 +5,7 @@ import type { ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceD
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
-import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { policyForToolRecipe } from "../catalogue/tool-policy.js";
 import { identityProjection, type ConnectionCheckRecord } from "./model-connection-store.js";
 
@@ -371,7 +371,7 @@ export const connectionSecretField = (row: ToolConnectionRow): string => !isOAut
 
 export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[], check?: ConnectionCheckRecord): ToolSourceDetailProjectionV1 => ({
   source: row.source,
-  credentialMethod: row.source === AGENTCARD_MCP_ENDPOINT ? "agentcard_user_token" : isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
+  credentialMethod: row.source === AGENTCARD_MCP_ENDPOINT ? "agentcard_user_token" : isClientCredentialsAccountLabel(row.accountLabel) ? "client_credentials" : isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
   ...(row.credentialKind === "api_key" ? { credentialFields: [{ name: connectionSecretField(row), exposure: fieldExposure(connectionSecretField(row), []) }] } : {}),
   lifecycleState: row.lifecycleState,
   health: health(row),

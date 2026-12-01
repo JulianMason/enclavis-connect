@@ -37,7 +37,7 @@ type Fact = { readonly status: "available"; readonly value: unknown } | { readon
 const factValue = (fact: { readonly status: string; readonly value?: string } | undefined): string | undefined => fact?.status === "available" ? fact.value : undefined;
 const factField = (label: string, fact: Fact): Field[] =>
   fact?.status === "available" ? [[label, Array.isArray(fact.value) ? fact.value.join(", ") || "None" : String(fact.value)]] : [];
-const credentialText = (method: string | undefined): string => method === undefined ? UNKNOWN : method === "api_key" ? "API key" : method === "agentcard_user_token" ? "AgentCard sign in" : method === "oauth" ? "Signed in with the service" : "None needed";
+const credentialText = (method: string | undefined): string => method === undefined ? UNKNOWN : method === "api_key" ? "API key" : method === "agentcard_user_token" ? "AgentCard sign in" : method === "oauth" ? "Signed in with the service" : method === "client_credentials" ? "Client ID and secret" : "None needed";
 /* Programs never hold a sealed sign in field: they get a stand in, and Connect puts the real value in only when it calls the service. */
 const signInText = (method: string | undefined, fields: readonly { readonly name: string; readonly exposure: string }[] = []): string => {
   const plain = fields.filter((field) => field.exposure === "plain").map((field) => field.name.replaceAll("_", " "));
@@ -325,9 +325,9 @@ type ToolSourceStatus = ControlStatusV1["product"]["connections"]["toolSources"]
 /* Connect files the tools the owner made live here. It is not something they added, so it cannot be removed, and with no live tool it is not shown. */
 const builtTools = (source: ToolSourceStatus): boolean => source.authorityId === "local" && source.protocol === "custom" && source.detail?.source === "connect://built-tools";
 
-/* A key or address can change in place; a sign in, a program or Built tools cannot. */
+/* A key, a client ID and secret, or an address can change in place; a browser sign in, a program or Built tools cannot. */
 /* A local program keeps its command; one imported with an environment may replace it. */
-const editsOf = (authorityId: string, address: string | undefined, method: string | undefined, other = false) => authorityId === "local" && address !== undefined && !other && (method === "api_key" || method === "none") ? { edits: { address, keyed: method === "api_key", ...(address.startsWith("stdio:") ? { environment: true as const } : {}) } } : {};
+const editsOf = (authorityId: string, address: string | undefined, method: string | undefined, other = false) => authorityId === "local" && address !== undefined && !other && (method === "api_key" || method === "none" || method === "client_credentials") ? { edits: { address, keyed: method === "api_key", ...(address.startsWith("stdio:") ? { environment: true as const } : {}), ...(method === "client_credentials" ? { clientCredentials: true as const } : {}) } } : {};
 
 const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,

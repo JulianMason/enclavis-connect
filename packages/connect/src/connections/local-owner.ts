@@ -18,7 +18,7 @@ import type {
 } from "../contracts/types.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
-import { isOAuthAccountLabel, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
+import { isClientCredentialsAccountLabel, isOAuthAccountLabel, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import {
@@ -341,7 +341,7 @@ export const createLocalConnections = ({
   const addConnection = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "add" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1 | ReturnType<typeof plans.wait>> => {
     const planId = plan.planId;
     const staged = findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId);
-    if (staged?.lifecycleState === "staging" && isOAuthAccountLabel(staged.accountLabel) && oauth !== undefined) {
+    if (staged?.lifecycleState === "staging" && isOAuthAccountLabel(staged.accountLabel) && !isClientCredentialsAccountLabel(staged.accountLabel) && oauth !== undefined) {
       // The staging row stays until the sign in settles or the owner cancels it, so every answer short of that hands the plan back open.
       try {
         const challenge = await oauth.challengeForConnection(staged.connectionId);
@@ -379,7 +379,8 @@ export const createLocalConnections = ({
     const generation = 1;
     const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, change.oauth === undefined ? "api_key" : "oauth_grant", generation) : undefined;
     const stamp = at.toISOString();
-    const subscriptionProfile = change.oauth === undefined ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
+    const subscriptionProfile = change.oauth?.kind !== "oauth" ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
+    const accountLabel = change.oauth === undefined ? undefined : oauthAccountLabel(change.oauth.deliveryAudience, change.oauth.kind === "client_credentials");
     if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed"); if (change.oauth !== undefined && holdsSubscription(database, currentState(), subscriptionProfile)) return rejectedResult(planId, "generation_conflict");
     const revision = nextAuthorityRevision(database);
     const write = connectionWrite(change.draft, {
@@ -396,13 +397,13 @@ export const createLocalConnections = ({
       credentialLocator: locator?.account,
       subscriptionProfile,
       wireProfile: change.draft.kind === "add_model" ? change.draft.wireProfile : undefined,
-      ...(change.oauth === undefined ? {} : { accountLabel: oauthAccountLabel(change.oauth.deliveryAudience) }),
+      ...(accountLabel === undefined ? {} : { accountLabel }),
     });
     // The row names the credential before the credential exists. Everything
     // after this point is recoverable: the staging row is the durable record
     // of what to remove.
     write.stage(stamp);
-    if (change.oauth !== undefined) {
+    if (change.oauth?.kind === "oauth") {
       if (oauth === undefined || oauthRedirectFor(subscriptionProfile).length === 0 || locator === undefined) {
         write.discard();
         return rejectedResult(planId, "apply_failed");
@@ -434,9 +435,13 @@ export const createLocalConnections = ({
     let detail: string | undefined;
     try {
       if (locator !== undefined && change.secret !== undefined) await credentials.put(locator, change.secret);
+      // A machine to machine sign in fetches its first token now; the person who typed the client ID and secret is the consent.
+      const client = change.oauth?.kind === "client_credentials" ? change.oauth : undefined;
+      const fetched = client !== undefined && oauth !== undefined && locator !== undefined ? await oauth.acquire({ connectionId, grantLocator: locator, tokenEndpoint: client.tokenEndpoint, clientId: client.clientId, clientSecret: client.clientSecret, scopes: client.scopes, ...(client.audience === undefined ? {} : { audience: client.audience }), clientAuthentication: client.clientAuthentication ?? "basic" }) : undefined;
+      if (fetched?.status === "unavailable") { failure = "credential_rejected"; detail = fetched.detail; throw new Error("token fetch refused"); }
       // The upstream is asked, with the material as it was stored, before
       // the owner is told their agents can use it.
-      const credential = await readConnectionCredential(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
+      const credential = await readConnectionCredential(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel });
       const verified = (locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId);
       if (verified === "credential_rejected") failure = verified;
       if (typeof verified === "object") { failure = "source_refused"; detail = verified.refusal; }
@@ -470,8 +475,10 @@ export const createLocalConnections = ({
     } catch {
       // A credential store that refuses the key, or a write that fails, is a
       // settled refusal the owner can retry, never an internal error.
-      console.error(JSON.stringify({ event: "connection_apply_failed", kind: change.draft.kind }));
-      failure = "apply_failed";
+      if (failure !== "credential_rejected") {
+        console.error(JSON.stringify({ event: "connection_apply_failed", kind: change.draft.kind }));
+        failure = "apply_failed";
+      }
     }
     if (failure !== undefined) {
       // A cleanup that itself fails is not discarded: the staging row stays,
@@ -647,7 +654,7 @@ export const createLocalConnections = ({
       const expectedSourceDigest = authorityDigest(state);
       // Browser authorization has the same lifetime as the durable OAuth
       // operation. Normal confirmation plans stay deliberately short.
-      const timeToLiveMs = outcome.change.kind === "add" && outcome.change.oauth !== undefined
+      const timeToLiveMs = outcome.change.kind === "add" && outcome.change.oauth?.kind === "oauth"
         ? oauthPlanTimeToLiveMs
         : planTimeToLiveMs;
       const expiresAtMs = at.getTime() + timeToLiveMs;
@@ -710,7 +717,7 @@ export const createLocalConnections = ({
         // staging row before opening the system browser. Its second approval
         // settles that same row after the callback; it is not a conflicting
         // authority change.
-        const resumed = "staged" in open || open.resumed === true || (open.change.kind === "add" && open.change.oauth !== undefined
+        const resumed = "staged" in open || open.resumed === true || (open.change.kind === "add" && open.change.oauth?.kind === "oauth"
           && (findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId))?.lifecycleState === "staging");
         if (!resumed && expired(open, elapsedMs(), at.getTime())) { const answer = closeExpired(planId); return await plans.answered(planId, confirmation) ?? answer; }
         // An approval carries the instant it was made. One from before the plan
@@ -767,7 +774,7 @@ export const createLocalConnections = ({
               throw error;
             }
           }
-          if (plan.change.kind === "edit") return editConnectionInPlace({ database, credentials, probe, protocols: protocolRegistry, artifacts, recheck: (id) => recheckConnection(maintenanceParts, id) }, plan, plan.change, at);
+          if (plan.change.kind === "edit") return editConnectionInPlace({ database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, recheck: (id) => recheckConnection(maintenanceParts, id) }, plan, plan.change, at);
           if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
           if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
           if (plan.change.kind === "model_route") return configureModelRoute(plan, plan.change, state, at);

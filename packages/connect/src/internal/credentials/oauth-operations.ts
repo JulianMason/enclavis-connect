@@ -27,7 +27,18 @@ export interface OAuthBeginRequest {
   readonly grantLocator?: CredentialLocator;
 }
 
+/** What a machine to machine sign in sends to its token address. It lives only in Keychain once saved. */
+export interface OAuthClientCredentials {
+  readonly tokenEndpoint: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly scopes: readonly string[];
+  readonly audience?: string;
+  readonly clientAuthentication: "basic" | "body";
+}
+
 export type OAuthExchangeRequest =
+  | ({ readonly kind: "client_credentials"; readonly subscriptionProfile: OAuthSubscriptionProfile } & OAuthClientCredentials)
   | { readonly kind: "authorization_code"; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret?: string; readonly redirectUri: string; readonly code: string; readonly codeVerifier: string; readonly state?: string }
   | { readonly kind: "refresh_token"; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret?: string; readonly refreshToken: string };
 
@@ -44,11 +55,13 @@ export interface OAuthMaintenanceRequest {
   readonly grantLocator: CredentialLocator;
   /** A background pass renews this much sooner, so the sign in never runs out before the next pass. A renewal it starts and that fails is said, not hidden. */
   readonly earlyMs?: number;
+  /** The source refused the current token, so a machine to machine sign in fetches a new one whatever its expiry says. */
+  readonly force?: boolean;
 }
 
 export type OAuthMaintenanceResult =
   | { readonly status: "current" | "refreshed" }
-  | { readonly status: "unavailable"; readonly reason: "missing_grant" | "refresh_unavailable" | "refresh_failed" | "grant_ended" | "effect_unknown" | "refresh_in_progress" };
+  | { readonly status: "unavailable"; readonly reason: "missing_grant" | "refresh_unavailable" | "refresh_failed" | "grant_ended" | "effect_unknown" | "refresh_in_progress"; /** The token address's own words, when it refused. */ readonly detail?: string };
 
 export type OAuthOperationStatus =
   | { readonly status: "authorization_pending"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly expiresAt: string }
@@ -88,6 +101,8 @@ export interface OAuthOperations {
   readonly revocation?: (request: OAuthMaintenanceRequest) => Promise<(() => Promise<void>) | undefined>;
   /** Refreshes an expiring grant once through the durable operation fence. */
   maintain(request: OAuthMaintenanceRequest): Promise<OAuthMaintenanceResult>;
+  /** Fetches a machine to machine token with a client ID and secret and keeps both in the grant, so later fetches need nothing else. */
+  acquire(request: { readonly connectionId: string; readonly grantLocator: CredentialLocator } & OAuthClientCredentials): Promise<OAuthMaintenanceResult>;
   /** Expires overdue authorization staging without touching active dispatches. */
   reconcileExpiredAuthorizations(): Promise<void>;
   /** Clears terminal OS-store material and fences an interrupted dispatch. */
@@ -184,6 +199,10 @@ const valid = (request: OAuthBeginRequest): { readonly authorization: URL; reado
  * reconstruct request parameters from an old browser plan or SQLite state.
  */
 interface StoredGrant extends OAuthGrantMaterial {
+  readonly grant?: "client_credentials";
+  readonly scopes?: readonly string[];
+  readonly audience?: string;
+  readonly clientAuthentication?: "basic" | "body";
   readonly tokenEndpoint?: string;
   readonly clientId?: string;
   readonly clientSecret?: string;
@@ -216,7 +235,15 @@ const storedGrant = (value: string | undefined): StoredGrant | undefined => {
 };
 
 const needsRefresh = (grant: StoredGrant, now: Date, earlyMs = 0): boolean =>
-  grant.expiresAt === undefined || Date.parse(grant.expiresAt) <= now.getTime() + refreshSkewMs + earlyMs;
+  grant.expiresAt === undefined ? grant.grant !== "client_credentials" : Date.parse(grant.expiresAt) <= now.getTime() + refreshSkewMs + earlyMs;
+
+const plainText = (value: unknown, limit: number): value is string => typeof value === "string" && value.length > 0 && value.length <= limit && !/[\r\n]/.test(value);
+/** The one check for client credentials, as typed and as stored. A token address may be https or this computer only. */
+const validClientCredentials = (value: Partial<Record<keyof OAuthClientCredentials, unknown>>): OAuthClientCredentials | undefined => {
+  const scopes = Array.isArray(value.scopes) ? [...new Set(value.scopes.map((scope) => typeof scope === "string" ? scope.trim() : ""))] : undefined;
+  if (!plainText(value.tokenEndpoint, maximumTextLength) || safeUrl(value.tokenEndpoint, true) === undefined || !plainText(value.clientId, 512) || !plainText(value.clientSecret, 512) || value.audience !== undefined && !plainText(value.audience, maximumTextLength) || value.clientAuthentication !== "basic" && value.clientAuthentication !== "body" || scopes === undefined || scopes.length > 32 || scopes.some((scope) => !plainText(scope, 256) || /\s/.test(scope))) return undefined;
+  return { tokenEndpoint: value.tokenEndpoint, clientId: value.clientId.trim(), clientSecret: value.clientSecret, scopes, ...(value.audience === undefined ? {} : { audience: value.audience }), clientAuthentication: value.clientAuthentication };
+};
 
 /**
  * The private OAuth lifecycle beneath Connections.
@@ -251,6 +278,47 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     mutations.set(operationId, settled);
     void settled.then(() => { if (mutations.get(operationId) === settled) mutations.delete(operationId); });
     return current;
+  };
+
+  /**
+   * The durable dispatch fence for one token request on a connection. A
+   * concurrent maintainer holds it, so this caller sends nothing. A fence no
+   * call in this process holds was left by a crash (one connectd owns the
+   * database), so it closes as effect unknown, the grant stays, and this call
+   * takes the fence and tries once.
+   */
+  const takeFence = (operationId: string, connectionId: string, provider: string, subscriptionProfile: OAuthSubscriptionProfile, grantLocator: CredentialLocator, requestDigest: string): boolean => {
+    const fence = (): boolean => {
+      const stamp = now().toISOString();
+      try {
+        database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, subscription_profile, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'refresh', ?, ?, 'dispatching', NULL, ?, NULL, ?, ?, NULL, ?, ?)")
+          .run(operationId, connectionId, provider, subscriptionProfile, grantLocator.account, requestDigest, new Date(now().getTime() + authorizationLifetimeMs).toISOString(), stamp, stamp);
+        return true;
+      } catch { return false; }
+    };
+    if (fence()) return true;
+    const left = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'refresh' AND lifecycle_state = 'dispatching'").get(connectionId) as { operation_id?: string } | undefined;
+    return left?.operation_id !== undefined && !mutations.has(left.operation_id) && mark(left.operation_id, "effect_unknown", "effect_unknown", ["dispatching"]) && fence();
+  };
+
+  /** A machine to machine token: the client ID and secret fetch it, and are kept with it, so the next one needs nothing else. */
+  const fetchClientToken = async (connectionId: string, grantLocator: CredentialLocator, client: OAuthClientCredentials, current: StoredGrant | undefined, force: boolean): Promise<OAuthMaintenanceResult> => {
+    const operationId = newId();
+    return await withOperationLease(operationId, async () => {
+      if (!takeFence(operationId, connectionId, new URL(client.tokenEndpoint).host.slice(0, 128), "generic_oauth", grantLocator, digest(JSON.stringify({ connectionId, tokenEndpoint: client.tokenEndpoint, clientId: client.clientId })))) return { status: "unavailable", reason: "refresh_in_progress" };
+      try {
+        const fetched = await exchange({ kind: "client_credentials", subscriptionProfile: "generic_oauth", ...client });
+        if (!fetched.accessToken || fetched.accessToken.length > 16_384) throw new KnownOAuthExchangeFailure("The token address sent a token Connect cannot use.");
+        await credentials.put(grantLocator, JSON.stringify({ accessToken: fetched.accessToken, ...(fetched.expiresAt === undefined ? {} : { expiresAt: fetched.expiresAt }), grant: "client_credentials", ...client }));
+        return mark(operationId, "succeeded", undefined, ["dispatching"]) ? { status: "refreshed" } : { status: "unavailable", reason: "effect_unknown" };
+      } catch (error) {
+        const known = error instanceof KnownOAuthExchangeFailure;
+        mark(operationId, known ? "failed" : "effect_unknown", known ? "exchange_failed" : "effect_unknown", ["dispatching"]);
+        // A token that still works keeps working, unless the source just refused it; the next call or pass fetches again.
+        if (!force && current?.expiresAt !== undefined && Date.parse(current.expiresAt) > now().getTime()) return { status: "current" };
+        return { status: "unavailable", reason: "refresh_failed", detail: known ? error.message : "Connect could not get a token from the token address." };
+      }
+    });
   };
 
   let owner: OAuthOperations;
@@ -439,9 +507,16 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       return { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, subscriptionProfile, expiresAt: raw.expires_at, authorizationUrl: authorization.toString() };
     },
 
-    maintain: async ({ connectionId, grantLocator, earlyMs }) => {
+    acquire: async ({ connectionId, grantLocator, ...typed }) => {
+      const client = validClientCredentials(typed);
+      return client === undefined ? { status: "unavailable", reason: "missing_grant", detail: typeof typed.tokenEndpoint === "string" && safeUrl(typed.tokenEndpoint, true) === undefined ? "The token address must start with https, or be on this computer." : "Check the token address, client ID and secret." } : await fetchClientToken(connectionId, grantLocator, client, undefined, true);
+    },
+
+    maintain: async ({ connectionId, grantLocator, earlyMs, force = false }) => {
       const current = storedGrant(await credentials.read(grantLocator));
       if (current === undefined) return { status: "unavailable", reason: "missing_grant" };
+      const client = current.grant === "client_credentials" ? validClientCredentials(current) : undefined;
+      if (client !== undefined) return force || needsRefresh(current, now(), earlyMs) ? await fetchClientToken(connectionId, grantLocator, client, current, force) : { status: "current" };
       if (!needsRefresh(current, now(), earlyMs)) return { status: "current" };
       // A sign in that cannot renew still works until it runs out, however early a background pass asks.
       if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return earlyMs !== undefined && !needsRefresh(current, now()) ? { status: "current" } : { status: "unavailable", reason: "refresh_unavailable" };
@@ -455,23 +530,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const refreshToken = current.refreshToken;
       const operationId = newId();
       return await withOperationLease(operationId, async () => {
-        const stamp = now().toISOString();
-        const fence = (): boolean => {
-          try {
-            database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, subscription_profile, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'refresh', ?, ?, 'dispatching', NULL, ?, NULL, ?, ?, NULL, ?, ?)")
-              .run(operationId, connectionId, provider, subscriptionProfile, grantLocator.account, digest(JSON.stringify({ connectionId, provider, subscriptionProfile, tokenEndpoint, clientId })), new Date(now().getTime() + authorizationLifetimeMs).toISOString(), stamp, stamp);
-            return true;
-          } catch { return false; }
-        };
-        if (!fence()) {
-          // A concurrent maintainer has a durable dispatch fence. This caller
-          // must neither issue another token request nor use an expiring token.
-          // A fence no call in this process holds was left by a crash (one
-          // connectd owns the database), so it closes as effect unknown, the
-          // grant stays, and this call takes the fence and tries once.
-          const left = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'refresh' AND lifecycle_state = 'dispatching'").get(connectionId) as { operation_id?: string } | undefined;
-          if (left?.operation_id === undefined || mutations.has(left.operation_id) || !mark(left.operation_id, "effect_unknown", "effect_unknown", ["dispatching"]) || !fence()) return { status: "unavailable", reason: "refresh_in_progress" };
-        }
+        // A caller that cannot take the fence must neither issue another token request nor use an expiring token.
+        if (!takeFence(operationId, connectionId, provider, subscriptionProfile, grantLocator, digest(JSON.stringify({ connectionId, provider, subscriptionProfile, tokenEndpoint, clientId })))) return { status: "unavailable", reason: "refresh_in_progress" };
         try {
           const refreshed = await exchange({ kind: "refresh_token", subscriptionProfile, tokenEndpoint, clientId, ...(clientSecret === undefined ? {} : { clientSecret }), refreshToken });
           if (!refreshed.accessToken || refreshed.accessToken.length > 16_384 || (refreshed.refreshToken !== undefined && refreshed.refreshToken.length > 16_384)) throw new Error("OAuth refresh returned invalid grant material");

@@ -1,0 +1,40 @@
+import type { ReactNode } from "react";
+
+import { hostOfAddress } from "../data/catalogue-address";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
+
+/** A machine to machine sign in as the person types it. The secret is kept only until the change is saved. */
+export type ClientDraft = { readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret: string; readonly scope: string; readonly audience: string; readonly send: "basic" | "body" };
+export const EMPTY_CLIENT: ClientDraft = { tokenEndpoint: "", clientId: "", clientSecret: "", scope: "", audience: "", send: "basic" };
+
+/** The credential Connect asks for, once the token address, client ID and secret are all there. */
+export const clientCredential = (draft: ClientDraft) => draft.tokenEndpoint.trim() && draft.clientId.trim() && draft.clientSecret ? {
+  kind: "client_credentials" as const,
+  tokenEndpoint: draft.tokenEndpoint.trim(),
+  clientId: draft.clientId.trim(),
+  clientSecret: draft.clientSecret,
+  scopes: draft.scope.split(/\s+/).filter(Boolean),
+  clientAuthentication: draft.send,
+  ...(draft.audience.trim() ? { audience: draft.audience.trim() } : {}),
+} : undefined;
+
+export const Box = ({ id, label, note, children }: { id: string; label: string; note?: string; children: ReactNode }) => <>
+  <div className="field"><label htmlFor={id}>{label}</label>{children}</div>
+  {note ? <p className="field-note">{note}</p> : null}
+</>;
+
+export const ClientCredentialsFields = ({ draft, onDraft, replacing }: { draft: ClientDraft; onDraft: (next: ClientDraft) => void; replacing?: boolean }) => {
+  const set = (key: keyof ClientDraft) => (value: string) => onDraft({ ...draft, [key]: value });
+  const host = hostOfAddress(draft.tokenEndpoint.trim()) || undefined;
+  return <>
+    {replacing ? <p className="field-note">Leave these empty to keep the saved client ID and secret.</p> : null}
+    <Box id="cer-token" label="Token address"><input id="cer-token" value={draft.tokenEndpoint} onChange={(event) => set("tokenEndpoint")(event.target.value)} placeholder="https://auth.example.com/oauth/token" autoComplete="url" spellCheck={false} /></Box>
+    <Box id="cer-client" label="Client ID"><input id="cer-client" value={draft.clientId} onChange={(event) => set("clientId")(event.target.value)} autoComplete="off" spellCheck={false} /></Box>
+    <Box id="cer-client-secret" label="Client secret" note={host ? `Saved in your Mac keychain and sent only to ${host}. Harnesses never see it.` : "Saved in your Mac keychain. Harnesses never see it."}><input id="cer-client-secret" value={draft.clientSecret} onChange={(event) => set("clientSecret")(event.target.value)} type="password" autoComplete="off" /></Box>
+    <Box id="cer-scope" label="Scope (optional)"><input id="cer-scope" value={draft.scope} onChange={(event) => set("scope")(event.target.value)} placeholder="read write" autoComplete="off" spellCheck={false} /></Box>
+    <Box id="cer-audience" label="Audience (optional)"><input id="cer-audience" value={draft.audience} onChange={(event) => set("audience")(event.target.value)} autoComplete="off" spellCheck={false} /></Box>
+    <Box id="cer-send" label="How to send the secret" note="Most token addresses take it in the header. If yours refuses it, try the form body.">
+      <Select value={draft.send} onValueChange={set("send")}><SelectTrigger id="cer-send"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="basic">In the header</SelectItem><SelectItem value="body">In the form body</SelectItem></SelectContent></Select>
+    </Box>
+  </>;
+};
