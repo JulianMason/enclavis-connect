@@ -14,6 +14,7 @@ import { relabelBuiltTools } from "../persistence/built-tool-store.js";
 import { startFollowingHarnessSettings } from "../trust/trust-inherit.js";
 import { TRUST, trustAmount } from "../trust/trust-settings.js";
 import { startEventSender } from "../../catalogue/event-hooks.js";
+import { startTelemetryExport } from "../upstream/otlp-export.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
@@ -333,6 +334,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     relabelBuiltTools(database.database, new Date().toISOString());
     startScheduleRunner(database.database, localCatalogue);
     startEventSender(database.database, credentials);
+    await startTelemetryExport(database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.
     startFollowingHarnessSettings(database.database);
     await packages.reconcile?.();

@@ -42,6 +42,12 @@ export interface Holds {
   commandLine(): Promise<CommandLineV1>;
   /** Links or removes them; answers Connect's reason when it did not. */
   changeCommandLine(op: "link" | "shell" | "remove"): Promise<string | undefined>;
+  /** Where Connect sends traces and logs, and whether that came from this window or the environment. Header values never come back. */
+  telemetry(): Promise<{ readonly source: "setting" | "environment" | "none"; readonly endpoint?: string; readonly headersSaved: boolean }>;
+  /** Saves or clears the address; headers left out keep the saved ones. Answers Connect's reason when it did not. */
+  setTelemetry(setting: { readonly endpoint: string; readonly headers?: string } | null): Promise<string | undefined>;
+  /** Sends one empty batch and answers what the collector said. */
+  testTelemetry(): Promise<{ readonly sent: boolean; readonly message: string }>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -153,6 +159,15 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     changeCommandLine: async (op) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.command_line", operation: "commit", input: { op } }); return undefined; }
       catch (error) { return said(error); }
+    },
+    telemetry: async () => transport.action({ schema: "connect.control.v1", actionId: "product.telemetry", operation: "query", input: {} }),
+    setTelemetry: async (setting) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "product.telemetry", operation: "commit", input: { setting } }); return undefined; }
+      catch (error) { return said(error); }
+    },
+    testTelemetry: async () => {
+      try { return await transport.action({ schema: "connect.control.v1", actionId: "product.telemetry", operation: "commit", input: { test: true } }); }
+      catch (error) { return { sent: false, message: said(error) }; }
     },
   }), [status?.paused, held, holding, scopes, notes, rules, origin, refresh, transport]);
 }

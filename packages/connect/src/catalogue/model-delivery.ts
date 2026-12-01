@@ -8,6 +8,7 @@ import type { InvocationArtifactOutputV1, InvocationOutcomeV1, ModelRouteTargetV
 import { admitModelInvocation, currentModelAttempt, markModelOutputStarted, retryModelInvocation, settleModelInvocation, type ModelAttemptSettlement, type ModelInvocationAdmissionInput, type ModelUsageV1 } from "../internal/persistence/invocation-store.js";
 import type { ModelTargetEligibilityOwnerV1 } from "../internal/persistence/model-connection-store.js";
 import { canonicalJson as canonicalizeJson } from "../internal/canonical-json.js";
+import { withCall } from "../internal/upstream/call-trace.js";
 
 export interface ModelDeliveryRequestV1 {
   readonly identity: ModelInvocationAdmissionInput["identity"];
@@ -206,7 +207,7 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
       };
       try {
         let physical: ModelPhysicalResultV1;
-        try { physical = await request.transport(lease, output); }
+        try { physical = await withCall(admission.invocationId, () => request.transport(lease, output)); }
         catch { physical = { outcome: "effect_unknown", reason: "connection_lost", outputStarted: emitted.started }; }
         if (physical.outcome === "completed") {
           if (physical.completion === "json" && emitted.json === undefined || physical.completion === "stream" && emitted.stream === undefined) physical = { outcome: "effect_unknown", reason: "process_crash", outputStarted: emitted.started };

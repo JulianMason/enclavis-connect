@@ -40,6 +40,34 @@ function HarnessPort() {
   );
 }
 
+/** The person's own OpenTelemetry collector. Connect sends it a trace for each call and its log lines; header values stay in the keychain and never come back here. */
+function Telemetry() {
+  const holds = useHolds();
+  const [now, setNow] = useState<Awaited<ReturnType<NonNullable<typeof holds>["telemetry"]>>>();
+  const [address, setAddress] = useState("");
+  const [headers, setHeaders] = useState("");
+  const [said, setSaid] = useState<string>();
+  const ready = holds !== null;
+  const read = async () => { if (!holds) return; const next = await holds.telemetry(); setNow(next); setAddress(next.source === "setting" ? next.endpoint ?? "" : ""); setHeaders(""); };
+  useEffect(() => { void read().catch(() => undefined); }, [ready]);
+  if (!holds || now === undefined) return null;
+  const save = async (setting: { endpoint: string; headers?: string } | null) => { setSaid(await holds.setTelemetry(setting)); await read(); };
+  const test = async () => { setSaid((await holds.testTelemetry()).message); };
+  const line = said ?? (now.source === "setting" ? `Connect sends a trace for each call, and its log lines, to ${now.endpoint}.${now.headersSaved ? " Your headers are in your Mac keychain." : ""}`
+    : now.source === "environment" ? `Connect sends to ${now.endpoint}, set by OTEL_EXPORTER_OTLP_ENDPOINT. An address here replaces it.`
+    : "Connect can send a trace for each call, and its log lines, to your own collector. Activity shows the timing of each call.");
+  const typed = address.trim();
+  return (
+    <div className="set wrap" data-find="set-telemetry">{ICONS.doctor}<span id="set-telemetry">Traces and logs<small>{line}</small></span>
+      <span className="changed quiet"><input className="sched-time" aria-label="Collector address" placeholder="http://localhost:4318" value={address} onChange={(event) => { setAddress(event.target.value); setSaid(undefined); }} spellCheck={false} autoComplete="off" />
+      <input className="sched-time" type="password" aria-label="Headers" placeholder={now.headersSaved ? "Saved headers kept" : "Headers, as name=value"} value={headers} onChange={(event) => { setHeaders(event.target.value); setSaid(undefined); }} autoComplete="off" />
+      <button type="button" className="btn" disabled={typed === "" || (typed === (now.source === "setting" ? now.endpoint : undefined) && headers === "")} onClick={() => void save({ endpoint: typed, ...(headers.trim() ? { headers: headers.trim() } : {}) })}>Save</button>
+      {now.source !== "none" ? <button type="button" className="btn" onClick={() => void test()}>Send a test</button> : null}
+      {now.source === "setting" ? <button type="button" className="btn" onClick={() => void save(null)}>Clear</button> : null}</span>
+    </div>
+  );
+}
+
 /** Puts connect and enclavis-connect in ~/.local/bin, adds the line that makes the shell look there, or takes both away. Adding takes the Connect window. */
 function CommandLine({ off }: { off?: string }) {
   const holds = useHolds();
@@ -144,6 +172,7 @@ export function Settings({ actions, health, onAction }: {
         <h2>Diagnostics</h2>
         <div className="list">
           <div className="set" data-find="set-diagnostics">{ICONS.doctor}<span>Health checks and the support file</span>{button(diagnostics, "Open diagnostics")}</div>
+          <Telemetry />
         </div>
       </section>
     </div>

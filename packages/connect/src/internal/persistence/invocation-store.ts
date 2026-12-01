@@ -7,6 +7,7 @@ import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "../agents/wire-value.js";
 import { canonicalJson } from "../canonical-json.js";
+import { traceMark } from "../upstream/call-trace.js";
 import { durationWords, trustAmount, trustValue } from "../trust/trust-settings.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { parseStoredHostedProviderEffect, type HostedProviderEffectV1 } from "../../connections/hosted-provider-effect.js";
@@ -155,6 +156,7 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
     return existing.lifecycle_state === "accepted" ? { status: "accepted", invocationId: identity.invocationId } : { status: "replay", outcome: replay(existing) };
   }
   db.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)").run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.requestInline, identity.policyContext, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
+  traceMark(identity.invocationId, "begun");
   return { status: "accepted", invocationId: identity.invocationId };
 };
 
@@ -393,7 +395,11 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
 /** How long a call waited on the tool itself, added up over its tries, so Activity can tell it apart from Connect's own time. */
 export const recordUpstreamWait = (db: DatabaseSync, invocationId: string, ms: number): void => { db.prepare("UPDATE invocations SET upstream_ms = COALESCE(upstream_ms, 0) + ? WHERE invocation_id = ?").run(Math.max(0, Math.round(ms)), invocationId); };
 export const markConnectionCheck = (db: DatabaseSync, invocationId: string): void => { db.prepare("UPDATE invocations SET connection_check = 1 WHERE invocation_id = ?").run(invocationId); };
-export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
+export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => {
+  const claimed = db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
+  if (claimed) traceMark(invocationId, "dispatched");
+  return claimed;
+};
 export const replayInvocation = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined ? undefined : replay(existing); };
 /** A harness reads its own call back; a request id from an approval needs no continuation id. */
 export const replayInvocationForAttachment = (db: DatabaseSync, invocationId: string, continuationId: string | undefined, attachmentId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined || existing.attachment_id !== attachmentId || (continuationId !== undefined && existing.continuation_id !== continuationId) ? undefined : replay(existing); };
@@ -422,6 +428,7 @@ export const requestInvocationApproval = (db: DatabaseSync, invocationId: string
   if (existing.lifecycle_state !== "accepted") return { status: "settled", outcome: replay(existing) };
   const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'approval_pending', continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND continuation_id IS NULL").run(approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).changes;
   const stored = changed === 1 ? row(db, invocationId) : undefined; const made = stored === undefined ? undefined : continuation(stored);
+  if (made !== undefined) traceMark(invocationId, "asked");
   return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
 };
 
@@ -444,6 +451,7 @@ export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly in
   const existing = row(db, input.invocationId);
   if (existing?.lifecycle_state === "accepted" && existing.approval_decision === "approve" && input.decision === "approve" && existing.continuation_id === input.continuationId && existing.continuation_kind === "approval") return { status: "approved" };
   if (existing === undefined || existing.lifecycle_state !== "approval_pending" || existing.continuation_id !== input.continuationId || existing.continuation_kind !== "approval") return { status: "invalid" };
+  traceMark(input.invocationId, "answered");
   if (input.decision === "approve") return db.prepare("UPDATE invocations SET lifecycle_state = 'accepted', approval_decision = 'approve', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes === 1 ? { status: "approved" } : { status: "invalid" };
   const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(OWNER_DENIED_TEXT, at, input.invocationId, input.continuationId).changes;
   const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };

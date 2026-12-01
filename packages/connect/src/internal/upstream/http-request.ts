@@ -4,6 +4,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
 import { isIP } from "node:net";
 import { TLSSocket } from "node:tls";
+import { upstreamMark } from "./call-trace.js";
 import { outboundAgent } from "./outbound-proxy.js";
 import { literalAddressIsPublic, publicLookup } from "./public-address.js";
 
@@ -111,6 +112,8 @@ export interface OutboundRequest {
    * the owner's proxy go as the proxy resolves it, for a host the owner named.
    */
   readonly requireCheckedAddress?: true | "when_direct";
+  /** Connect's own telemetry export: no failure line, and not counted as a call's upstream request. */
+  readonly quiet?: true;
 }
 
 /**
@@ -126,7 +129,7 @@ export const checkedAddressRefusal = (url: URL, mode: true | "when_direct"): Pro
   return new Promise((resolve) => publicLookup(url.hostname, undefined, (error) => resolve(error?.code === "ENOTPUBLIC" ? "address_not_public" : undefined)));
 };
 
-export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress }: OutboundRequest): Promise<OutboundResponse> =>
+export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress, quiet }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
@@ -141,6 +144,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     const started = Date.now();
     const host = target.hostname.replace(/^\[|\]$/g, "");
     let phase: OutboundPhase = isIP(host) === 0 ? "lookup" : "connect";
+    const traced = quiet ? undefined : upstreamMark();
     const send = target.protocol === "https:" ? secureRequest : insecureRequest;
     // Several standards-compliant public APIs (notably GitHub's published
     // OpenAPI 3.1 server) reject an otherwise valid request with no
@@ -198,6 +202,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
           settled = true;
           clearTimeout(deadline);
           clearTimeout(ceiling);
+          traced?.({ status: response.statusCode ?? 0 });
           resolve({ status: response.statusCode ?? 0, headers: received, body: value, ...(media === undefined ? {} : { media }) });
         };
         // Nothing may be delivered to the caller before the head, because the
@@ -264,7 +269,8 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
       const sent = phase === "request_written" || phase === "response_head";
       const notPublic = (error as NodeJS.ErrnoException).code === "ENOTPUBLIC";
       const failed = new OutboundTransportError(error.message, sent ? "possibly_sent" : "not_sent", error, notPublic ? "address_not_public" : undefined, phase);
-      console.error(JSON.stringify({ event: "outbound_transport_failed", host, phase, code: failed.code ?? "none", dispatch: failed.dispatch, elapsedMs: Date.now() - started }));
+      traced?.({ code: failed.code ?? "none", phase });
+      if (!quiet) console.error(JSON.stringify({ event: "outbound_transport_failed", host, phase, code: failed.code ?? "none", dispatch: failed.dispatch, elapsedMs: Date.now() - started }));
       reject(failed);
     }
 

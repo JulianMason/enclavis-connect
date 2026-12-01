@@ -35,6 +35,7 @@ import type { OAuthOperations } from "../internal/credentials/oauth-operations.j
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
+import { withCall } from "../internal/upstream/call-trace.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { locateTool, missingText, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, storedInlineOutput, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
@@ -399,7 +400,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const sentAt = Date.now();
       const send = async (key: string | undefined) => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
       // A machine to machine sign in the source refused fetches one fresh token and tries once more; a second refusal stands.
-      const delivered = await counted(place, request.attachmentId, async () => { const first = await send(secret); return first.outcome === "refused" && first.unauthorized === true && isClientCredentialsAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined && (await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true })).status === "refreshed" ? await send(await readConnectionSecret(credentials, connection)) : first; });
+      const delivered = await withCall(invocationId, () => counted(place, request.attachmentId, async () => { const first = await send(secret); return first.outcome === "refused" && first.unauthorized === true && isClientCredentialsAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined && (await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true })).status === "refreshed" ? await send(await readConnectionSecret(credentials, connection)) : first; }));
       recordUpstreamWait(database, invocationId, Date.now() - sentAt);
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;

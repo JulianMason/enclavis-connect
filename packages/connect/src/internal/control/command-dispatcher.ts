@@ -27,6 +27,7 @@ import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js
 import { parseUsageQuery } from "./usage-query-input.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 import { dispatchProductControl } from "./product-control.js";
+import { sendTelemetryTest, setTelemetrySetting, telemetryStatus, type TelemetrySettingV1 } from "../upstream/otlp-export.js";
 import { noteAnsweredFromNotification, rememberApproval, setAlwaysAllowed } from "../persistence/approval-rule-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
@@ -111,7 +112,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
     if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredFromNotification(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
     if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
@@ -195,6 +196,12 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       // A port is written where the endpoint reads its address at start, so it takes effect at the next restart.
       if (asked.port !== undefined) rememberPort(connectAgentAddressFile(), asked.port); else setOutboundProxySetting(asked.setting ?? undefined);
       return { status: 200, body: JSON.stringify(networkStatus()) };
+    }
+    if (path === "/telemetry/query") return { status: 200, body: JSON.stringify(telemetryStatus()) };
+    if (path === "/telemetry/test") return { status: 200, body: JSON.stringify(await sendTelemetryTest()) };
+    if (path === "/telemetry/apply") {
+      try { return { status: 200, body: JSON.stringify(await setTelemetrySetting((JSON.parse(raw) as { setting?: TelemetrySettingV1 | null }).setting ?? undefined)) }; }
+      catch (error) { return { status: 400, body: JSON.stringify({ error: "invalid_telemetry_setting", message: error instanceof Error ? error.message : "The setting was not saved." }) }; }
     }
     if (path === "/command-line/query") return { status: 200, body: JSON.stringify(commandLine()) };
     if (path === "/command-line/apply") {
