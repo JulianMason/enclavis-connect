@@ -15,7 +15,14 @@ export interface PackageCatalogueItem {
   readonly status: "ready" | "setup_required" | "unsupported";
   readonly reason?: string;
   readonly install?: { readonly source: PackageSourceInputV1; readonly label: string; readonly license: string };
+  readonly attribution?: Readonly<Record<string, string>>;
 }
+
+/** Where a catalogue row came from, named as its source repository or registry host. */
+const fromWhom = (item: PackageCatalogueItem): string => {
+  const name = item.attribution?.repository?.split("/").pop() ?? item.attribution?.registry?.replace(/^https?:\/\/([^/]+).*$/, "$1");
+  return name ? `From ${name.charAt(0).toUpperCase()}${name.slice(1)} · ` : "";
+};
 
 /* ==================== every package, sorted by what it wants ==============
 
@@ -70,7 +77,7 @@ export function PackageList({ world, onPack, onDeed, onTool, onAdd, onCatalogue,
   const fine = mine.filter((r) => !r.warn && !waitWord(r));
   const more = catalogue === undefined
     ? PACKS.filter((p) => !held.has(p.name) && met(p.name, p.said)).map((item) => ({ id: item.name, name: item.name, description: item.said, status: "ready" as const, sub: `From ${item.who} · version ${item.version} · not on this Mac`, install: undefined }))
-    : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, sub: item.status === "ready" ? "Ready to install" : item.status === "setup_required" ? "May ask you to sign in once it is added" : plain(item.reason ?? "unsupported_in_c0") }));
+    : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, sub: fromWhom(item) + (item.status === "ready" ? "Ready to install" : item.status === "setup_required" ? "May ask you to sign in once it is added" : plain(item.reason ?? "unsupported_in_c0")) }));
 
   const shelf = (title: string, list: Thing[]) => (list.length ? (
     <section className="shelf" key={title}>

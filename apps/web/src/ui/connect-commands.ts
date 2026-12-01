@@ -51,7 +51,7 @@ export const commandsFor = (hands: CommandHands): { wants: Found[]; actions: Fou
       id: `menu:${action.label}`, name: action.label, ...(action.off ? { say: action.off, off: action.off } : {}), icon: action.icon,
       also: action.update ? "update version new" : "connect service", run: true, open: () => hands.runAction(action),
     })),
-    ...(hands.useAsTool ? listOf(hands.world, "packages").filter((thing) => thing.packageControl?.toolSource).map((thing): Found => ({ id: `use-as-tool:${thing.name}`, name: `Use ${thing.name} as a tool`, say: "Connects the program this package runs, from Packages", icon: "packages", also: "package tool source connect program", run: true, open: () => hands.useAsTool?.(thing) })) : []),
+    ...(hands.useAsTool ? listOf(hands.world, "packages").filter((thing) => thing.packageControl?.toolSource).map((thing): Found => ({ id: `use-as-tool:${thing.name}`, name: `Use ${thing.name} as a tool`, say: thing.packageControl?.toolSource?.protocol === "executable" ? "Connects the program this package runs, from Packages" : "Connects the service this package brings, from Packages", icon: "packages", also: "package tool source connect program", run: true, open: () => hands.useAsTool?.(thing) })) : []),
     ...(hands.sendEvents ? [{ id: "send-events", name: "Send events to an address", say: "Webhooks, from Activity", icon: "activity", also: "webhook hook", run: true as const, open: hands.sendEvents }] : []),
   ];
   const account = hands.actions.find((action) => action.go === "account");

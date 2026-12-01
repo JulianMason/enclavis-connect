@@ -89,7 +89,7 @@ for (const item of candidateLeaves) addOutcome({
   phase: "C2",
   implementation_package: "P7.1",
   status: candidateRecords.some((record) => record.status === "unsupported") ? "partial" : "equivalent_unproven",
-  live_assertion: "Fresh packaged Packages browsing shows every admitted candidate with source attribution and truthful unsupported status.",
+  live_assertion: "Packages lists every admitted candidate with where it came from. A ready one installs, Use as tool connects the service it brings, and an agent calls its tool by invoke and by a code mode program. One Connect cannot add shows a plain reason and cannot be installed.",
   deletions: ["scripts/generate-executor-manifest.mjs", "scripts/generate-executor-preset-directory.mjs", "fixtures/executor/ExecutorCapabilityManifestV1.json", "fixtures/executor/ExecutorPresetDirectoryV1.json", "docs/source/executor-capability-manifest.json", "docs/source/executor-preset-directory.json", "packages/connect/src/packages/executor-descriptor-normalizer.ts", "packages/connect/src/packages/executor-directory.ts", "tests/conformance/manifest.test.ts", "tests/conformance/preset-directory.test.ts"],
   ...item,
 });

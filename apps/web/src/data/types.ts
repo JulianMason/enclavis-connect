@@ -122,7 +122,7 @@ export interface Thing {
     | { kind: "connection"; connectionId: string };
   /** Opaque Package identity retained so management actions use the Packages
    * owner rather than the prototype flow state. */
-  packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string; harnesses?: readonly PackageHarness[]; toolSource?: string };
+  packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string; harnesses?: readonly PackageHarness[]; toolSource?: { protocol: import("../../../../packages/connect/src/contracts/types").ToolProtocolV1; source: string } };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
   agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; needsDetach?: true; signsIn?: true; supported: boolean; workbenchEligible: boolean; paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }; repair?: { cause: string; fix: string }; alwaysAllowed?: readonly import("../../../../packages/connect/src/contracts/types").ApprovalRuleV1[] };

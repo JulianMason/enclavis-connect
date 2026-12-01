@@ -99,8 +99,18 @@ export function App() {
   const [packageSourceFailure, setPackageSourceFailure] = useState<string | null>(null);
   const transport = useMemo(() => createControlTransport(), []);
   const refreshPackageSources = useCallback(async () => {
-    const pages = await Promise.allSettled((["executor", "integrations"] as const).map((source) => transport.action<PackageSourceSearchResultV1>({ schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input: { source, query: "", limit: 20, offset: 0 } })));
-    const available = pages.flatMap((page) => page.status === "fulfilled" ? page.value.results : []);
+    const read = async (source: "executor" | "integrations") => {
+      const found: PackageCatalogueItem[] = [];
+      // ponytail: integrations reads only its first page, because each read fetches the whole registry again. Page it once the owner keeps a copy.
+      for (let more = true; more;) {
+        const page = await transport.action<PackageSourceSearchResultV1>({ schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input: { source, query: "", limit: 20, offset: found.length } });
+        found.push(...page.results);
+        more = source === "executor" && page.results.length > 0 && found.length < page.total;
+      }
+      return found;
+    };
+    const pages = await Promise.allSettled((["executor", "integrations"] as const).map(read));
+    const available = pages.flatMap((page) => page.status === "fulfilled" ? page.value : []);
     setPackageSources(available);
     setPackageSourceFailure(available.length === 0 && pages.every((page) => page.status === "rejected") ? "Connect could not load the package list, so you cannot add new packages now. Packages you have keep working. Reopen Connect to try again." : null);
   }, [transport]);

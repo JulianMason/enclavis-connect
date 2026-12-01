@@ -353,7 +353,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     if (deed) start(deed.flow);
   };
   /* An installed package's program connects as a tool source in place; its sheet opens only if Connect then asks something. */
-  const useAsTool = (thing: Thing) => { const source = thing.packageControl?.toolSource; if (source) onProductIntent?.({ kind: "add_tool_source", protocol: "executable", source, label: thing.name, inPlace: true }); };
+  const useAsTool = (thing: Thing) => { const tool = thing.packageControl?.toolSource; if (tool) onProductIntent?.({ kind: "add_tool_source", protocol: tool.protocol, source: tool.source, label: thing.name, inPlace: true }); };
   const commands = commandsFor({
     world, wants, actions, tokens: readOnly, onAttend, runAction, onAct: actOn, onHarness: harnessDeed, openThing,
     ...(readOnly ? { useAsTool } : {}),

@@ -41,7 +41,7 @@ const now = (): string => new Date().toISOString();
 const sourcePublisher = (source: PackageManifestV1["source"]): string | undefined => {
   const candidate = source.kind === "generated_descriptor" ? source.descriptor.source_repository : source.kind === "integrations_surface" ? source.domain : undefined;
   if (candidate === undefined) return undefined;
-  try { return new URL(candidate).host || candidate; } catch { return candidate; }
+  try { const address = new URL(candidate); return `${address.host}${address.pathname.replace(/\/$/, "")}` || candidate; } catch { return candidate; }
 };
 const sourceSummary = (source: PackageManifestV1["source"]): PackageSourceSummaryV1 => ({
   kind: source.kind,
