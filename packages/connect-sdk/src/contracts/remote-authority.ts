@@ -35,8 +35,10 @@ export type RemoteAuthorityRequestKindV1 =
   | "ping"
   | RoomWakeRequestKindV1
   | "invocation.input"
+  | "webhook.route"
+  | "webhook.result"
   | "response";
-export type RemoteAuthorityServerKindV1 = "response" | "stream.event" | "stream.terminal" | "pong" | "auth.required" | "overload" | "protocol.error" | "wake.offer" | "wake.cancel" | "levels.lower" | CatalogueServeKindV1;
+export type RemoteAuthorityServerKindV1 = "response" | "stream.event" | "stream.terminal" | "pong" | "auth.required" | "overload" | "protocol.error" | "wake.offer" | "wake.cancel" | "levels.lower" | "webhook.deliver" | CatalogueServeKindV1;
 
 /** Optional extension outside the V1 digest; the V1 list and digest stay byte identical. */
 export const roomWakeCapabilityV1 = "room-wake.v1" as const;
@@ -60,6 +62,15 @@ export const roomWakeLandedCapabilityV1 = "room-wake.landed.v1" as const;
 export const catalogueServeCapabilityV1 = "catalogue-serve.v1" as const;
 /** Opts in to ``invocation.input``: a model request too large for one message goes as pieces, then a start that names them. The result then carries ``invocationInput``. */
 export const invocationInputCapabilityV1 = "invocation-input.v1" as const;
+/** Opts in to webhooks from the internet: Connect asks for a route with ``webhook.route``; Enclavis pushes each call as ``webhook.deliver``, and Connect answers it with a ``webhook.result`` request, which Enclavis acknowledges. */
+export const webhookDeliveryCapabilityV1 = "webhook-delivery.v1" as const;
+export interface WebhookRouteRequestV1 { readonly schema: "WebhookRouteRequestV1"; readonly requestId: string; readonly action: "create" | "remove"; readonly routeId?: string; readonly label?: string }
+export interface WebhookRouteResultV1 { readonly schema: "WebhookRouteResultV1"; readonly requestId: string; readonly status: "created" | "removed" | "refused"; readonly routeId?: string; readonly publicUrl?: string; readonly code?: string }
+export interface WebhookDeliveryV1 { readonly schema: "WebhookDeliveryV1"; readonly deliveryId: string; readonly routeId: string; readonly method: string; readonly headers: Readonly<Record<string, string>>; readonly bodyBase64: string; readonly bodySha256: string; readonly receivedAt: string }
+export type WebhookDeliveryCodeV1 = "bad_digest" | "unknown_route" | "bad_signature" | "replayed" | "too_large" | "queue_full" | "off";
+export interface WebhookDeliveryResultV1 { readonly schema: "WebhookDeliveryResultV1"; readonly deliveryId: string; readonly status: "accepted" | "refused"; readonly code?: WebhookDeliveryCodeV1 }
+/** ``settled`` false means Enclavis had already settled that call. */
+export interface WebhookDeliveryResultAckV1 { readonly schema: "WebhookDeliveryResultAckV1"; readonly deliveryId: string; readonly settled: boolean }
 export const catalogueServeKindsV1 = Object.freeze(["catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel"] as const);
 export type CatalogueServeKindV1 = typeof catalogueServeKindsV1[number];
 export interface RoomWakeStageV1 { readonly schema: "RoomWakeStageV1"; readonly wakeId: string; readonly stage: "started" | "reading" | "command" | "writing" }

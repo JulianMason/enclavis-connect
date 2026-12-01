@@ -867,7 +867,8 @@
               "decline",
               "edit",
               "run_now",
-              "stop"
+              "stop",
+              "public"
             ]
           },
           "scheduleId": {
@@ -997,6 +998,31 @@
           },
           "invocationId": {
             "type": "string"
+          },
+          "public": {
+            "type": "object",
+            "required": [
+              "on"
+            ],
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "provider": {
+                "enum": [
+                  "generic",
+                  "github",
+                  "linear",
+                  "stripe",
+                  "slack",
+                  "google"
+                ]
+              },
+              "secret": {
+                "type": "string"
+              }
+            },
+            "description": "For public: on gives a webhook trigger an address at Enclavis, which keeps calls while this Mac is away; off takes it away. The provider says who signs its calls, and a secret the provider made is given here."
           }
         },
         "title": "ScheduleChangeV1"

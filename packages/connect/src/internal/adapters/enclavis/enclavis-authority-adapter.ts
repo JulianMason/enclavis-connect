@@ -10,6 +10,7 @@ import { createRemoteInput } from "./remote-input.js";
 import { catalogueServeBusy, startCatalogueServe, type CatalogueServeOptions } from "./catalogue-serve.js";
 import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
 import type { RoomWakeChangeV1 } from "./room-wake-project.js";
+import { startWebhookRoutes, type WebhookRoutes, type WebhookRoutesOptions } from "./webhook-routes.js";
 
 const allowAttempts = 5;
 const readTimeoutMs = 10_000; const lastGoodLimit = 32;
@@ -54,6 +55,9 @@ export interface EnclavisAuthorityAdapter {
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
   startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady" | "principal">): void;
   changeRoomWake(change: RoomWakeChangeV1): Promise<string | undefined>;
+  /** Takes webhook calls Enclavis forwards from public addresses. */
+  startWebhooks(options: Omit<WebhookRoutesOptions, "channel" | "accountReady">): void;
+  readonly webhookRoutes: WebhookRoutes;
   close(): Promise<void>;
 }
 
@@ -65,6 +69,11 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   let catalogueServe: { serve: CatalogueServeHandlerV1; close(): void } | undefined;
   // The route exists from the first handshake, so Enclavis is offered chat reads at once. Until they start, it hears that Connect is starting.
   channel.onServe(async (kind, payload, signal) => catalogueServe === undefined ? catalogueServeBusy(kind, payload, "Connect is still starting on this Mac. Try again shortly.") : catalogueServe.serve(kind, payload, signal));
+  let webhooks: ReturnType<typeof startWebhookRoutes> | undefined;
+  // Until webhooks start, a forwarded call gets no answer, so Enclavis keeps it and hands it over again on the next connect.
+  channel.onWebhook(async (payload) => { await webhooks?.deliver(payload); });
+  const starting = "Connect is still starting on this Mac. Try again shortly.";
+  const webhookRoutes: WebhookRoutes = { unavailable: () => webhooks === undefined ? starting : webhooks.unavailable(), create: async (label) => webhooks === undefined ? starting : webhooks.create(label), remove: async (routeId) => webhooks === undefined ? starting : webhooks.remove(routeId) };
   const unanswered = new Set<string>();
   const lastGood = new Map<string, JsonV1>();
   let allowWatch: NodeJS.Timeout | undefined; let shut = false;
@@ -77,7 +86,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   };
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
   // Signing in again declares this Mac's agents for the new account without a restart.
-  account.onSignedIn(() => { unanswered.clear(); lastGood.clear(); void synchronizeRegistrations().catch(() => undefined); });
+  account.onSignedIn(() => { unanswered.clear(); lastGood.clear(); webhooks?.signedIn(); void synchronizeRegistrations().catch(() => undefined); });
   // A call Enclavis refuses because the owner has not allowed this agent, or stopped it, puts the agent back to waiting.
   const refusedCall = (attachmentId: unknown, terminal: JsonV1): void => {
     if (typeof attachmentId !== "string" || !object(terminal)) return;
@@ -185,6 +194,8 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready", principal: () => account.snapshot().principal }); },
     changeRoomWake: async (change) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change),
     startCatalogueServe: (options) => { catalogueServe ??= startCatalogueServe({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
-    close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); catalogueServe?.close(); await channel.close(); await account.close(); },
+    startWebhooks: (options) => { webhooks ??= startWebhookRoutes({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
+    webhookRoutes,
+    close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); catalogueServe?.close(); webhooks?.close(); await channel.close(); await account.close(); },
   };
 };

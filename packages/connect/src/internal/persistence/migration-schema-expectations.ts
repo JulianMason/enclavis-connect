@@ -11,6 +11,7 @@ import { builtToolVersionsColumnsV86, trialRunsColumnsV86 } from "./migration-v8
 import { eventHooksColumnsV88, harnessTokensColumns, toolEventsColumns, toolEventsIndexExpectation } from "./migration-v88-events-and-tokens.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
+import { webhookDeliveriesColumns, webhookRoutesColumns } from "./migration-v95-webhook-routes.js";
 import { connectionNotesColumns, eventDeliveriesColumns, eventHooksColumns, trialRunsColumns, trustChangesColumns, trustSettingsColumns, webhookCallsColumns } from "./migration-v85-events-and-trials.js";
 
 interface TableExpectation {
@@ -257,6 +258,7 @@ const v91Expectation: SchemaExpectation = { ...v90Expectation, version: 91, tabl
 const v92Expectation: SchemaExpectation = { ...v91Expectation, version: 92, tables: v91Expectation.tables.map((table) => table.name === "invocations" ? { ...table, columns: [...table.columns, "upstream_ms"] } : table) };
 const v93Expectation: SchemaExpectation = { ...v92Expectation, version: 93, tables: v92Expectation.tables.map((table) => table.name === "schedules" ? { ...table, columns: [...table.columns, "action_name"] } : table) };
 const v94Expectation: SchemaExpectation = { ...v93Expectation, version: 94, tables: [...v93Expectation.tables, { name: "oauth_clients", columns: [...oauthClientsColumns] }] };
+const v95Expectation: SchemaExpectation = { ...v94Expectation, version: 95, tables: [...v94Expectation.tables, { name: "webhook_routes", columns: [...webhookRoutesColumns] }, { name: "webhook_deliveries", columns: [...webhookDeliveriesColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -547,6 +549,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v92Expectation,
   v93Expectation,
   v94Expectation,
+  v95Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

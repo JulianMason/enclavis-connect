@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import WebSocket from "ws";
-import { catalogueServeCapabilityV1, catalogueServeKindsV1, decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, invocationInputCapabilityV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, roomWakeWorksCapabilityV1, type CatalogueServeKindV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityInvocationInputLimitsV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
+import { catalogueServeCapabilityV1, catalogueServeKindsV1, decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, invocationInputCapabilityV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, webhookDeliveryCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, roomWakeWorksCapabilityV1, type CatalogueServeKindV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityInvocationInputLimitsV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
 
@@ -40,7 +40,11 @@ export interface RemoteChannel {
   onRoomWake(handler: RoomWakeChannelHandlerV1): void;
   /** Answers what Enclavis asks of this Mac's catalogue. The capability is asked for only once a handler is set. */
   onServe(handler: CatalogueServeHandlerV1): void;
+  /** Answers each webhook call Enclavis forwards. The capability is asked for only once a handler is set. */
+  onWebhook(handler: WebhookDeliveryHandlerV1): void;
 }
+/** Takes one WebhookDeliveryV1 Enclavis pushed; the handler sends its webhook.result itself. */
+export type WebhookDeliveryHandlerV1 = (payload: JsonV1) => Promise<void>;
 export interface RoomWakeChannelHandlerV1 { ready(): void; offer(payload: JsonV1): void; cancel(payload: JsonV1): void; lower(payload: JsonV1): void }
 /** One answer per ask. It must always settle with the kind's own shape; the signal ends when the socket that asked is gone. */
 export type CatalogueServeHandlerV1 = (kind: CatalogueServeKindV1, payload: JsonV1, signal: AbortSignal) => Promise<JsonV1>;
@@ -58,7 +62,7 @@ const maximumIdleMs = 90_000;
 const maximumEarlyPushes = 16;
 // A server that refuses an optional capability gets the next smaller set; the full set is asked
 // again on the first connect after an hour.
-const optionalCapabilityTiers: readonly (readonly string[])[] = [[roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1, invocationInputCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1], [roomWakeCapabilityV1], []];
+const optionalCapabilityTiers: readonly (readonly string[])[] = [[roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1, invocationInputCapabilityV1, webhookDeliveryCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1, invocationInputCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, catalogueServeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeWorksCapabilityV1, roomWakeStageCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeLevelsCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeOutcomeCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1], [roomWakeCapabilityV1], []];
 const optionalCapabilityRetryMs = 60 * 60_000;
 const defaultFrameBytes = 256 * 1024;
 const sizeWords = (bytes: number): string => bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MiB` : `${Math.floor(bytes / 1024)} KiB`;
@@ -119,6 +123,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let retrying: Promise<void> | undefined;
   let roomWake: RoomWakeChannelHandlerV1 | undefined;
   let serveHandler: CatalogueServeHandlerV1 | undefined;
+  let webhookHandler: WebhookDeliveryHandlerV1 | undefined;
   // What Enclavis asked of this Mac and has not had answered. A closed socket ends each one; its answer is never sent.
   const serving = new Map<string, { readonly generation: number; readonly controller: AbortController }>();
   let capabilityTier = 0;
@@ -319,6 +324,11 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       if (!negotiated.has(catalogueServeCapabilityV1) || serveHandler === undefined || incoming.requestId === undefined || serving.has(incoming.requestId)) { socket?.close(1002, "unexpected catalogue serve frame"); return; }
       serve(actorGeneration, incoming.kind as CatalogueServeKindV1, incoming.requestId, incoming.payload, serveHandler); return;
     }
+    // Enclavis pushes a held call right after the handshake, so one may come before this socket is ready; its answer waits for ready.
+    if (incoming.kind === "webhook.deliver") {
+      if (webhookHandler === undefined || state === "ready" && !negotiated.has(webhookDeliveryCapabilityV1)) { socket?.close(1002, "unexpected webhook frame"); return; }
+      void webhookHandler(incoming.payload).catch(() => undefined); return;
+    }
     if (incoming.requestId !== undefined) {
       const waiter = waiters.get(incoming.requestId); if (waiter === undefined || waiter.generation !== actorGeneration) return;
       waiters.delete(incoming.requestId); clearTimeout(waiter.timer); completedRequests = increment(completedRequests);
@@ -338,7 +348,8 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     if (session !== refusedSession) { refused.clear(); refusedSession = session; }
     generation += 1; const actorGeneration = generation; state = "connecting"; negotiated = new Set(); early = []; limits = { maximumFrameBytes: defaultFrameBytes };
     if (capabilityTier > 0 && Date.now() >= capabilityRetryAt) capabilityTier = 0;
-    const ws = new WebSocket(deploymentSocketUrl(accountSnapshot.deployment!), { headers: { authorization: `Bearer ${token}` }, maxPayload: 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs }); socket = ws;
+    // A forwarded webhook call carries up to 1 MiB of body as base64, about 1.4 MiB, so a frame from Enclavis may be up to 2 MiB.
+    const ws = new WebSocket(deploymentSocketUrl(accountSnapshot.deployment!), { headers: { authorization: `Bearer ${token}` }, maxPayload: 2 * 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs }); socket = ws;
     try {
       await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
       if (actorGeneration !== generation || closed) { ws.close(); throw new Error("stale Enclavis socket generation"); }
@@ -348,7 +359,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       const handshakeId = randomBytes(24).toString("base64url");
       const handshake = await new Promise<JsonV1>((resolve, reject) => {
         const timer = setTimeout(() => { waiters.delete(handshakeId); reject(new Error("Enclavis handshake timed out")); }, requestTimeoutMs); timer.unref(); waiters.set(handshakeId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
-        ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: [...remoteAuthorityCapabilitiesV1, ...optionalCapabilityTiers[capabilityTier]!.filter((capability) => capability !== catalogueServeCapabilityV1 || serveHandler !== undefined)], requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
+        ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: [...remoteAuthorityCapabilitiesV1, ...optionalCapabilityTiers[capabilityTier]!.filter((capability) => (capability !== catalogueServeCapabilityV1 || serveHandler !== undefined) && (capability !== webhookDeliveryCapabilityV1 || webhookHandler !== undefined))], requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
       });
       const capabilities = object(handshake) && Array.isArray(handshake.capabilities) ? handshake.capabilities : undefined;
       if (!object(handshake) || handshake.schema !== "RemoteAuthorityHandshakeResultV1" || handshake.protocolVersion !== remoteAuthorityProtocolVersionV1 || handshake.principal !== accountSnapshot.principal || handshake.accountSessionGeneration !== accountSnapshot.sessionGeneration || capabilities === undefined || !remoteAuthorityCapabilitiesV1.every((capability) => capabilities.includes(capability)) || !Number.isSafeInteger(handshake.maximumInflight) || Number(handshake.maximumInflight) < 1 || !Number.isSafeInteger(handshake.heartbeatMs) || Number(handshake.heartbeatMs) < 1_000) { ws.close(1002, "incompatible handshake"); throw new Error("Enclavis remote authority handshake is incompatible"); }
@@ -441,6 +452,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     limits: async () => { await ensureReady(); return limits; },
     onRoomWake: (handler) => { roomWake = handler; if (state === "ready" && negotiated.has(roomWakeCapabilityV1)) handler.ready(); },
     onServe: (handler) => { serveHandler = handler; },
+    onWebhook: (handler) => { webhookHandler = handler; },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); refused.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },
   };

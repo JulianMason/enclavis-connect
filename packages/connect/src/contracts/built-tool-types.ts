@@ -88,7 +88,9 @@ export interface BuiltToolsReadV1 {
   /** Per tool, how many more schedules it has than the read shows. */
   readonly schedulesLeft: Readonly<Record<string, number>>;
   readonly tools: readonly (BuiltToolSummaryV1 & { readonly proposerLabel: string; /** Who saved this version: You, or the harness. */ readonly savedByLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
-  readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean })[];
+  readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean; readonly public?: SchedulePublicV1 })[];
+  /** Why no webhook trigger can be made reachable from the internet now, in plain words, and whether signing in to Enclavis is the way on. */
+  readonly publicUnavailable?: { readonly said: string; readonly signIn: boolean };
   /** Past scheduled runs of every schedule, removed ones too, newest first, with the harness each ran as. */
   readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string; readonly agentLabel: string })[];
   /** Attached harnesses a person can pick to own a schedule. */
@@ -147,7 +149,7 @@ export interface ScheduleV1 {
 }
 /** A person's change to a schedule. create, make_live, edit, resume and run_now give power and take the Connect window; pause, decline, remove and stop only take it away. Stop with an invocationId stops a built tool run a harness started. */
 export interface ScheduleChangeV1 {
-  readonly op: "create" | "make_live" | "decline" | "edit" | "resume" | "pause" | "remove" | "run_now" | "stop" | "new_secret";
+  readonly op: "create" | "make_live" | "decline" | "edit" | "resume" | "pause" | "remove" | "run_now" | "stop" | "new_secret" | "public";
   readonly scheduleId?: string;
   readonly tool?: string;
   readonly action?: string;
@@ -155,7 +157,12 @@ export interface ScheduleChangeV1 {
   readonly when?: ScheduleTimetableV1;
   readonly agentId?: string;
   readonly invocationId?: string;
+  /** For public: on gives a webhook trigger an address at Enclavis, which keeps calls while this Mac is away; off takes it away. The provider says who signs its calls, and a secret the provider made is given here. */
+  readonly public?: { readonly on: boolean; readonly provider?: WebhookProviderV1; readonly secret?: string };
 }
+export type WebhookProviderV1 = "generic" | "github" | "linear" | "stripe" | "slack" | "google";
+/** A webhook trigger's public address, which Enclavis keeps, and who signs the calls that come to it. */
+export interface SchedulePublicV1 { readonly address: string; readonly provider: WebhookProviderV1 }
 
 /** What a harness gets back when it proposes a tool. */
 export type BuiltToolProposalV1 =
@@ -210,7 +217,7 @@ export interface BuiltToolProposalRequestV1 {
 }
 
 /** A schedule change done. A webhook trigger's address and secret come back once, when it is made or given a new secret. */
-export type ScheduleChangedV1 = { readonly schema: "ScheduleChangedV1"; readonly op: ScheduleChangeV1["op"]; readonly address?: string; readonly secret?: string };
+export type ScheduleChangedV1 = { readonly schema: "ScheduleChangedV1"; readonly op: ScheduleChangeV1["op"]; readonly address?: string; readonly secret?: string; readonly publicAddress?: string };
 
 export type EventHookNameV1 = "approval.waiting" | "run.finished" | "run.failed" | "schedule.paused" | "needs.attention";
 /** The person's change to an address that receives signed events. The secret comes back once, when it is added or given a new secret. */

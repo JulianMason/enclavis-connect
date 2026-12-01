@@ -53,6 +53,7 @@ export const TRUST = {
   tool_files: { label: "Files a built tool may hold", kind: "count", value: 4096, levels: ["home", "harness"], looser: "longer", min: 1, max: 4096, required: true },
   tool_size: { label: "Size a built tool may reach", kind: "count", value: 16384, levels: ["home", "harness"], looser: "longer", min: 32, max: 16384, required: true },
   data_size: { label: "Data a built tool may keep", kind: "count", value: 1024, levels: ["home", "harness"], looser: "longer", min: 1, max: 65536, required: true },
+  webhooks_from_internet: { label: "Webhooks from the internet", kind: "switch", value: true, levels: ["home"], looser: "on" },
   webhook_secret_lifetime: { label: "A webhook or event secret lasts", kind: "duration", value: null, levels: ["home"], looser: "longer" },
   event_size: { label: "Size of one event a built tool sends", kind: "count", value: 250, levels: ["home", "harness"], looser: "longer", min: 1, max: 256, required: true },
   events_per_run: { label: "Events one built tool run may send", kind: "count", value: 100, levels: ["home", "harness"], looser: "longer", min: 1, max: 1000, required: true },

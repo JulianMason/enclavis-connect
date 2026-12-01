@@ -34,6 +34,7 @@ import { parseOutboundProxySetting, type OutboundProxySettingV1 } from "../upstr
 import { parsePolicyExplanationQuery, type PolicyExplanationQueryV1, type PolicyExplanationV1 } from "../../catalogue/policy-explanation.js";
 import type { ProductChangeAfterV1 } from "../persistence/projection-changes.js";
 import { parseCatalogueSearchQuery, type CatalogueSearchQueryV1 } from "../../catalogue/search-query.js";
+import { publicChangeValid } from "../../catalogue/webhook-public.js";
 
 export type ProductControlEffectV1 = "owner.query" | "owner.command" | "presentation.intent";
 export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "inspect" | "resume" | "cancel" | "retry" | "present";
@@ -389,8 +390,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   }
   if (id === "schedules.change" && operation === "commit") {
     const item = object(value);
-    const ops = ["create", "make_live", "decline", "edit", "resume", "pause", "remove", "run_now", "stop", "new_secret"];
-    if (item === undefined || !exact(item, ["op", "scheduleId", "tool", "action", "input", "when", "agentId", "invocationId"]) || item.invocationId !== undefined && !(item.op === "stop" && isWireText(item.invocationId) && item.invocationId.length <= 128) || typeof item.op !== "string" || !ops.includes(item.op) || item.scheduleId !== undefined && !(isWireText(item.scheduleId) && item.scheduleId.length <= 64) || item.tool !== undefined && !(isWireText(item.tool) && /^[a-z][a-z0-9_]{0,62}$/.test(item.tool)) || item.action !== undefined && !(isWireText(item.action) && /^[a-z][a-z0-9_]{0,62}$/.test(item.action)) || item.input !== undefined && object(item.input) === undefined || item.when !== undefined && object(item.when) === undefined || item.agentId !== undefined && !(isWireText(item.agentId) && item.agentId.length <= 64)) return undefined;
+    const ops = ["create", "make_live", "decline", "edit", "resume", "pause", "remove", "run_now", "stop", "new_secret", "public"];
+    if (item === undefined || !exact(item, ["op", "scheduleId", "tool", "action", "input", "when", "agentId", "invocationId", "public"]) || !publicChangeValid(item) || item.invocationId !== undefined && !(item.op === "stop" && isWireText(item.invocationId) && item.invocationId.length <= 128) || typeof item.op !== "string" || !ops.includes(item.op) || item.scheduleId !== undefined && !(isWireText(item.scheduleId) && item.scheduleId.length <= 64) || item.tool !== undefined && !(isWireText(item.tool) && /^[a-z][a-z0-9_]{0,62}$/.test(item.tool)) || item.action !== undefined && !(isWireText(item.action) && /^[a-z][a-z0-9_]{0,62}$/.test(item.action)) || item.input !== undefined && object(item.input) === undefined || item.when !== undefined && object(item.when) === undefined || item.agentId !== undefined && !(isWireText(item.agentId) && item.agentId.length <= 64)) return undefined;
     return { kind: "schedules_change", change: item as unknown as ScheduleChangeV1 };
   }
   if (id === "invocations.tool_calls" && operation === "query") {
@@ -561,7 +562,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "schedules_change") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     // Turning a schedule on, running it now or changing what it does gives power, so it takes the Connect window. Pause, decline, remove and stop only take power away.
-    if (!["pause", "decline", "remove", "stop"].includes(typed.change.op) && !await powerSeat()) return error(403, "connect_window_required");
+    if (!["pause", "decline", "remove", "stop"].includes(typed.change.op) && !(typed.change.op === "public" && typed.change.public?.on === false) && !await powerSeat()) return error(403, "connect_window_required");
     return (await execute("/built-tools/schedule", JSON.stringify(typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "events_read" || typed.kind === "events_change") {

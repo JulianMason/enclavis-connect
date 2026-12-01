@@ -153,6 +153,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const openThing = (key: SectionKey, name: string) => go({ open: key, detail: name, spot: null });
   const openList = (key: string) => go({ open: key, detail: null, spot: null });
   useEffect(() => { const to = (event: Event) => go({ open: "trust", detail: (event as CustomEvent<string | null>).detail, spot: null }); window.addEventListener("connect-trust", to); return () => window.removeEventListener("connect-trust", to); });
+  useEffect(() => { const to = () => openList("account"); window.addEventListener("connect-account", to); return () => window.removeEventListener("connect-account", to); });
   /* A service a harness asked the owner to connect: one Connect has opens, any other is searched in the shop, and only the owner's own Add starts it. */
   const [asked, setAsked] = useState<string | null>(null);
   const linkedRun = useDesktopLink(accountSnapshot, open, (to) => go({ open: to, detail: null, spot: null }), (service) => { setAsked(service); openList("add-connection"); });

@@ -1,14 +1,13 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
+import { VERIFIERS } from "./webhook-signatures.js";
 
 /**
- * Webhook triggers and event addresses sign with the Standard Webhooks scheme:
- * webhook-id, webhook-timestamp and webhook-signature
- * `v1,base64(HMAC-SHA256(key, id.timestamp.body))`, the key being the bytes
- * after `whsec_`. Each secret lives in the Keychain under its own locator.
+ * Webhook triggers and event addresses sign with the Standard Webhooks scheme
+ * (webhook-signatures.ts). Each secret lives in the Keychain under its own locator.
  */
 const locator = (id: string) => credentialLocator(id, "webhook_secret", 0);
 /* The Keychain keeps the secret with the time it was made, so a lifetime set on the Trust page can end it. */
@@ -42,11 +41,12 @@ export const webhookSecret = async (credentials: CredentialStore, id: string, li
   }
   return { secret: held.secret, ended: lifetimeMs !== undefined && held.madeAt !== undefined && now - held.madeAt > lifetimeMs };
 };
-export const webhookSignature = (secret: string, id: string, timestamp: string, body: string): string =>
-  `v1,${createHmac("sha256", Buffer.from(secret.slice("whsec_".length), "base64")).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
+export { webhookSignature } from "./webhook-signatures.js";
 
 const header = (value: string | string[] | undefined): string => typeof value === "string" ? value : "";
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** The local door at /webhooks/<id> takes 64 KiB. A call Enclavis forwards has its own cap, HOSTED_BODY_BYTES. */
+export const LOCAL_BODY_BYTES = 65_536;
 
 /**
  * A signed call to a live webhook trigger. It waits in webhook_calls until the
@@ -55,31 +55,41 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
  */
 export const receiveWebhook = async (database: DatabaseSync, credentials: CredentialStore, scheduleId: string, headers: IncomingHttpHeaders, body: string, now = Date.now()): Promise<{ readonly status: number; readonly message: string }> => {
   const gone = { status: 404, message: "No webhook trigger is on at this address." };
-  const row = database.prepare("SELECT timetable_json FROM schedules WHERE schedule_id = ? AND status = 'live'").get(scheduleId) as { timetable_json: string } | undefined;
-  if (row === undefined || (JSON.parse(row.timetable_json) as { kind: string }).kind !== "webhook") return gone;
+  if (!isLiveWebhook(database, scheduleId)) return gone;
   const held = await webhookSecret(credentials, scheduleId, trustAmount(database, "webhook_secret_lifetime"), now);
   if (held === undefined) return gone;
   if (held.ended) return { status: 401, message: `This trigger's secret ended after ${durationWords(trustAmount(database, "webhook_secret_lifetime") ?? null)}. Make a new secret on the schedule sheet.` };
-  const secret = held.secret;
-  const id = header(headers["webhook-id"]);
-  const timestamp = header(headers["webhook-timestamp"]);
-  if (!/^[\w.:-]{1,128}$/.test(id) || !/^\d{1,12}$/.test(timestamp)) return { status: 401, message: "Send the webhook-id, webhook-timestamp and webhook-signature headers." };
-  if (Math.abs(now / 1000 - Number(timestamp)) > 300) return { status: 401, message: "The webhook-timestamp is more than five minutes away from now." };
-  const expected = Buffer.from(webhookSignature(secret, id, timestamp, body));
-  const signed = header(headers["webhook-signature"]).split(" ").some((given) => { const sent = Buffer.from(given); return sent.length === expected.length && timingSafeEqual(sent, expected); });
-  if (!signed) return { status: 401, message: "The signature does not match this trigger's secret." };
-  if (Buffer.byteLength(body, "utf8") > 65_536) return { status: 413, message: "A webhook body may be at most 64 KiB." };
+  const verified = VERIFIERS.generic!(Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, header(value)])), Buffer.from(body), held.secret, now);
+  if (typeof verified === "string") return { status: 401, message: verified };
+  if (Buffer.byteLength(body, "utf8") > LOCAL_BODY_BYTES) return { status: 413, message: "A webhook body may be at most 64 KiB." };
   let input: unknown;
   try { input = JSON.parse(body); } catch { input = undefined; }
   if (!isObject(input)) return { status: 400, message: "The body must be a JSON object. Its fields go into the tool's input." };
+  const admitted = admitWebhookCall(database, scheduleId, verified.key, input, now);
+  if (admitted === 429) return { status: 429, message: "A hundred calls already wait to run. Try again later." };
+  if (admitted === 200) return { status: 200, message: "This call was already received, so it does not run again." };
+  return { status: 202, message: "Received. It runs under the same rules as a schedule." };
+};
+
+export const isLiveWebhook = (database: DatabaseSync, scheduleId: string): boolean => {
+  const row = database.prepare("SELECT timetable_json FROM schedules WHERE schedule_id = ? AND status = 'live'").get(scheduleId) as { timetable_json: string } | undefined;
+  return row !== undefined && (JSON.parse(row.timetable_json) as { kind: string }).kind === "webhook";
+};
+
+/**
+ * The one way a call joins a trigger's queue, from this Mac's door or from
+ * Enclavis: 202 when it waits to run, 200 when its key was seen (a replay),
+ * 429 when a hundred already wait. Run calls are kept a day for the replay guard.
+ */
+export const admitWebhookCall = (database: DatabaseSync, scheduleId: string, key: string, input: Record<string, unknown>, now: number): 202 | 200 | 429 => {
   const at = new Date(now).toISOString();
   database.prepare("DELETE FROM webhook_calls WHERE run_id IS NOT NULL AND received_at < ?").run(new Date(now - 86_400_000).toISOString());
   const waiting = (database.prepare("SELECT COUNT(*) AS waiting FROM webhook_calls WHERE schedule_id = ? AND run_id IS NULL").get(scheduleId) as { waiting: number }).waiting;
-  if (waiting >= 100) return { status: 429, message: "A hundred calls already wait to run. Try again later." };
-  const added = database.prepare("INSERT INTO webhook_calls (schedule_id, delivery_id, input_json, received_at, run_id) VALUES (?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING").run(scheduleId, id, JSON.stringify(input), at).changes === 1;
-  if (!added) return { status: 200, message: "This call was already received, so it does not run again." };
+  if (waiting >= 100) return 429;
+  const added = database.prepare("INSERT INTO webhook_calls (schedule_id, delivery_id, input_json, received_at, run_id) VALUES (?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING").run(scheduleId, key, JSON.stringify(input), at).changes === 1;
+  if (!added) return 200;
   database.prepare("UPDATE schedules SET next_at = COALESCE(next_at, ?), updated_at = ? WHERE schedule_id = ? AND status = 'live'").run(at, at, scheduleId);
-  return { status: 202, message: "Received. It runs under the same rules as a schedule." };
+  return 202;
 };
 
 export type WebhookCall = { readonly deliveryId: string; readonly input: Record<string, unknown>; readonly receivedAt: string };

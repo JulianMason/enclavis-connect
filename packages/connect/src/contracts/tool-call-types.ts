@@ -34,6 +34,8 @@ export interface ToolCallLogEntryV1 {
   readonly stoppable?: true;
   /** A change to a trust setting: what it is now, and at which level, in the person's words. */
   readonly trust?: { readonly said: string };
+  /** A call Enclavis forwarded to a webhook trigger: whether Connect took it, and why not, in the person's words. */
+  readonly webhook?: { readonly accepted: boolean; readonly said: string };
 }
 
 export interface ToolCallLogQueryV1 { readonly limit?: number; readonly offset?: number; readonly tool?: string; readonly failed?: boolean; readonly waiting?: boolean }

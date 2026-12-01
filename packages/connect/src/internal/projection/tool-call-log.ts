@@ -6,6 +6,7 @@ import { agentLabelResolver } from "./agent-label.js";
 import { BUILT_TOOLS_SOURCE } from "../persistence/built-tool-store.js";
 import { withBuiltToolEvents } from "./built-tool-activity.js";
 import { trustActivity } from "./trust-activity.js";
+import { webhookActivity } from "./webhook-activity.js";
 
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
@@ -101,6 +102,6 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   const unrevoked = (database.prepare("SELECT operation_id, connection_id, updated_at FROM oauth_operations WHERE operation_kind = 'revoke' AND lifecycle_state IN ('failed', 'effect_unknown')").all() as { operation_id: string; connection_id: string; updated_at: string }[])
     .filter(() => query.waiting !== true && (wanted === undefined || wanted.length === 0 || "sign out at the provider".includes(wanted)))
     .map((row): ToolCallLogEntryV1 => ({ invocationId: `revoke-${row.operation_id}`, occurredAt: row.updated_at, agent: { attachmentId: "owner", label: "You" }, tool: { kind: "tool", operationKey: "sign_out", label: "Sign out at the provider" }, account: { connectionId: row.connection_id, label: accountLabels.get(row.connection_id) ?? "Removed account" }, outcome: "failed", failure: { reason: "revoke_unconfirmed", message: "The provider did not confirm it ended the grant." } }));
-  const all = [...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
+  const all = [...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query), ...webhookActivity(database, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
   return { schema: "ToolCallLogV1", matched: all.length, entries: all.slice(offset, offset + limit) };
 };

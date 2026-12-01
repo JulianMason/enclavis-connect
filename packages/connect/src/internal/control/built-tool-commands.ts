@@ -19,6 +19,10 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { pastScheduleRuns, schedulesOfTools, waitingSchedules } from "../persistence/schedule-store.js";
 
 const SCHEDULES_PER_TOOL = 50;
+const publicOf = (database: DatabaseSync, scheduleId: string): { readonly public?: { readonly address: string; readonly provider: WebhookProvider } } => {
+  const route = routeOfSchedule(database, scheduleId);
+  return route === undefined ? {} : { public: { address: route.publicUrl, provider: route.provider } };
+};
 import { agentLabelFor } from "../projection/agent-label.js";
 import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { TRUST, trustAmount, trustOn } from "../trust/trust-settings.js";
@@ -32,6 +36,10 @@ import { openScreen } from "./built-tool-screen.js";
 import { fitVersions, summaryOf, toolFiles, toolPage } from "./built-tool-read.js";
 import { harnessTokens, makeHarnessToken, revokeHarnessToken } from "../persistence/harness-token-store.js";
 import { commandLink, linkCommand } from "../cli/command-link.js";
+import { changePublicWebhook, dropPublicWebhook } from "./webhook-public-commands.js";
+import { routeOfSchedule } from "../../catalogue/webhook-public.js";
+import type { WebhookProvider } from "../../catalogue/webhook-signatures.js";
+import { SIGNED_OUT, type WebhookRoutes } from "../adapters/enclavis/webhook-routes.js";
 
 /* A harness's named tokens: the list, a new one shown once, or one revoked. The connect command the tokens are for can be put on PATH from here too. */
 const handleTokens = (path: string, raw: string, database: DatabaseSync): CommandResponse => {
@@ -53,7 +61,7 @@ const handleTokens = (path: string, raw: string, database: DatabaseSync): Comman
 };
 
 /** Where webhook triggers listen, and where their secrets are kept. */
-export type WebhookPlace = { readonly credentials: CredentialStore; readonly origin: () => string };
+export type WebhookPlace = { readonly credentials: CredentialStore; readonly origin: () => string; readonly routes?: WebhookRoutes };
 
 /** Every built tool version and schedule for the review view, and the owner's decision on one of them. */
 export const handleBuiltTools = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess, catalogue?: Pick<Catalogue, "invoke" | "propose">, webhooks?: WebhookPlace): Promise<CommandResponse | undefined> => {
@@ -137,7 +145,8 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       page: { start: page.start, ...(page.next === undefined ? {} : { next: page.next }), total: page.total },
       waiting: waitingBuiltTools(database) + waitingSchedules(database),
       schedulesLeft: left,
-      schedules: schedules.map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
+      ...((said) => said === undefined ? {} : { publicUnavailable: { said, signIn: said === SIGNED_OUT } })(webhooks?.routes === undefined ? "Webhooks from the internet need Enclavis, which this Connect does not use." : webhooks.routes.unavailable()),
+      schedules: schedules.map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...publicOf(database, schedule.scheduleId), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
       pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
       events: Object.fromEntries(page.names.map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),
       eventNames: [...CONNECT_EVENTS, ...(database.prepare("SELECT DISTINCT name FROM tool_events WHERE tool_name <> 'connect' ORDER BY name LIMIT 500").all() as { name: string }[]).map((row) => row.name)],
@@ -155,11 +164,12 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
   if (path === "/built-tools/schedule") {
     const change = JSON.parse(raw) as ScheduleChangeV1;
     const before = change.scheduleId === undefined ? undefined : findSchedule(database, change.scheduleId);
+    if (change.op === "public") return changePublicWebhook(database, webhooks, before, change);
     if (change.op === "new_secret" && (before?.when.kind !== "webhook" || before.status === "removed" || before.status === "declined")) return { status: 409, body: JSON.stringify({ error: "schedule_changed", message: "Only a webhook trigger has a secret." }) };
     const result = change.op === "new_secret" ? { scheduleId: before!.scheduleId } : changeSchedule(database, change);
     if (typeof result === "string") return { status: 409, body: JSON.stringify({ error: "schedule_changed", message: result }) };
     projectionChanged(database);
-    if (change.op === "remove" && before?.when.kind === "webhook" && webhooks !== undefined) await forgetWebhookSecret(webhooks.credentials, before.scheduleId);
+    if (change.op === "remove" && before?.when.kind === "webhook" && webhooks !== undefined) { await dropPublicWebhook(database, webhooks, before.scheduleId, true); await forgetWebhookSecret(webhooks.credentials, before.scheduleId); }
     // The address and secret of a webhook trigger show once, to the person, when it is made or given a new secret.
     const webhook = result !== undefined && (change.op === "new_secret" || change.when?.kind === "webhook") && webhooks !== undefined
       ? { address: `${webhooks.origin()}/webhooks/${result.scheduleId}`, secret: await issueWebhookSecret(webhooks.credentials, result.scheduleId) } : {};

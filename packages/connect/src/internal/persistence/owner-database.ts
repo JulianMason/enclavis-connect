@@ -88,6 +88,8 @@ export const plannedTableNames = [
   "harness_tokens",
   "approval_answers",
   "oauth_clients",
+  "webhook_routes",
+  "webhook_deliveries",
 ] as const;
 
 const defaultDataDirectory = (): string =>
