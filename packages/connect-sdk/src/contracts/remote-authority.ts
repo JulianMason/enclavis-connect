@@ -64,7 +64,7 @@ export const catalogueServeCapabilityV1 = "catalogue-serve.v1" as const;
 export const invocationInputCapabilityV1 = "invocation-input.v1" as const;
 /** Opts in to webhooks from the internet: Connect asks for a route with ``webhook.route``; Enclavis pushes each call as ``webhook.deliver``, and Connect answers it with a ``webhook.result`` request, which Enclavis acknowledges. */
 export const webhookDeliveryCapabilityV1 = "webhook-delivery.v1" as const;
-export interface WebhookRouteRequestV1 { readonly schema: "WebhookRouteRequestV1"; readonly requestId: string; readonly action: "create" | "remove"; readonly routeId?: string; readonly label?: string }
+export interface WebhookRouteRequestV1 { readonly schema: "WebhookRouteRequestV1"; readonly requestId: string; readonly action: "create" | "remove"; readonly routeId?: string; readonly label?: string; readonly provider?: string }
 export interface WebhookRouteResultV1 { readonly schema: "WebhookRouteResultV1"; readonly requestId: string; readonly status: "created" | "removed" | "refused"; readonly routeId?: string; readonly publicUrl?: string; readonly code?: string }
 export interface WebhookDeliveryV1 { readonly schema: "WebhookDeliveryV1"; readonly deliveryId: string; readonly routeId: string; readonly method: string; readonly headers: Readonly<Record<string, string>>; readonly bodyBase64: string; readonly bodySha256: string; readonly receivedAt: string }
 export type WebhookDeliveryCodeV1 = "bad_digest" | "unknown_route" | "bad_signature" | "replayed" | "too_large" | "queue_full" | "off";

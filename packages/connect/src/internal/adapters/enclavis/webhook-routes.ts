@@ -4,6 +4,7 @@ import { webhookDeliveryCapabilityV1, type JsonV1 } from "@enclavis/connect-sdk/
 import { toolWords } from "../../../contracts/operation-label.js";
 import { allRoutes, deliverWebhook, markRoutesRemake, movedRoute, routeOfSchedule, routesToRemake } from "../../../catalogue/webhook-public.js";
 import { reconcileHooks } from "../../../catalogue/webhook-registration.js";
+import type { WebhookProvider } from "../../../catalogue/webhook-signatures.js";
 import type { CredentialStore } from "../../credentials/os-credential-store.js";
 import { trustOn } from "../../trust/trust-settings.js";
 import type { RemoteChannel } from "./remote-channel.js";
@@ -17,7 +18,8 @@ export const NOT_OFFERED = "Enclavis does not take webhooks from the internet ye
 export interface WebhookRoutes {
   /** Why no public address can be made now, or undefined when one can. */
   unavailable(): string | undefined;
-  create(label: string): Promise<{ readonly routeId: string; readonly publicUrl: string } | string>;
+  /** The provider lets Enclavis answer Slack's address check itself; it reads no other call. */
+  create(label: string, provider: WebhookProvider): Promise<{ readonly routeId: string; readonly publicUrl: string } | string>;
   remove(routeId: string): Promise<string | undefined>;
 }
 export type WebhookRoutesOptions = { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly database: DatabaseSync; readonly credentials: CredentialStore };
@@ -59,7 +61,7 @@ export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes
   // A route that cannot be made again now keeps its mark and is tried on a later tick.
   const remake = async (): Promise<void> => {
     for (const route of routesToRemake(database)) {
-      const made = await ask({ action: "create", label: `${toolWords(route.tool)} webhook`.slice(0, 80) });
+      const made = await ask({ action: "create", label: `${toolWords(route.tool)} webhook`.slice(0, 80), provider: route.provider });
       if (typeof made === "string" || made.status !== "created" || !routeMade(made)) return;
       // A trigger turned off meanwhile does not keep the new address.
       if (routeOfSchedule(database, route.scheduleId)?.routeId !== route.routeId) { await ask({ action: "remove", routeId: made.routeId }); continue; }
@@ -84,8 +86,8 @@ export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes
   tick();
   return {
     unavailable,
-    create: async (label) => {
-      const answer = await ask({ action: "create", label: label.slice(0, 80) });
+    create: async (label, provider) => {
+      const answer = await ask({ action: "create", label: label.slice(0, 80), provider });
       if (typeof answer === "string") return answer;
       if (answer.status !== "created" || !routeMade(answer)) return REFUSED[answer.code ?? ""] ?? "Enclavis did not make a public address. Try again later.";
       tick();

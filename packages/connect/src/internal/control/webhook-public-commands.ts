@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ScheduleChangeV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
-import { dropRoute, hookSecretId, routeOfSchedule, saveRoute, setRouteProvider } from "../../catalogue/webhook-public.js";
+import { dropRoute, hookSecretId, movedRoute, routeOfSchedule, saveRoute, setRouteProvider } from "../../catalogue/webhook-public.js";
 import { dropHook, NAMES, setupRefusal, setUpHook } from "../../catalogue/webhook-registration.js";
 import { forgetWebhookSecret, issueWebhookSecret, keepWebhookSecret, webhookSecret } from "../../catalogue/webhook-trigger.js";
 import type { WebhookRoutes } from "../adapters/enclavis/webhook-routes.js";
@@ -37,13 +37,17 @@ export const changePublicWebhook = async (database: DatabaseSync, place: Place |
   if (provider !== "generic" && !MADE_HERE.has(provider) && switching && asked.secret === undefined && !setup) return refuse(`Paste the signing secret ${NAMES[provider]} shows for this address.`);
   let publicUrl = route?.publicUrl;
   if (route === undefined) {
-    const made = await place.routes.create(`${toolWords(before.tool)} webhook`);
+    const made = await place.routes.create(`${toolWords(before.tool)} webhook`, provider);
     if (typeof made === "string") return refuse(made);
     saveRoute(database, before.scheduleId, made.routeId, made.publicUrl, provider);
     publicUrl = made.publicUrl;
   } else if (route.provider !== provider) {
+    // Enclavis answers Slack's address check only on an address made for Slack, so moving to or from Slack takes a new address.
+    const moved = (route.provider === "slack") !== (provider === "slack") ? await place.routes.create(`${toolWords(before.tool)} webhook`, provider) : undefined;
+    if (typeof moved === "string") return refuse(moved);
     // A hook set up for the provider before goes with it.
     if (route.setupHook !== undefined) await dropHook(database, place.credentials, route);
+    if (moved !== undefined) { movedRoute(database, before.scheduleId, moved.routeId, moved.publicUrl); publicUrl = moved.publicUrl; await place.routes.remove(route.routeId); }
     // One provider's secret is never given to another.
     if (route.provider !== "generic") await forgetWebhookSecret(place.credentials, hookSecretId(before.scheduleId, route.provider));
     setRouteProvider(database, before.scheduleId, provider);

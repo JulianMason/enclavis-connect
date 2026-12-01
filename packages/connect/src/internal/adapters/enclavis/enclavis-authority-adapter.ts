@@ -73,7 +73,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   // Until webhooks start, a forwarded call gets no answer, so Enclavis keeps it and hands it over again on the next connect.
   channel.onWebhook(async (payload) => { await webhooks?.deliver(payload); });
   const starting = "Connect is still starting on this Mac. Try again shortly.";
-  const webhookRoutes: WebhookRoutes = { unavailable: () => webhooks === undefined ? starting : webhooks.unavailable(), create: async (label) => webhooks === undefined ? starting : webhooks.create(label), remove: async (routeId) => webhooks === undefined ? starting : webhooks.remove(routeId) };
+  const webhookRoutes: WebhookRoutes = { unavailable: () => webhooks === undefined ? starting : webhooks.unavailable(), create: async (label, provider) => webhooks === undefined ? starting : webhooks.create(label, provider), remove: async (routeId) => webhooks === undefined ? starting : webhooks.remove(routeId) };
   const unanswered = new Set<string>();
   const lastGood = new Map<string, JsonV1>();
   let allowWatch: NodeJS.Timeout | undefined; let shut = false;

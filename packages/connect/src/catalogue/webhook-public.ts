@@ -34,8 +34,8 @@ export const setRouteProvider = (database: DatabaseSync, scheduleId: string, pro
 export const dropRoute = (database: DatabaseSync, scheduleId: string): void => { database.prepare("DELETE FROM webhook_routes WHERE schedule_id = ?").run(scheduleId); };
 /** After a new sign in, every route is made again: Enclavis sends a route's calls only to the sign in that made it. */
 export const markRoutesRemake = (database: DatabaseSync): void => { database.prepare("UPDATE webhook_routes SET remake = 1").run(); };
-export const routesToRemake = (database: DatabaseSync): { readonly scheduleId: string; readonly routeId: string; readonly tool: string }[] =>
-  database.prepare("SELECT r.schedule_id AS scheduleId, r.route_id AS routeId, s.tool_name AS tool FROM webhook_routes r JOIN schedules s USING (schedule_id) WHERE r.remake = 1 ORDER BY r.created_at").all() as never;
+export const routesToRemake = (database: DatabaseSync): { readonly scheduleId: string; readonly routeId: string; readonly tool: string; readonly provider: WebhookProvider }[] =>
+  database.prepare("SELECT r.schedule_id AS scheduleId, r.route_id AS routeId, s.tool_name AS tool, r.provider AS provider FROM webhook_routes r JOIN schedules s USING (schedule_id) WHERE r.remake = 1 ORDER BY r.created_at").all() as never;
 /** The new address replaces the old one; a hook registered at the provider is registered again for it. */
 export const movedRoute = (database: DatabaseSync, scheduleId: string, routeId: string, publicUrl: string): void => {
   database.prepare("UPDATE webhook_routes SET route_id = ?, public_url = ?, remake = 0, setup_state = CASE WHEN setup_hook IS NULL THEN setup_state ELSE 'retrying' END, setup_tries = 0, setup_next_at = CASE WHEN setup_hook IS NULL THEN setup_next_at ELSE ? END WHERE schedule_id = ?")
