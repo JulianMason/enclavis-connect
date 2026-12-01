@@ -10,7 +10,9 @@ export const chatRequestToResponses = (asked: WireObject): WireObject => {
   const textParts = (value: WireValue | undefined, output: boolean): WireValue[] => {
     if (isWireText(value)) return [{ type: output ? "output_text" : "input_text", text: value }];
     if (!isWireArray(value)) return [];
-    return value.flatMap((part) => {
+    return value.flatMap((part): WireValue[] => {
+      const image = !output && isWireObject(part) && part.type === "image_url" && isWireObject(part.image_url) ? part.image_url : undefined;
+      if (image !== undefined && isWireText(image.url)) return [{ type: "input_image", image_url: image.url, detail: isWireText(image.detail) ? image.detail : "auto" }];
       if (!isWireObject(part) || !isWireText(part.text)) return [];
       return [{ type: output ? "output_text" : "input_text", text: part.text }];
     });

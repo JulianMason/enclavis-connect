@@ -43,3 +43,11 @@ export const isWireArray = (value: WireValue | undefined): value is readonly Wir
 export const isWireText = (value: WireValue | undefined): value is string => Object.prototype.toString.call(value) === "[object String]";
 export const isWireNumber = (value: WireValue | undefined): value is number => Object.prototype.toString.call(value) === "[object Number]" && Number.isFinite(Number(value));
 export const isWireBoolean = (value: WireValue | undefined): value is boolean => Object.prototype.toString.call(value) === "[object Boolean]";
+
+/** The image in a Chat image_url part: the media type and base64 bytes of a data URL, or any other address as it is. */
+export const chatImage = (part: WireObject): { readonly mediaType: string; readonly data: string } | { readonly url: string } | undefined => {
+  const url = isWireObject(part.image_url) ? part.image_url.url : part.image_url;
+  if (part.type !== "image_url" || !isWireText(url)) return undefined;
+  const inline = /^data:([^;,]+);base64,/.exec(url);
+  return inline === null ? { url } : { mediaType: inline[1]!, data: url.slice(inline[0].length) };
+};

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
+import { openCodeImageModel, takesImages } from "../model-endpoint-cards.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 
 const agentId = "kilo-code";
@@ -100,7 +101,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     // Every model on in Connect is listed and the owner's own `model` line is
     // left as they wrote it: they pick one in Kilo, and Connect's launch starts
     // on Connect's pick only when the owner has not picked one of these.
-    const provider = { name: "Enclavis Connect", options: { apiKey, baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(connectModelKeys(surface).map((key) => [key, { name: key, tool_call: true }])) };
+    const provider = { name: "Enclavis Connect", options: { apiKey, baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(connectModelKeys(surface).map((key) => [key, { name: key, tool_call: true, ...(takesImages(key) ? openCodeImageModel : {}) }])) };
     const next: KiloConfig = { ...held, $schema: isString(held.$schema) ? held.$schema : schema, provider: { ...providers, [ownName]: provider } };
     if (surface.toolUrl !== undefined) next.mcp = { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, enabled: true, oauth: false, headers: { Authorization: bearer } } };
     return { bytes: pretty(next, source), redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models. A model you turn on later shows after you repair this attachment.", "Your own model line stays as it is.", ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]), "No key or password is written to the file. Kilo Code gets a short lived pass when Connect starts it.", whereAndUndo(displayName, installation.configPath)] };

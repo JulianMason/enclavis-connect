@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchRuntimeV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
+import { modelInputs } from "../model-endpoint-cards.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { prepareAgentLaunchEnvironment } from "../launch-environment.js";
 
@@ -67,7 +68,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     const providers = held.providers === undefined ? {} : record(held.providers) ? held.providers : undefined;
     if (!providers || (providers[ownName] !== undefined && ownedProviderShape(providers[ownName])?.join("\n") !== connectModelKeys(surface).join("\n"))) return undefined;
     return {
-      bytes: pretty({ ...held, providers: { ...providers, [ownName]: { name: "Enclavis Connect", baseUrl: `${surface.modelOrigin}/v1`, api: "openai-responses", apiKey: `$${connectTokenEnvName}`, authHeader: true, models: connectModelKeys(surface).map((key) => ({ id: key, name: key, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384 })) } } }, source),
+      bytes: pretty({ ...held, providers: { ...providers, [ownName]: { name: "Enclavis Connect", baseUrl: `${surface.modelOrigin}/v1`, api: "openai-responses", apiKey: `$${connectTokenEnvName}`, authHeader: true, models: connectModelKeys(surface).map((key) => ({ id: key, name: key, reasoning: false, input: modelInputs(key), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384 })) } } }, source),
       redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /model.", ...(surface.toolUrl === undefined ? [] : ["When Connect starts Pi, it adds Connect's tools. They talk only to Connect on this Mac."]), "No key or password is written to the file. Pi gets a short lived pass when Connect starts it.", whereAndUndo(displayName, installation.configPath)],
     };
   };

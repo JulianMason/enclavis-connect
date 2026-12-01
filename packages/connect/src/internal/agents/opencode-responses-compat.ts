@@ -42,6 +42,29 @@ export const responseContent = (value: WireValue | undefined): string => {
   }).join("");
 };
 
+const responsesImage = (part: WireObject): WireObject | undefined =>
+  part.type === "input_image" && isWireText(part.image_url) ? { type: "image_url", image_url: { url: part.image_url, ...(isWireText(part.detail) ? { detail: part.detail } : {}) } } : undefined;
+const messagesImage = (part: WireObject): WireObject | undefined => {
+  const source = part.type === "image" && isWireObject(part.source) ? part.source : undefined;
+  if (source?.type === "base64" && isWireText(source.media_type) && isWireText(source.data)) return { type: "image_url", image_url: { url: `data:${source.media_type};base64,${source.data}` } };
+  return source?.type === "url" && isWireText(source.url) ? { type: "image_url", image_url: { url: source.url } } : undefined;
+};
+/** Chat text and image parts in the order they came, or undefined when no image is among them. */
+const chatParts = (value: WireValue | undefined, image: (part: WireObject) => WireObject | undefined): WireObject[] | undefined => {
+  if (!isWireArray(value)) return undefined;
+  const parts = value.flatMap((part): WireObject[] => {
+    if (!isWireObject(part)) return [];
+    const found = image(part);
+    return found !== undefined ? [found] : isWireText(part.text) ? [{ type: "text", text: part.text }] : [];
+  });
+  return parts.some((part) => part.type === "image_url") ? parts : undefined;
+};
+/** A tool's output as Chat carries it: its text in the tool message, and its images in a user message after the tool messages. */
+const toolOutput = (parts: readonly WireObject[]): { readonly text: string; readonly images: readonly WireObject[] } => {
+  const text = parts.flatMap((part) => isWireText(part.text) ? [part.text] : []).join("");
+  return { text: text.length > 0 ? text : "(see attached image)", images: parts.filter((part) => part.type === "image_url") };
+};
+
 /**
  * A few OpenAI-compatible services emit usage only after `finish_reason`.
  * The completed Responses event is assembled after the whole upstream stream,
@@ -178,23 +201,31 @@ export const responsesToChat = (asked: WireObject): WireObject => {
   const messages: WireValue[] = [];
   if (isWireText(asked.instructions) && asked.instructions.length > 0) messages.push({ role: "system", content: asked.instructions });
   const items: readonly WireValue[] = isWireText(asked.input) ? [{ type: "message", role: "user", content: [{ text: asked.input }] }] : isWireArray(asked.input) ? asked.input : [];
+  // Chat has no image in a tool message, and its tool messages must follow their calls unbroken.
+  let toolImages: WireObject[] = [];
+  const showToolImages = (): void => { if (toolImages.length > 0) messages.push({ role: "user", content: toolImages }); toolImages = []; };
   for (const item of items) {
     if (!isWireObject(item)) continue;
     const row = item;
+    if (row.type !== "function_call_output") showToolImages();
     // Pi's Responses provider sends ordinary role/content messages without
     // the optional `type: "message"` discriminator.  OpenAI accepts both
     // shapes; silently ignoring the latter turns a real Pi request into an
     // empty upstream conversation.
     if (row.type === "message" || (row.type === undefined && (row.role === "assistant" || row.role === "developer" || row.role === "system" || row.role === "user"))) {
-      const content = responseContent(row.content);
+      const content = chatParts(row.content, responsesImage) ?? responseContent(row.content);
       if (content.length > 0) messages.push({ role: row.role === "assistant" ? "assistant" : row.role === "developer" || row.role === "system" ? "system" : "user", content });
     } else if (row.type === "function_call" && isWireText(row.call_id) && isWireText(row.name)) {
       const namespace = isWireText(row.namespace) ? row.namespace : undefined;
       messages.push({ role: "assistant", content: null, tool_calls: [{ id: row.call_id, type: "function", function: { name: namespace === undefined ? row.name : `${namespace}__${row.name}`, arguments: isWireText(row.arguments) ? row.arguments : "" } }] });
     } else if (row.type === "function_call_output" && isWireText(row.call_id)) {
-      messages.push({ role: "tool", tool_call_id: row.call_id, content: isWireText(row.output) ? row.output : JSON.stringify(row.output ?? "") });
+      const parts = chatParts(row.output, responsesImage);
+      const output = parts === undefined ? undefined : toolOutput(parts);
+      if (output !== undefined) toolImages.push(...output.images);
+      messages.push({ role: "tool", tool_call_id: row.call_id, content: output?.text ?? (isWireText(row.output) ? row.output : JSON.stringify(row.output ?? "")) });
     }
   }
+  showToolImages();
   const converted: WireObject = { model: asked.model, stream: true, messages };
   if (isWireNumber(asked.max_output_tokens)) converted.max_tokens = asked.max_output_tokens;
   const tools = responseToolDeclarations(asked);
@@ -263,14 +294,24 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
     const text: string[] = [];
     const calls: WireValue[] = [];
     const results: WireValue[] = [];
+    // Text and images in order; images from tool results follow in a user message after them.
+    const parts: WireObject[] = [];
     for (const candidate of blocks) {
       if (!isWireObject(candidate)) continue;
       const block = candidate;
-      if (block.type === "text" && isWireText(block.text)) text.push(block.text);
+      const image = messagesImage(block);
+      if (image !== undefined) parts.push(image);
+      else if (block.type === "text" && isWireText(block.text)) { text.push(block.text); parts.push({ type: "text", text: block.text }); }
       else if (block.type === "tool_use" && isWireText(block.id) && isWireText(block.name)) calls.push({ id: block.id, type: "function", function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) } });
-      else if (block.type === "tool_result" && isWireText(block.tool_use_id)) results.push({ role: "tool", tool_call_id: block.tool_use_id, content: responseContent(block.content) || JSON.stringify(block.content ?? "") });
+      else if (block.type === "tool_result" && isWireText(block.tool_use_id)) {
+        const shown = chatParts(block.content, messagesImage);
+        const output = shown === undefined ? undefined : toolOutput(shown);
+        if (output !== undefined) parts.push(...output.images);
+        results.push({ role: "tool", tool_call_id: block.tool_use_id, content: output?.text ?? (responseContent(block.content) || JSON.stringify(block.content ?? "")) });
+      }
       else throw new Error("unsupported Anthropic content block");
     }
+    const images = parts.some((part) => part.type === "image_url");
     if (calls.length > 0 && role !== "assistant") throw new Error("Anthropic tool_use must be in an assistant message");
     if (results.length > 0 && role !== "user") throw new Error("Anthropic tool_result must be in a user message");
     if (calls.length > 0) messages.push({ role: "assistant", content: text.join("") || null, tool_calls: calls });
@@ -278,7 +319,7 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
     // retained as a distinct user message so it cannot be mistaken for a
     // tool result by an OpenAI-compatible upstream.
     messages.push(...results);
-    if (calls.length === 0 && text.length > 0) messages.push({ role, content: text.join("") });
+    if (calls.length === 0 && (text.length > 0 || images)) messages.push({ role, content: images ? parts : text.join("") });
   }
   const converted: WireObject = { model: asked.model, stream: true, messages };
   if (isWireNumber(asked.max_tokens)) converted.max_tokens = asked.max_tokens;

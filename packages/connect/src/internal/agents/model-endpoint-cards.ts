@@ -1,6 +1,20 @@
 /** One model Connect lists: its id, the name shown for it and who serves it. */
 export interface ModelCardRow { readonly id: string; readonly label: string; readonly owner: string }
 
+// Connect has no capability data from its providers, so this one rule says which models read
+// images, for every harness Connect describes its models to. Models known to read only text say
+// so; every other model takes images, and a provider that refuses one answers the harness in words.
+const textOnlyModel = /deepseek|glm-|gpt-3\.5|gpt-oss|o[13]-mini|qwen[\d.]*-coder|minimax-m|grok-code|codestral/;
+const visionVariant = /vision|-vl|ocr|\dv\b/;
+export const takesImages = (modelId: string): boolean => {
+  const id = modelId.toLowerCase();
+  return !textOnlyModel.test(id) || visionVariant.test(id);
+};
+/** What a model reads, as Codex, Pi and OpenClaw name it. */
+export const modelInputs = (modelId: string): string[] => takesImages(modelId) ? ["text", "image"] : ["text"];
+/** The fields OpenCode and Kilo read to send a model images. */
+export const openCodeImageModel = { attachment: true, modalities: { input: ["text", "image"], output: ["text"] } };
+
 const reasoningLevels = [
   { effort: "low", description: "Faster responses with lighter reasoning." },
   { effort: "medium", description: "Balanced speed and reasoning." },
@@ -55,7 +69,7 @@ export const modelCards = (rows: readonly ModelCardRow[]) => uniqueModels(rows).
   prefer_websockets: false,
   support_verbosity: true,
   default_verbosity: "low",
-  input_modalities: ["text"],
+  input_modalities: modelInputs(row.id),
   truncation_policy: { mode: "tokens", limit: 10_000 },
   supports_parallel_tool_calls: true,
   use_responses_lite: false,

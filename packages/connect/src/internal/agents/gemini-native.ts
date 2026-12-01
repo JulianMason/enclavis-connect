@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { IncrementalModelEventV1 } from "./model-contract.js";
 import type { ModelStreamRewriter } from "./opencode-responses-compat.js";
-import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
+import { chatImage, isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** A part of the request Gemini cannot take as it was asked. The message names it for the owner to read. */
 export class GeminiDialectRefusal extends Error {}
@@ -17,6 +17,20 @@ const contentText = (value: WireValue | undefined, where: string): string => {
     else refuse(`${where} that carries ${isWireObject(part) && isWireText(part.type) && part.type.includes("image") ? "an image" : "something other than text"}`);
   }
   return text.join("");
+};
+
+/** Text and image parts in the order they came; the text joined into one part when there is no image. */
+const contentParts = (value: WireValue | undefined, where: string): WireObject[] => {
+  if (!isWireArray(value) || !value.some((part) => isWireObject(part) && part.type === "image_url")) {
+    const text = contentText(value, where);
+    return text.length === 0 ? [] : [{ text }];
+  }
+  return value.flatMap((part): WireObject[] => {
+    const image = isWireObject(part) ? chatImage(part) : undefined;
+    if (image === undefined) { const text = contentText([part], where); return text.length === 0 ? [] : [{ text }]; }
+    if (!("url" in image)) return [{ inlineData: { mimeType: image.mediaType, data: image.data } }];
+    return /^https:\/\//i.test(image.url) ? [{ fileData: { fileUri: image.url } }] : refuse(`${where} with an image at an address Gemini cannot fetch. Gemini takes an image sent inline or at a public https address`);
+  });
 };
 
 const toolArguments = (value: WireValue | undefined): WireObject | undefined => {
@@ -88,8 +102,7 @@ export const chatToGemini = (asked: WireObject, scope: string): WireObject => {
       continue;
     }
     if (entry.role !== "user" && entry.role !== "assistant") refuse(`a message from the role ${entry.role.slice(0, 40)}`);
-    const text = contentText(entry.content, "a message");
-    if (text.length > 0) append(entry.role === "assistant" ? "model" : "user", { text });
+    for (const part of contentParts(entry.content, "a message")) append(entry.role === "assistant" ? "model" : "user", part);
     if (entry.role !== "assistant" || entry.tool_calls === undefined) continue;
     if (!isWireArray(entry.tool_calls)) refuse("tool calls in a shape Connect cannot read");
     for (const call of entry.tool_calls) {

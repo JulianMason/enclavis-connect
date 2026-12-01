@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
+import { chatImage, isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** A connection that only speaks the Messages API takes Chat Completions and Responses through this adapter. */
 export const speaksMessagesOnly = (connection: Pick<ModelConnectionRow, "wireProfile" | "subscriptionProfile">): boolean =>
@@ -19,6 +19,23 @@ const contentText = (value: WireValue | undefined): string | undefined => {
     text.push(part.text);
   }
   return text.join("");
+};
+
+/** Text and image blocks in the order the parts came; the text joined into one block when there is no image. */
+const contentBlocks = (value: WireValue | undefined): WireObject[] | undefined => {
+  if (!isWireArray(value) || !value.some((part) => isWireObject(part) && part.type === "image_url")) {
+    const text = contentText(value);
+    return text === undefined ? undefined : text.length === 0 ? [] : [{ type: "text", text }];
+  }
+  const blocks: WireObject[] = [];
+  for (const part of value) {
+    const image = isWireObject(part) ? chatImage(part) : undefined;
+    if (image !== undefined) { blocks.push({ type: "image", source: "url" in image ? { type: "url", url: image.url } : { type: "base64", media_type: image.mediaType, data: image.data } }); continue; }
+    const text = contentText([part]);
+    if (text === undefined) return undefined;
+    if (text.length > 0) blocks.push({ type: "text", text });
+  }
+  return blocks;
 };
 
 const toolInput = (value: WireValue | undefined): WireObject | undefined => {
@@ -46,16 +63,18 @@ export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
   };
   for (const entry of asked.messages) {
     if (!isWireObject(entry) || !isWireText(entry.role)) return undefined;
-    const text = contentText(entry.content);
-    if (text === undefined) return undefined;
-    if (entry.role === "system" || entry.role === "developer") { system.push(text); continue; }
-    if (entry.role === "tool") {
+    if (entry.role === "system" || entry.role === "developer" || entry.role === "tool") {
+      const text = contentText(entry.content);
+      if (text === undefined) return undefined;
+      if (entry.role !== "tool") { system.push(text); continue; }
       if (!isWireText(entry.tool_call_id)) return undefined;
       append("user", { type: "tool_result", tool_use_id: entry.tool_call_id, content: text });
       continue;
     }
     if (entry.role !== "user" && entry.role !== "assistant") return undefined;
-    if (text.length > 0) append(entry.role, { type: "text", text });
+    const blocks = contentBlocks(entry.content);
+    if (blocks === undefined) return undefined;
+    for (const block of blocks) append(entry.role, block);
     if (entry.role === "assistant" && entry.tool_calls !== undefined) {
       if (!isWireArray(entry.tool_calls)) return undefined;
       for (const call of entry.tool_calls) {
