@@ -58,7 +58,7 @@ const slack: Verify = (headers, rawBody, secret, now) => {
   const time = headers["x-slack-request-timestamp"] ?? "";
   if (!within(time, now, 300)) return FAR;
   if (!same(headers["x-slack-signature"] ?? "", `v0=${hmacHex(secret, `v0:${time}:`, rawBody)}`)) return MISMATCH;
-  // Slack's url_verification asks for its challenge back, which a call through Enclavis cannot answer; it runs nothing.
+  // Enclavis answers Slack's url_verification on an address made for Slack; one that still reaches this Mac runs nothing.
   let type: unknown;
   try { type = (JSON.parse(rawBody.toString("utf8")) as { type?: unknown }).type; } catch { type = undefined; }
   return { key: `slack:${digest(rawBody)}:${time}`, run: type !== "url_verification" };
