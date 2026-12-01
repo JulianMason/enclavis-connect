@@ -95,7 +95,7 @@ export interface Thing {
   authority?: string;
   /** Opaque ProductControl identity for a real connection. It is never rendered
    *  as product copy, but lets its row ask the correct owner to act. */
-  control?: { authorityId: "local" | "enclavis"; connectionId: string; signsInAgain?: boolean; /** Connect keeps it; the owner cannot remove it. */ fixed?: boolean; lastChecked?: string; lastCheckFailed?: "no_answer" | "credential_rejected"; /** The address it reaches, where the owner can change it and its key in place. */ edits?: { address: string; keyed: boolean; environment?: true; clientCredentials?: true } };
+  control?: { authorityId: "local" | "enclavis"; connectionId: string; signsInAgain?: boolean; /** Connect keeps it; the owner cannot remove it. */ fixed?: boolean; lastChecked?: string; lastCheckFailed?: "no_answer" | "credential_rejected"; /** The address it reaches, where the owner can change it and its key in place. */ edits?: { address: string; keyed: boolean; environment?: true; clientCredentials?: true; /** The client sign in as saved, without its secret. */ client?: { tokenEndpoint: string; clientId: string; scopes: readonly string[]; audience?: string; clientAuthentication: "basic" | "body" } } };
   /** The name the owner typed for it, where that is not the provider's own name. */
   typed?: string;
   /** What kind of provider it is, where its name is the owner's own and says nothing of that. */

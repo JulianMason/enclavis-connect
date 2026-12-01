@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCredentialRefV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCredentialRefV1, EditedClientCredentialsV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel, isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
@@ -29,7 +29,7 @@ export type PlannedChange =
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft }
-  | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: ClientCredentialsInput };
+  | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: EditedClientCredentialsV1 };
 
 type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" | "edit_connection" }>;
 type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" };
@@ -132,7 +132,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     return {
       change: { kind: "edit", draft, connectionId: row.connectionId, generation: row.generation, revision: row.revision, secret, ...(clientCredentials === undefined ? {} : { clientCredentials }) },
       command: { kind: "edit_connection", connectionId: row.connectionId, ...(address === before ? {} : { address }), ...(secret === undefined ? {} : { credential: { kind: "api_key" as const } }), ...(clientCredentials === undefined ? {} : { credential: { kind: "client_credentials" as const } }) },
-      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : [`replace its ${program ? "environment" : "API key"} in the macOS credential store`]), ...(clientCredentials === undefined ? [] : [`fetch a token from ${hostOf(clientCredentials.tokenEndpoint) ?? "the token address"} with the new client ID and secret`, "replace them in the macOS credential store"]), "keep its history, tools and rules", "check the new details answer before saving anything"],
+      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : [`replace its ${program ? "environment" : "API key"} in the macOS credential store`]), ...(clientCredentials === undefined ? [] : [`fetch a token from ${hostOf(clientCredentials.tokenEndpoint) ?? "the token address"} with the new client ID and ${clientCredentials.clientSecret === undefined ? "the saved secret" : "secret"}`, "replace them in the macOS credential store"]), "keep its history, tools and rules", "check the new details answer before saving anything"],
     };
   }
   if (command.kind === "disconnect") {

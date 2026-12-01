@@ -1,5 +1,5 @@
 import type { Connections } from "../../connections/index.js";
-import type { AuthorityIdV1, ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
+import type { AuthorityIdV1, ConnectionCommandV1, ConnectionCredentialInputV1, EditedClientCredentialsV1, ModelRoutePolicyV1, ModelRouteTargetV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
@@ -46,11 +46,17 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
     const credential: ConnectionCredentialInputV1 = { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, subscriptionProfile: value.subscriptionProfile === undefined ? "generic_oauth" : value.subscriptionProfile };
     return { ...credential, ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }), ...(value.revocationEndpoint === undefined ? {} : { revocationEndpoint: value.revocationEndpoint }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }), ...(Object.keys(parameters).length === 0 ? {} : { authorizationParameters: parameters }) };
   }
-  if (value.kind === "client_credentials" && text(value.tokenEndpoint) && text(value.clientId) && text(value.clientSecret) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.audience === undefined || text(value.audience)) && (value.clientAuthentication === undefined || value.clientAuthentication === "basic" || value.clientAuthentication === "body") && (value.deliveryAudience === undefined || text(value.deliveryAudience))) {
-    return { kind: "client_credentials", tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, clientSecret: value.clientSecret, scopes: value.scopes, clientAuthentication: value.clientAuthentication ?? "basic", ...(value.audience === undefined ? {} : { audience: value.audience }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }) };
+  if (value.kind === "client_credentials" && text(value.clientSecret)) {
+    const client = clientCredentialsOf(value);
+    return client === undefined ? undefined : { ...client, clientSecret: value.clientSecret };
   }
   return undefined;
 };
+
+/** A client credentials sign in without its secret, which an edit may leave out to keep the saved one. */
+const clientCredentialsOf = (value: Record<string, unknown>): EditedClientCredentialsV1 | undefined => value.kind === "client_credentials" && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.audience === undefined || text(value.audience)) && (value.clientAuthentication === undefined || value.clientAuthentication === "basic" || value.clientAuthentication === "body") && (value.deliveryAudience === undefined || text(value.deliveryAudience))
+  ? { kind: "client_credentials", tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, clientAuthentication: value.clientAuthentication ?? "basic", ...(value.audience === undefined ? {} : { audience: value.audience }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }) }
+  : undefined;
 
 const toolProtocols: readonly ToolProtocolV1[] = ["mcp", "openapi", "graphql", "discovery", "website", "custom", "executable"];
 const routeStrategies = ["direct", "round_robin", "weighted_round_robin", "fill_first"] as const;
@@ -129,7 +135,7 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
     case "select_model":
       return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", ...authority, connectionId: value.connectionId, modelKey: value.modelKey } : undefined;
     case "edit_connection": {
-      const credential = value.credential === undefined ? undefined : parseConnectionCredential(value.credential);
+      const credential = value.credential === undefined ? undefined : record(value.credential) && value.credential.kind === "client_credentials" && value.credential.clientSecret === undefined ? clientCredentialsOf(value.credential) : parseConnectionCredential(value.credential);
       if (!text(value.connectionId) || value.address !== undefined && !text(value.address) || value.credential !== undefined && credential?.kind !== "api_key" && credential?.kind !== "client_credentials" || value.address === undefined && value.credential === undefined) return undefined;
       return { kind: "edit_connection", ...authority, connectionId: value.connectionId, ...(value.address === undefined ? {} : { address: value.address }), ...(credential?.kind === "api_key" || credential?.kind === "client_credentials" ? { credential } : {}) };
     }

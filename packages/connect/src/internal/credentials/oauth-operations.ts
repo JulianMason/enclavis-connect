@@ -102,7 +102,9 @@ export interface OAuthOperations {
   /** Refreshes an expiring grant once through the durable operation fence. */
   maintain(request: OAuthMaintenanceRequest): Promise<OAuthMaintenanceResult>;
   /** Fetches a machine to machine token with a client ID and secret and keeps both in the grant, so later fetches need nothing else. */
-  acquire(request: { readonly connectionId: string; readonly grantLocator: CredentialLocator } & OAuthClientCredentials): Promise<OAuthMaintenanceResult>;
+  acquire(request: { readonly connectionId: string; readonly grantLocator: CredentialLocator } & Omit<OAuthClientCredentials, "clientSecret"> & { readonly clientSecret?: string }): Promise<OAuthMaintenanceResult>;
+  /** A machine to machine sign in as saved, without its secret. */
+  savedClient(grantLocator: CredentialLocator): Promise<Omit<OAuthClientCredentials, "clientSecret"> | undefined>;
   /** Expires overdue authorization staging without touching active dispatches. */
   reconcileExpiredAuthorizations(): Promise<void>;
   /** Clears terminal OS-store material and fences an interrupted dispatch. */
@@ -508,8 +510,18 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     },
 
     acquire: async ({ connectionId, grantLocator, ...typed }) => {
-      const client = validClientCredentials(typed);
+      // A change that leaves the secret out keeps the one saved with the grant.
+      const saved = typed.clientSecret === undefined ? storedGrant(await credentials.read(grantLocator).catch(() => undefined)) : undefined;
+      const client = validClientCredentials({ ...typed, clientSecret: typed.clientSecret ?? (saved?.grant === "client_credentials" ? saved.clientSecret : undefined) });
       return client === undefined ? { status: "unavailable", reason: "missing_grant", detail: typeof typed.tokenEndpoint === "string" && safeUrl(typed.tokenEndpoint, true) === undefined ? "The token address must start with https, or be on this computer." : "Check the token address, client ID and secret." } : await fetchClientToken(connectionId, grantLocator, client, undefined, true);
+    },
+
+    savedClient: async (grantLocator) => {
+      const current = storedGrant(await credentials.read(grantLocator).catch(() => undefined));
+      const client = current?.grant === "client_credentials" ? validClientCredentials(current) : undefined;
+      if (client === undefined) return undefined;
+      const { clientSecret: _secret, ...saved } = client;
+      return saved;
     },
 
     maintain: async ({ connectionId, grantLocator, earlyMs, force = false }) => {

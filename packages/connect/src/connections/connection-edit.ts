@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionResultV1, ResultRejectReasonV1 } from "../contracts/types.js";
+import type { ConnectionResultV1, ConnectionSnapshotV1, ResultRejectReasonV1 } from "../contracts/types.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
 import { isClientCredentialsAccountLabel } from "../internal/credentials/oauth-audience.js";
@@ -32,7 +32,7 @@ export const editConnectionInPlace = async ({ database, credentials, oauth, prob
   const client = change.clientCredentials;
   const grant = client !== undefined && locator !== undefined ? await credentials.read(locator).catch(() => undefined) : undefined;
   const fetched = !machine || locator === undefined || oauth === undefined ? undefined : client === undefined ? await oauth.maintain({ connectionId: row.connectionId, grantLocator: locator })
-    : await oauth.acquire({ connectionId: row.connectionId, grantLocator: locator, tokenEndpoint: client.tokenEndpoint, clientId: client.clientId, clientSecret: client.clientSecret, scopes: client.scopes, ...(client.audience === undefined ? {} : { audience: client.audience }), clientAuthentication: client.clientAuthentication ?? "basic" });
+    : await oauth.acquire({ connectionId: row.connectionId, grantLocator: locator, tokenEndpoint: client.tokenEndpoint, clientId: client.clientId, ...(client.clientSecret === undefined ? {} : { clientSecret: client.clientSecret }), scopes: client.scopes, ...(client.audience === undefined ? {} : { audience: client.audience }), clientAuthentication: client.clientAuthentication ?? "basic" });
   if (client !== undefined && fetched?.status !== "refreshed") return refused("credential_rejected", fetched?.status === "unavailable" ? fetched.detail : undefined);
   const restore = async (): Promise<void> => { if (grant !== undefined && locator !== undefined) await credentials.put(locator, grant).catch(() => undefined); };
   const kept = change.secret === undefined ? await readConnectionCredential(credentials, row).then((read) => read.secret, () => undefined) : undefined;
@@ -67,4 +67,14 @@ export const editConnectionInPlace = async ({ database, credentials, oauth, prob
   await recheck(row.connectionId).catch(() => undefined);
   const applied = readAuthorityState(database);
   return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+};
+
+/** Adds each machine to machine sign in as saved, without its secret, so its edit form starts from it. */
+export const withSavedClients = async (snapshot: ConnectionSnapshotV1, oauth: OAuthOperations | undefined): Promise<ConnectionSnapshotV1> => {
+  if (oauth === undefined || snapshot.status === "empty" || !snapshot.toolSources.some((source) => source.detail?.credentialMethod === "client_credentials")) return snapshot;
+  const toolSources = await Promise.all(snapshot.toolSources.map(async (source) => {
+    const saved = source.detail?.credentialMethod === "client_credentials" ? await oauth.savedClient(credentialLocator(source.connectionId, "oauth_grant", source.generation)) : undefined;
+    return saved === undefined || source.detail === undefined ? source : { ...source, detail: { ...source.detail, clientCredentials: saved } };
+  }));
+  return { ...snapshot, toolSources };
 };

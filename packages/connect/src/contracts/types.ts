@@ -101,6 +101,11 @@ export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "webs
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
 export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "agentcard_user_token" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string; readonly subscriptionProfile: OAuthSubscriptionProfile };
 
+/** A changed machine to machine sign in. With no secret, Connect keeps the saved one. */
+export type EditedClientCredentialsV1 = Omit<Extract<ConnectionCredentialInputV1, { readonly kind: "client_credentials" }>, "clientSecret"> & { readonly clientSecret?: string };
+/** A machine to machine sign in as saved, without its secret. */
+export type SavedClientCredentialsV1 = { readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly audience?: string; readonly clientAuthentication: "basic" | "body" };
+
 export type ConnectionCommandV1 = (
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "configure_model_route"; readonly routeId?: string; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
@@ -110,7 +115,7 @@ export type ConnectionCommandV1 = (
   | { readonly kind: "select_model"; readonly connectionId: string; readonly modelKey: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   /** Changes a connection's address or API key in place, so its history, tools and rules stay. */
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } | Extract<ConnectionCredentialInputV1, { readonly kind: "client_credentials" }> }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } | EditedClientCredentialsV1 }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
   | { readonly kind: "disconnect"; readonly connectionId: string }) & { readonly authorityId?: AuthorityIdV1 };
@@ -213,6 +218,8 @@ export interface ToolSourceDetailProjectionV1 {
   readonly lastCheckFailed?: "no_answer" | "credential_rejected";
   /** Present only when the newest renewal of this sign in failed; the token still in hand stays in use until it runs out. */
   readonly renewalFailed?: true;
+  /** Present for a machine to machine sign in whose saved details Connect could read. */
+  readonly clientCredentials?: SavedClientCredentialsV1;
   readonly operationCount: number;
   readonly operations: readonly ConnectionToolOperationDetailV1[];
 }

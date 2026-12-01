@@ -52,7 +52,7 @@ import { createCustomManifestProtocolAdapter } from "../internal/protocols/custo
 import { createGovernedWebsiteProtocolAdapter } from "../internal/protocols/website.js";
 import { recheckConnection, startConnectionMaintenance } from "./model-catalogue-maintenance.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import { editConnectionInPlace } from "./connection-edit.js";
+import { editConnectionInPlace, withSavedClients } from "./connection-edit.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -623,7 +623,7 @@ export const createLocalConnections = ({
         if (operation.status !== "authorization_pending" && operation.status !== "succeeded") continue;
         pendingAuthorizations.push({ schema: "PendingConnectionAuthorizationV1", connectionId: row.connectionId, provider: row.provider, label: row.label, planId: row.planId, planDigest: row.planDigest, state: operation.status === "succeeded" ? "authorized" : "authorization_pending" });
       }
-      return snapshotOf(database, currentState(), pendingAuthorizations);
+      return await withSavedClients(snapshotOf(database, currentState(), pendingAuthorizations), oauth);
     },
 
     prepare: async (requested: ConnectionCommandV1, session: string | undefined): Promise<ConnectionPlanV1> => {

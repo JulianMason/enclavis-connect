@@ -20,7 +20,7 @@ import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
 import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
-import { Box, ClientCredentialsFields, clientCredential, EMPTY_CLIENT, type ClientDraft } from "./ClientCredentials";
+import { Box, ClientCredentialsFields, clientCredential, clientDraftOf, type ClientDraft, type SavedClient } from "./ClientCredentials";
 import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
 import { policyFor } from "./tool-words";
@@ -48,7 +48,7 @@ export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true; readonly clientCredentials?: true }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true; readonly clientCredentials?: true; readonly client?: SavedClient }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string; readonly browser?: true }
   | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly newPass?: true; readonly unavailableReason?: string; readonly repairWhy?: string; readonly inPlace?: true }
@@ -288,7 +288,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [secret, setSecret] = useState("");
   const wayOf = (next: ProductIntent): "plan" | "key" | "client" => next.kind === "add_model" && next.signIn ? "plan" : next.kind === "edit_connection" && next.clientCredentials ? "client" : "key";
   const [way, setWay] = useState(wayOf(intent));
-  const [client, setClient] = useState<ClientDraft>(EMPTY_CLIENT);
+  const savedClient = useMemo(() => intent.kind === "edit_connection" && intent.client ? clientDraftOf(intent.client) : undefined, [intent]);
+  const [client, setClient] = useState<ClientDraft>(() => clientDraftOf(intent.kind === "edit_connection" ? intent.client : undefined));
   const [more, setMore] = useState(false);
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
@@ -335,7 +336,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
     }
     setScopeDraft({});
-    setSecret(""); setWay(wayOf(intent)); setClient(EMPTY_CLIENT); setMore(false);
+    setSecret(""); setWay(wayOf(intent)); setClient(clientDraftOf(intent.kind === "edit_connection" ? intent.client : undefined)); setMore(false);
   }, [intent]);
 
   /* A harness change lists the lines it writes before it is confirmed, so its
@@ -435,7 +436,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
   /* A tool source over http may sign in machine to machine with a client ID and secret instead of a key. */
   const signsIn = intent.kind === "add_tool_source" && ["mcp", "openapi", "graphql"].includes(protocol);
-  const machine = useMemo(() => way === "client" && (signsIn || intent.kind === "edit_connection" && intent.clientCredentials) ? clientCredential(client) : undefined, [client, intent, signsIn, way]);
+  const machine = useMemo(() => way === "client" && (signsIn || intent.kind === "edit_connection" && intent.clientCredentials) ? clientCredential(client, savedClient) : undefined, [client, intent, savedClient, signsIn, way]);
   const draft = useMemo(() => {
     const typed = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) ?? "" : secret;
     const credential = typed ? { kind: "api_key" as const, value: typed } : { kind: "none" as const };
@@ -688,7 +689,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         </> : intent.kind === "edit_connection" ? <>
           {say("Connect checks the new details answer before it saves them. Calls and rules stay.")}
           <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} autoComplete="url" spellCheck={false} /></Box>
-          {intent.clientCredentials ? <ClientCredentialsFields draft={client} onDraft={setClient} replacing /> : intent.keyed ? keyBox : null}
+          {intent.clientCredentials ? <ClientCredentialsFields draft={client} onDraft={setClient} replacing={savedClient !== undefined} /> : intent.keyed ? keyBox : null}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(intent.browser ? "Harnesses stop using Browser. Chrome removes the Browse extension at its next start." : intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[agentStep(intent)] ? <p className="ask" role="status">{AGENT_TESTING[agentStep(intent)]}</p> : intent.newPass && !intent.unavailableReason ? null : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
