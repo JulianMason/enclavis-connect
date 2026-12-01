@@ -51,7 +51,7 @@ import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy }
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
-import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
+import { CODE_RUNNER_UNAVAILABLE, loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
 import { checkAlone, checkToolSource } from "../connections/tool-source-maintenance.js";
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
@@ -568,7 +568,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         refuseOutsideScope(found.address);
         return { address: found.address, catalogueRevision: found.catalogueRevision, identity: { target: path ?? digest(canonicalJson(found.address) ?? "") } };
       };
-      const { runConductor } = await loadConductor();
+      const conductorRuntime = await loadConductor().catch(() => undefined);
+      if (conductorRuntime === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE)) : failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE);
+      const { runConductor } = conductorRuntime;
       const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true), recheck: checkOnce });
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         ...http,

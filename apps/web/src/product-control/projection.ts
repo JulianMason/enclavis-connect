@@ -424,6 +424,12 @@ const holdersOf = (item: PackageItem, agents: readonly AgentItem[], contribution
 /** The harnesses whose copy a stopped change left unsettled, so it may or may not be there. */
 const unsettledOf = (item: PackageItem, agents: readonly AgentItem[], contributionId?: string): string[] => copiesIn(item, agents, ["pending", "failed"], contributionId);
 
+/* The plain origin the available rows name, never the raw source address. */
+const originOf = (item: PackageItem): string | undefined => {
+  if (item.source?.kind === "integrations_surface") return "From Integrations.sh";
+  const name = item.source?.kind === "generated_descriptor" ? item.publisher?.split("/").pop() : undefined;
+  return name ? `From ${name.charAt(0).toUpperCase()}${name.slice(1)}` : item.publisher;
+};
 const packageRow = (item: PackageItem, agents: readonly AgentItem[], used: ReadonlySet<string>): Thing => {
   const holders = holdersOf(item, agents);
   const on = packageOn(item.lifecycleState, holders);
@@ -433,7 +439,7 @@ const packageRow = (item: PackageItem, agents: readonly AgentItem[], used: Reado
   name: item.label,
   icon: "packages",
   state,
-  meta: trouble ?? item.publisher ?? `Version ${item.revision}`,
+  meta: trouble ?? originOf(item) ?? `Version ${item.revision}`,
   on,
   idle: state === "Off",
   warn: trouble !== undefined || item.lifecycleState === "updating",
@@ -471,11 +477,11 @@ const packageSkillRows = (item: PackageItem, agents: readonly AgentItem[]): Thin
     name: entry.label,
     icon: "skills",
     state,
-    meta: item.publisher ?? item.label,
+    meta: originOf(item) ?? item.label,
     idle: state === "Off",
     warn: state === "Waiting on a connection" || state === "Needs attention",
     on,
-    who: item.publisher ?? "From package",
+    who: originOf(item) ?? "From package",
     needs: (item.requiredConnections ?? []).map((requirement) => requirement.label),
     copies,
     packageControl: packageControlOf(item, agents, trouble),

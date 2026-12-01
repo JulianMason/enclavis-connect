@@ -109,10 +109,12 @@ export function App() {
       }
       return found;
     };
-    const pages = await Promise.allSettled((["executor", "integrations"] as const).map(read));
+    const sources = ["executor", "integrations"] as const;
+    const pages = await Promise.allSettled(sources.map(read));
     const available = pages.flatMap((page) => page.status === "fulfilled" ? page.value : []);
+    const silent = sources.filter((_, index) => pages[index]!.status === "rejected").map((source) => source === "executor" ? "Executor" : "Integrations.sh");
     setPackageSources(available);
-    setPackageSourceFailure(available.length === 0 && pages.every((page) => page.status === "rejected") ? "Connect could not load the package list, so you cannot add new packages now. Packages you have keep working. Reopen Connect to try again." : null);
+    setPackageSourceFailure(silent.length === sources.length ? "Connect could not load the package list, so you cannot add new packages now. Packages you have keep working. Reopen Connect to try again." : silent.length > 0 ? `${silent.join(" and ")} did not answer. The other lists are shown.` : null);
   }, [transport]);
   /* When the service first said it was catching up, so the window can tell the
      owner once that has gone on too long to be true. */
