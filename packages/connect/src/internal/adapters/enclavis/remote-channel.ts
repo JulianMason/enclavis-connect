@@ -32,6 +32,8 @@ export interface RemoteChannel {
   refusedRegistrations(code: string): readonly RemoteAuthorityRegistrationV1[];
   /** Enclavis refused a call this agent made: it is taken out and waits, as if its declaration had been refused. */
   refuse(attachmentId: string, code: string): void;
+  /** Drops the socket so the next one carries the new sign in; the old one still speaks for the old session family. */
+  reconnect(): void;
   signOut(): Promise<void>;
   close(): Promise<void>;
   /** True when the current socket's handshake negotiated this optional capability. */
@@ -453,6 +455,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     onRoomWake: (handler) => { roomWake = handler; if (state === "ready" && negotiated.has(roomWakeCapabilityV1)) handler.ready(); },
     onServe: (handler) => { serveHandler = handler; },
     onWebhook: (handler) => { webhookHandler = handler; },
+    reconnect: () => { socket?.close(1000, "signed in again"); },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); refused.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },
   };

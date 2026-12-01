@@ -8,6 +8,9 @@ import { Switch } from "./Switch";
 
 type Schedule = BuiltToolsReadV1["schedules"][number];
 export type PublicUnavailable = BuiltToolsReadV1["publicUnavailable"];
+export type PublicSetup = BuiltToolsReadV1["publicSetup"];
+/* What each provider's hook is set up for; Stripe takes the whole account. */
+const TARGET: Partial<Record<WebhookProviderV1, string>> = { github: "Repository, as owner/name", linear: "Team id, or empty for every public team", slack: "Slack app id", google: "Calendar, or empty for the main one" };
 const PROVIDERS: Record<WebhookProviderV1, string> = { generic: "Standard Webhooks", github: "GitHub", linear: "Linear", stripe: "Stripe", slack: "Slack", google: "Google" };
 /* Linear, Stripe and Slack make the signing secret; it is pasted here. GitHub and Google take one Connect makes. */
 const PASTED: ReadonlySet<WebhookProviderV1> = new Set(["linear", "stripe", "slack"]);
@@ -16,13 +19,16 @@ const said = (error: unknown): string => error instanceof Error && error.message
 export const openAccount = (): void => { window.dispatchEvent(new Event("connect-account")); };
 
 /** A webhook trigger's public address at Enclavis: on or off, who signs its calls, and the address to copy. */
-export function PublicWebhook({ schedule, unavailable, onChange }: { schedule: Schedule; unavailable?: PublicUnavailable; onChange: (change: ScheduleChangeV1) => Promise<ScheduleChangedV1> }) {
+export function PublicWebhook({ schedule, unavailable, setup, onChange }: { schedule: Schedule; unavailable?: PublicUnavailable; setup?: PublicSetup; onChange: (change: ScheduleChangeV1) => Promise<ScheduleChangedV1> }) {
   const on = schedule.public !== undefined;
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [provider, setProvider] = useState<WebhookProviderV1>(schedule.public?.provider ?? "generic");
   const [secret, setSecret] = useState("");
   const [shown, setShown] = useState<{ secret: string; provider: WebhookProviderV1 } | null>(null);
+  const [connection, setConnection] = useState(schedule.public?.setup?.connectionId ?? "");
+  const [target, setTarget] = useState(schedule.public?.setup?.target ?? "");
+  const hook = schedule.public?.provider === provider ? schedule.public.setup : undefined;
   const id = `public-${schedule.scheduleId}`;
   const send = async (next: NonNullable<ScheduleChangeV1["public"]>, words: string) => {
     setBusy(true);
@@ -35,6 +41,7 @@ export function PublicWebhook({ schedule, unavailable, onChange }: { schedule: S
     } catch (error) { setRefused(said(error)); } finally { setBusy(false); }
   };
   const turnOn = () => send({ on: true, provider, ...(secret ? { secret } : {}) }, "The trigger is reachable from the internet");
+  const setUp = () => send({ on: true, provider, ...(secret ? { secret } : {}), setup: { connection, target: target.trim() } }, `Set up at ${PROVIDERS[provider]}`);
   return (
     <>
       <div className="sched-line">
@@ -60,6 +67,33 @@ export function PublicWebhook({ schedule, unavailable, onChange }: { schedule: S
             </div>
           ) : null}
           {provider !== schedule.public!.provider || secret ? <div className="note-acts"><button type="button" className="pill" disabled={busy} onClick={() => void turnOn()}>{busy ? "Working" : "Save"}</button></div> : null}
+          {provider === "generic" ? null : setup?.waiting.includes(provider) ? (
+            <p className="k-said" role="status">Waiting for sign in setup. Until then, give {PROVIDERS[provider]} the public address by hand.</p>
+          ) : (
+            <>
+              {hook?.state === "registered" ? <p className="k-said" role="status">Set up at {PROVIDERS[provider]}{hook.target ? ` for ${hook.target}` : ""}{hook.connectionLabel ? ` with ${hook.connectionLabel}` : ""}. Connect checks now and then that it is still there.</p> : null}
+              {hook?.state === "retrying" ? <p className="k-said" role="status">Setting it up again at {PROVIDERS[provider]}.{hook.said ? ` ${hook.said}` : ""}</p> : null}
+              {hook?.state === "failed" ? <WarnNote role="status">Could not set it up at {PROVIDERS[provider]}. {hook.said}</WarnNote> : null}
+              {setup?.connections.length ? (
+                <>
+                  <div className="field">
+                    <label htmlFor={`${id}-with`}>Connection to set it up with</label>
+                    <Select value={connection} onValueChange={setConnection}>
+                      <SelectTrigger id={`${id}-with`}><SelectValue placeholder="Pick a connection" /></SelectTrigger>
+                      <SelectContent>{setup.connections.map((item) => <SelectItem key={item.connectionId} value={item.connectionId}>{item.label}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  {TARGET[provider] ? (
+                    <div className="field">
+                      <label htmlFor={`${id}-for`}>{TARGET[provider]}</label>
+                      <input id={`${id}-for`} value={target} onChange={(event) => setTarget(event.target.value)} spellCheck={false} autoComplete="off" />
+                    </div>
+                  ) : null}
+                  <div className="note-acts"><button type="button" className="pill" disabled={busy || !connection || ((provider === "github" || provider === "slack") && !target.trim())} onClick={() => void setUp()}>{busy ? "Working" : hook ? `Set up at ${PROVIDERS[provider]} again` : `Set up at ${PROVIDERS[provider]}`}</button></div>
+                </>
+              ) : <p className="k-said">Add a connection to {PROVIDERS[provider]} on the Connections page to set it up from here.</p>}
+            </>
+          )}
         </>
       ) : null}
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}

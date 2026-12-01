@@ -1,6 +1,9 @@
 # Webhook ingress from providers
 
-Status: design only. Parity rows 76 and 77 stay `later`. Nothing here is built.
+Status: Connect side built; waits for the hosted side to go live. Connect takes forwarded calls
+over the remote authority socket, checks them for generic, GitHub, Linear, Stripe, Slack and
+Google, and sets up, removes and reconciles provider registrations. Slack and Google set up waits
+for first party sign in clients. Parity rows 76 and 77 stay `later` until the hosted side is live.
 
 ## What Executor has
 

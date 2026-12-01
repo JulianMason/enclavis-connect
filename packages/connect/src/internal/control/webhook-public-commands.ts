@@ -2,15 +2,15 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ScheduleChangeV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
 import { dropRoute, hookSecretId, routeOfSchedule, saveRoute, setRouteProvider } from "../../catalogue/webhook-public.js";
-import { forgetWebhookSecret, issueWebhookSecret, keepWebhookSecret } from "../../catalogue/webhook-trigger.js";
+import { dropHook, NAMES, setupRefusal, setUpHook } from "../../catalogue/webhook-registration.js";
+import { forgetWebhookSecret, issueWebhookSecret, keepWebhookSecret, webhookSecret } from "../../catalogue/webhook-trigger.js";
 import type { WebhookRoutes } from "../adapters/enclavis/webhook-routes.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 type Place = { readonly credentials: CredentialStore; readonly routes?: WebhookRoutes };
-const NAMES = { generic: "", github: "GitHub", linear: "Linear", stripe: "Stripe", slack: "Slack", google: "Google" } as const;
-/* GitHub and Google take a secret the person types in; Linear, Stripe and Slack make their own, which the person copies here. */
+/* GitHub and Google take a secret the person types in; Linear, Stripe and Slack make their own, which the person copies here. Setting the hook up at the provider makes or fetches it instead, except Slack's. */
 const MADE_HERE = new Set(["github", "google"]);
 const refuse = (message: string): CommandResponse => ({ status: 409, body: JSON.stringify({ error: "schedule_changed", message }) });
 
@@ -31,18 +31,32 @@ export const changePublicWebhook = async (database: DatabaseSync, place: Place |
   const provider = asked.provider ?? route?.provider ?? "generic";
   const secretId = hookSecretId(before.scheduleId, provider);
   const switching = route?.provider !== provider;
-  if (provider !== "generic" && !MADE_HERE.has(provider) && switching && asked.secret === undefined) return refuse(`Paste the signing secret ${NAMES[provider]} shows for this address.`);
+  const setup = asked.setup !== undefined && provider !== "slack";
+  const refusal = asked.setup === undefined ? undefined : setupRefusal(provider, asked.setup.target ?? "");
+  if (refusal !== undefined) return refuse(refusal);
+  if (provider !== "generic" && !MADE_HERE.has(provider) && switching && asked.secret === undefined && !setup) return refuse(`Paste the signing secret ${NAMES[provider]} shows for this address.`);
   let publicUrl = route?.publicUrl;
   if (route === undefined) {
     const made = await place.routes.create(`${toolWords(before.tool)} webhook`);
     if (typeof made === "string") return refuse(made);
     saveRoute(database, before.scheduleId, made.routeId, made.publicUrl, provider);
     publicUrl = made.publicUrl;
-  } else if (route.provider !== provider) setRouteProvider(database, before.scheduleId, provider);
+  } else if (route.provider !== provider) {
+    // A hook set up for the provider before goes with it.
+    if (route.setupHook !== undefined) await dropHook(database, place.credentials, route);
+    // One provider's secret is never given to another.
+    if (route.provider !== "generic") await forgetWebhookSecret(place.credentials, hookSecretId(before.scheduleId, route.provider));
+    setRouteProvider(database, before.scheduleId, provider);
+  }
+  if (asked.setup !== undefined) {
+    const said = await setUpHook(database, place.credentials, before.scheduleId, asked.setup.connection, asked.setup.target ?? "", provider === "slack" ? asked.secret : undefined);
+    if (said !== undefined) { projectionChanged(database); return refuse(said); }
+    return done({ publicAddress: publicUrl! });
+  }
   // A secret made here shows once, for the person to type in at the provider.
   let shown: string | undefined;
   if (asked.secret !== undefined && provider !== "generic") await keepWebhookSecret(place.credentials, secretId, asked.secret);
-  else if (MADE_HERE.has(provider) && switching) shown = await issueWebhookSecret(place.credentials, secretId);
+  else if (MADE_HERE.has(provider) && (switching || await webhookSecret(place.credentials, secretId, undefined) === undefined)) shown = await issueWebhookSecret(place.credentials, secretId);
   return done({ publicAddress: publicUrl!, ...(shown === undefined ? {} : { secret: shown }) });
 };
 
@@ -52,6 +66,7 @@ export const dropPublicWebhook = async (database: DatabaseSync, place: Place | u
   if (route === undefined) return;
   // ponytail: a removal Enclavis never heard of leaves its address answering unknown_route until Enclavis drops it.
   if (tellEnclavis) await place?.routes?.remove(route.routeId).catch(() => undefined);
+  if (place !== undefined && route.setupHook !== undefined) await dropHook(database, place.credentials, route);
   dropRoute(database, scheduleId);
   if (place !== undefined) await forgetWebhookSecret(place.credentials, hookSecretId(scheduleId, "github"));
 };

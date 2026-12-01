@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
-import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
+import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1, SchedulePublicV1 } from "../../contracts/built-tool-types.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { changeSchedule } from "../../catalogue/schedules.js";
 import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, needsOf, renameBuiltTool, savedByAll, waitingBuiltTools } from "../persistence/built-tool-store.js";
@@ -19,9 +19,12 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { pastScheduleRuns, schedulesOfTools, waitingSchedules } from "../persistence/schedule-store.js";
 
 const SCHEDULES_PER_TOOL = 50;
-const publicOf = (database: DatabaseSync, scheduleId: string): { readonly public?: { readonly address: string; readonly provider: WebhookProvider } } => {
+const publicOf = (database: DatabaseSync, scheduleId: string): { readonly public?: SchedulePublicV1 } => {
   const route = routeOfSchedule(database, scheduleId);
-  return route === undefined ? {} : { public: { address: route.publicUrl, provider: route.provider } };
+  if (route === undefined) return {};
+  const label = listToolConnections(database).find((row) => row.connectionId === route.setupConnection)?.label;
+  const setup = route.setupState === undefined ? undefined : { state: route.setupState, ...(route.setupSaid === undefined ? {} : { said: route.setupSaid }), ...(route.setupConnection === undefined ? {} : { connectionId: route.setupConnection }), ...(label === undefined ? {} : { connectionLabel: label }), ...(route.setupTarget === undefined ? {} : { target: route.setupTarget }) };
+  return { public: { address: route.publicUrl, provider: route.provider, ...(setup === undefined ? {} : { setup }) } };
 };
 import { agentLabelFor } from "../projection/agent-label.js";
 import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
@@ -38,7 +41,7 @@ import { harnessTokens, makeHarnessToken, revokeHarnessToken } from "../persiste
 import { commandLink, linkCommand } from "../cli/command-link.js";
 import { changePublicWebhook, dropPublicWebhook } from "./webhook-public-commands.js";
 import { routeOfSchedule } from "../../catalogue/webhook-public.js";
-import type { WebhookProvider } from "../../catalogue/webhook-signatures.js";
+import { setupWaiting } from "../../catalogue/webhook-registration.js";
 import { SIGNED_OUT, type WebhookRoutes } from "../adapters/enclavis/webhook-routes.js";
 
 /* A harness's named tokens: the list, a new one shown once, or one revoked. The connect command the tokens are for can be put on PATH from here too. */
@@ -146,6 +149,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       waiting: waitingBuiltTools(database) + waitingSchedules(database),
       schedulesLeft: left,
       ...((said) => said === undefined ? {} : { publicUnavailable: { said, signIn: said === SIGNED_OUT } })(webhooks?.routes === undefined ? "Webhooks from the internet need Enclavis, which this Connect does not use." : webhooks.routes.unavailable()),
+      publicSetup: { connections: listToolConnections(database).filter((row) => row.lifecycleState === "connected" && row.enabled && row.credentialKind === "api_key").map((row) => ({ connectionId: row.connectionId, label: row.label })), waiting: setupWaiting() },
       schedules: schedules.map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...publicOf(database, schedule.scheduleId), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
       pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
       events: Object.fromEntries(page.names.map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),

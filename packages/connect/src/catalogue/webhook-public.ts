@@ -46,12 +46,15 @@ export const hookSecretId = (scheduleId: string, provider: WebhookProvider): str
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, most: number): value is string => typeof value === "string" && value.length >= 1 && value.length <= most;
 
-/** A public change Connect can read: only with op public, on true or false, a known provider, and a secret of printable characters. */
+const printable = (value: unknown, most: number): boolean => text(value, most) && /^[\x21-\x7e]+$/.test(value);
+/** A public change Connect can read: only with op public, on true or false, a known provider, a secret of printable characters, and a setup only when turning on. */
 export const publicChangeValid = (item: Record<string, unknown>): boolean => {
   const change = item.public;
   if (change === undefined) return item.op !== "public";
-  return item.op === "public" && object(change) && Object.keys(change).every((key) => ["on", "provider", "secret"].includes(key)) && typeof change.on === "boolean"
-    && (change.provider === undefined || WEBHOOK_PROVIDERS.includes(change.provider as WebhookProvider)) && (change.secret === undefined || text(change.secret, 512) && /^[\x21-\x7e]+$/.test(change.secret));
+  const setup = object(change) ? change.setup : undefined;
+  return item.op === "public" && object(change) && Object.keys(change).every((key) => ["on", "provider", "secret", "setup"].includes(key)) && typeof change.on === "boolean"
+    && (change.provider === undefined || WEBHOOK_PROVIDERS.includes(change.provider as WebhookProvider)) && (change.secret === undefined || printable(change.secret, 512))
+    && (setup === undefined || change.on === true && object(setup) && Object.keys(setup).every((key) => ["connection", "target"].includes(key)) && printable(setup.connection, 128) && (setup.target === undefined || setup.target === "" || printable(setup.target, 256)));
 };
 
 /* What the tool gets: a JSON object as it came, form fields (Slack's payload field read as JSON), Google's notice from its headers, or else the text as body. Never a header with a secret. */
@@ -95,8 +98,7 @@ export const deliverWebhook = async (database: DatabaseSync, credentials: Creden
     if (route === undefined || !isLiveWebhook(database, route.scheduleId)) return "unknown_route";
     const headers: Record<string, string> = object(payload.headers) ? Object.fromEntries(Object.entries(payload.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string").map(([name, value]) => [name.toLowerCase(), value])) : {};
     const held = await webhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), trustAmount(database, "webhook_secret_lifetime"), now);
-    const verify = VERIFIERS[route.provider];
-    const verified = held === undefined || held.ended || verify === undefined ? undefined : verify(headers, raw, held.secret, now);
+    const verified = held === undefined || held.ended ? undefined : VERIFIERS[route.provider](headers, raw, held.secret, now);
     if (verified === undefined || typeof verified === "string") return "bad_signature";
     if (!verified.run) return undefined;
     const input = inputOf(route.provider, headers, raw);

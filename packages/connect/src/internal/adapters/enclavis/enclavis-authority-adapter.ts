@@ -86,7 +86,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   };
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
   // Signing in again declares this Mac's agents for the new account without a restart.
-  account.onSignedIn(() => { unanswered.clear(); lastGood.clear(); webhooks?.signedIn(); void synchronizeRegistrations().catch(() => undefined); });
+  account.onSignedIn(() => { unanswered.clear(); lastGood.clear(); webhooks?.signedIn(); channel.reconnect(); void synchronizeRegistrations().catch(() => undefined); });
   // A call Enclavis refuses because the owner has not allowed this agent, or stopped it, puts the agent back to waiting.
   const refusedCall = (attachmentId: unknown, terminal: JsonV1): void => {
     if (typeof attachmentId !== "string" || !object(terminal)) return;

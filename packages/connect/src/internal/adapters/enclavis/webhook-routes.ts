@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { webhookDeliveryCapabilityV1, type JsonV1 } from "@enclavis/connect-sdk/contracts";
 import { toolWords } from "../../../contracts/operation-label.js";
 import { allRoutes, deliverWebhook, markRoutesRemake, movedRoute, routeOfSchedule, routesToRemake } from "../../../catalogue/webhook-public.js";
+import { reconcileHooks } from "../../../catalogue/webhook-registration.js";
 import type { CredentialStore } from "../../credentials/os-credential-store.js";
 import { trustOn } from "../../trust/trust-settings.js";
 import type { RemoteChannel } from "./remote-channel.js";
@@ -44,12 +45,16 @@ const routeMade = (answer: RouteAnswer): answer is RouteAnswer & { readonly rout
 export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes & { deliver(payload: JsonV1): Promise<void>; signedIn(): void; close(): void } => {
   const { channel, accountReady, database, credentials } = options;
   let lease: (() => void) | undefined; let closed = false;
-  let remaking = false;
+  let remaking = false; let reconciling = false;
+  // A route belongs to the sign in that made it, so routes are made again only on a socket opened after the sign in.
+  let remakeFrom = 0;
   const tick = (): void => {
     if (closed) return;
+    // Hooks at providers are checked whether or not Enclavis is reachable now.
+    if (!reconciling) { reconciling = true; void reconcileHooks(database, credentials).catch(() => undefined).finally(() => { reconciling = false; }); }
     if (!accountReady() || allRoutes(database).length === 0) { lease?.(); lease = undefined; return; }
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); }
-    if (!remaking && channel.snapshot().state === "ready") { remaking = true; void remake().finally(() => { remaking = false; }); }
+    if (!remaking && channel.snapshot().state === "ready" && channel.snapshot().socketGeneration >= remakeFrom) { remaking = true; void remake().finally(() => { remaking = false; }); }
   };
   // A route that cannot be made again now keeps its mark and is tried on a later tick.
   const remake = async (): Promise<void> => {
@@ -98,7 +103,7 @@ export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes
       console.error(JSON.stringify({ event: "webhook_delivered", status: result.status, ...(result.code === undefined ? {} : { code: result.code }) }));
       await channel.request("webhook.result", result as unknown as JsonV1);
     },
-    signedIn: () => { markRoutesRemake(database); tick(); },
+    signedIn: () => { remakeFrom = channel.snapshot().socketGeneration + 1; markRoutesRemake(database); tick(); },
     close: () => { closed = true; clearInterval(ticker); lease?.(); lease = undefined; },
   };
 };

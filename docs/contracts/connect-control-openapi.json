@@ -1020,6 +1020,20 @@
               },
               "secret": {
                 "type": "string"
+              },
+              "setup": {
+                "type": "object",
+                "required": [
+                  "connection"
+                ],
+                "properties": {
+                  "connection": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                }
               }
             },
             "description": "For public: on gives a webhook trigger an address at Enclavis, which keeps calls while this Mac is away; off takes it away. The provider says who signs its calls, and a secret the provider made is given here."

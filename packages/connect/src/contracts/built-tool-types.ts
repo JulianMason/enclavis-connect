@@ -91,6 +91,8 @@ export interface BuiltToolsReadV1 {
   readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean; readonly public?: SchedulePublicV1 })[];
   /** Why no webhook trigger can be made reachable from the internet now, in plain words, and whether signing in to Enclavis is the way on. */
   readonly publicUnavailable?: { readonly said: string; readonly signIn: boolean };
+  /** What setting a hook up at a provider can use: the person's connections, and the providers still waiting for sign in setup. */
+  readonly publicSetup: { readonly connections: readonly { readonly connectionId: string; readonly label: string }[]; readonly waiting: readonly WebhookProviderV1[] };
   /** Past scheduled runs of every schedule, removed ones too, newest first, with the harness each ran as. */
   readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string; readonly agentLabel: string })[];
   /** Attached harnesses a person can pick to own a schedule. */
@@ -158,11 +160,17 @@ export interface ScheduleChangeV1 {
   readonly agentId?: string;
   readonly invocationId?: string;
   /** For public: on gives a webhook trigger an address at Enclavis, which keeps calls while this Mac is away; off takes it away. The provider says who signs its calls, and a secret the provider made is given here. */
-  readonly public?: { readonly on: boolean; readonly provider?: WebhookProviderV1; readonly secret?: string };
+  readonly public?: { readonly on: boolean; readonly provider?: WebhookProviderV1; readonly secret?: string; readonly setup?: WebhookSetupV1 };
 }
 export type WebhookProviderV1 = "generic" | "github" | "linear" | "stripe" | "slack" | "google";
-/** A webhook trigger's public address, which Enclavis keeps, and who signs the calls that come to it. */
-export interface SchedulePublicV1 { readonly address: string; readonly provider: WebhookProviderV1 }
+/** Sets the hook up at the provider with one of the person's connections. The target is the GitHub repository as owner/name, the Linear team id or empty for every public team, the Slack app id, or the Google calendar or empty for the primary one; Stripe takes none. */
+export interface WebhookSetupV1 { readonly connection: string; readonly target?: string }
+/** A webhook trigger's public address, which Enclavis keeps, who signs the calls that come to it, and the hook Connect set up at the provider. */
+export interface SchedulePublicV1 {
+  readonly address: string;
+  readonly provider: WebhookProviderV1;
+  readonly setup?: { readonly state: "registered" | "retrying" | "failed"; readonly said?: string; readonly connectionId?: string; readonly connectionLabel?: string; readonly target?: string };
+}
 
 /** What a harness gets back when it proposes a tool. */
 export type BuiltToolProposalV1 =

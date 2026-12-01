@@ -59,7 +59,7 @@ export const receiveWebhook = async (database: DatabaseSync, credentials: Creden
   const held = await webhookSecret(credentials, scheduleId, trustAmount(database, "webhook_secret_lifetime"), now);
   if (held === undefined) return gone;
   if (held.ended) return { status: 401, message: `This trigger's secret ended after ${durationWords(trustAmount(database, "webhook_secret_lifetime") ?? null)}. Make a new secret on the schedule sheet.` };
-  const verified = VERIFIERS.generic!(Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, header(value)])), Buffer.from(body), held.secret, now);
+  const verified = VERIFIERS.generic(Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, header(value)])), Buffer.from(body), held.secret, now);
   if (typeof verified === "string") return { status: 401, message: verified };
   if (Buffer.byteLength(body, "utf8") > LOCAL_BODY_BYTES) return { status: 413, message: "A webhook body may be at most 64 KiB." };
   let input: unknown;
