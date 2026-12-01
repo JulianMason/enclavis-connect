@@ -26,14 +26,18 @@ export function Recent({ read, onAll }: { read: RecentRead; onAll: () => void })
     <section>
       <h2>Recent<span className="grow" /><button type="button" className="btn sm" onClick={onAll}>Show activity</button></h2>
       <div className="list">
-        {entries.map((entry) => (
+        {entries.map((entry) => {
+          // A webhook call Connect refused says so with its reason, as Activity does; it is not a failed run.
+          const refused = entry.webhook?.accepted === false;
+          return (
           <button key={entry.invocationId} type="button" className="row" onClick={onAll}>
             <AgentFace name={entry.agent.label} />
-            <span className="what"><b>{toolCallName(entry.tool)}</b><span>{[entry.startedBy === "check" ? `Connection check, as ${entry.agent.label}` : entry.agent.label, entry.account?.label].filter(Boolean).join(", ")}</span></span>
-            <span className={`state${entry.outcome === "failed" || entry.outcome === "effect_unknown" ? " bad" : ""}`}>{WORD[entry.outcome]}</span>
+            <span className="what"><b>{toolCallName(entry.tool)}</b><span>{refused ? entry.webhook!.said : [entry.startedBy === "check" ? `Connection check, as ${entry.agent.label}` : entry.agent.label, entry.account?.label].filter(Boolean).join(", ")}</span></span>
+            <span className={`state${refused ? " warn" : entry.outcome === "failed" || entry.outcome === "effect_unknown" ? " bad" : ""}`}>{entry.webhook ? refused ? "Refused" : "Accepted" : WORD[entry.outcome]}</span>
             <span className="time num">{clock(Date.parse(entry.occurredAt))}</span>
           </button>
-        ))}
+          );
+        })}
       </div>
     </section>
   );
