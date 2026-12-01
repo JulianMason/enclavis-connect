@@ -129,8 +129,10 @@ const replay = (value: InvocationRow): InvocationOutcomeV1 => {
 };
 
 /** What a harness hears when the owner pressed Undo on its call. */
-/** The most canonical input a tool call may carry, so it can be resumed after a restart. A webhook call larger than this is refused before it waits. */
+/** The most canonical input a harness's tool call may carry, so it can be resumed after a restart. */
 export const TOOL_INPUT_BYTES = 64 * 1024;
+/** A run Connect's own schedule runner starts may carry up to the inline request column's 1 MiB, so a call the hosted webhook door took runs. A larger call is refused before it waits. */
+export const RUN_INPUT_BYTES = 1_048_576;
 export const UNDONE_TEXT = "The owner cancelled this call in Connect, so it did not run.";
 const OWNER_DENIED_TEXT = "the owner denied this invocation";
 /**

@@ -3,12 +3,13 @@ import type { DatabaseSync } from "node:sqlite";
 import type { JsonV1, WebhookDeliveryCodeV1, WebhookDeliveryResultV1 } from "@enclavis/connect-sdk/contracts";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { trustAmount, trustOn } from "../internal/trust/trust-settings.js";
-import { TOOL_INPUT_BYTES } from "../internal/persistence/invocation-store.js";
+import { RUN_INPUT_BYTES } from "../internal/persistence/invocation-store.js";
+import { findSchedule } from "../internal/persistence/schedule-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { VERIFIERS, WEBHOOK_PROVIDERS, type WebhookProvider } from "./webhook-signatures.js";
 import { admitWebhookCall, isLiveWebhook, webhookSecret } from "./webhook-trigger.js";
 
-/** A call Enclavis forwards may carry up to 1 MiB, the public address's own cap; the tool input made from it is held to TOOL_INPUT_BYTES. This Mac's door keeps LOCAL_BODY_BYTES. */
+/** A call Enclavis forwards may carry up to 1 MiB, the public address's own cap; the run input made from it is held to RUN_INPUT_BYTES. This Mac's door keeps LOCAL_BODY_BYTES. */
 export const HOSTED_BODY_BYTES = 1_048_576;
 
 export type WebhookRoute = {
@@ -102,9 +103,9 @@ export const deliverWebhook = async (database: DatabaseSync, credentials: Creden
     if (verified === undefined || typeof verified === "string") return "bad_signature";
     if (!verified.run) return undefined;
     const input = inputOf(route.provider, headers, raw);
-    // ponytail: a run carries at most TOOL_INPUT_BYTES of input, so a larger call is refused here rather than failing its run and pausing the trigger.
-    const canonical = canonicalJson(input);
-    if (canonical === undefined || Buffer.byteLength(canonical) > TOOL_INPUT_BYTES) return "too_large";
+    // The run carries the schedule's input with the call's on top, so a call whose run would pass RUN_INPUT_BYTES is refused here rather than failing its run.
+    const canonical = canonicalJson({ ...findSchedule(database, route.scheduleId)?.input, ...input });
+    if (canonical === undefined || Buffer.byteLength(canonical) > RUN_INPUT_BYTES) return "too_large";
     const admitted = admitWebhookCall(database, route.scheduleId, verified.key, input, now);
     return admitted === 202 ? undefined : admitted === 200 ? "replayed" : "queue_full";
   };

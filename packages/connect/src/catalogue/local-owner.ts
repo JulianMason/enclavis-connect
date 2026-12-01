@@ -27,7 +27,7 @@ import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } fr
 import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
-import { TOOL_INPUT_BYTES, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -298,7 +298,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         return failed(invocationId, "invalid_request", "the call did not name who is asking");
       }
       if (canonicalInput === undefined) return failed(invocationId, "invalid_request", "the call carried input this product cannot write as JSON");
-      if (Buffer.byteLength(canonicalInput) > TOOL_INPUT_BYTES) return failed(invocationId, "invalid_request", "the call carried more than this build can hold for a safe resume");
+      if (Buffer.byteLength(canonicalInput) > (scheduledCalls.has(given.clientRequestId) ? RUN_INPUT_BYTES : TOOL_INPUT_BYTES)) return failed(invocationId, "invalid_request", "the call carried more than this build can hold for a safe resume");
       const address = request.address;
       if (address?.schema !== "ResourceAddressV1" || typeof address.connectionId !== "string" || !Number.isSafeInteger(address.connectionGeneration)) return failed(invocationId, "invalid_request", "the call did not carry a resource address");
       if (address.authorityId !== "local") return failed(invocationId, "invalid_request", "this owner answers for local resources only");
