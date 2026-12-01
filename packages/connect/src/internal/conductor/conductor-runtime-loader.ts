@@ -3,6 +3,7 @@ import { getAsset, isSea } from "node:sea";
 import { createRequire } from "node:module";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
 type ConductorRuntimeManifest = {
@@ -29,7 +30,7 @@ const runtimeDirectory = (): string => {
   // rather than treating the Node binary's directory as a product runtime.
   return existsSync(join(executableDirectory, manifestFileName))
     ? executableDirectory
-    : resolve(process.env.ENCLAVIS_CONNECT_SOURCE_ROOT ?? process.cwd(), "artifacts");
+    : resolve(connectEnvironment.sourceRoot() ?? process.cwd(), "artifacts");
 };
 
 const manifest = (): ConductorRuntimeManifest => {

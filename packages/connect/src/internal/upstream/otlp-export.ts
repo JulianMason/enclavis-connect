@@ -8,6 +8,7 @@ import { dataDirectory } from "../persistence/owner-database.js";
 import { writePrivateFile } from "../persistence/private-file.js";
 import { forgetCall, traceCalls, tracedCalls, type CallMarks, type UpstreamMark } from "./call-trace.js";
 import { OutboundTransportError, sendOutbound } from "./http-request.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 /**
  * Sends traces and logs to the person's own OpenTelemetry collector, as OTLP
@@ -55,8 +56,8 @@ let headersSaved = false;
 let credentialStore: CredentialStore | undefined;
 
 const environment = (): { endpoint: string; headers: Readonly<Record<string, string>> } | undefined => {
-  const endpoint = parseTelemetryEndpoint(process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? "");
-  return endpoint === undefined ? undefined : { endpoint, headers: parseTelemetryHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS ?? "") ?? {} };
+  const endpoint = parseTelemetryEndpoint(connectEnvironment.telemetryEndpoint() ?? "");
+  return endpoint === undefined ? undefined : { endpoint, headers: parseTelemetryHeaders(connectEnvironment.telemetryHeaders() ?? "") ?? {} };
 };
 const target = (): { endpoint: string; headers: Readonly<Record<string, string>> } | undefined => saved !== undefined ? { endpoint: saved, headers: savedHeaders ?? {} } : environment();
 

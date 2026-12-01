@@ -14,7 +14,8 @@ import { relabelBuiltTools } from "../persistence/built-tool-store.js";
 import { startFollowingHarnessSettings } from "../trust/trust-inherit.js";
 import { TRUST, trustAmount } from "../trust/trust-settings.js";
 import { startEventSender } from "../../catalogue/event-hooks.js";
-import { startTelemetryExport } from "../upstream/otlp-export.js";
+import { startTelemetryExport, telemetryStatus } from "../upstream/otlp-export.js";
+import { environmentInUse } from "../lifecycle/connect-environment.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
@@ -348,7 +349,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     enclavis?.startCatalogueServe({ database: database.database, catalogue: localCatalogue, artifacts });
     browser = startedBrowser;
-    const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
+    const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
     control = startedControl;
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
     void herdr.settleOpenCode().catch(() => undefined);

@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { loopbackHost } from "../agents/adapters/local-address.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 export interface AppUpdateConfigV1 {
   /** True only in a build made with ENCLAVIS_RELEASE_MODE=production; the key and address are then fixed at build time. */
@@ -36,8 +37,8 @@ export const appUpdateConfig = (): AppUpdateConfigResultV1 => {
       manifestUrl = text(parsed.manifestUrl); publicKey = text(parsed.publicKey);
     } catch { return unavailable("This build's update settings cannot be read, so Connect cannot check for updates. Install Connect again to fix it."); }
   } else {
-    manifestUrl = text(process.env.ENCLAVIS_CONNECT_UPDATE_MANIFEST_URL);
-    publicKey = text(process.env.ENCLAVIS_CONNECT_UPDATE_PUBLIC_KEY);
+    manifestUrl = text(connectEnvironment.updateManifestUrl());
+    publicKey = text(connectEnvironment.updatePublicKey());
   }
   if (manifestUrl === undefined || publicKey === undefined) return unavailable("This build of Connect does not check for updates. To update, install the newest Connect the way you installed this one.");
   let url: URL;

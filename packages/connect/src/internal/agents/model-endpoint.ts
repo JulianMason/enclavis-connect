@@ -43,6 +43,7 @@ import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
 import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
@@ -750,7 +751,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   // attached agent talking to the same place. A free port is the fallback, not
   // the habit.
   const record = rememberedPort(addressFile);
-  const wanted = record.kind === "port" ? record.port : undefined;
+  const wanted = record.kind === "port" ? record.port : connectEnvironment.harnessPort();
   const kept = wanted !== undefined && await bindLoopback(server, wanted);
   const giveBack = async (): Promise<void> => { await new Promise<void>((resolve) => server.close(() => resolve())); };
   // Another program holds the address attached harnesses name. Connect serves on a free one, and

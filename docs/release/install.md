@@ -59,6 +59,26 @@ If any check fails, Connect refuses the update and changes nothing. Connect keep
 
 Herdr updates use Herdr's own verified release. Agents that their vendor installed open the vendor's update journey. Agents that Connect installed use Connect's verified staging, activation and rollback path. Connect never silently replaces an agent that is running.
 
+## Settings from the environment
+
+Connect reads a few settings from the environment of the process that starts it. All of them are read in one place, `packages/connect/src/internal/lifecycle/connect-environment.ts`.
+
+| Variable | What it sets |
+| --- | --- |
+| `ENCLAVIS_CONNECT_HARNESS_PORT` | The port agents reach Connect at, from 1024 to 65535. Connect uses it only when it has no port yet. A port saved in Settings, or the port Connect last served on, wins. |
+| `ENCLAVIS_CONNECT_DATA_DIR` | The folder that holds Connect's data. |
+| `ENCLAVIS_CONNECT_SOURCE_ROOT` | The folder Connect loads its built parts from. For a copy built from source. |
+| `ENCLAVIS_CONNECT_UPDATE_MANIFEST_URL` | Where Connect looks for updates. A release build ignores it and uses the address built into it. |
+| `ENCLAVIS_CONNECT_UPDATE_PUBLIC_KEY` | The key that update files must be signed with. A release build ignores it and uses the key built into it. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Where Connect sends telemetry. A telemetry address saved in Settings wins. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Headers sent with telemetry. This is the only variable that may carry a secret. Connect never shows its value. |
+
+No variable turns off the check on the window, an approval rule or the check that refuses public addresses.
+
+The background service that starts when you log in does not read your shell's environment. It keeps the data folder it was installed with and nothing else from this list. The other variables take effect when the Connect service is started with them in its environment, as in a copy started from a terminal.
+
+`enclavis-connect doctor` lists each variable that is set, by name only. It says when a setting saved in Connect wins over one. `enclavis-connect doctor --json` gives the same list as `setByEnvironment`.
+
 ## CLI tarball
 
 The npm package is not published yet. The release build produces a local tarball. On a Mac with Apple silicon and Node 24.19.x, install it from a repo checkout after `pnpm run release:preview`:

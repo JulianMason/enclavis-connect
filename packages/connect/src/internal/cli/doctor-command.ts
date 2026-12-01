@@ -2,7 +2,7 @@ import { request } from "node:http";
 import { controlSocketPath } from "../control/control-client.js";
 import { invokePackagedLifecycle } from "../host/sidecar-client.js";
 
-interface Health { readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number }
+interface Health { readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number; readonly environment?: readonly { readonly name: string; readonly used: boolean }[] }
 
 export const readHealth = (socketPath: string): Promise<Health | undefined> => new Promise((resolve) => {
   const req = request({ socketPath, path: "/v1/health", method: "GET", timeout: 3_000 }, (res) => {
@@ -39,12 +39,12 @@ export const runDoctorCommand = async (args: readonly string[]): Promise<number>
   const health = await readHealth(controlSocketPath());
   const startAtLogin = await readStartAtLogin();
   if (args.includes("--json")) {
-    process.stdout.write(`${JSON.stringify({ schema: "ConnectDoctorV1", running: health !== undefined, ...(health === undefined ? {} : { startedAt: health.startedAt, version: health.version, processId: health.processId }), ...(startAtLogin === undefined ? {} : { startAtLogin }) }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ schema: "ConnectDoctorV1", running: health !== undefined, ...(health === undefined ? {} : { startedAt: health.startedAt, version: health.version, processId: health.processId, setByEnvironment: health.environment ?? [] }), ...(startAtLogin === undefined ? {} : { startAtLogin }) }, null, 2)}\n`);
     return health === undefined ? 1 : 0;
   }
   const lines = health === undefined
     ? ["Connect is not running."]
-    : ["Connect is running.", `Running since ${since(health.startedAt)}.`, `Version ${health.version}.`];
+    : ["Connect is running.", `Running since ${since(health.startedAt)}.`, `Version ${health.version}.`, ...(health.environment ?? []).map((item) => item.used ? `Set by environment: ${item.name}.` : `Set by environment but not in use: ${item.name}. A setting saved in Connect wins.`)];
   const { installed, loaded } = startAtLogin ?? { installed: false, loaded: false };
   lines.push(startAtLogin === undefined ? "Connect could not check whether it starts at login."
     : installed && loaded ? "Start at login is installed. Connect starts when you log in and restarts if it stops unexpectedly."

@@ -125,7 +125,7 @@ export interface ControlServerParts {
   readonly usage?: (query: UsageQueryV1) => Promise<UsageReportV1>;
   readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
   /** A cheap liveness answer that reads no owner state. */
-  readonly health?: () => { readonly schema: "ConnectHealthV1"; readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number };
+  readonly health?: () => { readonly schema: "ConnectHealthV1"; readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number; readonly environment: readonly { readonly name: string; readonly used: boolean }[] };
   readonly registrationsChanged?: () => Promise<void>;
   readonly imports?: AgentImports;
   readonly updater?: AppUpdater;

@@ -11,6 +11,7 @@ import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { controlSocketPath } from "../../control/control-client.js";
 import { connectDataRuntimeRoot } from "../../lifecycle/data-directory.js";
+import { connectEnvironment } from "../../lifecycle/connect-environment.js";
 
 /**
  * What Connect knows about the Claude Code command line agent.
@@ -264,7 +265,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // disposable configuration.  Carry only Connect's control coordinates so
     // the helper asks the daemon that issued this short-lived pass rather than
     // deriving a second default location from the isolated HOME.
-    ...(process.env.ENCLAVIS_CONNECT_DATA_DIR === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR }),
+    ...(connectEnvironment.dataDirectory() === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: connectEnvironment.dataDirectory() }),
     ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
     ...(token === undefined ? {} : { [connectTokenEnvName]: token }),
   });

@@ -4,6 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 
 import { KeychainUnavailableError, requireUsableKeychain } from "./keychain-state.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 /**
  * The one local credential namespace.
@@ -24,7 +25,7 @@ const securityExecutable = "/usr/bin/security";
 const expectExecutable = "/usr/bin/expect";
 // Only the owner's real data directory uses the installed app's service. Any other data directory
 // (a test or scratch daemon) gets its own service unless one is named, so it never writes there.
-const dataDirectory = resolve(process.env.ENCLAVIS_CONNECT_DATA_DIR ?? join(homedir(), "Library", "Application Support", "Enclavis Connect"));
+const dataDirectory = resolve(connectEnvironment.dataDirectory() ?? join(homedir(), "Library", "Application Support", "Enclavis Connect"));
 const serviceName = process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim()
   || (dataDirectory === resolve(userInfo().homedir, "Library", "Application Support", "Enclavis Connect") ? "com.enclavis.connect" : `com.enclavis.connect.data-${createHash("sha256").update(dataDirectory).digest("hex").slice(0, 16)}`);
 const commandTimeoutMs = 10_000;

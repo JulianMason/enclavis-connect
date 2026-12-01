@@ -7,6 +7,7 @@ import { dataDirectory } from "../persistence/owner-database.js";
 import { writePrivateFile } from "../persistence/private-file.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { packagedHelperCommand, shellArg } from "./attachment-credentials.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 const refused = (reason: string, cause: string, fix: string): AgentTerminalStartV1 => ({ schema: "AgentTerminalStartV1", status: "refused", reason, cause, fix });
 
@@ -24,7 +25,7 @@ export const startInTerminal = async (agentId: string, attached: boolean): Promi
   if (sidecar === undefined) return refused("not_installed", `This copy of Connect is not installed, so it cannot start ${name} in Terminal.`, `Install Connect. Or open Terminal and type enclavis-connect run "${name}".`);
   const folder = join(dataDirectory(), "agents", "terminal-start");
   const launcher = join(folder, agentId);
-  const settings = { HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR, ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET };
+  const settings = { HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: connectEnvironment.dataDirectory(), ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET };
   const lines = ["#!/bin/sh", ...Object.entries(settings).flatMap(([key, value]) => value === undefined ? [] : [`export ${key}=${shellArg(value)}`]), `exec ${shellArg(sidecar)} run ${shellArg(agentId)}`, ""];
   try {
     await mkdir(folder, { recursive: true, mode: 0o700 });

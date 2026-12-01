@@ -11,6 +11,7 @@ import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from 
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { holdsTomlFragment, stripTomlFragment, tomlFragmentConflict, tomlFragmentLines, tomlMarkedTables, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { connectEnvironment } from "../../lifecycle/connect-environment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -140,7 +141,7 @@ const canaryEnvironment = (codexHome: string, request: CanaryRequestV1): NodeJS.
   // The canary home contains only the exact config bytes Connect changed; it
   // cannot persist trust or session state into the owner's Codex home.
   CODEX_HOME: codexHome,
-  ...(process.env.ENCLAVIS_CONNECT_DATA_DIR === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR }),
+  ...(connectEnvironment.dataDirectory() === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: connectEnvironment.dataDirectory() }),
   ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
 });
 
