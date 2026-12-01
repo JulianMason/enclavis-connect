@@ -70,8 +70,11 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   // The route exists from the first handshake, so Enclavis is offered chat reads at once. Until they start, it hears that Connect is starting.
   channel.onServe(async (kind, payload, signal) => catalogueServe === undefined ? catalogueServeBusy(kind, payload, "Connect is still starting on this Mac. Try again shortly.") : catalogueServe.serve(kind, payload, signal));
   let webhooks: ReturnType<typeof startWebhookRoutes> | undefined;
-  // Until webhooks start, a forwarded call gets no answer, so Enclavis keeps it and hands it over again on the next connect.
-  channel.onWebhook(async (payload) => { await webhooks?.deliver(payload); });
+  // Enclavis hands over held calls right after the handshake, which can come before webhooks start. Calls wait for the start
+  // and are answered one at a time, so they run in the order Enclavis received them.
+  let webhooksStarted = (): void => undefined;
+  let webhookQueue = new Promise<void>((resolve) => { webhooksStarted = resolve; });
+  channel.onWebhook(async (payload) => { webhookQueue = webhookQueue.then(async () => { await webhooks?.deliver(payload); }).catch(() => undefined); await webhookQueue; });
   const starting = "Connect is still starting on this Mac. Try again shortly.";
   const webhookRoutes: WebhookRoutes = { unavailable: () => webhooks === undefined ? starting : webhooks.unavailable(), create: async (label, provider) => webhooks === undefined ? starting : webhooks.create(label, provider), remove: async (routeId) => webhooks === undefined ? starting : webhooks.remove(routeId) };
   const unanswered = new Set<string>();
@@ -194,7 +197,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready", principal: () => account.snapshot().principal }); },
     changeRoomWake: async (change) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change),
     startCatalogueServe: (options) => { catalogueServe ??= startCatalogueServe({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
-    startWebhooks: (options) => { webhooks ??= startWebhookRoutes({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
+    startWebhooks: (options) => { webhooks ??= startWebhookRoutes({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); webhooksStarted(); },
     webhookRoutes,
     close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); catalogueServe?.close(); webhooks?.close(); await channel.close(); await account.close(); },
   };
