@@ -71,7 +71,12 @@ today. No port opens on the Mac.
 5. Answers to the provider: 202 once the frame is queued, 404 for an unknown
    token, 410 for a removed route, 413 past the body cap, 429 past the rate cap.
 6. No reading of bodies beyond the size and digest. No secret is held by
-   Enclavis: the signature is checked on the Mac.
+   Enclavis: the signature is checked on the Mac. One exception: Connect names
+   the provider when it asks for a route, and on a Slack route Enclavis answers
+   Slack's `url_verification` call with its challenge, as Slack requires before
+   it sends any event. That call is not held or sent to the Mac. Slack's signing
+   secret still has to be pasted by hand: it belongs to the Slack app, and no
+   token Connect holds can read it.
 
 ### What Connect adds
 
@@ -81,8 +86,13 @@ today. No port opens on the Mac.
 2. Delivery: on `webhook.deliver`, recompute the digest, look up the route,
    check the provider's signature with the secret in the keychain, then insert
    into `webhook_calls` exactly as `receiveWebhook` does today. The existing
-   replay guard, body cap, queue cap, scope, approval and hold rules apply
-   unchanged. Answer the frame with the same status codes.
+   replay guard, queue cap, scope, approval and hold rules apply unchanged.
+   The local door keeps its 64 KiB body cap; a forwarded call may carry 1 MiB,
+   and a run the schedule runner starts may carry 1 MiB of input, the cap of the
+   stored request it resumes from. A harness's own tool call keeps 64 KiB.
+   Answer the frame with the same status codes.
+   Provider registration calls go to each provider's fixed host. A direct call
+   is checked as public; behind the owner's proxy the proxy resolves it.
 3. Provider registration per account (row 76): a package declares its webhook
    kinds, and its connector registers and removes them with the provider's API
    using the route address. A reconcile pass with backoff, run by the
