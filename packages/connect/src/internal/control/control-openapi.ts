@@ -1,8 +1,10 @@
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { WireValue } from "../agents/wire-value.js";
 import { PRODUCT_CONTROL_DESCRIPTORS, PRODUCT_CONTROL_ENVELOPE_SCHEMA, parseProductControlInput, type ProductControlOperationV1 } from "./product-control.js";
+import { CONTROL_INPUT_SCHEMAS } from "./control-input-schemas.js";
+import { CONTROL_API_DEFAULT_PORT } from "./control-api-port.js";
 
-type Schema = { readonly [key: string]: WireValue | Schema | readonly Schema[] };
+export type Schema = { readonly [key: string]: WireValue | Schema | readonly Schema[] };
 const text = (maxLength = 256): Schema => ({ type: "string", minLength: 1, maxLength });
 const digest: Schema = { type: "string", pattern: "^[0-9a-f]{64}$" };
 const toolName: Schema = { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" };
@@ -46,6 +48,8 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "built_tools.screen commit": { schema: shape({ name: toolName }), example: { name: "tool" } },
   "built_tools.data query": { schema: shape({ name: toolName, table: { type: "string", maxLength: 128 } }, ["name"]), example: { name: "tool", table: "rows" } },
   "built_tools.data_change commit": { schema: shape({ name: toolName, change: { enum: ["export", "clear"] } }), example: { name: "tool", change: "export" } },
+  "workspaces.rename commit": { schema: shape({ workspaceId: text(), name: { type: "string", maxLength: 512 } }), example: { workspaceId: "workspace", name: "Work" } },
+  "workspaces.remove commit": { schema: shape({ workspaceId: text() }), example: { workspaceId: "workspace" } },
 };
 
 /*
@@ -64,18 +68,29 @@ const WINDOW: { readonly [key: string]: string } = {
   "built_tools.decide commit": "For make_live and rollback.",
   "tokens.change commit": "For everything but revoke.",
   "product.command_line commit": "For link and shell.",
+  "product.api commit": "For on and replace, which answer the new key once. Off works from any caller on this Mac.",
   "trust.change commit": "For a change that gives less protection.",
   "schedules.change commit": "For everything but pause, decline, remove and stop, unless the person lets schedules and events change outside the window.",
   "events.change commit": "For everything but pause and remove, unless the person lets schedules and events change outside the window.",
 };
 
-const inputFor = (actionId: string, operation: ProductControlOperationV1, contract: string): Schema => {
+/* A typed input lives once under its contract name, so actions that share a type share one schema. */
+const typedInput = (typed: Schema, contract: string, shared: { [name: string]: Schema }): Schema => {
+  const name = contract.split("|")[0]!;
+  const about = "The fields come from the type Connect parses this input into. Connect also checks lengths and formats.";
+  if (shared[name] === undefined) shared[name] = { ...typed, title: name };
+  return JSON.stringify(shared[name]) === JSON.stringify({ ...typed, title: name }) ? { $ref: `#/components/schemas/${name}`, description: about } : { ...typed, title: contract, description: about };
+};
+
+const inputFor = (actionId: string, operation: ProductControlOperationV1, contract: string, shared: { [name: string]: Schema }): Schema => {
   /* A commit after a prepare answers the plan it returned. */
   const spelled = SPELLED[`${actionId} ${operation}`] ?? (operation === "commit" && contract.endsWith("|OwnerConfirmationV1") ? { schema: confirmation, example: { planId: "plan", planDigest: a, decision: "approve" } } : undefined);
   if (spelled !== undefined && parseProductControlInput(actionId, operation, spelled.example) === undefined) throw new Error(`spelled input no longer matches the parser: ${actionId} ${operation}`);
   if (spelled !== undefined) return { ...spelled.schema, title: contract, examples: [spelled.example] };
+  const typed = CONTROL_INPUT_SCHEMAS[`${actionId} ${operation}`];
+  if (typed !== undefined) return typedInput(typed, contract, shared);
   if (parseProductControlInput(actionId, operation, {}) !== undefined) return { type: "object", title: contract, description: "An empty object is a complete input.", examples: [{}] };
-  return { type: "object", title: contract, description: "Connect checks these fields. They are not spelled out here yet." };
+  throw new Error(`input not described: ${actionId} ${operation}`);
 };
 
 const failure: Schema = { type: "object", required: ["error"], properties: { error: { type: "string" } } };
@@ -83,16 +98,17 @@ const answer = (description: string, schema: Schema = { type: "object" }): Schem
 
 /** The OpenAPI 3.1 document for the control socket, built from the action descriptors alone. */
 export const controlOpenApiDocument = (): Schema => {
-  for (const key of [...Object.keys(SPELLED), ...Object.keys(WINDOW)]) if (!PRODUCT_CONTROL_DESCRIPTORS.some((item) => `${item.actionId} ${item.legalOperations.find((operation) => key.endsWith(` ${operation}`))}` === key)) throw new Error(`no such action: ${key}`);
+  for (const key of [...Object.keys(SPELLED), ...Object.keys(WINDOW), ...Object.keys(CONTROL_INPUT_SCHEMAS)]) if (!PRODUCT_CONTROL_DESCRIPTORS.some((item) => `${item.actionId} ${item.legalOperations.find((operation) => key.endsWith(` ${operation}`))}` === key)) throw new Error(`no such action: ${key}`);
   const published = PRODUCT_CONTROL_DESCRIPTORS.filter((item) => item.internal !== true && !item.actionId.startsWith("presentation."));
   const schemas: { [name: string]: Schema } = {};
+  const shared: { [name: string]: Schema } = {};
   for (const item of published) for (const operation of item.legalOperations) {
     schemas[`${item.actionId}.${operation}`] = {
       type: "object",
       title: `${item.actionId} ${operation}`,
       additionalProperties: false,
       required: ["schema", "operation", "actionId", "input"],
-      properties: { schema: { const: "connect.control.v1" }, operation: { const: operation }, actionId: { const: item.actionId }, input: inputFor(item.actionId, operation, item.inputContract) },
+      properties: { schema: { const: "connect.control.v1" }, operation: { const: operation }, actionId: { const: item.actionId }, input: inputFor(item.actionId, operation, item.inputContract, shared) },
       "x-connect-effect": item.effect,
       "x-connect-owner": item.owner,
       ...WINDOW[`${item.actionId} ${operation}`] === undefined ? {} : { "x-connect-window-only": WINDOW[`${item.actionId} ${operation}`]! },
@@ -106,16 +122,18 @@ export const controlOpenApiDocument = (): Schema => {
       title: "Enclavis Connect control API",
       version: connectProductControlCompatibilityV1.releaseId,
       description: [
-        "Connect answers HTTP on its control socket on this Mac. It listens on no network port for this API.",
-        "Call it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json",
-        "The socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket.",
-        "Only your own macOS user can open the socket, so there is no key. Another user is refused by the system before Connect reads anything.",
-        "Some actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller.",
+        "Connect answers HTTP on its control socket on this Mac. Call it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json",
+        "The socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket. Only your own macOS user can open the socket, so it takes no key.",
+        "The same routes can also be served on a port on 127.0.0.1, for scripts that cannot open a socket. It is off until you turn it on in the Control API row. Connect then shows a key once; send it as Authorization: Bearer. Without the right key the port answers 401. A request with an Origin header, as a web page sends, answers 403. The port listens on this Mac only and sends no CORS headers. product.api query answers whether it is on and its port.",
+        "Some actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port.",
         `Contract ${connectProductControlCompatibilityV1.contract}, digest ${connectProductControlCompatibilityV1.contractDigest}.`,
       ].join("\n\n"),
     },
-    servers: [{ url: "http://connect", description: "The Connect control socket. The host name is not looked up." }],
-    security: [],
+    servers: [
+      { url: "http://connect", description: "The Connect control socket. The host name is not looked up. No key." },
+      { url: "http://127.0.0.1:{port}", description: "The API port, when it is on. Send the key as a bearer.", variables: { port: { default: String(CONTROL_API_DEFAULT_PORT), description: "The port the Control API row in Settings shows." } } },
+    ],
+    security: [{}, { apiKey: [] }],
     paths: {
       "/v1/health": { get: { operationId: "health", summary: "Whether connectd is running", responses: { 200: answer("Connect is running.") } } },
       "/v1/control/openapi.json": { get: { operationId: "openapi", summary: "This document", responses: { 200: answer("The OpenAPI 3.1 document.") } } },
@@ -128,7 +146,8 @@ export const controlOpenApiDocument = (): Schema => {
           responses: {
             200: answer("The owner's answer."),
             400: answer("invalid_control_envelope, invalid_control_input, unsupported_control_operation or unknown_action.", failure),
-            403: answer("connect_window_required: answer this in the Connect app. local_user_required: a person must ask.", failure),
+            401: answer("api_key_required: on the API port, the bearer is missing or wrong.", failure),
+            403: answer("connect_window_required: answer this in the Connect app. local_user_required: a person must ask. origin_refused or host_refused: on the API port, a web page asked.", failure),
             404: answer("unknown_action or not_found.", failure),
             409: answer("The owner changed since you read it.", failure),
             503: answer("owner_unavailable: that part of Connect is not running.", failure),
@@ -136,6 +155,9 @@ export const controlOpenApiDocument = (): Schema => {
         },
       },
     },
-    components: { schemas: { ControlEnvelope: PRODUCT_CONTROL_ENVELOPE_SCHEMA, ...schemas } },
+    components: {
+      securitySchemes: { apiKey: { type: "http", scheme: "bearer", description: "The key Connect showed once when you turned the API port on. The socket needs none." } },
+      schemas: { ControlEnvelope: PRODUCT_CONTROL_ENVELOPE_SCHEMA, ...shared, ...schemas },
+    },
   };
 };

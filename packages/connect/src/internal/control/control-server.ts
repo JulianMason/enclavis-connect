@@ -17,6 +17,7 @@ import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
 import { controlOpenApiDocument } from "./control-openapi.js";
+import { startControlApi, stopControlApi } from "./control-api-port.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
@@ -232,7 +233,11 @@ export const startControlServer = async ({
     const given = Buffer.from(asked);
     return given.length === windowSeat.length && timingSafeEqual(given, windowSeat);
   };
-  const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
+  // One route table for both doors. The API port reaches only the document,
+  // health and actions, and an action through it never sits in the window's seat.
+  const portRoutes = ["GET /v1/control/openapi.json", "GET /v1/health", "POST /v1/control/action"];
+  const routes = (req: IncomingMessage, res: ServerResponse, viaPort: boolean): void => {
+    if (viaPort && !portRoutes.includes(`${req.method} ${req.url}`)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/openapi.json")) { const body = `${JSON.stringify(controlOpenApiDocument(), null, 2)}\n`; res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/health") && health !== undefined) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(health())); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined && attachmentCredential !== undefined) {
@@ -355,7 +360,7 @@ export const startControlServer = async ({
     // delegates only its authenticated command vocabulary; grants and browser
     // tickets above remain transport-specific.
     if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
-      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {}, ...holdsSeat(req) ? { window: true as const } : {} }), "invalid_control_envelope"); return; }
+      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", viaPort ? { kind: "local-control" } : { kind: "local-control", ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {}, ...holdsSeat(req) ? { window: true as const } : {} }), "invalid_control_envelope"); return; }
       if (!["/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
       const path = req.url.slice("/v1/control".length);
       void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window", false, undefined), "invalid_control_command");
@@ -363,7 +368,8 @@ export const startControlServer = async ({
     }
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "not_found" }));
-  });
+  };
+  const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => routes(req, res, false));
   server.headersTimeout = 3_000;
   server.requestTimeout = 5_000;
   server.maxHeadersCount = 32;
@@ -372,6 +378,7 @@ export const startControlServer = async ({
     server.listen(socketPath, () => resolve());
   });
   chmodSync(socketPath, 0o600);
+  if (credentials !== undefined) await startControlApi(credentials, (req, res) => routes(req, res, true));
   return {
     socketPath,
     server,
@@ -379,7 +386,7 @@ export const startControlServer = async ({
     // for it would mean the daemon never stops when the owner asks it to. Every
     // pass ends when the daemon does, so the connections carrying them end here
     // too.
-    close: () => new Promise<void>((resolve, reject) => {
+    close: async () => { await stopControlApi(); await new Promise<void>((resolve, reject) => {
       // The door is shut before the sweep, not after it. A connection accepted
       // between a sweep and the shutting would be missed, and one held pass on
       // it is enough to keep the daemon serving.
@@ -389,6 +396,6 @@ export const startControlServer = async ({
         resolve();
       });
       server.closeAllConnections();
-    }),
+    }); },
   };
 };

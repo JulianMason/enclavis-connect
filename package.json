@@ -16,6 +16,7 @@
     "generate:rust-licenses": "node scripts/generate-rust-license-inventory.mjs",
     "generate:provenance": "node scripts/generate-provenance.mjs",
     "generate:source-admission": "node scripts/generate-source-admission-artifacts.mjs",
+    "generate:control-inputs": "node scripts/generate-control-inputs.mjs",
     "generate:control-openapi": "node scripts/generate-control-openapi.mjs",
     "sources:fetch": "node scripts/fetch-public-sources.mjs",
     "sources:verify": "node scripts/fetch-public-sources.mjs",
@@ -37,7 +38,7 @@
     "smoke:browser": "node scripts/browser-smoke.mjs",
     "smoke:host-lifecycle": "node scripts/host-lifecycle-smoke.mjs",
     "test:installed-package": "node scripts/installed-package-test.mjs",
-    "ci": "pnpm run generate:artifacts && pnpm run typecheck && pnpm run generate:control-openapi && node scripts/build-conductor-runtime.mjs --if-missing && tsc -p tsconfig.contracts.json --noEmit && pnpm run test && pnpm run guard && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/package-source-candidate-manifest.json docs/source/composio-package-source-candidate-manifest.json fixtures/executor/PackageSourceCandidateManifestV1.json fixtures/composio/PackageSourceCandidateManifestV1.json docs/source/parity-outcome-ledger.json fixtures/source-admission/ParityOutcomeLedgerV1.json docs/contracts/connect-control-openapi.json"
+    "ci": "pnpm run generate:artifacts && pnpm run generate:control-inputs && pnpm run typecheck && pnpm run generate:control-openapi && node scripts/build-conductor-runtime.mjs --if-missing && tsc -p tsconfig.contracts.json --noEmit && pnpm run test && pnpm run guard && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/package-source-candidate-manifest.json docs/source/composio-package-source-candidate-manifest.json fixtures/executor/PackageSourceCandidateManifestV1.json fixtures/composio/PackageSourceCandidateManifestV1.json docs/source/parity-outcome-ledger.json fixtures/source-admission/ParityOutcomeLedgerV1.json docs/contracts/connect-control-openapi.json packages/connect/src/internal/control/control-input-schemas.ts"
   },
   "devDependencies": {
     "@opencode-ai/plugin": "1.18.20",

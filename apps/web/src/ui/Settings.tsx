@@ -6,6 +6,8 @@ import type { Health } from "../data/types";
 import { useHolds } from "../product-control/Holds";
 import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
+import { Confirm } from "./AccountSheets";
+import { FolderPath } from "./FolderPath";
 import { CopyName } from "./Note";
 import { Switch } from "./Switch";
 import { APPEARANCES, useAppearance } from "./theme";
@@ -68,18 +70,40 @@ function Telemetry() {
   );
 }
 
-/** The local control API: the socket scripts on this Mac call, and the command that fetches its API document. */
+/** The local control API: the socket scripts on this Mac call, and the port with a key for scripts that cannot open a socket. Turning the port on and replacing its key take the Connect window; the key shows once. */
 function ControlApi() {
   const holds = useHolds();
   const [socket, setSocket] = useState<string>();
+  const [port, setPort] = useState<{ readonly on: boolean; readonly port?: number }>();
+  const [key, setKey] = useState<string>();
+  const [refused, setRefused] = useState<string>();
+  const [asking, setAsking] = useState<"replace" | "off">();
   const ready = holds !== null;
-  useEffect(() => { if (holds) void holds.controlSocket().then(setSocket, () => undefined); }, [ready]);
+  const reread = () => { if (holds) void holds.controlApi().then(setPort, () => undefined); };
+  useEffect(() => { if (holds) { void holds.controlSocket().then(setSocket, () => undefined); reread(); } }, [ready]);
   if (!holds || socket === undefined) return null;
   const quoted = `'${socket.replaceAll("'", "'\\''")}'`;
+  const change = async (op: "on" | "replace" | "off") => {
+    const answer = await holds.changeControlApi(op);
+    setRefused(answer.refused); setKey(answer.key); setAsking(undefined); reread();
+  };
+  const address = port?.port === undefined ? undefined : `http://127.0.0.1:${port.port}`;
+  const line = refused ?? (key !== undefined ? "Copy the key now. Connect cannot show it again."
+    : port?.on && address ? <>Scripts can also call <code>{address}</code> with the key as a bearer. Nothing beyond this Mac can reach it.</>
+    : "A script that cannot open the socket can call a port on this Mac instead, with a key.");
   return (
-    <div className="set" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small>Scripts on this Mac call Connect at <code>{socket}</code>. Only your Mac user can open it.</small></span>
+    <div className="set wrap" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small><FolderPath path={socket} className="acct-mono" /></small><small>Scripts on this Mac call Connect at this socket. Only your Mac user can open it.</small></span>
       <CopyName name={socket} label="Copy address" className="btn" />
       <CopyName name={`curl --unix-socket ${quoted} http://connect/v1/control/openapi.json`} label="Copy document command" className="btn" />
+      {port === undefined ? null : (
+        <span className="changed quiet"><span className="grow" id="set-api-port">{line}</span>
+          {key !== undefined ? <><CopyName name={key} label="Copy key" className="btn" /><button type="button" className="btn" onClick={() => setKey(undefined)}>Done</button></> : null}
+          {port.on && key === undefined ? <button type="button" className="btn" onClick={() => setAsking("replace")}>Replace key</button> : null}
+          <Switch aria-label="API port" checked={port.on} onCheckedChange={(on) => { if (on) void change("on"); else setAsking("off"); }} />
+        </span>
+      )}
+      {asking === "off" ? <Confirm title="Turn off the API port?" say="Scripts that use the key stop at once, and Connect removes the key from your keychain." act="Turn off" onConfirm={() => change("off")} onClose={() => setAsking(undefined)} /> : null}
+      {asking === "replace" ? <Confirm title="Replace the key?" say="Scripts that use the current key stop at once. Connect shows the new key once." act="Replace key" onConfirm={() => change("replace")} onClose={() => setAsking(undefined)} /> : null}
     </div>
   );
 }

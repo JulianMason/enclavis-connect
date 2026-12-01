@@ -38,6 +38,10 @@ export interface Holds {
   controlSocket(): Promise<string | undefined>;
   /** Sets the port for the next start; answers Connect's reason when it did not. */
   setHarnessPort(port: number): Promise<string | undefined>;
+  /** Whether the API port is on, and at which port. The key never comes back. */
+  controlApi(): Promise<{ readonly on: boolean; readonly port?: number }>;
+  /** Turns the API port on, replaces its key or turns it off. On and replace answer the new key, once. */
+  changeControlApi(op: "on" | "replace" | "off"): Promise<{ readonly key?: string; readonly refused?: string }>;
   /** The versions Connect keeps from before its updates, newest first, with when each was set aside. */
   keptVersions(): Promise<readonly { readonly version: string; readonly at: string }[]>;
   /** Whether connect and enclavis-connect are linked in ~/.local/bin, and whether the shell looks there. */
@@ -156,6 +160,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     setHarnessPort: async (port) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.network", operation: "commit", input: { port } }); return undefined; }
       catch (error) { return said(error); }
+    },
+    controlApi: async () => transport.action({ schema: "connect.control.v1", actionId: "product.api", operation: "query", input: {} }),
+    changeControlApi: async (op) => {
+      try { return await transport.action<{ key?: string }>({ schema: "connect.control.v1", actionId: "product.api", operation: "commit", input: { op } }); }
+      catch (error) { return { refused: said(error) }; }
     },
     keptVersions: async () => (await transport.action<{ kept: readonly { version: string; at: string }[] }>({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} })).kept,
     commandLine: async () => transport.action<CommandLineV1>({ schema: "connect.control.v1", actionId: "product.command_line", operation: "query", input: {} }),

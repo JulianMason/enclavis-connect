@@ -159,3 +159,5 @@ export const connectDataRuntimeRoot = (data = dataDirectory()): string => runtim
 export const connectDataSocketPath = (data = dataDirectory()): string => socketPath(data);
 /** The port harnesses reach Connect at, as the last start served it or as the owner set it for the next start. */
 export const connectAgentAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "agent-endpoint.json");
+/** The port the control API served on last, kept while it is off so scripts find it at the same place again. */
+export const connectControlApiAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "control-api-endpoint.json");

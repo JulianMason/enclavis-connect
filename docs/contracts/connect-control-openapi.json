@@ -3,15 +3,30 @@
   "info": {
     "title": "Enclavis Connect control API",
     "version": "0.1.0-c4.0",
-    "description": "Connect answers HTTP on its control socket on this Mac. It listens on no network port for this API.\n\nCall it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json\n\nThe socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket.\n\nOnly your own macOS user can open the socket, so there is no key. Another user is refused by the system before Connect reads anything.\n\nSome actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller.\n\nContract connect.control.v1, digest 5249b670b05637afae1e66bcc243b1de245167920452787cb153400201445455."
+    "description": "Connect answers HTTP on its control socket on this Mac. Call it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json\n\nThe socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket. Only your own macOS user can open the socket, so it takes no key.\n\nThe same routes can also be served on a port on 127.0.0.1, for scripts that cannot open a socket. It is off until you turn it on in the Control API row. Connect then shows a key once; send it as Authorization: Bearer. Without the right key the port answers 401. A request with an Origin header, as a web page sends, answers 403. The port listens on this Mac only and sends no CORS headers. product.api query answers whether it is on and its port.\n\nSome actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port.\n\nContract connect.control.v1, digest 5249b670b05637afae1e66bcc243b1de245167920452787cb153400201445455."
   },
   "servers": [
     {
       "url": "http://connect",
-      "description": "The Connect control socket. The host name is not looked up."
+      "description": "The Connect control socket. The host name is not looked up. No key."
+    },
+    {
+      "url": "http://127.0.0.1:{port}",
+      "description": "The API port, when it is on. Send the key as a bearer.",
+      "variables": {
+        "port": {
+          "default": "4791",
+          "description": "The port the Control API row in Settings shows."
+        }
+      }
     }
   ],
-  "security": [],
+  "security": [
+    {},
+    {
+      "apiKey": []
+    }
+  ],
   "paths": {
     "/v1/health": {
       "get": {
@@ -322,6 +337,12 @@
                     "$ref": "#/components/schemas/product.network.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/product.api.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.api.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/product.telemetry.query"
                   },
                   {
@@ -418,8 +439,26 @@
               }
             }
           },
+          "401": {
+            "description": "api_key_required: on the API port, the bearer is missing or wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
           "403": {
-            "description": "connect_window_required: answer this in the Connect app. local_user_required: a person must ask.",
+            "description": "connect_window_required: answer this in the Connect app. local_user_required: a person must ask. origin_refused or host_refused: on the API port, a web page asked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -495,6 +534,13 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The key Connect showed once when you turned the API port on. The socket needs none."
+      }
+    },
     "schemas": {
       "ControlEnvelope": {
         "type": "object",
@@ -530,6 +576,2815 @@
             "type": "object"
           }
         }
+      },
+      "UsageQueryV1": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "groupBy"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "groupBy": {
+            "enum": [
+              "provider",
+              "model",
+              "harness",
+              "connection",
+              "skill",
+              "tool"
+            ]
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "harness": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "connection": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "skill": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tool": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "calls": {
+            "type": "number"
+          },
+          "failed": {
+            "type": "boolean"
+          }
+        },
+        "title": "UsageQueryV1"
+      },
+      "BuiltToolFilesQueryV1": {
+        "type": "object",
+        "required": [
+          "name",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          },
+          "texts": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "skills"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "against": {
+            "type": "number"
+          }
+        },
+        "title": "BuiltToolFilesQueryV1"
+      },
+      "BuiltToolAddV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "version",
+              "to"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "number"
+              },
+              "to": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "agentId"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "title": "BuiltToolAddV1"
+      },
+      "TrustChangeV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "scope",
+              "key",
+              "value"
+            ],
+            "properties": {
+              "scope": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "const": "inherit"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "preset"
+            ],
+            "properties": {
+              "preset": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "title": "TrustChangeV1"
+      },
+      "EventHookChangeV1": {
+        "type": "object",
+        "required": [
+          "op"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "add",
+              "pause",
+              "resume",
+              "remove",
+              "new_secret"
+            ]
+          },
+          "hookId": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "approval.waiting",
+                "run.finished",
+                "run.failed",
+                "schedule.paused",
+                "needs.attention"
+              ]
+            }
+          }
+        },
+        "title": "EventHookChangeV1"
+      },
+      "HarnessTokenChangeV1": {
+        "type": "object",
+        "required": [
+          "op",
+          "agentId"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "revoke",
+              "make",
+              "link_command",
+              "allow_sign_in",
+              "deny_sign_in"
+            ]
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "lifetimeMs": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "tokenId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "title": "HarnessTokenChangeV1"
+      },
+      "ScheduleChangeV1": {
+        "type": "object",
+        "required": [
+          "op"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "create",
+              "pause",
+              "resume",
+              "remove",
+              "new_secret",
+              "make_live",
+              "decline",
+              "edit",
+              "run_now",
+              "stop"
+            ]
+          },
+          "scheduleId": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "properties": {}
+          },
+          "when": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "minutes"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "every"
+                  },
+                  "minutes": {
+                    "type": "number"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "at"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "daily"
+                  },
+                  "at": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "days",
+                  "at"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "weekly"
+                  },
+                  "days": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "mon",
+                        "tue",
+                        "wed",
+                        "thu",
+                        "fri",
+                        "sat",
+                        "sun"
+                      ]
+                    }
+                  },
+                  "at": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "cron",
+                  "zone"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "cron"
+                  },
+                  "cron": {
+                    "type": "string"
+                  },
+                  "zone": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "webhook"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "event"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "event"
+                  },
+                  "event": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "invocationId": {
+            "type": "string"
+          }
+        },
+        "title": "ScheduleChangeV1"
+      },
+      "EnclavisRoomWakeV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "agentKey",
+              "enabled"
+            ],
+            "properties": {
+              "agentKey": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "agentKey",
+              "allowProposals"
+            ],
+            "properties": {
+              "agentKey": {
+                "type": "string"
+              },
+              "allowProposals": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "projectId",
+              "folder"
+            ],
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "folder": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "proposalId",
+              "decision"
+            ],
+            "properties": {
+              "proposalId": {
+                "type": "string"
+              },
+              "decision": {
+                "enum": [
+                  "accept",
+                  "discard"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "projects"
+            ],
+            "properties": {
+              "projects": {
+                "const": "refresh"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "agentKey",
+              "audience",
+              "work",
+              "finish"
+            ],
+            "properties": {
+              "agentKey": {
+                "type": "string"
+              },
+              "audience": {
+                "type": "string"
+              },
+              "work": {
+                "enum": [
+                  "edit",
+                  "read",
+                  "run",
+                  "full"
+                ]
+              },
+              "finish": {
+                "enum": [
+                  "ask",
+                  "branch",
+                  "merge"
+                ]
+              },
+              "confirmed": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "agentKey",
+              "audience",
+              "remove"
+            ],
+            "properties": {
+              "agentKey": {
+                "type": "string"
+              },
+              "audience": {
+                "type": "string"
+              },
+              "remove": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "landingId",
+              "undo"
+            ],
+            "properties": {
+              "landingId": {
+                "type": "string"
+              },
+              "undo": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "landingId",
+              "seen"
+            ],
+            "properties": {
+              "landingId": {
+                "type": "string"
+              },
+              "seen": {
+                "const": true
+              }
+            }
+          }
+        ],
+        "title": "EnclavisRoomWakeV1"
+      },
+      "PolicyExplanationQueryV1": {
+        "type": "object",
+        "required": [
+          "agentId",
+          "address",
+          "catalogueRevision"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "address": {
+            "type": "object",
+            "required": [
+              "schema",
+              "authorityId",
+              "connectionId",
+              "connectionGeneration",
+              "resourceKind",
+              "operationKey"
+            ],
+            "properties": {
+              "schema": {
+                "const": "ResourceAddressV1"
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "connectionGeneration": {
+                "type": "number"
+              },
+              "resourceKind": {
+                "enum": [
+                  "model",
+                  "tool"
+                ]
+              },
+              "operationKey": {
+                "type": "string"
+              }
+            }
+          },
+          "catalogueRevision": {
+            "type": "number"
+          }
+        },
+        "title": "PolicyExplanationQueryV1"
+      },
+      "ChannelBindingCommandV1": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "bind",
+              "revoke"
+            ]
+          },
+          "deliveryId": {
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "imessage",
+              "telegram",
+              "whatsapp_business"
+            ]
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "connectionGeneration": {
+            "type": "number"
+          },
+          "accountId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "senderId": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          },
+          "allFanoutLimit": {
+            "type": "number"
+          },
+          "quietHours": {
+            "type": "object",
+            "required": [
+              "start",
+              "end",
+              "timeZone"
+            ],
+            "properties": {
+              "start": {
+                "type": "string"
+              },
+              "end": {
+                "type": "string"
+              },
+              "timeZone": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "title": "ChannelBindingCommandV1"
+      },
+      "ProductStatePatchV1": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "object",
+            "properties": {
+              "view": {
+                "enum": [
+                  "model",
+                  "tool",
+                  "packages",
+                  "mcp-app",
+                  "agents",
+                  "workbench",
+                  "toolkits"
+                ]
+              },
+              "subview": {
+                "type": "string"
+              },
+              "selectedResource": {
+                "type": "string"
+              },
+              "search": {
+                "type": "string"
+              },
+              "filter": {
+                "type": "string"
+              },
+              "sort": {
+                "type": "string"
+              },
+              "expanded": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "readingAnchor": {
+                "type": "number"
+              },
+              "draft": {
+                "type": "object",
+                "required": [
+                  "schema",
+                  "version",
+                  "actionId",
+                  "fields"
+                ],
+                "properties": {
+                  "schema": {
+                    "const": "ProductStateDraftV1"
+                  },
+                  "version": {
+                    "const": 1
+                  },
+                  "actionId": {
+                    "type": "string"
+                  },
+                  "fields": {
+                    "type": "object",
+                    "properties": {}
+                  }
+                }
+              }
+            }
+          },
+          "authority": {
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "type": "number"
+          }
+        },
+        "title": "ProductStatePatchV1"
+      },
+      "ConnectionCommandV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "provider",
+              "endpoint",
+              "credential"
+            ],
+            "properties": {
+              "kind": {
+                "const": "add_model"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "endpoint": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "modelKey": {
+                "type": "string"
+              },
+              "wireProfile": {
+                "enum": [
+                  "openai_compatible",
+                  "anthropic_api",
+                  "gemini_api"
+                ]
+              },
+              "credential": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "api_key"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "agentcard_user_token"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "provider",
+                      "authorizationEndpoint",
+                      "tokenEndpoint",
+                      "clientId",
+                      "scopes"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "oauth"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "authorizationEndpoint": {
+                        "type": "string"
+                      },
+                      "tokenEndpoint": {
+                        "type": "string"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "authorizationParameters": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "revocationEndpoint": {
+                        "type": "string"
+                      },
+                      "deliveryAudience": {
+                        "type": "string"
+                      },
+                      "subscriptionProfile": {
+                        "enum": [
+                          "codex_subscription",
+                          "claude_subscription",
+                          "generic_oauth"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "tokenEndpoint",
+                      "clientId",
+                      "clientSecret",
+                      "scopes"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "client_credentials"
+                      },
+                      "tokenEndpoint": {
+                        "type": "string"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "audience": {
+                        "type": "string"
+                      },
+                      "clientAuthentication": {
+                        "enum": [
+                          "basic",
+                          "body"
+                        ]
+                      },
+                      "deliveryAudience": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "none"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "detect"
+                      }
+                    }
+                  }
+                ]
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "label",
+              "modelId",
+              "targets",
+              "policy"
+            ],
+            "properties": {
+              "kind": {
+                "const": "configure_model_route"
+              },
+              "routeId": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "modelId": {
+                "type": "string"
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "schema",
+                    "connectionId",
+                    "connectionGeneration",
+                    "upstreamModelId",
+                    "label"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": "ModelRouteTargetV1"
+                    },
+                    "connectionId": {
+                      "type": "string"
+                    },
+                    "connectionGeneration": {
+                      "type": "number"
+                    },
+                    "upstreamModelId": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "weight": {
+                      "type": "number"
+                    },
+                    "priority": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "policy": {
+                "type": "object",
+                "required": [
+                  "schema",
+                  "strategy",
+                  "maxPhysicalAttempts",
+                  "substitution"
+                ],
+                "properties": {
+                  "schema": {
+                    "const": "ModelRoutePolicyV1"
+                  },
+                  "strategy": {
+                    "enum": [
+                      "direct",
+                      "round_robin",
+                      "weighted_round_robin",
+                      "fill_first"
+                    ]
+                  },
+                  "affinity": {
+                    "type": "object",
+                    "required": [
+                      "enabled",
+                      "ttlSeconds"
+                    ],
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "ttlSeconds": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "failover": {
+                    "type": "object",
+                    "required": [
+                      "statuses"
+                    ],
+                    "properties": {
+                      "statuses": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        }
+                      },
+                      "cooldownSeconds": {
+                        "type": "number"
+                      }
+                    }
+                  },
+                  "maxPhysicalAttempts": {
+                    "type": "number"
+                  },
+                  "substitution": {
+                    "enum": [
+                      "exact_model",
+                      "explicit"
+                    ]
+                  }
+                }
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "protocol",
+              "source",
+              "credential"
+            ],
+            "properties": {
+              "kind": {
+                "const": "add_tool_source"
+              },
+              "protocol": {
+                "enum": [
+                  "mcp",
+                  "openapi",
+                  "graphql",
+                  "discovery",
+                  "website",
+                  "custom",
+                  "executable"
+                ]
+              },
+              "source": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "credential": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "api_key"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "agentcard_user_token"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "provider",
+                      "authorizationEndpoint",
+                      "tokenEndpoint",
+                      "clientId",
+                      "scopes"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "oauth"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "authorizationEndpoint": {
+                        "type": "string"
+                      },
+                      "tokenEndpoint": {
+                        "type": "string"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "authorizationParameters": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      },
+                      "revocationEndpoint": {
+                        "type": "string"
+                      },
+                      "deliveryAudience": {
+                        "type": "string"
+                      },
+                      "subscriptionProfile": {
+                        "enum": [
+                          "codex_subscription",
+                          "claude_subscription",
+                          "generic_oauth"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "tokenEndpoint",
+                      "clientId",
+                      "clientSecret",
+                      "scopes"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "client_credentials"
+                      },
+                      "tokenEndpoint": {
+                        "type": "string"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "audience": {
+                        "type": "string"
+                      },
+                      "clientAuthentication": {
+                        "enum": [
+                          "basic",
+                          "body"
+                        ]
+                      },
+                      "deliveryAudience": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "none"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "detect"
+                      }
+                    }
+                  }
+                ]
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "credential"
+            ],
+            "properties": {
+              "kind": {
+                "const": "add_agentcard"
+              },
+              "label": {
+                "type": "string"
+              },
+              "credential": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "value"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "agentcard_user_token"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "connectionId",
+              "modelKey"
+            ],
+            "properties": {
+              "kind": {
+                "const": "select_model"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "modelKey": {
+                "type": "string"
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "connectionId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "reauthorize"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "connectionId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "edit_connection"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              },
+              "credential": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "value"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "api_key"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "tokenEndpoint",
+                      "clientId",
+                      "scopes"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "client_credentials"
+                      },
+                      "tokenEndpoint": {
+                        "type": "string"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "audience": {
+                        "type": "string"
+                      },
+                      "clientAuthentication": {
+                        "enum": [
+                          "basic",
+                          "body"
+                        ]
+                      },
+                      "deliveryAudience": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "connectionId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "enable"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "connectionId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "disable"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "connectionId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "disconnect"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              }
+            }
+          }
+        ],
+        "title": "ConnectionCommandV1"
+      },
+      "AgentCommandV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "agentId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "attach"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "toolkitId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "agentId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "acquire"
+              },
+              "agentId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "agentId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "update"
+              },
+              "agentId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "agentId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "attach_model"
+              },
+              "agentId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "agentId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "repair"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "toolkitId": {
+                "type": "string"
+              },
+              "newPass": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "agentId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "detach"
+              },
+              "agentId": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "title": "AgentCommandV1"
+      },
+      "ToolkitCommandV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "slug",
+              "label",
+              "defaultAction",
+              "capabilities",
+              "rules"
+            ],
+            "properties": {
+              "kind": {
+                "const": "create"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "defaultAction": {
+                "enum": [
+                  "allow",
+                  "require_approval",
+                  "block"
+                ]
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "const": "financial"
+                }
+              },
+              "rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "ruleId",
+                    "position",
+                    "selector",
+                    "action"
+                  ],
+                  "properties": {
+                    "ruleId": {
+                      "type": "string"
+                    },
+                    "position": {
+                      "type": "number"
+                    },
+                    "selector": {
+                      "type": "object",
+                      "required": [
+                        "schema"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "const": "ToolkitSelectorV1"
+                        },
+                        "authorityId": {
+                          "enum": [
+                            "local",
+                            "enclavis"
+                          ]
+                        },
+                        "connectionId": {
+                          "type": "string"
+                        },
+                        "resourceKind": {
+                          "const": "tool"
+                        },
+                        "operationKey": {
+                          "type": "object",
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "exact",
+                                "prefix"
+                              ]
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "action": {
+                      "enum": [
+                        "allow",
+                        "require_approval",
+                        "block"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "toolkitId",
+              "generation",
+              "slug",
+              "label",
+              "defaultAction",
+              "capabilities",
+              "rules"
+            ],
+            "properties": {
+              "kind": {
+                "const": "update"
+              },
+              "toolkitId": {
+                "type": "string"
+              },
+              "generation": {
+                "type": "number"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "defaultAction": {
+                "enum": [
+                  "allow",
+                  "require_approval",
+                  "block"
+                ]
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "const": "financial"
+                }
+              },
+              "rules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "ruleId",
+                    "position",
+                    "selector",
+                    "action"
+                  ],
+                  "properties": {
+                    "ruleId": {
+                      "type": "string"
+                    },
+                    "position": {
+                      "type": "number"
+                    },
+                    "selector": {
+                      "type": "object",
+                      "required": [
+                        "schema"
+                      ],
+                      "properties": {
+                        "schema": {
+                          "const": "ToolkitSelectorV1"
+                        },
+                        "authorityId": {
+                          "enum": [
+                            "local",
+                            "enclavis"
+                          ]
+                        },
+                        "connectionId": {
+                          "type": "string"
+                        },
+                        "resourceKind": {
+                          "const": "tool"
+                        },
+                        "operationKey": {
+                          "type": "object",
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "exact",
+                                "prefix"
+                              ]
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "action": {
+                      "enum": [
+                        "allow",
+                        "require_approval",
+                        "block"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "toolkitId",
+              "generation"
+            ],
+            "properties": {
+              "kind": {
+                "const": "delete"
+              },
+              "toolkitId": {
+                "type": "string"
+              },
+              "generation": {
+                "type": "number"
+              }
+            }
+          }
+        ],
+        "title": "ToolkitCommandV1"
+      },
+      "PackageCommandV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "source",
+              "label",
+              "license",
+              "desiredState"
+            ],
+            "properties": {
+              "kind": {
+                "const": "install"
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "rootPath",
+                      "locator"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "local_directory"
+                      },
+                      "rootPath": {
+                        "type": "string"
+                      },
+                      "locator": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "rootPath",
+                      "locator"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "claude_plugin_directory"
+                      },
+                      "rootPath": {
+                        "type": "string"
+                      },
+                      "locator": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "rootPath",
+                      "locator"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "codex_plugin_directory"
+                      },
+                      "rootPath": {
+                        "type": "string"
+                      },
+                      "locator": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "capabilityId"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "generated_descriptor"
+                      },
+                      "capabilityId": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "domain",
+                      "surfaceSlug",
+                      "expectedDigest"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "integrations_surface"
+                      },
+                      "domain": {
+                        "type": "string"
+                      },
+                      "surfaceSlug": {
+                        "type": "string"
+                      },
+                      "expectedDigest": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "descriptorPath"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "external_descriptor"
+                      },
+                      "descriptorPath": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "license": {
+                "type": "string"
+              },
+              "desiredState": {
+                "enum": [
+                  "enabled",
+                  "disabled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision",
+              "source",
+              "label",
+              "license"
+            ],
+            "properties": {
+              "kind": {
+                "const": "update"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "rootPath",
+                      "locator"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "local_directory"
+                      },
+                      "rootPath": {
+                        "type": "string"
+                      },
+                      "locator": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "rootPath",
+                      "locator"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "claude_plugin_directory"
+                      },
+                      "rootPath": {
+                        "type": "string"
+                      },
+                      "locator": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "rootPath",
+                      "locator"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "codex_plugin_directory"
+                      },
+                      "rootPath": {
+                        "type": "string"
+                      },
+                      "locator": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "capabilityId"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "generated_descriptor"
+                      },
+                      "capabilityId": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "domain",
+                      "surfaceSlug",
+                      "expectedDigest"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "integrations_surface"
+                      },
+                      "domain": {
+                        "type": "string"
+                      },
+                      "surfaceSlug": {
+                        "type": "string"
+                      },
+                      "expectedDigest": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "descriptorPath"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "external_descriptor"
+                      },
+                      "descriptorPath": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "license": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision",
+              "targetAttachmentId",
+              "targetAttachmentGeneration"
+            ],
+            "properties": {
+              "kind": {
+                "const": "retarget"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              },
+              "targetAttachmentId": {
+                "type": "string"
+              },
+              "targetAttachmentGeneration": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision",
+              "agentIds"
+            ],
+            "properties": {
+              "kind": {
+                "const": "set_targets"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              },
+              "agentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision"
+            ],
+            "properties": {
+              "kind": {
+                "const": "enable"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision"
+            ],
+            "properties": {
+              "kind": {
+                "const": "disable"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision"
+            ],
+            "properties": {
+              "kind": {
+                "const": "uninstall"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision"
+            ],
+            "properties": {
+              "kind": {
+                "const": "recover"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "packageId",
+              "revision",
+              "agentId"
+            ],
+            "properties": {
+              "kind": {
+                "const": "release_copy"
+              },
+              "packageId": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "number"
+              },
+              "agentId": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "title": "PackageCommandV1"
+      },
+      "PackageSourceSearchV1": {
+        "type": "object",
+        "required": [
+          "source",
+          "query",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "source": {
+            "enum": [
+              "executor",
+              "integrations"
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "offset": {
+            "type": "number"
+          }
+        },
+        "title": "PackageSourceSearchV1"
+      },
+      "PackageRecipeReferenceV1": {
+        "type": "object",
+        "required": [
+          "packageId",
+          "revision",
+          "contributionId",
+          "credential"
+        ],
+        "properties": {
+          "packageId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number"
+          },
+          "contributionId": {
+            "type": "string"
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "value"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "api_key"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "value"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "agentcard_user_token"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "provider",
+                  "authorizationEndpoint",
+                  "tokenEndpoint",
+                  "clientId",
+                  "scopes"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "oauth"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "authorizationEndpoint": {
+                    "type": "string"
+                  },
+                  "tokenEndpoint": {
+                    "type": "string"
+                  },
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "clientSecret": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "authorizationParameters": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "revocationEndpoint": {
+                    "type": "string"
+                  },
+                  "deliveryAudience": {
+                    "type": "string"
+                  },
+                  "subscriptionProfile": {
+                    "enum": [
+                      "codex_subscription",
+                      "claude_subscription",
+                      "generic_oauth"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "tokenEndpoint",
+                  "clientId",
+                  "clientSecret",
+                  "scopes"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "client_credentials"
+                  },
+                  "tokenEndpoint": {
+                    "type": "string"
+                  },
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "clientSecret": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "audience": {
+                    "type": "string"
+                  },
+                  "clientAuthentication": {
+                    "enum": [
+                      "basic",
+                      "body"
+                    ]
+                  },
+                  "deliveryAudience": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "none"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "detect"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "title": "PackageRecipeReferenceV1"
+      },
+      "McpAppOpenV1": {
+        "type": "object",
+        "required": [
+          "artifactId"
+        ],
+        "properties": {
+          "artifactId": {
+            "type": "string"
+          },
+          "authorityId": {
+            "enum": [
+              "local",
+              "enclavis"
+            ]
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "number"
+          },
+          "mcpApp": {
+            "type": "boolean"
+          },
+          "declaredArtifactIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "title": "McpAppOpenV1"
+      },
+      "McpAppReadV1": {
+        "type": "object",
+        "required": [
+          "artifactId",
+          "bridgeToken"
+        ],
+        "properties": {
+          "artifactId": {
+            "type": "string"
+          },
+          "bridgeToken": {
+            "type": "string"
+          }
+        },
+        "title": "McpAppReadV1"
+      },
+      "HeldRemovalRequestV1": {
+        "type": "object",
+        "required": [
+          "kind",
+          "itemId",
+          "label",
+          "input"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "provider",
+              "harness",
+              "connection",
+              "skill",
+              "folder",
+              "package",
+              "approval_rule"
+            ]
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object",
+            "properties": {}
+          }
+        },
+        "title": "HeldRemovalRequestV1"
+      },
+      "ToolScopeV1": {
+        "type": "object",
+        "required": [
+          "agentId",
+          "connectionId",
+          "scope",
+          "names"
+        ],
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "read",
+              "selected"
+            ]
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "always": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "title": "ToolScopeV1"
+      },
+      "OutboundProxySettingV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "port"
+            ],
+            "properties": {
+              "port": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "setting"
+            ],
+            "properties": {
+              "setting": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "proxy"
+                    ],
+                    "properties": {
+                      "proxy": {
+                        "type": "string"
+                      },
+                      "bypass": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "title": "OutboundProxySettingV1"
+      },
+      "ControlApiChangeV1": {
+        "type": "object",
+        "required": [
+          "op"
+        ],
+        "properties": {
+          "op": {
+            "enum": [
+              "replace",
+              "on",
+              "off"
+            ]
+          }
+        },
+        "title": "ControlApiChangeV1"
+      },
+      "TelemetrySettingV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "setting"
+            ],
+            "properties": {
+              "setting": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "endpoint"
+                    ],
+                    "properties": {
+                      "endpoint": {
+                        "type": "string"
+                      },
+                      "headers": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "test"
+            ],
+            "properties": {
+              "test": {
+                "const": true
+              }
+            }
+          }
+        ],
+        "title": "TelemetrySettingV1"
+      },
+      "WorkspaceOpenV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "folderHandle",
+              "harnesses"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "folderHandle": {
+                "type": "string"
+              },
+              "harnesses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "agentId",
+                    "count"
+                  ],
+                  "properties": {
+                    "agentId": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "workspaceId"
+            ],
+            "properties": {
+              "workspaceId": {
+                "type": "string"
+              },
+              "ordinals": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        ],
+        "title": "WorkspaceOpenV1"
       },
       "enclavis.account.query": {
         "type": "object",
@@ -584,9 +3439,8 @@
             "const": "invocations.usage"
           },
           "input": {
-            "type": "object",
-            "title": "UsageQueryV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/UsageQueryV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.query",
@@ -645,9 +3499,8 @@
             "const": "built_tools.files"
           },
           "input": {
-            "type": "object",
-            "title": "BuiltToolFilesQueryV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/BuiltToolFilesQueryV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.query",
@@ -783,9 +3636,8 @@
             "const": "built_tools.add"
           },
           "input": {
-            "type": "object",
-            "title": "BuiltToolAddV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/BuiltToolAddV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1270,9 +4122,8 @@
             "const": "trust.preview"
           },
           "input": {
-            "type": "object",
-            "title": "TrustChangeV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/TrustChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.query",
@@ -1299,9 +4150,8 @@
             "const": "trust.change"
           },
           "input": {
-            "type": "object",
-            "title": "TrustChangeV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/TrustChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1361,9 +4211,8 @@
             "const": "events.change"
           },
           "input": {
-            "type": "object",
-            "title": "EventHookChangeV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/EventHookChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1434,9 +4283,8 @@
             "const": "tokens.change"
           },
           "input": {
-            "type": "object",
-            "title": "HarnessTokenChangeV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/HarnessTokenChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1464,9 +4312,8 @@
             "const": "schedules.change"
           },
           "input": {
-            "type": "object",
-            "title": "ScheduleChangeV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ScheduleChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1686,9 +4533,8 @@
             "const": "enclavis.room_wake"
           },
           "input": {
-            "type": "object",
-            "title": "EnclavisRoomWakeV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/EnclavisRoomWakeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1715,9 +4561,8 @@
             "const": "catalogue.explain_policy"
           },
           "input": {
-            "type": "object",
-            "title": "PolicyExplanationQueryV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/PolicyExplanationQueryV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.query",
@@ -1776,9 +4621,8 @@
             "const": "channels.configure"
           },
           "input": {
-            "type": "object",
-            "title": "ChannelBindingCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ChannelBindingCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1899,9 +4743,8 @@
             "const": "product_state.patch"
           },
           "input": {
-            "type": "object",
-            "title": "ProductStatePatchV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ProductStatePatchV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -1960,9 +4803,8 @@
             "const": "connections.add"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2051,9 +4893,8 @@
             "const": "connections.reauthorize"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2142,9 +4983,8 @@
             "const": "connections.edit"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2233,9 +5073,8 @@
             "const": "connections.add_tool_source"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2324,9 +5163,8 @@
             "const": "connections.add_agentcard"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2415,9 +5253,8 @@
             "const": "connections.disconnect"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2506,9 +5343,8 @@
             "const": "connections.select_model"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2597,9 +5433,8 @@
             "const": "connections.configure_model_route"
           },
           "input": {
-            "type": "object",
-            "title": "ConnectionCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ConnectionCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2688,9 +5523,8 @@
             "const": "agents.attach"
           },
           "input": {
-            "type": "object",
-            "title": "AgentCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/AgentCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -2780,8 +5614,16 @@
           },
           "input": {
             "type": "object",
+            "required": [
+              "agentId"
+            ],
+            "properties": {
+              "agentId": {
+                "type": "string"
+              }
+            },
             "title": "AgentCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -3091,9 +5933,8 @@
             "const": "toolkits.configure"
           },
           "input": {
-            "type": "object",
-            "title": "ToolkitCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ToolkitCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -3182,9 +6023,8 @@
             "const": "packages.install"
           },
           "input": {
-            "type": "object",
-            "title": "PackageCommandV1|OwnerConfirmationV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/PackageCommandV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -3305,9 +6145,8 @@
             "const": "packages.sources"
           },
           "input": {
-            "type": "object",
-            "title": "PackageSourceSearchV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/PackageSourceSearchV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.query",
@@ -3334,9 +6173,8 @@
             "const": "packages.recipe"
           },
           "input": {
-            "type": "object",
-            "title": "PackageRecipeReferenceV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/PackageRecipeReferenceV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -3605,9 +6443,8 @@
             "const": "mcp_apps.open"
           },
           "input": {
-            "type": "object",
-            "title": "McpAppOpenV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/McpAppOpenV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "presentation.intent",
@@ -3634,9 +6471,8 @@
             "const": "mcp_apps.read"
           },
           "input": {
-            "type": "object",
-            "title": "McpAppReadV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/McpAppReadV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.query",
@@ -3737,9 +6573,8 @@
             "const": "removals.hold"
           },
           "input": {
-            "type": "object",
-            "title": "HeldRemovalRequestV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/HeldRemovalRequestV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -3902,9 +6737,8 @@
             "const": "connections.tool_scope"
           },
           "input": {
-            "type": "object",
-            "title": "ToolScopeV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/ToolScopeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -4063,13 +6897,73 @@
             "const": "product.network"
           },
           "input": {
-            "type": "object",
-            "title": "OutboundProxySettingV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/OutboundProxySettingV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Network"
+      },
+      "product.api.query": {
+        "type": "object",
+        "title": "product.api query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.api"
+          },
+          "input": {
+            "type": "object",
+            "title": "ControlApiChangeV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network"
+      },
+      "product.api.commit": {
+        "type": "object",
+        "title": "product.api commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.api"
+          },
+          "input": {
+            "$ref": "#/components/schemas/ControlApiChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network",
+        "x-connect-window-only": "For on and replace, which answer the new key once. Off works from any caller on this Mac."
       },
       "product.telemetry.query": {
         "type": "object",
@@ -4124,9 +7018,8 @@
             "const": "product.telemetry"
           },
           "input": {
-            "type": "object",
-            "title": "TelemetrySettingV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/TelemetrySettingV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -4746,9 +7639,8 @@
             "const": "workspaces.open"
           },
           "input": {
-            "type": "object",
-            "title": "WorkspaceOpenV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "$ref": "#/components/schemas/WorkspaceOpenV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.command",
@@ -4776,8 +7668,29 @@
           },
           "input": {
             "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "workspaceId",
+              "name"
+            ],
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 512
+              }
+            },
             "title": "WorkspaceRenameV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "examples": [
+              {
+                "workspaceId": "workspace",
+                "name": "Work"
+              }
+            ]
           }
         },
         "x-connect-effect": "owner.command",
@@ -4805,8 +7718,23 @@
           },
           "input": {
             "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "workspaceId"
+            ],
+            "properties": {
+              "workspaceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
             "title": "WorkspaceRemoveV1",
-            "description": "Connect checks these fields. They are not spelled out here yet."
+            "examples": [
+              {
+                "workspaceId": "workspace"
+              }
+            ]
           }
         },
         "x-connect-effect": "owner.command",
@@ -4919,6 +7847,7 @@
               "product.lifecycle",
               "models.set_enabled",
               "product.network",
+              "product.api",
               "product.telemetry",
               "product.command_line",
               "product.update",
