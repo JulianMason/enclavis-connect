@@ -34,6 +34,8 @@ export interface Holds {
   changeTokens(change: HarnessTokenChangeV1): Promise<{ readonly token?: string }>;
   /** The port harnesses reach Connect at now, and the one it serves on from the next start. */
   harnessPort(): Promise<{ readonly now?: number; readonly next?: number }>;
+  /** The control socket scripts on this Mac call. */
+  controlSocket(): Promise<string | undefined>;
   /** Sets the port for the next start; answers Connect's reason when it did not. */
   setHarnessPort(port: number): Promise<string | undefined>;
   /** The versions Connect keeps from before its updates, newest first, with when each was set aside. */
@@ -150,6 +152,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       const now = origin ? Number(new URL(origin).port) || undefined : undefined;
       return { ...(now === undefined ? {} : { now }), ...(network.harnessPort === undefined ? {} : { next: network.harnessPort }) };
     },
+    controlSocket: async () => (await transport.action<{ controlSocket?: string }>({ schema: "connect.control.v1", actionId: "product.network", operation: "query", input: {} })).controlSocket,
     setHarnessPort: async (port) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.network", operation: "commit", input: { port } }); return undefined; }
       catch (error) { return said(error); }

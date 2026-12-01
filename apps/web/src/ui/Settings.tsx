@@ -68,6 +68,22 @@ function Telemetry() {
   );
 }
 
+/** The local control API: the socket scripts on this Mac call, and the command that fetches its API document. */
+function ControlApi() {
+  const holds = useHolds();
+  const [socket, setSocket] = useState<string>();
+  const ready = holds !== null;
+  useEffect(() => { if (holds) void holds.controlSocket().then(setSocket, () => undefined); }, [ready]);
+  if (!holds || socket === undefined) return null;
+  const quoted = `'${socket.replaceAll("'", "'\\''")}'`;
+  return (
+    <div className="set" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small>Scripts on this Mac call Connect at <code>{socket}</code>. Only your Mac user can open it.</small></span>
+      <CopyName name={socket} label="Copy address" className="btn" />
+      <CopyName name={`curl --unix-socket ${quoted} http://connect/v1/control/openapi.json`} label="Copy document command" className="btn" />
+    </div>
+  );
+}
+
 /** Puts connect and enclavis-connect in ~/.local/bin, adds the line that makes the shell look there, or takes both away. Adding takes the Connect window. */
 function CommandLine({ off }: { off?: string }) {
   const holds = useHolds();
@@ -164,6 +180,7 @@ export function Settings({ actions, health, onAction }: {
           </div>
           <HarnessPort />
           <CommandLine off={off} />
+          <ControlApi />
           <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{update?.off ?? kept ? <small>{update?.off ?? kept}</small> : null}</span>{button(update, "Check for updates")}</div>
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>

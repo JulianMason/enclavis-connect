@@ -15,6 +15,8 @@ export interface OutboundProxyStatusV1 {
   readonly bypass?: string;
   /** The port harnesses reach Connect at from the next start. Read and set through the same network action. */
   readonly harnessPort?: number;
+  /** The control socket scripts on this Mac call; its API document is GET /v1/control/openapi.json on it. */
+  readonly controlSocket?: string;
 }
 
 const settingPath = (): string => join(dataDirectory(), "network.json");

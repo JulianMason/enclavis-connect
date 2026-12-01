@@ -16,6 +16,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
+import { controlOpenApiDocument } from "./control-openapi.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
@@ -232,6 +233,7 @@ export const startControlServer = async ({
     return given.length === windowSeat.length && timingSafeEqual(given, windowSeat);
   };
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
+    if (req.method === "GET" && routeIs(req.url, "/v1/control/openapi.json")) { const body = `${JSON.stringify(controlOpenApiDocument(), null, 2)}\n`; res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/health") && health !== undefined) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(health())); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined && attachmentCredential !== undefined) {
       const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;

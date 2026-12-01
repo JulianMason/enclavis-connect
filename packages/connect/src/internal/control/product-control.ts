@@ -260,7 +260,9 @@ type AjvSchema = { readonly type?: string; readonly required?: readonly string[]
 type AjvValidator = (value: WireObject) => boolean;
 type Ajv = { compile(schema: AjvSchema): AjvValidator };
 const ajv: Ajv = new AjvModule.Ajv2020({ allErrors: false, strict: false });
-const envelopeValidator = ajv.compile({ type: "object", required: ["schema", "operation"], additionalProperties: false, properties: { schema: { const: "connect.control.v1" }, operation: { enum: ["discover", "describe", "query", "validate", "prepare", "commit", "inspect", "resume", "cancel", "retry", "present"] }, actionId: { type: "string", pattern: "^[a-z][a-z0-9_.-]{1,127}$" }, input: { type: "object" } } });
+/** The envelope every control request carries, published as is in the API document. */
+export const PRODUCT_CONTROL_ENVELOPE_SCHEMA = { type: "object", required: ["schema", "operation"], additionalProperties: false, properties: { schema: { const: "connect.control.v1" }, operation: { enum: ["discover", "describe", "query", "validate", "prepare", "commit", "inspect", "resume", "cancel", "retry", "present"] }, actionId: { type: "string", pattern: "^[a-z][a-z0-9_.-]{1,127}$" }, input: { type: "object" } } } as const;
+const envelopeValidator = ajv.compile(PRODUCT_CONTROL_ENVELOPE_SCHEMA);
 const controlOperation = (value: WireValue | undefined): ProductControlOperationV1 | undefined => value === "discover" || value === "describe" || value === "query" || value === "validate" || value === "prepare" || value === "commit" || value === "inspect" || value === "resume" || value === "cancel" || value === "retry" || value === "present" ? value : undefined;
 const wire = (value: WireObject): ControlWire | undefined => {
   if (!envelopeValidator(value)) return undefined;
@@ -666,3 +668,5 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "agent_terminal_start") return (await execute("/agents/start-in-terminal", JSON.stringify({ agentId: typed.agentId }))) ?? error(404, "not_found");
   return (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");
 };
+/* The one input parser: the API document checks its spelled out inputs against it. */
+export { action as parseProductControlInput };

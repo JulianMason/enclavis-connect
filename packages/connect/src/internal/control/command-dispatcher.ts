@@ -38,6 +38,7 @@ import { renameToolConnection } from "../persistence/tool-connection-store.js";
 import { outboundProxyStatus, setOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
 import { rememberedPort, rememberPort } from "../agents/model-endpoint-primitives.js";
 import { connectAgentAddressFile } from "../lifecycle/data-directory.js";
+import { controlSocketPath } from "./control-client.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import { EnclavisSigningOutError } from "../adapters/enclavis/account-session.js";
@@ -50,7 +51,7 @@ import { handleBuiltTools, type WebhookPlace } from "./built-tool-commands.js";
 import { handleTrust } from "./trust-commands.js";
 
 /** The proxy setting, and the port harnesses reach Connect at from the next start. */
-const networkStatus = () => { const record = rememberedPort(connectAgentAddressFile()); return { ...outboundProxyStatus(), ...(record.kind === "port" ? { harnessPort: record.port } : {}) }; };
+const networkStatus = () => { const record = rememberedPort(connectAgentAddressFile()); return { ...outboundProxyStatus(), ...(record.kind === "port" ? { harnessPort: record.port } : {}), controlSocket: controlSocketPath() }; };
 
 type CommandSource = "desktop-window" | "desktop-browser";
 /** Whose newer plan replaces an older one: each browser page, and the Connect window. A caller with no surface replaces none. */

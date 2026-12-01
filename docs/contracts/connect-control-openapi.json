@@ -1,0 +1,4942 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Enclavis Connect control API",
+    "version": "0.1.0-c4.0",
+    "description": "Connect answers HTTP on its control socket on this Mac. It listens on no network port for this API.\n\nCall it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json\n\nThe socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket.\n\nOnly your own macOS user can open the socket, so there is no key. Another user is refused by the system before Connect reads anything.\n\nSome actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller.\n\nContract connect.control.v1, digest 5249b670b05637afae1e66bcc243b1de245167920452787cb153400201445455."
+  },
+  "servers": [
+    {
+      "url": "http://connect",
+      "description": "The Connect control socket. The host name is not looked up."
+    }
+  ],
+  "security": [],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Whether connectd is running",
+        "responses": {
+          "200": {
+            "description": "Connect is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/control/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "summary": "This document",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI 3.1 document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/control/action": {
+      "post": {
+        "operationId": "action",
+        "summary": "Run one action",
+        "description": "Send one envelope. discover lists the actions this Connect runs now. describe returns one action. Every other operation names an action and its input.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/enclavis.account.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/invocations.usage.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.files.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.decide.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.rename.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.add.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.rename.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.trial.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.run.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.restore.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.data.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.data_change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.screen.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/built_tools.skill.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/trust.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/trust.preview.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/trust.change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/events.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/events.change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/tokens.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/tokens.change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/schedules.change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/invocations.tool_calls.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/enclavis.sign_in.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/enclavis.cancel_sign_in.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/enclavis.sign_out.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/enclavis.retry.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/enclavis.allow.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/enclavis.room_wake.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/catalogue.explain_policy.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/catalogue.search.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/channels.configure.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/channels.configure.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product_state.get.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product_state.patch.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product_state.clear.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.add.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.add.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.reauthorize.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.reauthorize.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.edit.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.edit.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.add_tool_source.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.add_tool_source.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.add_agentcard.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.add_agentcard.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.disconnect.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.disconnect.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.select_model.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.select_model.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.configure_model_route.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.configure_model_route.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agents.attach.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agents.attach.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agents.update.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agents.update.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agents.import_preview.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agents.import.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/browser.status.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/browser.setup.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/browser.open_store.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/browser.remove.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/toolkits.configure.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/toolkits.configure.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/packages.install.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/packages.install.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/packages.inspect_copies.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/packages.sources.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/packages.recipe.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/invocations.inspect.inspect"
+                  },
+                  {
+                    "$ref": "#/components/schemas/invocations.resume.resume"
+                  },
+                  {
+                    "$ref": "#/components/schemas/invocations.cancel.cancel"
+                  },
+                  {
+                    "$ref": "#/components/schemas/invocations.retry.retry"
+                  },
+                  {
+                    "$ref": "#/components/schemas/mcp_apps.open.present"
+                  },
+                  {
+                    "$ref": "#/components/schemas/mcp_apps.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.pause.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.pause.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/removals.hold.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/removals.undo.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/calls.undo.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.hold_sends.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.tool_scope.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.lifecycle.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/models.set_enabled.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.network.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.network.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.telemetry.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.telemetry.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.command_line.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.command_line.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.update.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.update.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.update.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.status.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/notices.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.changes.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/workbench.open.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.recheck.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agents.start_in_terminal.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/workbench.update.prepare"
+                  },
+                  {
+                    "$ref": "#/components/schemas/workbench.update.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/workspaces.list.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/workspaces.open.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/workspaces.rename.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/workspaces.remove.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/discover"
+                  },
+                  {
+                    "$ref": "#/components/schemas/describe"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The owner's answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_control_envelope, invalid_control_input, unsupported_control_operation or unknown_action.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "connect_window_required: answer this in the Connect app. local_user_required: a person must ask.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "unknown_action or not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The owner changed since you read it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "owner_unavailable: that part of Connect is not running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ControlEnvelope": {
+        "type": "object",
+        "required": [
+          "schema",
+          "operation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "enum": [
+              "discover",
+              "describe",
+              "query",
+              "validate",
+              "prepare",
+              "commit",
+              "inspect",
+              "resume",
+              "cancel",
+              "retry",
+              "present"
+            ]
+          },
+          "actionId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]{1,127}$"
+          },
+          "input": {
+            "type": "object"
+          }
+        }
+      },
+      "enclavis.account.query": {
+        "type": "object",
+        "title": "enclavis.account query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "enclavis.account"
+          },
+          "input": {
+            "type": "object",
+            "title": "EnclavisAccountQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "invocations.usage.query": {
+        "type": "object",
+        "title": "invocations.usage query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "invocations.usage"
+          },
+          "input": {
+            "type": "object",
+            "title": "UsageQueryV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "InvocationLedger"
+      },
+      "built_tools.read.query": {
+        "type": "object",
+        "title": "built_tools.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "built_tools.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "BuiltToolsQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "BuiltTools"
+      },
+      "built_tools.files.query": {
+        "type": "object",
+        "title": "built_tools.files query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "built_tools.files"
+          },
+          "input": {
+            "type": "object",
+            "title": "BuiltToolFilesQueryV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "BuiltTools"
+      },
+      "built_tools.decide.commit": {
+        "type": "object",
+        "title": "built_tools.decide commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.decide"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "decision"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "decision": {
+                "enum": [
+                  "make_live",
+                  "decline",
+                  "rollback",
+                  "retire"
+                ]
+              }
+            },
+            "title": "BuiltToolDecisionV1",
+            "examples": [
+              {
+                "name": "tool",
+                "version": 1,
+                "decision": "decline"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "For make_live and rollback."
+      },
+      "built_tools.rename.commit": {
+        "type": "object",
+        "title": "built_tools.rename commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.rename"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "to"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "to": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "title": "BuiltToolRenameV1",
+            "examples": [
+              {
+                "name": "tool",
+                "to": "Tool"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools"
+      },
+      "built_tools.add.commit": {
+        "type": "object",
+        "title": "built_tools.add commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.add"
+          },
+          "input": {
+            "type": "object",
+            "title": "BuiltToolAddV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools"
+      },
+      "connections.rename.commit": {
+        "type": "object",
+        "title": "connections.rename commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.rename"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "connectionId",
+              "label",
+              "description"
+            ],
+            "properties": {
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 600
+              }
+            },
+            "title": "ConnectionRenameV1",
+            "examples": [
+              {
+                "connectionId": "connection",
+                "label": "Mail",
+                "description": ""
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "built_tools.trial.commit": {
+        "type": "object",
+        "title": "built_tools.trial commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.trial"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "input"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "action": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "input": {
+                "type": "object"
+              }
+            },
+            "title": "BuiltToolTrialV1",
+            "examples": [
+              {
+                "name": "tool",
+                "version": 1,
+                "action": "run",
+                "input": {}
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "Always."
+      },
+      "built_tools.run.commit": {
+        "type": "object",
+        "title": "built_tools.run commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.run"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "input"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "action": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "input": {
+                "type": "object"
+              }
+            },
+            "title": "BuiltToolRunRequestV1",
+            "examples": [
+              {
+                "name": "tool",
+                "action": "run",
+                "input": {}
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "Always."
+      },
+      "built_tools.restore.commit": {
+        "type": "object",
+        "title": "built_tools.restore commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.restore"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "title": "BuiltToolRestoreV1",
+            "examples": [
+              {
+                "name": "tool",
+                "version": 1
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "Always."
+      },
+      "built_tools.data.query": {
+        "type": "object",
+        "title": "built_tools.data query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "built_tools.data"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "table": {
+                "type": "string",
+                "maxLength": 128
+              }
+            },
+            "title": "BuiltToolDataQueryV1",
+            "examples": [
+              {
+                "name": "tool",
+                "table": "rows"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "Always."
+      },
+      "built_tools.data_change.commit": {
+        "type": "object",
+        "title": "built_tools.data_change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.data_change"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "change"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "change": {
+                "enum": [
+                  "export",
+                  "clear"
+                ]
+              }
+            },
+            "title": "BuiltToolDataChangeV1",
+            "examples": [
+              {
+                "name": "tool",
+                "change": "export"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "Always, except export."
+      },
+      "built_tools.screen.commit": {
+        "type": "object",
+        "title": "built_tools.screen commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.screen"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              }
+            },
+            "title": "BuiltToolScreenOpenV1",
+            "examples": [
+              {
+                "name": "tool"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "Always."
+      },
+      "built_tools.skill.commit": {
+        "type": "object",
+        "title": "built_tools.skill commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.skill"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "skill"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "skill": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 1048576
+              }
+            },
+            "title": "BuiltToolSkillChangeV1",
+            "examples": [
+              {
+                "name": "tool",
+                "version": 1,
+                "skill": "notes",
+                "text": ""
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "Always."
+      },
+      "trust.read.query": {
+        "type": "object",
+        "title": "trust.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "trust.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "TrustQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "trust.preview.query": {
+        "type": "object",
+        "title": "trust.preview query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "trust.preview"
+          },
+          "input": {
+            "type": "object",
+            "title": "TrustChangeV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "trust.change.commit": {
+        "type": "object",
+        "title": "trust.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "trust.change"
+          },
+          "input": {
+            "type": "object",
+            "title": "TrustChangeV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust",
+        "x-connect-window-only": "For a change that gives less protection."
+      },
+      "events.read.query": {
+        "type": "object",
+        "title": "events.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "events.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "EventHooksQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "BuiltTools"
+      },
+      "events.change.commit": {
+        "type": "object",
+        "title": "events.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "events.change"
+          },
+          "input": {
+            "type": "object",
+            "title": "EventHookChangeV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "For everything but pause and remove, unless the person lets schedules and events change outside the window."
+      },
+      "tokens.read.query": {
+        "type": "object",
+        "title": "tokens.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "tokens.read"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "agentId"
+            ],
+            "properties": {
+              "agentId": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "title": "HarnessTokensQueryV1",
+            "examples": [
+              {
+                "agentId": "codex"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "BuiltTools"
+      },
+      "tokens.change.commit": {
+        "type": "object",
+        "title": "tokens.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "tokens.change"
+          },
+          "input": {
+            "type": "object",
+            "title": "HarnessTokenChangeV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "For everything but revoke."
+      },
+      "schedules.change.commit": {
+        "type": "object",
+        "title": "schedules.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "schedules.change"
+          },
+          "input": {
+            "type": "object",
+            "title": "ScheduleChangeV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools",
+        "x-connect-window-only": "For everything but pause, decline, remove and stop, unless the person lets schedules and events change outside the window."
+      },
+      "invocations.tool_calls.query": {
+        "type": "object",
+        "title": "invocations.tool_calls query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "invocations.tool_calls"
+          },
+          "input": {
+            "type": "object",
+            "title": "ToolCallLogQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "InvocationLedger"
+      },
+      "enclavis.sign_in.commit": {
+        "type": "object",
+        "title": "enclavis.sign_in commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "enclavis.sign_in"
+          },
+          "input": {
+            "type": "object",
+            "title": "EnclavisSignInV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "enclavis.cancel_sign_in.commit": {
+        "type": "object",
+        "title": "enclavis.cancel_sign_in commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "enclavis.cancel_sign_in"
+          },
+          "input": {
+            "type": "object",
+            "title": "EnclavisCancelSignInV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "enclavis.sign_out.commit": {
+        "type": "object",
+        "title": "enclavis.sign_out commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "enclavis.sign_out"
+          },
+          "input": {
+            "type": "object",
+            "title": "EnclavisSignOutV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "enclavis.retry.commit": {
+        "type": "object",
+        "title": "enclavis.retry commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "enclavis.retry"
+          },
+          "input": {
+            "type": "object",
+            "title": "EnclavisRetryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "enclavis.allow.commit": {
+        "type": "object",
+        "title": "enclavis.allow commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "enclavis.allow"
+          },
+          "input": {
+            "type": "object",
+            "title": "EnclavisAllowV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "enclavis.room_wake.commit": {
+        "type": "object",
+        "title": "enclavis.room_wake commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "enclavis.room_wake"
+          },
+          "input": {
+            "type": "object",
+            "title": "EnclavisRoomWakeV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "catalogue.explain_policy.query": {
+        "type": "object",
+        "title": "catalogue.explain_policy query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "catalogue.explain_policy"
+          },
+          "input": {
+            "type": "object",
+            "title": "PolicyExplanationQueryV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Catalogue"
+      },
+      "catalogue.search.query": {
+        "type": "object",
+        "title": "catalogue.search query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "catalogue.search"
+          },
+          "input": {
+            "type": "object",
+            "title": "CatalogueSearchQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Catalogue"
+      },
+      "channels.configure.prepare": {
+        "type": "object",
+        "title": "channels.configure prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "channels.configure"
+          },
+          "input": {
+            "type": "object",
+            "title": "ChannelBindingCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "ChannelDelivery"
+      },
+      "channels.configure.commit": {
+        "type": "object",
+        "title": "channels.configure commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "channels.configure"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ChannelBindingCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "ChannelDelivery"
+      },
+      "product_state.get.query": {
+        "type": "object",
+        "title": "product_state.get query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product_state.get"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProductStateQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "ProductState"
+      },
+      "product_state.patch.commit": {
+        "type": "object",
+        "title": "product_state.patch commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product_state.patch"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProductStatePatchV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "ProductState"
+      },
+      "product_state.clear.commit": {
+        "type": "object",
+        "title": "product_state.clear commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product_state.clear"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProductStateClearV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "ProductState"
+      },
+      "connections.add.prepare": {
+        "type": "object",
+        "title": "connections.add prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.add"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.add.commit": {
+        "type": "object",
+        "title": "connections.add commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.add"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.reauthorize.prepare": {
+        "type": "object",
+        "title": "connections.reauthorize prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.reauthorize"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.reauthorize.commit": {
+        "type": "object",
+        "title": "connections.reauthorize commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.reauthorize"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.edit.prepare": {
+        "type": "object",
+        "title": "connections.edit prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.edit"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.edit.commit": {
+        "type": "object",
+        "title": "connections.edit commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.edit"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.add_tool_source.prepare": {
+        "type": "object",
+        "title": "connections.add_tool_source prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.add_tool_source"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.add_tool_source.commit": {
+        "type": "object",
+        "title": "connections.add_tool_source commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.add_tool_source"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.add_agentcard.prepare": {
+        "type": "object",
+        "title": "connections.add_agentcard prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.add_agentcard"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.add_agentcard.commit": {
+        "type": "object",
+        "title": "connections.add_agentcard commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.add_agentcard"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.disconnect.prepare": {
+        "type": "object",
+        "title": "connections.disconnect prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.disconnect"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.disconnect.commit": {
+        "type": "object",
+        "title": "connections.disconnect commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.disconnect"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.select_model.prepare": {
+        "type": "object",
+        "title": "connections.select_model prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.select_model"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.select_model.commit": {
+        "type": "object",
+        "title": "connections.select_model commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.select_model"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.configure_model_route.prepare": {
+        "type": "object",
+        "title": "connections.configure_model_route prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "connections.configure_model_route"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.configure_model_route.commit": {
+        "type": "object",
+        "title": "connections.configure_model_route commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.configure_model_route"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ConnectionCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "agents.attach.prepare": {
+        "type": "object",
+        "title": "agents.attach prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "agents.attach"
+          },
+          "input": {
+            "type": "object",
+            "title": "AgentCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "AgentAccess"
+      },
+      "agents.attach.commit": {
+        "type": "object",
+        "title": "agents.attach commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "agents.attach"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "AgentCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "AgentAccess"
+      },
+      "agents.update.prepare": {
+        "type": "object",
+        "title": "agents.update prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "agents.update"
+          },
+          "input": {
+            "type": "object",
+            "title": "AgentCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "AgentAccess"
+      },
+      "agents.update.commit": {
+        "type": "object",
+        "title": "agents.update commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "agents.update"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "AgentCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "AgentAccess"
+      },
+      "agents.import_preview.query": {
+        "type": "object",
+        "title": "agents.import_preview query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "agents.import_preview"
+          },
+          "input": {
+            "type": "object",
+            "title": "AgentImportPreviewQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "AgentAccess"
+      },
+      "agents.import.commit": {
+        "type": "object",
+        "title": "agents.import commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "agents.import"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "itemIds"
+            ],
+            "properties": {
+              "itemIds": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{32}$"
+                }
+              }
+            },
+            "title": "AgentImportV1",
+            "examples": [
+              {
+                "itemIds": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "browser.status.query": {
+        "type": "object",
+        "title": "browser.status query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "browser.status"
+          },
+          "input": {
+            "type": "object",
+            "title": "BrowserStatusQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Connections"
+      },
+      "browser.setup.commit": {
+        "type": "object",
+        "title": "browser.setup commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "browser.setup"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "browser"
+            ],
+            "properties": {
+              "browser": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "title": "BrowserSetupV1",
+            "examples": [
+              {
+                "browser": "chrome"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "browser.open_store.commit": {
+        "type": "object",
+        "title": "browser.open_store commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "browser.open_store"
+          },
+          "input": {
+            "type": "object",
+            "title": "BrowserOpenStoreV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "browser.remove.commit": {
+        "type": "object",
+        "title": "browser.remove commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "browser.remove"
+          },
+          "input": {
+            "type": "object",
+            "title": "BrowserRemoveV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "toolkits.configure.prepare": {
+        "type": "object",
+        "title": "toolkits.configure prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "toolkits.configure"
+          },
+          "input": {
+            "type": "object",
+            "title": "ToolkitCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Toolkits"
+      },
+      "toolkits.configure.commit": {
+        "type": "object",
+        "title": "toolkits.configure commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "toolkits.configure"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ToolkitCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Toolkits"
+      },
+      "packages.install.prepare": {
+        "type": "object",
+        "title": "packages.install prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "packages.install"
+          },
+          "input": {
+            "type": "object",
+            "title": "PackageCommandV1|OwnerConfirmationV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Packages"
+      },
+      "packages.install.commit": {
+        "type": "object",
+        "title": "packages.install commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "packages.install"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "PackageCommandV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Packages"
+      },
+      "packages.inspect_copies.query": {
+        "type": "object",
+        "title": "packages.inspect_copies query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "packages.inspect_copies"
+          },
+          "input": {
+            "type": "object",
+            "title": "SkillCopiesInspectQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Packages"
+      },
+      "packages.sources.query": {
+        "type": "object",
+        "title": "packages.sources query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "packages.sources"
+          },
+          "input": {
+            "type": "object",
+            "title": "PackageSourceSearchV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Packages"
+      },
+      "packages.recipe.prepare": {
+        "type": "object",
+        "title": "packages.recipe prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "packages.recipe"
+          },
+          "input": {
+            "type": "object",
+            "title": "PackageRecipeReferenceV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Packages"
+      },
+      "invocations.inspect.inspect": {
+        "type": "object",
+        "title": "invocations.inspect inspect",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "inspect"
+          },
+          "actionId": {
+            "const": "invocations.inspect"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              },
+              "invocationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "continuationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "title": "InvocationInspectRequestV1",
+            "examples": [
+              {
+                "authorityId": "local",
+                "invocationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "continuationId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Catalogue"
+      },
+      "invocations.resume.resume": {
+        "type": "object",
+        "title": "invocations.resume resume",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "resume"
+          },
+          "actionId": {
+            "const": "invocations.resume"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "invocationId",
+              "continuationId",
+              "decision"
+            ],
+            "properties": {
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              },
+              "invocationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "continuationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "remember": {
+                "enum": [
+                  true,
+                  "session"
+                ],
+                "description": "Only with approve, and never for a call from Enclavis."
+              },
+              "via": {
+                "const": "notification"
+              }
+            },
+            "title": "ResumeRequestV1",
+            "examples": [
+              {
+                "authorityId": "local",
+                "invocationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "continuationId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "decision": "approve",
+                "remember": "session",
+                "via": "notification"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Catalogue",
+        "x-connect-window-only": "Always. Only the person answers an approval, in the Connect window."
+      },
+      "invocations.cancel.cancel": {
+        "type": "object",
+        "title": "invocations.cancel cancel",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "cancel"
+          },
+          "actionId": {
+            "const": "invocations.cancel"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "invocationId",
+              "continuationId"
+            ],
+            "properties": {
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              },
+              "invocationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "continuationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "title": "InvocationInspectRequestV1",
+            "examples": [
+              {
+                "authorityId": "local",
+                "invocationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "continuationId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Catalogue"
+      },
+      "invocations.retry.retry": {
+        "type": "object",
+        "title": "invocations.retry retry",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "retry"
+          },
+          "actionId": {
+            "const": "invocations.retry"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "invocationId",
+              "continuationId"
+            ],
+            "properties": {
+              "authorityId": {
+                "enum": [
+                  "local",
+                  "enclavis"
+                ]
+              },
+              "invocationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "continuationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "title": "InvocationInspectRequestV1",
+            "examples": [
+              {
+                "authorityId": "local",
+                "invocationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "continuationId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Catalogue"
+      },
+      "mcp_apps.open.present": {
+        "type": "object",
+        "title": "mcp_apps.open present",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "present"
+          },
+          "actionId": {
+            "const": "mcp_apps.open"
+          },
+          "input": {
+            "type": "object",
+            "title": "McpAppOpenV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "presentation.intent",
+        "x-connect-owner": "McpApps"
+      },
+      "mcp_apps.read.query": {
+        "type": "object",
+        "title": "mcp_apps.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "mcp_apps.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "McpAppReadV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Artifacts"
+      },
+      "product.pause.commit": {
+        "type": "object",
+        "title": "product.pause commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.pause"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "paused"
+            ],
+            "properties": {
+              "paused": {
+                "type": "boolean"
+              }
+            },
+            "title": "ConnectPauseV1",
+            "examples": [
+              {
+                "paused": true
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle"
+      },
+      "product.pause.query": {
+        "type": "object",
+        "title": "product.pause query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.pause"
+          },
+          "input": {
+            "type": "object",
+            "title": "ConnectPauseV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle"
+      },
+      "removals.hold.commit": {
+        "type": "object",
+        "title": "removals.hold commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "removals.hold"
+          },
+          "input": {
+            "type": "object",
+            "title": "HeldRemovalRequestV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle"
+      },
+      "removals.undo.commit": {
+        "type": "object",
+        "title": "removals.undo commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "removals.undo"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "holdId"
+            ],
+            "properties": {
+              "holdId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "title": "HeldRemovalUndoV1",
+            "examples": [
+              {
+                "holdId": "hold"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle"
+      },
+      "calls.undo.commit": {
+        "type": "object",
+        "title": "calls.undo commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "calls.undo"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "invocationId"
+            ],
+            "properties": {
+              "invocationId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            },
+            "title": "HeldCallUndoV1",
+            "examples": [
+              {
+                "invocationId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Catalogue"
+      },
+      "connections.hold_sends.commit": {
+        "type": "object",
+        "title": "connections.hold_sends commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.hold_sends"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "connectionId",
+              "on"
+            ],
+            "properties": {
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "title": "HoldSendsV1",
+            "examples": [
+              {
+                "connectionId": "connection",
+                "on": true
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.tool_scope.commit": {
+        "type": "object",
+        "title": "connections.tool_scope commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.tool_scope"
+          },
+          "input": {
+            "type": "object",
+            "title": "ToolScopeV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "product.lifecycle.commit": {
+        "type": "object",
+        "title": "product.lifecycle commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.lifecycle"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "stop",
+                  "uninstall-preserve",
+                  "uninstall-remove"
+                ]
+              }
+            },
+            "title": "LifecycleV1",
+            "examples": [
+              {
+                "action": "stop"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle"
+      },
+      "models.set_enabled.commit": {
+        "type": "object",
+        "title": "models.set_enabled commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "models.set_enabled"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "connectionId",
+              "enabled"
+            ],
+            "properties": {
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "operationKey": {
+                "type": "string",
+                "maxLength": 256
+              }
+            },
+            "title": "ModelSwitchV1",
+            "examples": [
+              {
+                "connectionId": "connection",
+                "enabled": true,
+                "operationKey": "key"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "product.network.query": {
+        "type": "object",
+        "title": "product.network query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.network"
+          },
+          "input": {
+            "type": "object",
+            "title": "OutboundProxySettingV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network"
+      },
+      "product.network.commit": {
+        "type": "object",
+        "title": "product.network commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.network"
+          },
+          "input": {
+            "type": "object",
+            "title": "OutboundProxySettingV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network"
+      },
+      "product.telemetry.query": {
+        "type": "object",
+        "title": "product.telemetry query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.telemetry"
+          },
+          "input": {
+            "type": "object",
+            "title": "TelemetrySettingV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network"
+      },
+      "product.telemetry.commit": {
+        "type": "object",
+        "title": "product.telemetry commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.telemetry"
+          },
+          "input": {
+            "type": "object",
+            "title": "TelemetrySettingV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network"
+      },
+      "product.command_line.query": {
+        "type": "object",
+        "title": "product.command_line query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.command_line"
+          },
+          "input": {
+            "type": "object",
+            "title": "CommandLineChangeV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle"
+      },
+      "product.command_line.commit": {
+        "type": "object",
+        "title": "product.command_line commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.command_line"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "enum": [
+                  "link",
+                  "shell",
+                  "remove"
+                ]
+              }
+            },
+            "title": "CommandLineChangeV1",
+            "examples": [
+              {
+                "op": "remove"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle",
+        "x-connect-window-only": "For link and shell."
+      },
+      "product.update.query": {
+        "type": "object",
+        "title": "product.update query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.update"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProductUpdateV1|OwnerConfirmationV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Updater"
+      },
+      "product.update.prepare": {
+        "type": "object",
+        "title": "product.update prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "product.update"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProductUpdateV1|OwnerConfirmationV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Updater"
+      },
+      "product.update.commit": {
+        "type": "object",
+        "title": "product.update commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.update"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "ProductUpdateV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Updater"
+      },
+      "product.status.query": {
+        "type": "object",
+        "title": "product.status query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.status"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProductStatusV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "ProductProjection"
+      },
+      "notices.read.query": {
+        "type": "object",
+        "title": "notices.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "notices.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "NoticesQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "ProductProjection"
+      },
+      "product.changes.query": {
+        "type": "object",
+        "title": "product.changes query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.changes"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "after": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "boot",
+                  "revision"
+                ],
+                "properties": {
+                  "boot": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "title": "ProductChangesQueryV1",
+            "examples": [
+              {
+                "after": {
+                  "boot": "boot",
+                  "revision": 0
+                }
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "ProductProjection"
+      },
+      "workbench.open.commit": {
+        "type": "object",
+        "title": "workbench.open commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "workbench.open"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "agentKind",
+              "folderHandle"
+            ],
+            "properties": {
+              "agentKind": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "folderHandle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "title": "WorkbenchOpenV1",
+            "examples": [
+              {
+                "agentKind": "codex",
+                "folderHandle": "folder"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Herdr"
+      },
+      "connections.recheck.commit": {
+        "type": "object",
+        "title": "connections.recheck commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.recheck"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "connectionId"
+            ],
+            "properties": {
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "title": "ConnectionRecheckRequestV1",
+            "examples": [
+              {
+                "connectionId": "connection"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "agents.start_in_terminal.commit": {
+        "type": "object",
+        "title": "agents.start_in_terminal commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "agents.start_in_terminal"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "agentId"
+            ],
+            "properties": {
+              "agentId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "title": "AgentTerminalStartRequestV1",
+            "examples": [
+              {
+                "agentId": "codex"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "AgentAccess"
+      },
+      "workbench.update.prepare": {
+        "type": "object",
+        "title": "workbench.update prepare",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "prepare"
+          },
+          "actionId": {
+            "const": "workbench.update"
+          },
+          "input": {
+            "type": "object",
+            "title": "WorkbenchUpdateV1|OwnerConfirmationV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Herdr"
+      },
+      "workbench.update.commit": {
+        "type": "object",
+        "title": "workbench.update commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "workbench.update"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "planDigest",
+              "decision"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "decision": {
+                "enum": [
+                  "approve",
+                  "deny"
+                ]
+              },
+              "recoveryChoice": {
+                "enum": [
+                  "complete_original_generation",
+                  "rollback_original_generation"
+                ]
+              }
+            },
+            "title": "WorkbenchUpdateV1|OwnerConfirmationV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "decision": "approve"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Herdr"
+      },
+      "workspaces.list.query": {
+        "type": "object",
+        "title": "workspaces.list query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "workspaces.list"
+          },
+          "input": {
+            "type": "object",
+            "title": "WorkspaceListQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Herdr"
+      },
+      "workspaces.open.commit": {
+        "type": "object",
+        "title": "workspaces.open commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "workspaces.open"
+          },
+          "input": {
+            "type": "object",
+            "title": "WorkspaceOpenV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Herdr"
+      },
+      "workspaces.rename.commit": {
+        "type": "object",
+        "title": "workspaces.rename commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "workspaces.rename"
+          },
+          "input": {
+            "type": "object",
+            "title": "WorkspaceRenameV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Herdr"
+      },
+      "workspaces.remove.commit": {
+        "type": "object",
+        "title": "workspaces.remove commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "workspaces.remove"
+          },
+          "input": {
+            "type": "object",
+            "title": "WorkspaceRemoveV1",
+            "description": "Connect checks these fields. They are not spelled out here yet."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Herdr"
+      },
+      "discover": {
+        "type": "object",
+        "title": "discover",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "discover"
+          }
+        }
+      },
+      "describe": {
+        "type": "object",
+        "title": "describe",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "describe"
+          },
+          "actionId": {
+            "enum": [
+              "enclavis.account",
+              "invocations.usage",
+              "built_tools.read",
+              "built_tools.files",
+              "built_tools.decide",
+              "built_tools.rename",
+              "built_tools.add",
+              "connections.rename",
+              "built_tools.trial",
+              "built_tools.run",
+              "built_tools.restore",
+              "built_tools.data",
+              "built_tools.data_change",
+              "built_tools.screen",
+              "built_tools.skill",
+              "trust.read",
+              "trust.preview",
+              "trust.change",
+              "events.read",
+              "events.change",
+              "tokens.read",
+              "tokens.change",
+              "schedules.change",
+              "invocations.tool_calls",
+              "enclavis.sign_in",
+              "enclavis.cancel_sign_in",
+              "enclavis.sign_out",
+              "enclavis.retry",
+              "enclavis.allow",
+              "enclavis.room_wake",
+              "catalogue.explain_policy",
+              "catalogue.search",
+              "channels.configure",
+              "product_state.get",
+              "product_state.patch",
+              "product_state.clear",
+              "connections.add",
+              "connections.reauthorize",
+              "connections.edit",
+              "connections.add_tool_source",
+              "connections.add_agentcard",
+              "connections.disconnect",
+              "connections.select_model",
+              "connections.configure_model_route",
+              "agents.attach",
+              "agents.update",
+              "agents.import_preview",
+              "agents.import",
+              "browser.status",
+              "browser.setup",
+              "browser.open_store",
+              "browser.remove",
+              "toolkits.configure",
+              "packages.install",
+              "packages.inspect_copies",
+              "packages.sources",
+              "packages.recipe",
+              "invocations.inspect",
+              "invocations.resume",
+              "invocations.cancel",
+              "invocations.retry",
+              "mcp_apps.open",
+              "mcp_apps.read",
+              "product.pause",
+              "removals.hold",
+              "removals.undo",
+              "calls.undo",
+              "connections.hold_sends",
+              "connections.tool_scope",
+              "product.lifecycle",
+              "models.set_enabled",
+              "product.network",
+              "product.telemetry",
+              "product.command_line",
+              "product.update",
+              "product.status",
+              "notices.read",
+              "product.changes",
+              "workbench.open",
+              "connections.recheck",
+              "agents.start_in_terminal",
+              "workbench.update",
+              "workspaces.list",
+              "workspaces.open",
+              "workspaces.rename",
+              "workspaces.remove"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
