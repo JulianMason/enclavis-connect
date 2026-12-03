@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ModelRouteGenerationRow } from "./model-route-store.js";
 import { currentModelRoute } from "./model-switch-store.js";
-import { modelRouteTargetIsEligible, selectModelRouteTarget } from "../agents/model-route-selection.js";
+import { modelRouteTargetIsEligible, noteModelRouteAdmission, selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "../agents/wire-value.js";
@@ -309,7 +309,7 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
     const preferred = input.affinityKey !== undefined && route.policy.affinity?.enabled === true
       ? route.targets.find((candidate) => modelRouteTargetIsEligible(db, candidate, at, isEligible) && priorAffinityExpiry(db, input.identity.request.attachmentId, affinityDigest(input.affinityKey!, input, candidate), at) !== undefined)
       : undefined;
-    const target = preferred ?? selectModelRouteTarget(db, route, input.identity.invocationId, at, undefined, isEligible);
+    const target = preferred ?? selectModelRouteTarget(db, route, false, at, undefined, isEligible);
     if (target === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     // SAFETY: this query selects one SQLite row; the only field consumed below is the nullable model_key value.
     const selected = db.prepare("SELECT model_key FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").get(target.connectionId, target.connectionGeneration) as { model_key?: string | null } | undefined;
@@ -321,6 +321,7 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
     const changed = db.prepare("UPDATE invocations SET model_attempt_format = 'lease_v1', route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND model_attempt_format = 'legacy' AND model_attempts_json = '[]'").run(route.routeId, route.generation, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([initial]), at, input.identity.invocationId).changes;
     if (Number(changed) !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
     db.exec("COMMIT");
+    noteModelRouteAdmission(db, route);
     return { status: "accepted", invocationId: input.identity.invocationId, route, target };
   } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
 };
@@ -357,7 +358,7 @@ export const retryModelInvocation = (db: DatabaseSync, invocationId: string, exp
     const route = currentModelRoute(db, existing.route_id, last.upstreamModelId);
     if (route === undefined || route.generation !== existing.route_generation || attempts.length >= route.policy.maxPhysicalAttempts) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const excluded = new Set(attempts.map((attempt) => `${attempt.connectionId}\u0000${attempt.connectionGeneration}\u0000${attempt.upstreamModelId}`));
-    const selected = selectModelRouteTarget(db, route, invocationId, at, excluded, isEligible);
+    const selected = selectModelRouteTarget(db, route, true, at, excluded, isEligible);
     if (selected === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const settled = settleAttemptFact(last, at, settlement?.terminalClass ?? "provider_failure", settlement);
     const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false };
