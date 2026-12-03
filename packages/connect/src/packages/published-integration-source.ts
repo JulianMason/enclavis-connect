@@ -12,11 +12,17 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
 type RegistrySurface = Readonly<{ id: string; kind: "mcp" | "openapi" | "graphql" | "cli"; slug: string; name: string; description: string; domain: string; connectUrl?: string; auth?: Readonly<{ kind?: string }> }>;
 type Registry = Readonly<{ version: number; generatedAt: string; data: readonly RegistrySurface[] }>;
 
+/** The registry could not be reached or read. A missing outside list, not a fault in Connect. */
+export class PublishedIntegrationSourceUnavailableError extends Error { constructor() { super("published source registry is unavailable"); this.name = "PublishedIntegrationSourceUnavailableError"; } }
+
 const fetchRegistry = async (): Promise<Registry> => {
-  const response = await sendOutbound({ url: registryUrl, method: "GET", headers: { accept: "application/json", "cache-control": "no-cache", "user-agent": "enclavis-connect/0.1" }, timeoutMs: 8_000, overallTimeoutMs: 8_000, maximumBytes: maximumRegistryBytes });
-  if (response.status < 200 || response.status > 299 || response.headers["content-type"]?.toLowerCase().includes("json") !== true) throw new Error("published source registry is unavailable");
-  const parsed: unknown = JSON.parse(response.body);
-  if (!record(parsed) || !Number.isSafeInteger(parsed.version) || !text(parsed.generatedAt, 128) || !Array.isArray(parsed.data) || parsed.data.length > 10_000) throw new Error("published source registry shape is invalid");
+  let parsed: unknown;
+  try {
+    const response = await sendOutbound({ url: registryUrl, method: "GET", headers: { accept: "application/json", "cache-control": "no-cache", "user-agent": "enclavis-connect/0.1" }, timeoutMs: 8_000, overallTimeoutMs: 8_000, maximumBytes: maximumRegistryBytes });
+    if (response.status < 200 || response.status > 299 || response.headers["content-type"]?.toLowerCase().includes("json") !== true) throw new PublishedIntegrationSourceUnavailableError();
+    parsed = JSON.parse(response.body);
+  } catch { throw new PublishedIntegrationSourceUnavailableError(); }
+  if (!record(parsed) || !Number.isSafeInteger(parsed.version) || !text(parsed.generatedAt, 128) || !Array.isArray(parsed.data) || parsed.data.length > 10_000) throw new PublishedIntegrationSourceUnavailableError();
   const data: RegistrySurface[] = [];
   for (const raw of parsed.data) {
     if (!record(raw) || !text(raw.id, 512) || !text(raw.slug, 256) || !text(raw.name, 256) || !text(raw.description, 4096) || !text(raw.domain, 256) || !["mcp", "openapi", "graphql", "cli"].includes(String(raw.kind))) continue;

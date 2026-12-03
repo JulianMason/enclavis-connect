@@ -2,6 +2,7 @@ import type { PackageCommandV1, PackagePlanV1, PackageResultV1 } from "../../con
 import { isAbsolute } from "node:path";
 import type { Packages } from "../../packages/index.js";
 import type { PackageSourceSearchV1 } from "../../packages/index.js";
+import { PublishedIntegrationSourceUnavailableError } from "../../packages/published-integration-source.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { CommandResponse } from "./connection-commands.js";
 
@@ -69,7 +70,8 @@ export const parsePackageSourceSearch = (input: unknown): PackageSourceSearchV1 
 export const handlePackageSourceSearch = async (packages: Packages, raw: string): Promise<CommandResponse> => {
   let input: unknown; try { input = JSON.parse(raw); } catch { return invalid("invalid_package_source_search"); }
   const query = parsePackageSourceSearch(input); if (query === undefined) return invalid("invalid_package_source_search");
-  return { status: 200, body: JSON.stringify(await packages.searchSources(query)) };
+  try { return { status: 200, body: JSON.stringify(await packages.searchSources(query)) }; }
+  catch (error) { if (error instanceof PublishedIntegrationSourceUnavailableError) return json(503, { error: "package_source_unavailable" }); throw error; }
 };
 
 export const handlePackageApply = async (packages: Packages, raw: string, confirmationContext: string): Promise<CommandResponse> => {
