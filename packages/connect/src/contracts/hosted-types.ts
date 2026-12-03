@@ -15,7 +15,7 @@ export interface CommunityReadV1 { readonly schema: "CommunityReadV1"; readonly 
 export type CommunityReportReasonV1 = "malware" | "secret" | "broken" | "spam" | "other";
 /** Install brings a package in for one harness and it waits for review. Publish shares one version of a built tool. */
 export type CommunityChangeV1 =
-  | { readonly op: "install"; readonly id: string; readonly sha256: string; readonly agentId: string }
+  | { readonly op: "install"; readonly id: string; readonly sha256: string; readonly agentId: string; readonly publisherName?: string }
   | { readonly op: "publish"; readonly name: string; readonly version: number }
   | { readonly op: "unpublish"; readonly id: string }
   | { readonly op: "report"; readonly id: string; readonly reason: CommunityReportReasonV1; readonly note?: string };

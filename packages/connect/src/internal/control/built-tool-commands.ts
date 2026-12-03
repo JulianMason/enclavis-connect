@@ -73,7 +73,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
   if (path !== "/built-tools/query" && path !== "/built-tools/files" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/skill" && path !== "/built-tools/run" && path !== "/built-tools/screen") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
   if (path === "/built-tools/copy" || path === "/built-tools/import") {
-    const request = path === "/built-tools/copy" ? copyOf(database, JSON.parse(raw) as { readonly name: string; readonly version: number; readonly to: string }) : fromFile(database, JSON.parse(raw) as { readonly text: string; readonly agentId: string });
+    const request = path === "/built-tools/copy" ? copyOf(database, JSON.parse(raw) as { readonly name: string; readonly version: number; readonly to: string }) : fromFile(database, JSON.parse(raw) as { readonly text: string; readonly agentId: string; readonly message?: string });
     if (typeof request === "string") return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: request }) };
     if (catalogue?.propose === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
     const saved = await catalogue.propose(request);
@@ -245,9 +245,9 @@ const skillChange = (database: DatabaseSync, asked: { readonly name: string; rea
  * A tool from a file the person brings in, for the harness they choose. Each
  * connection is found by its label on this Mac, and the proposal then goes
  * through every check, the harness's own scope included. The same name as a
- * tool here becomes its next version.
+ * tool here becomes its next version. Community installs name where it came from.
  */
-const fromFile = (database: DatabaseSync, asked: { readonly text: string; readonly agentId: string }): BuiltToolProposalRequestV1 | string => {
+const fromFile = (database: DatabaseSync, asked: { readonly text: string; readonly agentId: string; readonly message?: string }): BuiltToolProposalRequestV1 | string => {
   let file: Partial<BuiltToolFileV1> | undefined;
   try { file = JSON.parse(typeof asked.text === "string" ? asked.text : "") as Partial<BuiltToolFileV1>; } catch { file = undefined; }
   if (file?.schema !== "EnclavisBuiltToolV1" || !Array.isArray(file.connections)) return "This is not a built tool file. Paste a tool copied with Copy to share.";
@@ -261,7 +261,7 @@ const fromFile = (database: DatabaseSync, asked: { readonly text: string; readon
     if (found === undefined) return `No connection here is named ${label || "as the file says"}. Add it, or rename yours to match, then bring the tool in again.`;
     connections.push({ alias: use.alias, connection: found.connectionId, placement: use.placement });
   }
-  return { attachmentId, byPerson: true, name: file.name, description: file.description, inputSchema: file.inputSchema, source: file.source, ...(file.files === undefined ? {} : { files: file.files }), message: "Brought in from a file", hosts: file.hosts, class: file.class, connections };
+  return { attachmentId, byPerson: true, name: file.name, description: file.description, inputSchema: file.inputSchema, source: file.source, ...(file.files === undefined ? {} : { files: file.files }), message: asked.message ?? "Brought in from a file", hosts: file.hosts, class: file.class, connections };
 };
 
 /**

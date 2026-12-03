@@ -54,7 +54,7 @@ export function Community({ harnesses, control, onDone, onClose }: { harnesses: 
     finally { setBusy(false); }
   };
   const install = (pkg: CommunityPackageV1) => act(async () => {
-    const added = await control.changeCommunity({ op: "install", id: pkg.id, sha256: pkg.sha256, agentId });
+    const added = await control.changeCommunity({ op: "install", id: pkg.id, sha256: pkg.sha256, agentId, publisherName: pkg.publisherName });
     toast(`${toolWords(added.name ?? pkg.name)} waits for you to make it live.`);
     onDone(added.name ?? pkg.name);
   });

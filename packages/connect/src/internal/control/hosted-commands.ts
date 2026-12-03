@@ -176,7 +176,7 @@ const community = async (parts: Parts, enclavis: EnclavisAuthorityAdapter, base:
       schema: "EnclavisBuiltToolV1", name: pkg.name.replaceAll("-", "_"), description: pkg.description.split(/\r?\n/)[0]!.slice(0, 200), inputSchema: JSON.parse(pkg.inputSchema) as unknown,
       source: pkg.source, hosts: [], class: pkg.class, connections: [], ...(Object.keys(pkg.files).length === 0 ? {} : { files: pkg.files }),
     };
-    return (await parts.run("/built-tools/import", JSON.stringify({ text: JSON.stringify(file), agentId: change.agentId }))) ?? plain("Built tools are not available.", 503);
+    return (await parts.run("/built-tools/import", JSON.stringify({ text: JSON.stringify(file), agentId: change.agentId, message: `Brought in from Community tools${change.publisherName === undefined ? "" : `, shared by ${change.publisherName.replace(/[\p{Cc}]/gu, "")}`}` }))) ?? plain("Built tools are not available.", 503);
   }
   if (change.op === "publish") {
     if (parts.database === undefined) return plain("Built tools are not available.", 503);
@@ -249,7 +249,7 @@ const only = (value: Record<string, unknown>, keys: readonly string[]): boolean 
 /** One community change as the control document shapes it. */
 export const parseCommunityChange = (value: unknown): CommunityChangeV1 | undefined => {
   if (!isObject(value)) return undefined;
-  if (value.op === "install" && only(value, ["op", "id", "sha256", "agentId"]) && within(value.id, 64) && within(value.sha256, 64) && within(value.agentId, 256)) return { op: "install", id: value.id, sha256: value.sha256, agentId: value.agentId };
+  if (value.op === "install" && only(value, ["op", "id", "sha256", "agentId", "publisherName"]) && within(value.id, 64) && within(value.sha256, 64) && within(value.agentId, 256) && (value.publisherName === undefined || within(value.publisherName, 64))) return { op: "install", id: value.id, sha256: value.sha256, agentId: value.agentId, ...(value.publisherName === undefined ? {} : { publisherName: value.publisherName }) };
   if (value.op === "publish" && only(value, ["op", "name", "version"]) && within(value.name, 63) && Number.isSafeInteger(value.version) && Number(value.version) >= 1) return { op: "publish", name: value.name, version: Number(value.version) };
   if (value.op === "unpublish" && only(value, ["op", "id"]) && within(value.id, 64)) return { op: "unpublish", id: value.id };
   if (value.op === "report" && only(value, ["op", "id", "reason", "note"]) && within(value.id, 64) && REASONS.includes(value.reason) && (value.note === undefined || typeof value.note === "string" && value.note.length <= 1000)) return { op: "report", id: value.id, reason: value.reason as "other", ...(value.note === undefined ? {} : { note: value.note as string }) };
