@@ -1,4 +1,4 @@
-/* Schema v97: a stored request body lives beside its invocation, so reading invocation rows never pages through up to 1 MiB of request each. SQLite rewrites the invocations table to drop the column; the freed pages stay in the file until a vacuum. */
+/* Schema v97: a stored request body lives beside its invocation, so reading invocation rows never pages through up to 1 MiB of request each. SQLite rewrites the invocations table to drop the column; owner-database-compaction.ts gives the freed pages back to disk after the next start. */
 export const invocationRequestsV97 = [
   `CREATE TABLE invocation_requests (
   invocation_id  TEXT NOT NULL PRIMARY KEY REFERENCES invocations (invocation_id),
