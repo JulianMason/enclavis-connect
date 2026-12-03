@@ -4,8 +4,8 @@ export interface ModelCardRow { readonly id: string; readonly label: string; rea
 // Connect has no capability data from its providers, so this one rule says which models read
 // images, for every harness Connect describes its models to. Models known to read only text say
 // so; every other model takes images, and a provider that refuses one answers the harness in words.
-const textOnlyModel = /deepseek|glm-|gpt-3\.5|gpt-oss|o[13]-mini|qwen[\d.]*-coder|minimax-m|grok-code|codestral/;
-const visionVariant = /vision|-vl|ocr|\dv\b/;
+const textOnlyModel = /deepseek|glm-|gpt-3\.5|gpt-oss|o[13]-mini|qwen[\d.]*-coder|qwen2\.5|llama-?3|mistral(?![-_]?(?:small|medium|large))|\bphi-?\d|(?<!pali)gemma(?![-_]?3)|gemma-?3\D*\b(?:270m|1b)\b|minimax-m|grok-code|codestral/;
+const visionVariant = /vision|-vl|\dvl|llava|multimodal|ocr|\dv\b/;
 export const takesImages = (modelId: string): boolean => {
   const id = modelId.toLowerCase();
   return !textOnlyModel.test(id) || visionVariant.test(id);

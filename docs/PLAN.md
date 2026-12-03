@@ -109,6 +109,7 @@ The plugin sits behind a non-default feature, and the desktop crate refuses to c
 - Each executable package runs under its own macOS sandbox profile. It cannot read another package's folder, Connect's data or the keychain, and it opens no socket of its own.
 - Connect keeps the version it runs and the one before it. Go back in Settings or `enclavis-connect upgrade --rollback` switches in one step, and it is refused in plain words when the data has moved past what the older version reads. The version list comes from this Mac until a signed release list exists.
 - When Enclavis is signed in but not answering, and this Mac has tools but no models of its own, Connect stays healthy and lists its own tools. Before, it said "catching up" and hid the tool list until Enclavis answered again.
+- Local text only models (qwen2.5, llama3.x, mistral, phi and the small gemma sizes) are no longer listed as taking images. Their vision builds (qwen2.5vl, llava, llama3.2-vision, the larger gemma3 sizes) still are.
 
 ## The archive
 
