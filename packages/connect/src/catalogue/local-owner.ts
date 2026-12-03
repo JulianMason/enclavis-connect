@@ -166,7 +166,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         .filter((item) => sourceLabel === undefined || item.sourceLabel === sourceLabel)
         .filter((item) => visibleToAttachment(query.attachmentId, item.address, policies, capabilities)), text);
       if (items.length === 0) return sourceUnavailable
-        ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "stale_projection" }
+        ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "source_unavailable" }
         : { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const page = items.slice(offset, offset + Math.min(Math.max(query.limit ?? searchPageSize, 1), searchPageSize)).map(compactSearchSummary);
       if (page.length === 0) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
@@ -176,7 +176,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         return `${payload}.${cursorSignature(cursorKey, payload).toString("base64url")}`;
       })();
       return sourceUnavailable
-        ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: revision, degradation: "stale_projection" }
+        ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: revision, degradation: "source_unavailable" }
         : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: revision };
     },
 

@@ -29,7 +29,7 @@ const collect = async (owner: Catalogue, query: Omit<SearchQueryV1, "cursor">): 
   const cursors = new Set<string>();
   let cursor: string | undefined;
   let authorityRevision: number | undefined;
-  let degradation: "authority_unavailable" | "stale_projection" | "partial_catalogue" | undefined;
+  let degradation: "authority_unavailable" | "source_unavailable" | "stale_projection" | "partial_catalogue" | undefined;
   while (true) {
     const page = await owner.search({ ...query, ...(cursor === undefined ? {} : { cursor }) });
     if (page.status === "catalogue_changed") return page;

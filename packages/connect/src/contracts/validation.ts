@@ -123,9 +123,9 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   if (agentsEmpty && projection.agentAccess.agents.length !== 0) return false;
   if (!agentsEmpty && projection.agentAccess.agents.length === 0) return false;
   if (!["empty", "ready", "degraded"].includes(projection.connections.status) || !["empty", "ready", "degraded"].includes(projection.catalogue.status) || !["empty", "ready", "degraded"].includes(projection.agentAccess.status)) return false;
-  const degraded = projection.connections.status === "degraded" || projection.catalogue.status === "degraded" || projection.agentAccess.status === "degraded" || channels.status === "degraded";
-  if (projection.daemon.status === "healthy" && (degraded || projection.daemon.mode !== (empty ? "empty" : "active"))) return false;
-  if (projection.daemon.status === "degraded" && (!degraded || projection.daemon.mode !== "degraded")) return false;
+  // A part that is not well says so itself; the daemon is degraded only by a torn catalogue read.
+  if (projection.daemon.status === "healthy" && projection.daemon.mode !== (empty ? "empty" : "active")) return false;
+  if (projection.daemon.status === "degraded" && (projection.catalogue.status !== "degraded" || projection.daemon.mode !== "degraded")) return false;
   return true;
 };
 

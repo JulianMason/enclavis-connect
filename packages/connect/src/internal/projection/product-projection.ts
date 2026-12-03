@@ -116,7 +116,8 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
       : { schema: "SearchPageV1", status: "ready", items: page.items, nextCursor: page.nextCursor, total: page.total, authorityRevision: page.authorityRevision };
     const modelPage = settle(modelResult);
     const toolPage = settle(toolResult);
-    const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || revisionsDisagree(modelPage, toolPage) || agentSnapshot.status === "degraded" || channels.status === "degraded";
+    // Only a torn read of this snapshot is the daemon's own fault. A connection, harness, channel or catalogue source that is not well says so on its own part.
+    const isDegraded = modelPage.status === "catalogue_changed" || toolPage.status === "catalogue_changed" || revisionsDisagree(modelPage, toolPage);
     const accountProjection = { ...enclavisAccount, hostedImpact: hostedImpact(enclavisConnections) };
     // An agent that is only installed is a fact about this machine, not
     // something the owner set up. Connect finds Codex on a laptop that has

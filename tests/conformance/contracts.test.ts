@@ -35,11 +35,11 @@ describe("C0 public contracts", () => {
     expect(validateProductProjection({ ...emptyProductProjection(), channels: { schema: "ChannelDeliverySnapshotV1", status: "empty", deliveries: [{ deliveryId: "unexpected" }] } })).toBe(false);
   });
 
-  it("lets ChannelDelivery state determine whether the product is empty or degraded", () => {
+  it("lets ChannelDelivery state decide whether the product is empty, and leaves a degraded channel to say so itself", () => {
     const readyChannel = { deliveryId: "delivery-1", provider: "telegram", connectionId: "connection-1", connectionGeneration: 1, accountId: "account-1", conversationId: "conversation-1", senderId: "sender-1", agentId: "pi", attachmentGeneration: 1, toolkitId: "default", status: "ready", routing: { senderConversationPairing: "supported", allFanout: { status: "supported", limit: 10 }, quietHours: { status: "disabled" }, rateLimit: "20_per_minute" } } as const;
     expect(validateProductProjection({ ...emptyProductProjection(), daemon: { ...emptyProductProjection().daemon, status: "healthy", mode: "active", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(true);
     expect(validateProductProjection({ ...emptyProductProjection(), daemon: { ...emptyProductProjection().daemon, status: "healthy", mode: "empty", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(false);
-    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { ...emptyProductProjection().daemon, status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "degraded", deliveries: [{ ...readyChannel, status: "degraded" }] } })).toBe(true);
+    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { ...emptyProductProjection().daemon, status: "healthy", mode: "active", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "degraded", deliveries: [{ ...readyChannel, status: "degraded" }] } })).toBe(true);
   });
 
   it("calls a machine with an agent installed empty, and one with an agent attached active", () => {

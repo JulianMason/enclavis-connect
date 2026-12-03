@@ -70,17 +70,13 @@ const sourceText = (locator: string): string => {
 };
 const PACKAGE_STATES: Record<string, string> = { enabled: "Ready", disabled: "Off", installing: "Installing", updating: "Updating", recovery_required: "Needs attention", failed: "Needs attention", uninstalled: "Removed" };
 const packageState = (state: string): string => PACKAGE_STATES[state] ?? plain(state).replace(/\.$/, "");
-/* A connection that is not answering is said as that, with where to look.
-   Otherwise "catching up" is true for a short while only. After that the owner
-   is told how long it has been and is offered the restart that checks every part again.
-   A stale tool list comes from a connection that is not ready, so the
-   connections card or that restart card already says it truly. */
+/* "Catching up" is true for a short while only. After that the owner
+   is told how long it has been and is offered the restart that checks every part again. */
 const stuckAfterMs = 2 * 60_000;
 type Product = ControlStatusV1["product"];
-const connectionsSay = (product: Product): string | undefined => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && product.connections.status === "degraded" ? `${plain(product.connections.degradation)} Open Connections to see which one.` : undefined;
-const stuck = (product: Product, staleForMs: number): boolean => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && connectionsSay(product) === undefined && staleForMs >= stuckAfterMs;
+const stuck = (product: Product, staleForMs: number): boolean => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && staleForMs >= stuckAfterMs;
 const daemonSays = (product: Product, staleForMs: number): string | null => product.daemon.status !== "degraded" ? null
-  : connectionsSay(product) ?? (stuck(product, staleForMs) ? `Part of Connect has not been ready for ${Math.floor(staleForMs / 60_000)} minutes. Restart Connect to check everything again.` : plain(product.daemon.reason));
+  : stuck(product, staleForMs) ? `Part of Connect has not been ready for ${Math.floor(staleForMs / 60_000)} minutes. Restart Connect to check everything again.` : plain(product.daemon.reason);
 const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   const diagnostics = status.product.daemon.diagnostics;
   const healthy = status.product.daemon.status === "healthy";
@@ -517,12 +513,13 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   };
   for (const ask of status.signIns ?? []) items.push({ id: `sign-in:${ask.requestId}`, title: `${ask.name} asks to sign in`, body: "It waits until you allow or deny it.", level: "Waiting", act: "Open", signInRequestId: ask.requestId, icon: "agents" });
   if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
-  else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
+  else if (product.daemon.status === "degraded") add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
   if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, detail: keychain.code, ...(keychain.blocks ? { act: "Try again", controlAction: "check_keychain" as const } : { act: "Open", to: { open: "diagnostics" } }) });
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", troubleSaid(product.connections), "Degraded", "connections");
-  const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
-  if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
+  // A tool list held back by a connection is said by the connections card, and a stuck one by the restart card.
+  const catalogueSaidElsewhere = product.catalogue.status === "degraded" && (product.catalogue.degradation === "source_unavailable" || product.catalogue.degradation === "stale_projection" && stuck(product, staleForMs));
+  if (product.catalogue.status === "degraded" && !catalogueSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some harnesses need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
   for (const item of product.agentAccess.agents) if (item.needsDetach === true) { items.push({ id: `agent-detach-${item.agentId}`, title: `A change to ${item.displayName} did not finish`, body: `Detach it, then attach again`, level: "Degraded", act: "Detach", controlAction: "agent_detach", controlAgentId: item.agentId, icon: "agents", ...agentFace(item.displayName) }); }
   // A signed out or unanswered account is said once, by accountWorry. One row per waiting change, so the count drops as each one is decided.

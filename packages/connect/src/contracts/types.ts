@@ -384,7 +384,7 @@ export interface DegradedSearchPageV1 {
   readonly nextCursor: string | null;
   readonly total: number;
   readonly authorityRevision: number;
-  readonly degradation: "authority_unavailable" | "stale_projection" | "partial_catalogue";
+  readonly degradation: "authority_unavailable" | "source_unavailable" | "stale_projection" | "partial_catalogue";
 }
 /** A page token is only meaningful for the exact catalogue revision that issued it. */
 export interface ChangedSearchPageV1 {
@@ -424,7 +424,7 @@ export interface DegradedCatalogueSnapshotV1 {
   readonly tools: readonly ResourceSummaryV1[];
   readonly modelCount: number;
   readonly toolCount: number;
-  readonly degradation: "authority_unavailable" | "stale_projection" | "partial_catalogue";
+  readonly degradation: "authority_unavailable" | "source_unavailable" | "stale_projection" | "partial_catalogue";
 }
 export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueSnapshotV1 | DegradedCatalogueSnapshotV1;
 
