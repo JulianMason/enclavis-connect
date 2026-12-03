@@ -197,7 +197,7 @@ describe("lifecycle data-directory ownership", () => {
     const lifecycleSource = readFileSync(join(root, "apps/daemon/src/lifecycle.ts"), "utf8");
     const policySource = readFileSync(join(root, "packages/connect/src", "internal", "lifecycle", "data-directory.ts"), "utf8");
     expect(lifecycleSource).toContain("`${destination}.tmp-${process.pid}`");
-    expect(lifecycleSource).toContain("`${path}.tmp-${process.pid}`");
+    expect(lifecycleSource).toContain("const writeValidatedPlist = (path: string, content: string): Promise<void> => replaceFile(path,");
     expect(policySource).toContain('value === "runtime" || value.startsWith(`runtime${sep}`)');
     expect(policySource).toContain('value === "artifacts" || value.startsWith(`artifacts${sep}`)');
     expect(policySource).toContain('value === "agents" || value.startsWith(`agents${sep}`)');
