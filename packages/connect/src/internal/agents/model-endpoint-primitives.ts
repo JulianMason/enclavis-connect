@@ -3,7 +3,6 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { type ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { geminiNativeCall } from "./gemini-native.js";
 import { type OutboundDispatchState } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
@@ -11,7 +10,7 @@ import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import type { ModelConversionFailure } from "./opencode-responses-compat.js";
-import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
+import { isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { createIncrementalModelEventParser } from "./model-contract.js";
 import { type GrantRegister } from "./grants.js";
@@ -233,14 +232,6 @@ const credentialReadMs = 10_000;
 const claudeLocalModelAlias = "claude-sonnet-4-6";
 const affinityPattern = /^[A-Za-z0-9._~-]{1,128}$/;
 
-/**
- * A buffered chat-completions stream is complete only at its own terminal
- * marker. OpenCode-compatible upstreams may keep that HTTP socket alive after
- * `[DONE]`; waiting for close turns an already complete compatibility turn
- * into a later timeout.
- */
-const hasChatCompletionTerminal = (body: string): boolean => /(?:^|\n)data:\s*\[DONE\][ \t]*(?:\n|$)/.test(body.replace(/\r\n/g, "\n"));
-
 const headers = {
   "content-type": "application/json",
   "cache-control": "no-store",
@@ -276,16 +267,6 @@ class EndpointRefusal extends Error {
     super(plain);
   }
 }
-
-/** The named headers this request carried, and nothing besides. */
-const carriedFrom = (request: IncomingMessage): Readonly<Record<string, string>> => {
-  const named: Record<string, string> = {};
-  for (const name of carriedHeaders) {
-    const value = request.headers[name];
-    if (typeof value === "string") named[name] = value;
-  }
-  return named;
-};
 
 const passShape = /^[A-Za-z0-9_-]{43}$/;
 
@@ -355,27 +336,6 @@ const waitForRoom = (response: ServerResponse): Promise<void> => new Promise((re
 });
 
 /**
- * The query names each upstream wire format defines on the paths Connect calls.
- *
- * Anthropic's Messages API takes Claude Code's `beta`, and Gemini streams only
- * when asked with `alt`. Chat Completions and Responses define none, so a name
- * an agent sent for another API does not reach them.
- */
-const upstreamQueryNames = (path: string): readonly string[] =>
-  path === "/messages" || path === "/messages/count_tokens" ? ["beta"] : path.endsWith(":streamGenerateContent") ? ["alt"] : [];
-
-/**
- * The upstream call address. The endpoint the owner approved is never
- * rewritten, only extended, and the query keeps only the names the path's own
- * wire format defines.
- */
-const upstreamUrl = (endpoint: string, path: string, search: string): string => {
-  const names = upstreamQueryNames(path);
-  const kept = new URLSearchParams([...new URLSearchParams(search)].filter(([name]) => names.includes(name))).toString();
-  return `${endpoint.replace(/\/+$/, "")}${path}${kept === "" ? "" : `?${kept}`}`;
-};
-
-/**
  * The calls an agent may make, and where each one goes upstream.
  *
  * These are the same conversation in different clothes: one agent asks for a
@@ -397,80 +357,6 @@ const relayedPaths: Readonly<Record<string, string>> = {
   "/v1/completions": "/completions",
   "/v1/images/generations": "/images/generations",
 };
-
-/**
- * OpenCode's compatible endpoint speaks Chat Completions, while current Codex
- * speaks Responses. Direct OpenAI can also serve Claude Code's Messages route
- * through that same target dialect. These are explicit provider seams; other
- * providers retain their approved wire bytes unchanged.
- */
-
-/**
- * Whether a call is written in the Anthropic dialect.
- *
- * The path the agent chose says which dialect it speaks, and the dialect
- * decides how the owner's key is carried: Anthropic reads a key from
- * `x-api-key`, everything else from `Authorization`. Connect does not translate
- * between the two. An upstream that speaks neither says so itself, and the
- * agent is told what it said.
- */
-const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
-const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
-  geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
-    : connection.wireProfile === "gemini_api"
-    ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
-    : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
-type SubscriptionKind = "codex" | "claude";
-const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
-
-/**
- * Codex's subscription Responses endpoint is stricter than its OpenAI-shaped
- * clients. Keep this seam local to that credential profile: ordinary API-key
- * and other provider requests retain the exact wire object their caller sent.
- */
-const codexResponsesUnsupportedFields = [
-  "max_output_tokens",
-  "max_completion_tokens",
-  "temperature",
-  "top_p",
-  "truncation",
-  "prompt_cache_options",
-  "context_management",
-  "user",
-] as const;
-
-const hasModelTools = (value: WireObject): boolean =>
-  isWireArray(value.tools) && value.tools.length > 0
-  || isWireArray(value.input) && value.input.some((item) => isWireObject(item) && item.type === "additional_tools" && isWireArray(item.tools) && item.tools.length > 0);
-
-const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
-  const normalized = { ...asked };
-  for (const field of codexResponsesUnsupportedFields) delete normalized[field];
-  if (normalized.service_tier !== "priority") delete normalized.service_tier;
-  if (normalized.instructions === undefined || normalized.instructions === null) normalized.instructions = "";
-  if (isWireText(normalized.input)) {
-    normalized.input = [{ type: "message", role: "user", content: [{ type: "input_text", text: normalized.input }] }];
-  } else if (isWireArray(normalized.input)) {
-    normalized.input = normalized.input.map((item) => isWireObject(item) && item.role === "system" ? { ...item, role: "developer" } : item);
-  }
-  normalized.stream = true;
-  normalized.store = false;
-  // The subscription takes false: Codex 0.46 to 0.58 sent false with tools for its production models.
-  if (hasModelTools(normalized)) normalized.parallel_tool_calls = isWireBoolean(asked.parallel_tool_calls) ? asked.parallel_tool_calls : true;
-  else delete normalized.parallel_tool_calls;
-  normalized.include = ["reasoning.encrypted_content"];
-  return normalized;
-};
-
-/**
- * The headers an agent may have carried upstream, by name.
- *
- * Anthropic refuses a call with no version, and an agent names the parts of the
- * API it expects. Both belong to the request the agent wrote. Nothing else the
- * agent sent is passed on: a header Connect does not know the meaning of is a
- * header it cannot say is safe to repeat to the upstream.
- */
-const carriedHeaders = ["anthropic-version", "anthropic-beta", "x-client-request-id"] as const;
 
 /** Counting or compacting context is not a model answer a canary may claim. */
 const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens" || path === "/v1/responses/compact" || geminiNativeCall(path)?.method === "countTokens";
@@ -514,11 +400,6 @@ interface RelayAnswer {
   failure?: WireObject;
 }
 
-const requestHeader = (request: IncomingMessage, name: string): string | undefined => {
-  const value = request.headers[name];
-  return typeof value === "string" && affinityPattern.test(value) ? value : undefined;
-};
-
 const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome.status === "completed"
   ? "completed"
   : outcome.status === "continuation"
@@ -526,27 +407,6 @@ const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome
     : outcome.status === "effect_unknown"
       ? `effect_unknown_${outcome.reason}`
       : `failed_${outcome.reason}`;
-
-/**
- * OpenCode uses generic session-affinity headers for custom providers such as
- * Connect. Its own Zen service requires the same identity under the native
- * x-opencode-session name, so translate it only for that exact approved
- * upstream. Other agents receive one delivery-local fallback.
- */
-const openCodeSessionHeaders = (connection: ModelConnectionRow, request: IncomingMessage, invocationId: string): Readonly<Record<string, string>> => {
-  let endpoint: URL;
-  try { endpoint = new URL(connection.endpoint); } catch { return {}; }
-  const provider = connection.provider.trim().toLowerCase();
-  if (!["opencode", "opencode-zen", "opencode-go"].includes(provider)
-    || endpoint.protocol !== "https:"
-    || endpoint.hostname !== "opencode.ai"
-    || !/^\/zen\/(?:go\/)?v1\/?$/.test(endpoint.pathname)) return {};
-  const session = requestHeader(request, "x-opencode-session")
-    ?? requestHeader(request, "x-session-id")
-    ?? requestHeader(request, "x-session-affinity")
-    ?? `enclavis-connect-${invocationId}`;
-  return { "x-opencode-session": session };
-};
 
 const codexFailureStatus = (failure: ModelConversionFailure | undefined): number => {
   const code = failure?.code?.toLowerCase();
@@ -567,7 +427,6 @@ const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConv
 
 export {
   invocationOutcomeClass,
-  openCodeSessionHeaders,
   codexFailureStatus,
   codexFailureEvidence,
   EndpointRefusal,
@@ -594,27 +453,17 @@ export {
   credentialReadMs,
   claudeLocalModelAlias,
   affinityPattern,
-  hasChatCompletionTerminal,
   headers,
   send,
   sendRaw,
   sendArtifact,
   failure,
-  carriedFrom,
   passShape,
   bearer,
   readBody,
   beforeDeadline,
   waitForRoom,
-  upstreamUrl,
   relayedPaths,
-  anthropicDialect,
-  supportsConnectionDialect,
-  subscriptionKind,
-  codexResponsesUnsupportedFields,
-  hasModelTools,
-  normalizeCodexSubscriptionRequest,
-  carriedHeaders,
   countsTokensOnly,
 };
-export type { AuthenticatedPrincipal, SubscriptionKind, UpstreamCallV1, Relay, RelayAnswer };
+export type { AuthenticatedPrincipal, UpstreamCallV1, Relay, RelayAnswer };
