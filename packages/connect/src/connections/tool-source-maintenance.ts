@@ -44,6 +44,8 @@ export type ToolCheckParts = { readonly database: DatabaseSync; readonly credent
 export type ConnectionCheckOutcome = ConnectionCheckOutcomeV1;
 
 const checksRunning = new WeakMap<DatabaseSync, Map<string, Promise<unknown>>>();
+// When Connect next asks each source that did not answer. Any check of a source, the owner's too, starts its wait again from the first.
+const retryWaits = new WeakMap<DatabaseSync, Map<string, { readonly at: number; readonly wait: number }>>();
 
 /** Whether a check of this connection runs now. An upkeep pass skips such a connection. */
 export const checkRunning = (database: DatabaseSync, connectionId: string): boolean => checksRunning.get(database)?.has(connectionId) === true;
@@ -68,6 +70,7 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
     const startedAt = Date.now();
     const trace = (event: string, bytes = 0): void => console.error(JSON.stringify({ event, sourceId: source.connectionId, protocol: source.protocol, elapsedMs: Date.now() - startedAt, bytes }));
     trace("maintenance_start");
+    retryWaits.get(database)?.delete(source.connectionId);
     // A sign in is renewed here, before it runs out, so no call waits on it. A renewal that fails puts the source in Needs you.
     if (oauth !== undefined && isOAuthAccountLabel(source.accountLabel) && source.credentialLocator !== undefined) {
       const kept = await oauth.maintain({ connectionId: source.connectionId, grantLocator: { kind: "oauth_grant", account: source.credentialLocator }, ...(renewEarlyMs === undefined ? {} : { earlyMs: renewEarlyMs }) }).catch(() => undefined);
@@ -116,7 +119,8 @@ export const createToolSourceMaintenance = (given: ToolCheckParts, longestWaitMs
   const parts = { ...given, renewEarlyMs: longestWaitMs };
   let running = false;
   let retrying = false;
-  const waits = new Map<string, { readonly at: number; readonly wait: number }>();
+  const waits = retryWaits.get(given.database) ?? new Map<string, { readonly at: number; readonly wait: number }>();
+  retryWaits.set(given.database, waits);
   return {
     retry: async () => {
       if (retrying) return;
@@ -143,7 +147,8 @@ export const createToolSourceMaintenance = (given: ToolCheckParts, longestWaitMs
       let recorded = false;
       try {
         for (const source of listToolConnections(parts.database)) {
-          if (!source.enabled || (source.lifecycleState !== "connected" && source.lifecycleState !== "verification_required") || checkRunning(parts.database, source.connectionId)) continue;
+          // A source that did not answer is asked only by retry, so its wait holds.
+          if (!source.enabled || source.lifecycleState !== "connected" || checkRunning(parts.database, source.connectionId)) continue;
           if (await checkAlone(parts.database, source.connectionId, () => checkToolSource(parts, source)) !== "not_checked") recorded = true;
         }
       } finally { running = false; if (recorded) projectionChanged(parts.database); }
