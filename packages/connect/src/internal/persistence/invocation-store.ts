@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type { ModelRouteGenerationRow } from "./model-route-store.js";
 import { currentModelRoute } from "./model-switch-store.js";
+import { durableLifecycle } from "./durable-lifecycle.js";
 import { modelRouteTargetIsEligible, noteModelRouteAdmission, selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
@@ -150,23 +151,10 @@ const transitions = {
   /** A trusted provider adapter learns what an unknown effect did. */
   reconcile: [["effect_unknown", "succeeded"], ["effect_unknown", "failed"]],
 } as const satisfies Record<string, readonly (readonly [LifecycleState, LifecycleState])[]>;
-type Cause = keyof typeof transitions;
-const moved = new Map<string, Set<() => void>>();
-/** Moves the matching rows from one of `from` to `to`, and returns the ids that moved. `set` and `where` take `params` in that order. */
-const move = (db: DatabaseSync, cause: Cause, from: readonly LifecycleState[], to: LifecycleState, set: string, where: string, ...params: SQLInputValue[]): readonly string[] => {
-  const declared: readonly (readonly [LifecycleState, LifecycleState])[] = transitions[cause];
-  if (from.length === 0 || !from.every((state) => declared.some(([was, next]) => was === state && next === to))) throw new Error(`connectd refused an undeclared ${cause} move of an invocation to ${to}`);
-  const rows = db.prepare(`UPDATE invocations SET lifecycle_state = ?${set === "" ? "" : `, ${set}`} WHERE (${where}) AND lifecycle_state IN (${from.map(() => "?").join(", ")}) RETURNING invocation_id`).all(to, ...params, ...from) as Array<{ invocation_id: string }>;
-  for (const { invocation_id: invocationId } of rows) for (const wake of moved.get(invocationId) ?? []) wake();
-  return rows.map((value) => value.invocation_id);
-};
+const lifecycle = durableLifecycle<LifecycleState, keyof typeof transitions>({ table: "invocations", key: "invocation_id", state: "lifecycle_state", noun: "an invocation", transitions });
+const move = lifecycle.move;
 /** Resolves when the call's lifecycle next moves, or after `ms`, whichever comes first. */
-export const invocationMoved = (invocationId: string, ms: number): Promise<void> => new Promise((resolve) => {
-  const waiters = moved.get(invocationId) ?? new Set<() => void>();
-  const done = (): void => { clearTimeout(timer); waiters.delete(done); if (waiters.size === 0) moved.delete(invocationId); resolve(); };
-  const timer = setTimeout(done, Math.max(0, ms));
-  waiters.add(done); moved.set(invocationId, waiters);
-});
+export const invocationMoved = lifecycle.moved;
 
 /** What a harness hears when the owner pressed Undo on its call. */
 /** The most canonical input a harness's tool call may carry, so it can be resumed after a restart. */
