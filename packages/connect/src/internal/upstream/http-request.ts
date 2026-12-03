@@ -112,7 +112,7 @@ export interface OutboundRequest {
    * the owner's proxy go as the proxy resolves it, for a host the owner named.
    */
   readonly requireCheckedAddress?: true | "when_direct";
-  /** Connect's own telemetry export: no failure line, and not counted as a call's upstream request. */
+  /** A request whose answer decides nothing, such as Connect's own telemetry export or the close of an MCP session: no failure line, and not counted as a call's upstream request. */
   readonly quiet?: true;
 }
 

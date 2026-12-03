@@ -174,7 +174,7 @@ const closeConversation = async (talk: Conversation): Promise<void> => {
   if (talk.sessionId === undefined) return;
   const budget = timeLeft(talk.endsAt, callTimeoutMs);
   if (budget <= 0) return;
-  await sendOutbound({ url: talk.source, method: "DELETE", headers: { accept: "application/json", "mcp-protocol-version": talk.negotiatedVersion, "mcp-session-id": talk.sessionId, ...(talk.secret === undefined ? {} : { authorization: `Bearer ${talk.secret}` }) }, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: maximumAnswerBytes }).catch(() => undefined);
+  await sendOutbound({ url: talk.source, method: "DELETE", headers: { accept: "application/json", "mcp-protocol-version": talk.negotiatedVersion, "mcp-session-id": talk.sessionId, ...(talk.secret === undefined ? {} : { authorization: `Bearer ${talk.secret}` }) }, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: maximumAnswerBytes, quiet: true }).catch(() => undefined);
 };
 
 /**
