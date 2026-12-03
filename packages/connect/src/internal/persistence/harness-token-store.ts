@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { HarnessTokenV1 } from "../../contracts/built-tool-types.js";
 import { trustAmount } from "../trust/trust-settings.js";
 import { findLiveAttachment } from "./attachment-store.js";
+import { readUntilAuthorityWrite } from "./authority-reads.js";
 
 /*
  * Named tokens a person makes for one harness. The token is shown once and
@@ -46,6 +47,12 @@ export const resolveHarnessToken = (database: DatabaseSync, token: string | unde
   const row = database.prepare(`SELECT token_id, agent_id, expires_at FROM harness_tokens WHERE token_sha256 = ? AND ${live}`).get(digest(token), new Date().toISOString()) as { token_id: string; agent_id: string; expires_at: string | null } | undefined;
   if (row === undefined || findLiveAttachment(database, row.agent_id) === undefined) return undefined;
   return { tokenId: row.token_id, agentId: row.agent_id, expiresAt: row.expires_at };
+};
+
+/** Whether a presented token still stands for this token id. Its end time is checked on every ask. */
+export const harnessTokenStaysCurrent = (database: DatabaseSync, token: string | undefined, tokenId: string): (() => boolean) => {
+  const resolved = readUntilAuthorityWrite(database, () => resolveHarnessToken(database, token));
+  return () => { const current = resolved(); return current?.tokenId === tokenId && (current.expiresAt === null || current.expiresAt > new Date().toISOString()); };
 };
 
 /** Notes a use, at most once a minute. */

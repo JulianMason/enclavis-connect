@@ -5,8 +5,8 @@ import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { listCatalogueModels, listModelConnections } from "../persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../persistence/model-route-store.js"; import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
-import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
-import { resolveHarnessToken, touchHarnessToken } from "../persistence/harness-token-store.js";
+import { attachmentStaysCurrent, findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
+import { harnessTokenStaysCurrent, resolveHarnessToken, touchHarnessToken } from "../persistence/harness-token-store.js";
 import { signedInAppName } from "../persistence/oauth-client-store.js";
 import { attachmentRepairRequired } from "../persistence/attachment-repair-store.js";
 import { agentDisplayName } from "./agent-adapter.js";
@@ -299,9 +299,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const named = attachment === undefined ? resolveHarnessToken(database, token) : undefined;
       if (named !== undefined) touchHarnessToken(database, named.tokenId);
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
-          ? named !== undefined ? { kind: "token", agentId: named.agentId, tokenId: named.tokenId, budgetMs: Math.max(0, Math.min(300_000, named.expiresAt === null ? 300_000 : Date.parse(named.expiresAt) - Date.now())), isCurrent: () => resolveHarnessToken(database, token)?.tokenId === named.tokenId }
+          ? named !== undefined ? { kind: "token", agentId: named.agentId, tokenId: named.tokenId, budgetMs: Math.max(0, Math.min(300_000, named.expiresAt === null ? 300_000 : Date.parse(named.expiresAt) - Date.now())), isCurrent: harnessTokenStaysCurrent(database, token, named.tokenId) }
           : (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
-        : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 300_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) && !attachmentRepairRequired(database, attachment.attachmentId, attachment.generation) };
+        : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 300_000, isCurrent: attachmentStaysCurrent(database, attachment.attachmentId, attachment.generation) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
