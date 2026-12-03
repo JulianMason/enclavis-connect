@@ -609,7 +609,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     const ways = [...new Set(connections.map(signInWord))];
     const modelKeys = new Set(connections.flatMap((item) => item.detail?.models.map((model) => model.operationKey) ?? []));
     const modelCount = modelKeys.size || Math.max(0, ...connections.map((item) => item.detail?.modelCount ?? 0));
-    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...editsOf(item.authorityId, item.detail?.endpoint, item.detail?.credentialMethod, item.detail?.subscriptionProfile !== undefined), ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}), ...(item.detail?.lastCheckFailed ? { lastCheckFailed: item.detail.lastCheckFailed } : {}) });
+    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...editsOf(item.authorityId, item.detail?.endpoint, item.detail?.credentialMethod, item.detail?.subscriptionProfile !== undefined), ...(item.authorityId !== "enclavis" && (item.detail?.subscriptionProfile === "codex_subscription" || item.detail?.subscriptionProfile === "claude_subscription") ? { signsInAgain: true } : {}), ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}), ...(item.detail?.lastCheckFailed ? { lastCheckFailed: item.detail.lastCheckFailed } : {}) });
     return {
       name: providerName(first),
       ...(connections.length === 1 && first.label !== providerName(first) ? { typed: first.label } : {}),

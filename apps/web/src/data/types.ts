@@ -102,7 +102,7 @@ export interface Thing {
   kind?: string;
   /** Each sign in behind one provider, when it has more than one, so each can
    *  be told apart and removed on its own. */
-  signIns?: { label: string; way: string; added?: string; newest?: boolean; state: string; control: { authorityId: "local" | "enclavis"; connectionId: string; lastChecked?: string; lastCheckFailed?: "no_answer" | "credential_rejected" } }[];
+  signIns?: { label: string; way: string; added?: string; newest?: boolean; state: string; control: { authorityId: "local" | "enclavis"; connectionId: string; signsInAgain?: boolean; lastChecked?: string; lastCheckFailed?: "no_answer" | "credential_rejected" } }[];
   /** Exact owner address for a model a connection lists, and the owner's
    *  switch on it. One row stands for every sign in of its provider that lists
    *  it, so the switch turns the model on or off in each of them. */
