@@ -20,7 +20,7 @@ import { createElicitationBroker } from "./mcp-elicitation.js";
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
 import { endHeldCall, heldCallsSince } from "../persistence/held-call-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
-import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasResponsesTerminal } from "./codex-chat-compat.js";
+import { chatRequestToResponses, completedCodexResponse, hasResponsesTerminal } from "./codex-chat-compat.js";
 import { hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
@@ -577,8 +577,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                   return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send", message: refusedDialect };
                 }
               }
-              const nativeGeminiStreaming = nativeGemini && asked.stream === true && path === "/v1/chat/completions";
-              const call: UpstreamCallV1 = geminiCall !== undefined ? { connection: targetConnection, requestPath: path, ...geminiNativeUpstream(geminiCall, lease.target.upstreamModelId, outboundAsked), carried: {}, anthropic: false } : { connection: targetConnection, requestPath: path, path: nativeMessages ? "/messages" : nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGeminiStreaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGeminiStreaming ? "?alt=sse" : native || geminiAnswer !== undefined ? "" : askedUrl.search, body: JSON.stringify(native ? nativeRequest : codexCompatibility ? upstreamRequest : chatUsage?.request ?? chatUpstream ?? upstreamRequest), carried: native ? {} : { ...(compatibility ? {} : carriedFrom(request)), ...openCodeSessionHeaders(targetConnection, request, invocationId) }, anthropic: nativeMessages || !nativeGemini && !compatibility && anthropicDialect(path) };
+              const streaming = geminiAnswer === undefined ? asked.stream === true : geminiAnswer.method === "streamGenerateContent";
+              if (nativeMessages && streaming) nativeRequest = { ...nativeRequest, stream: true };
+              const call: UpstreamCallV1 = geminiCall !== undefined ? { connection: targetConnection, requestPath: path, ...geminiNativeUpstream(geminiCall, lease.target.upstreamModelId, outboundAsked), carried: {}, anthropic: false } : { connection: targetConnection, requestPath: path, path: nativeMessages ? "/messages" : nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGemini && streaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGemini && streaming ? "?alt=sse" : native || geminiAnswer !== undefined ? "" : askedUrl.search, body: JSON.stringify(native ? nativeRequest : codexCompatibility ? upstreamRequest : chatUsage?.request ?? chatUpstream ?? upstreamRequest), carried: native ? {} : { ...(compatibility ? {} : carriedFrom(request)), ...openCodeSessionHeaders(targetConnection, request, invocationId) }, anthropic: nativeMessages || !nativeGemini && !compatibility && anthropicDialect(path) };
               // Sent once more without the usage Connect added, and only when the
               // provider named that field in a refusal before any byte went out.
               const withoutStreamUsage = (status: number | undefined, body: string | Buffer | undefined): UpstreamCallV1 | undefined =>
@@ -590,13 +591,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 refusingStreamUsage.add(usageKey);
                 console.error(JSON.stringify({ event: "model_stream_usage_refused", provider: targetConnection.provider }));
               };
-              const translated: TranslatedCallV1 = { forward, response, call, token, principal, stop, output, assertDispatchable, witness, connection: targetConnection, asked, path, model, geminiAnswer, nativeGemini, nativeMessages, nativeGeminiStreaming, codexChatCompatibility, codexMessagesCompatibility, codexCompatibility, usageKey, harnessAsksUsage, oneCall, withoutStreamUsage, usageRetried: () => { usageRetried = true; }, rememberRefusal, refuse: (text) => { refusedDialect = text; }, observeCodexFailure: (seen) => { observedCodexFailure = seen; } };
+              const translated: TranslatedCallV1 = { forward, response, call, token, principal, stop, output, assertDispatchable, witness, connection: targetConnection, asked, path, model, geminiAnswer, nativeGemini, nativeMessages, streaming, codexChatCompatibility, codexMessagesCompatibility, codexCompatibility, usageKey, harnessAsksUsage, oneCall, withoutStreamUsage, usageRetried: () => { usageRetried = true; }, rememberRefusal, refuse: (text) => { refusedDialect = text; }, observeCodexFailure: (seen) => { observedCodexFailure = seen; } };
               carrying += 1;
               try {
               if (native) return await answerNative(translated);
               if (compatibility) return await answerCompatible(translated);
               if (asked.stream === true) {
-                  const rewriter = () => codexChatCompatibility ? createResponsesToChatCompletionsStreamRewriter(asked, harnessAsksUsage) : targetConnection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
+                  const rewriter = () => targetConnection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
                   let rewrite = rewriter();
                   // Only the harness's own request decides this, so a retry or a connection known to refuse the field still hides usage the provider sends unasked; Catalogue still counts it.
                   const hideUsage = chatUpstream !== undefined && !harnessAsksUsage;

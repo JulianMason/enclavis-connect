@@ -208,6 +208,10 @@ const responseFailure = (events: readonly ResponseEvent[]): ModelConversionFailu
   return undefined;
 };
 
+/** The failure one stream event states, in any dialect's error shape. */
+export const responseFailureOf = (payload: WireObject | undefined): ModelConversionFailure | undefined => payload === undefined ? undefined
+  : responseFailure([{ name: "error", payload, terminal: false }]);
+
 interface CollectedResponse {
   readonly id: string;
   readonly model: string;
@@ -370,12 +374,15 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
       if (isWireText(value.item.name)) call.name = value.item.name;
     }
   };
-  const callChunk = (call: { chatIndex: number; id?: string; name?: string; arguments: string }, argumentsDelta: string): string => {
-    const functionValue: WireObject = { arguments: argumentsDelta };
-    if (call.name !== undefined) functionValue.name = call.name;
-    const toolCall: WireObject = { index: call.chatIndex, type: "function", function: functionValue };
-    if (call.id !== undefined) toolCall.id = call.id;
-    return chunk({ index: 0, delta: { role: "assistant", tool_calls: [toolCall] }, finish_reason: null });
+  // A call goes out once it has its id and name; its arguments wait for them.
+  // Only the first delta carries the id and name, as Chat clients concatenate them.
+  const sendCall = (call: StreamCall, delta: string): Buffer => {
+    if (call.id === undefined || call.name === undefined) return Buffer.alloc(0);
+    const toolCall: WireObject = call.emitted
+      ? { index: call.chatIndex, function: { arguments: delta } }
+      : { index: call.chatIndex, id: call.id, type: "function", function: { name: call.name, arguments: call.arguments } };
+    call.emitted = true;
+    return Buffer.from(chunk({ index: 0, delta: { role: "assistant", tool_calls: [toolCall] }, finish_reason: null }), "utf8");
   };
   const callsAreComplete = (): boolean => [...calls.values()].every((call) => call.id !== undefined && call.name !== undefined);
   const finish = (reason: WireValue): Buffer => {
@@ -412,18 +419,14 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
       const call = callFor(index);
       callMetadata(call, payload);
       call.arguments += payload.delta;
-      call.emitted = true;
-      return Buffer.from(callChunk(call, payload.delta), "utf8");
+      return sendCall(call, payload.delta);
     }
     if (name === "response.function_call_arguments.done" && isWireText(payload.arguments)) {
       const call = callFor(index);
       callMetadata(call, payload);
-      if (call.arguments.length === 0) {
-        call.arguments = payload.arguments;
-        call.emitted = true;
-        return Buffer.from(callChunk(call, payload.arguments), "utf8");
-      }
-      return Buffer.alloc(0);
+      const known = call.arguments.length > 0;
+      if (!known) call.arguments = payload.arguments;
+      return !call.emitted ? sendCall(call, "") : known ? Buffer.alloc(0) : sendCall(call, payload.arguments);
     }
     if (name === "response.output_item.done" && isWireObject(payload.item)) {
       const item = payload.item;
@@ -438,10 +441,7 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
         const call = callFor(index);
         callMetadata(call, payload);
         if (isWireText(item.arguments) && call.arguments.length === 0) call.arguments = item.arguments;
-        if (!call.emitted && call.arguments.length > 0) {
-          call.emitted = true;
-          return Buffer.from(callChunk(call, call.arguments), "utf8");
-        }
+        if (!call.emitted && call.arguments.length > 0) return sendCall(call, "");
       }
       return Buffer.alloc(0);
     }

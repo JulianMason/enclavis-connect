@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
+import type { IncrementalModelEventV1 } from "./model-contract.js";
+import { eventRewriter, type ModelStreamRewriter, type RewriterState } from "./opencode-responses-compat.js";
 import { chatImage, isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** A connection that only speaks the Messages API takes Chat Completions and Responses through this adapter. */
@@ -117,6 +119,19 @@ export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
 const finishReason = (stop: WireValue | undefined): string =>
   stop === "max_tokens" ? "length" : stop === "tool_use" ? "tool_calls" : stop === "refusal" ? "content_filter" : "stop";
 
+/**
+ * Anthropic counts cache reads and cache writes apart from input_tokens; Chat counts every
+ * prompt token in prompt_tokens and names the cache reads in cached_tokens. Chat has no
+ * field for cache writes, so they stay inside prompt_tokens.
+ */
+const chatUsage = (usage: WireValue | undefined): WireObject | undefined => {
+  if (!isWireObject(usage) || !isWireNumber(usage.input_tokens) || !isWireNumber(usage.output_tokens)) return undefined;
+  const read = isWireNumber(usage.cache_read_input_tokens) ? usage.cache_read_input_tokens : undefined;
+  const written = isWireNumber(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : 0;
+  const prompt = usage.input_tokens + (read ?? 0) + written;
+  return { prompt_tokens: prompt, completion_tokens: usage.output_tokens, total_tokens: prompt + usage.output_tokens, ...(read === undefined ? {} : { prompt_tokens_details: { cached_tokens: read } }) };
+};
+
 /** Converts a complete Anthropic Messages answer into a Chat Completion. */
 export const anthropicToChatCompletion = (body: string, model: string): WireObject | undefined => {
   try {
@@ -133,16 +148,73 @@ export const anthropicToChatCompletion = (body: string, model: string): WireObje
     const message: WireObject = { role: "assistant", content: text.length === 0 && toolCalls.length > 0 ? null : text.join("") };
     if (toolCalls.length > 0) message.tool_calls = toolCalls;
     const completion: WireObject = { id: `chatcmpl-${isWireText(answer.id) ? answer.id : randomBytes(12).toString("hex")}`, object: "chat.completion", created: Math.floor(Date.now() / 1_000), model, choices: [{ index: 0, message, finish_reason: finishReason(answer.stop_reason) }] };
-    const usage = isWireObject(answer.usage) ? answer.usage : undefined;
-    if (usage !== undefined && isWireNumber(usage.input_tokens) && isWireNumber(usage.output_tokens)) {
-      // Anthropic counts cache reads and cache writes apart from input_tokens; Chat counts every
-      // prompt token in prompt_tokens and names the cache reads in cached_tokens. Chat has no
-      // field for cache writes, so they stay inside prompt_tokens.
-      const read = isWireNumber(usage.cache_read_input_tokens) ? usage.cache_read_input_tokens : undefined;
-      const written = isWireNumber(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : 0;
-      const prompt = usage.input_tokens + (read ?? 0) + written;
-      completion.usage = { prompt_tokens: prompt, completion_tokens: usage.output_tokens, total_tokens: prompt + usage.output_tokens, ...(read === undefined ? {} : { prompt_tokens_details: { cached_tokens: read } }) };
-    }
+    const usage = chatUsage(answer.usage);
+    if (usage !== undefined) completion.usage = usage;
     return completion;
   } catch { return undefined; }
+};
+
+/**
+ * Rewrites an Anthropic Messages stream to a Chat Completion stream as it arrives. Thinking
+ * blocks are dropped, as the whole answer drops them. With `withUsage`, the usage follows the
+ * finish as its own chunk.
+ */
+export const createAnthropicToChatStreamRewriter = (model: string, withUsage: boolean): ModelStreamRewriter => {
+  const state: RewriterState = { finished: false, succeeded: false };
+  const created = Math.floor(Date.now() / 1_000);
+  const calls = new Map<number, number>();
+  let id = `chatcmpl-${randomBytes(12).toString("hex")}`;
+  let usage: WireObject = {};
+  let stop: WireValue | undefined;
+  let role = false;
+  const record = (value: WireObject): string => `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, ...value })}\n\n`;
+  const delta = (value: WireObject, finish: string | null = null): string => {
+    const shown = role || finish !== null ? value : { role: "assistant", ...value };
+    role = true;
+    return record({ choices: [{ index: 0, delta: shown, finish_reason: finish }] });
+  };
+  const fail = (): string => { state.finished = true; return `data: ${JSON.stringify({ error: { message: "The model did not answer.", type: "upstream_invalid" } })}\n\ndata: [DONE]\n\n`; };
+  const process = (event: IncrementalModelEventV1): string => {
+    if (state.finished || event.kind === "comment") return "";
+    if (event.kind === "malformed") return fail();
+    const payload = event.payload ?? {};
+    const index = isWireNumber(payload.index) ? payload.index : -1;
+    if (payload.type === "message_start" && isWireObject(payload.message)) {
+      if (isWireText(payload.message.id)) id = `chatcmpl-${payload.message.id}`;
+      if (isWireObject(payload.message.usage)) usage = { ...usage, ...payload.message.usage };
+      return "";
+    }
+    if (payload.type === "content_block_start" && isWireObject(payload.content_block)) {
+      const block = payload.content_block;
+      if (block.type === "tool_use" && isWireText(block.id) && isWireText(block.name)) {
+        calls.set(index, calls.size);
+        return delta({ tool_calls: [{ index: calls.get(index)!, id: block.id, type: "function", function: { name: block.name, arguments: "" } }] });
+      }
+      if (block.type === "text") return isWireText(block.text) && block.text.length > 0 ? delta({ content: block.text }) : "";
+      return block.type === "thinking" || block.type === "redacted_thinking" ? "" : fail();
+    }
+    if (payload.type === "content_block_delta" && isWireObject(payload.delta)) {
+      const change = payload.delta;
+      if (change.type === "text_delta" && isWireText(change.text)) return change.text.length > 0 ? delta({ content: change.text }) : "";
+      if (change.type === "input_json_delta" && isWireText(change.partial_json)) {
+        const call = calls.get(index);
+        if (call === undefined) return fail();
+        return change.partial_json.length > 0 ? delta({ tool_calls: [{ index: call, function: { arguments: change.partial_json } }] }) : "";
+      }
+      return change.type === "thinking_delta" || change.type === "signature_delta" ? "" : fail();
+    }
+    if (payload.type === "message_delta") {
+      if (isWireObject(payload.delta) && payload.delta.stop_reason !== undefined) stop = payload.delta.stop_reason;
+      if (isWireObject(payload.usage)) usage = { ...usage, ...Object.fromEntries(Object.entries(payload.usage).filter(([, value]) => value !== null)) };
+      return "";
+    }
+    if (payload.type === "message_stop") {
+      state.finished = true;
+      state.succeeded = true;
+      const counted = withUsage ? chatUsage(usage) : undefined;
+      return delta({}, finishReason(stop)) + (counted === undefined ? "" : record({ choices: [], usage: counted })) + "data: [DONE]\n\n";
+    }
+    return payload.type === "error" ? fail() : "";
+  };
+  return eventRewriter(state, process, () => "");
 };

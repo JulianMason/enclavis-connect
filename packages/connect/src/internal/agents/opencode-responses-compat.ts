@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { normalizeSseEvents, type IncrementalModelEventV1, type NormalizedModelEventV1 } from "./model-contract.js";
+import { createIncrementalModelEventParser, normalizeSseEvents, type IncrementalModelEventV1 } from "./model-contract.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireInput, type WireObject, type WireValue } from "./wire-value.js";
 
 /**
@@ -104,13 +104,6 @@ const responseUsage = (chunks: readonly WireObject[]): WireObject => {
     };
   }
   return emptyResponseUsage();
-};
-
-const wireDataChunks = (events: readonly NormalizedModelEventV1[]): WireObject[] => events.flatMap((event) => event.kind === "data" ? [event.payload] : []);
-
-const isUpstreamError = (event: ReturnType<typeof normalizeSseEvents>[number]): boolean => {
-  if (event.kind !== "data") return false;
-  return event.event === "error" || isWireObject(event.payload.error);
 };
 
 interface ChatToolDeclaration {
@@ -283,6 +276,42 @@ export interface ModelConversionFailure {
   readonly retryAfterMs?: number;
 }
 
+/** Where a rewriter stands: `finished` once it wrote its last event, `succeeded` when that event ended the answer well. */
+export interface RewriterState { finished: boolean; succeeded: boolean }
+
+/** A rewriter from two steps: `process` answers each event as it comes, `end` answers a stream that stopped before its terminal. */
+export const eventRewriter = (state: RewriterState, process: (event: IncrementalModelEventV1) => string, end: () => string): ModelStreamRewriter => {
+  let output = "";
+  const parser = createIncrementalModelEventParser((event) => { output += process(event); });
+  const take = (): Buffer => { const bytes = Buffer.from(output, "utf8"); output = ""; return bytes; };
+  return {
+    push: (bytes) => { parser.push(bytes); return take(); },
+    pushEvent: (event) => Buffer.from(process(event), "utf8"),
+    finish: () => { parser.finish(); if (!state.finished) output += end(); return take(); },
+    done: () => state.finished,
+    succeeded: () => state.succeeded,
+  };
+};
+
+/** One rewriter from two: the second reads what the first writes, event by event. */
+export const composeRewriters = (first: ModelStreamRewriter, second: ModelStreamRewriter): ModelStreamRewriter => {
+  const output: Buffer[] = [];
+  const parser = createIncrementalModelEventParser((event) => { output.push(second.pushEvent(event)); });
+  const through = (bytes: Buffer): Buffer => { parser.push(bytes); return Buffer.concat(output.splice(0)); };
+  return {
+    push: (bytes) => through(first.push(bytes)),
+    pushEvent: (event) => through(first.pushEvent(event)),
+    finish: () => { const head = through(first.finish()); parser.finish(); return Buffer.concat([head, ...output.splice(0), second.finish()]); },
+    done: () => second.done(),
+    succeeded: () => first.succeeded() && second.succeeded(),
+  };
+};
+
+/** A whole stream through a rewriter, for a caller that wants the answer at once. */
+export const rewriteWhole = (rewriter: ModelStreamRewriter, body: string): string => Buffer.concat([rewriter.push(Buffer.from(body, "utf8")), rewriter.finish()]).toString("utf8");
+
+const chatIndex = (value: WireValue | undefined): number => isWireNumber(value) && Number.isInteger(value) && value >= 0 ? value : 0;
+
 /** Convert the interoperable Anthropic Messages subset Claude Code sends into Chat Completions. */
 export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject => {
   const messages: WireValue[] = [];
@@ -360,63 +389,100 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
   return converted;
 };
 
-/** Rebuild Anthropic's stream framing from a completed Chat Completions stream. */
-export const chatToMessages = (body: string, asked: WireObject): string => {
-  const events = normalizeSseEvents(body);
-  const chunks = wireDataChunks(events);
-  const first = chunks.find((chunk) => isWireText(chunk.id));
-  const id = isWireText(first?.id) ? `msg_${first.id}` : `msg_${randomBytes(12).toString("hex")}`;
-  const textByChoice = new Map<number, string>();
-  let thinking = "";
-  // Chat's tool-call index is scoped to a choice and may begin at a non-zero
-  // value.  It is an identity for assembling fragments, never the outbound
-  // Anthropic content-block index.
-  const calls = new Map<string, { choiceIndex: number; callIndex: number; id?: string; name: string; arguments: string }>();
-  let stop = "end_turn";
-  for (const chunk of chunks) for (const choice of isWireArray(chunk.choices) ? chunk.choices : []) {
-    if (!isWireObject(choice)) continue;
-    const row = choice;
-    const choiceIndex = isWireNumber(row.index) && Number.isInteger(row.index) && row.index >= 0 ? row.index : 0;
-    if (row.finish_reason === "tool_calls") stop = "tool_use";
-    if (!isWireObject(row.delta)) continue;
-    const delta = row.delta;
-    if (isWireText(delta.content)) textByChoice.set(choiceIndex, `${textByChoice.get(choiceIndex) ?? ""}${delta.content}`);
-    const reasoning = delta.reasoning_content ?? delta.reasoning;
-    if (choiceIndex === 0 && isWireText(reasoning)) thinking += reasoning;
-    if (isWireArray(delta.tool_calls)) for (const candidate of delta.tool_calls) {
-      if (!isWireObject(candidate)) continue;
-      const call = candidate;
-      const callIndex = isWireNumber(call.index) && Number.isInteger(call.index) && call.index >= 0 ? call.index : 0;
-      const key = `${choiceIndex}:${callIndex}`;
-      const functionValue = isWireObject(call.function) ? call.function : undefined;
-      // A later fragment may carry the id or name, so assemble first. But a
-      // completed tool call missing either is malformed—not an invitation to
-      // mint an identity which an agent could then execute.
-      const current = calls.get(key) ?? { choiceIndex, callIndex, name: "", arguments: "" };
-      if (isWireText(call.id)) current.id = call.id;
-      if (isWireText(functionValue?.name)) current.name = functionValue.name;
-      if (isWireText(functionValue?.arguments)) current.arguments += functionValue.arguments;
-      calls.set(key, current);
-    }
-  }
+/**
+ * Turns Chat chunk events into Anthropic Messages events as they arrive.
+ * Messages blocks follow one another, so a new part closes the block before
+ * it. Chat sends its usage last, so the input counts go on message_delta.
+ */
+export const createChatToMessagesStreamRewriter = (asked: WireObject): ModelStreamRewriter => {
+  const state: RewriterState = { finished: false, succeeded: false };
   const event = (name: string, value: WireObject): string => `event: ${name}\ndata: ${JSON.stringify({ type: name, ...value })}\n\n`;
-  const upstreamError = events.find(isUpstreamError);
-  const terminal = events.some((source) => source.kind === "terminal");
-  if (upstreamError !== undefined || !terminal) return event("error", { error: { type: "api_error", message: upstreamError === undefined ? "the upstream stream ended before its terminal event" : "the upstream returned an error event" } });
-  if ([...calls.values()].some((call) => !isWireText(call.id) || call.name.length === 0)) return event("error", { error: { type: "api_error", message: "the compatible upstream returned an incomplete tool call" } });
-  const usage = responseUsage(chunks);
-  // Messages requires usage on message_start and message_delta, so a figure the provider did not
-  // send stays zero. Messages counts cache reads apart from input_tokens, as Chat does not.
-  const cachedInput = isWireObject(usage.input_tokens_details) && isWireNumber(usage.input_tokens_details.cached_tokens) && isWireNumber(usage.input_tokens) && usage.input_tokens_details.cached_tokens <= usage.input_tokens ? usage.input_tokens_details.cached_tokens : 0;
-  const startUsage = { input_tokens: isWireNumber(usage.input_tokens) ? usage.input_tokens - cachedInput : 0, output_tokens: 0, ...(cachedInput > 0 ? { cache_read_input_tokens: cachedInput } : {}) };
-  let output = event("message_start", { message: { id, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: startUsage } });
-  let index = 0;
-  // Chat gives no signature for its reasoning, so the block carries an empty one.
-  if (thinking.length > 0) { output += event("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } }); output += event("content_block_delta", { index, delta: { type: "thinking_delta", thinking } }); output += event("content_block_stop", { index }); index += 1; }
-  for (const [, text] of [...textByChoice.entries()].filter(([, value]) => value.length > 0).sort(([left], [right]) => left - right)) { output += event("content_block_start", { index, content_block: { type: "text", text: "" } }); output += event("content_block_delta", { index, delta: { type: "text_delta", text } }); output += event("content_block_stop", { index }); index += 1; }
-  for (const call of [...calls.values()].sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex)) { output += event("content_block_start", { index, content_block: { type: "tool_use", id: call.id, name: call.name, input: {} } }); output += event("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: call.arguments } }); output += event("content_block_stop", { index }); index += 1; }
-  return output + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: usage?.output_tokens ?? 0 } }) + event("message_stop", {});
+  const fail = (message: string): string => { state.finished = true; return event("error", { error: { type: "api_error", message } }); };
+  // Chat's tool-call index is scoped to a choice and may begin at a non-zero
+  // value. It names a call while its fragments arrive, never the block index.
+  const calls = new Map<string, { id?: string; name: string; arguments: string; opened: boolean }>();
+  const usageChunks: WireObject[] = [];
+  let started = false;
+  let first: WireValue | undefined;
+  let index = -1;
+  let open: string | undefined;
+  let stop = "end_turn";
+  // The message starts with its first block, so a stream that fails before it says anything writes only the error.
+  const begin = (): string => {
+    if (started) return "";
+    started = true;
+    const id = isWireText(first) ? `msg_${first}` : `msg_${randomBytes(12).toString("hex")}`;
+    return event("message_start", { message: { id, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } } });
+  };
+  const into = (slot: string, block: WireObject): string => {
+    if (open === slot) return "";
+    const closed = begin() + (open === undefined ? "" : event("content_block_stop", { index }));
+    open = slot;
+    index += 1;
+    return closed + event("content_block_start", { index, content_block: block });
+  };
+  const complete = (): string => {
+    if ([...calls.values()].some((call) => !call.opened)) return fail("the compatible upstream returned an incomplete tool call");
+    const usage = responseUsage(usageChunks);
+    const input = isWireNumber(usage.input_tokens) ? usage.input_tokens : 0;
+    // Messages counts cache reads apart from input_tokens, as Chat does not.
+    const cached = isWireObject(usage.input_tokens_details) && isWireNumber(usage.input_tokens_details.cached_tokens) && usage.input_tokens_details.cached_tokens <= input ? usage.input_tokens_details.cached_tokens : 0;
+    state.finished = true;
+    state.succeeded = true;
+    return begin() + (open === undefined ? "" : event("content_block_stop", { index }))
+      + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { input_tokens: input - cached, output_tokens: usage.output_tokens ?? 0, ...(cached > 0 ? { cache_read_input_tokens: cached } : {}) } })
+      + event("message_stop", {});
+  };
+  const process = (source: IncrementalModelEventV1): string => {
+    if (state.finished || source.kind === "comment") return "";
+    if (source.kind === "malformed") return fail("the upstream sent an event that is not JSON");
+    if (source.kind === "terminal") return complete();
+    if (source.event === "error" || isWireObject(source.payload.error)) return fail("the upstream returned an error event");
+    const chunk = source.payload;
+    first ??= chunk.id;
+    let output = "";
+    if (isWireObject(chunk.usage)) usageChunks.push(chunk);
+    for (const choice of isWireArray(chunk.choices) ? chunk.choices : []) {
+      if (!isWireObject(choice)) continue;
+      const choiceIndex = chatIndex(choice.index);
+      if (choice.finish_reason === "tool_calls") stop = "tool_use";
+      const delta = isWireObject(choice.delta) ? choice.delta : {};
+      const reasoning = delta.reasoning_content ?? delta.reasoning;
+      // Chat gives no signature for its reasoning, so the block carries an empty one.
+      if (choiceIndex === 0 && isWireText(reasoning) && reasoning.length > 0) output += into("thinking", { type: "thinking", thinking: "", signature: "" }) + event("content_block_delta", { index, delta: { type: "thinking_delta", thinking: reasoning } });
+      if (isWireText(delta.content) && delta.content.length > 0) output += into(`text:${choiceIndex}`, { type: "text", text: "" }) + event("content_block_delta", { index, delta: { type: "text_delta", text: delta.content } });
+      for (const candidate of isWireArray(delta.tool_calls) ? delta.tool_calls : []) {
+        if (!isWireObject(candidate)) continue;
+        const key = `call:${choiceIndex}:${chatIndex(candidate.index)}`;
+        const named = isWireObject(candidate.function) ? candidate.function : {};
+        const fragment = isWireText(named.arguments) ? named.arguments : "";
+        const call = calls.get(key) ?? { name: "", arguments: "", opened: false };
+        calls.set(key, call);
+        if (isWireText(candidate.id)) call.id = candidate.id;
+        if (isWireText(named.name)) call.name = named.name;
+        if (call.opened) {
+          if (fragment.length === 0) continue;
+          if (open !== key) return output + fail("the compatible upstream split a tool call around another part of its answer");
+          output += event("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: fragment } });
+          continue;
+        }
+        // A later fragment may carry the id or name, so the block waits for
+        // both. A call that never gets them is malformed, not an invitation
+        // to mint an identity which an agent could then execute.
+        call.arguments += fragment;
+        if (call.id === undefined || call.name.length === 0) continue;
+        call.opened = true;
+        output += into(key, { type: "tool_use", id: call.id, name: call.name, input: {} });
+        if (call.arguments.length > 0) output += event("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: call.arguments } });
+      }
+    }
+    return output;
+  };
+  return eventRewriter(state, process, () => fail("the upstream stream ended before its terminal event"));
 };
+
+/** Rebuild Anthropic's stream framing from a completed Chat Completions stream. */
+export const chatToMessages = (body: string, asked: WireObject): string => rewriteWhole(createChatToMessagesStreamRewriter(asked), body);
 
 /** Rebuild one ordinary Anthropic Messages object from the compatible stream. */
 export const chatToMessage = (body: string, asked: WireObject): WireObject => {
@@ -476,138 +542,138 @@ export const chatToMessage = (body: string, asked: WireObject): WireObject => {
   return { ...base, content, stop_reason: stopReason, usage };
 };
 
-/** Rebuild a complete Responses SSE turn from the upstream's real chat chunks. */
-export const chatToResponses = (body: string, asked: WireObject, state?: ModelConversionState): string => {
-  const sourceEvents = normalizeSseEvents(body);
-  const upstreamError = sourceEvents.find(isUpstreamError);
-  const terminal = sourceEvents.some((source) => source.kind === "terminal");
-  if (state !== undefined) { state.done = terminal; state.succeeded = false; state.failed = upstreamError !== undefined || !terminal; }
-  const chunks = wireDataChunks(sourceEvents);
-  const first = chunks.find((chunk) => isWireText(chunk.id));
-  const id = isWireText(first?.id) ? first.id : `resp_${randomBytes(12).toString("hex")}`;
-  const created = isWireNumber(first?.created) ? first.created : Math.floor(Date.now() / 1000);
+/**
+ * Turns Chat chunk events into a Responses stream as they arrive. Each part
+ * opens its own output item when it first appears and every item closes at
+ * the end, so the completed response lists them in the order they came.
+ */
+export const createChatToResponsesStreamRewriter = (asked: WireObject, conversion?: ModelConversionState): ModelStreamRewriter => {
+  const state: RewriterState = { finished: false, succeeded: false };
+  const declarations = responseToolDeclarations(asked);
   let sequence = 0;
   const event = (type: string, value: WireObject): string => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: ++sequence, ...value })}\n\n`;
-  const base: WireObject = { id, object: "response", created_at: created, background: false, error: null, model: asked.model, output: [] };
-  const usage = responseUsage(chunks);
-  // Grok Build refuses a response.completed without usage, so zeros stand in
-  // for figures a Chat provider did not send.
-  const completedMetadata = { usage };
-  let output = event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
-  // Chat Completions promises a terminal [DONE].  An EOF after partial chunks,
-  // or an upstream error event, is not a completed inference. Reporting it as
+  let base: WireObject | undefined;
+  let id = "";
+  const items: Array<{ readonly kind: "reasoning" | "message" | "function_call"; readonly item: WireObject; text: string }> = [];
+  const slots = new Map<string, number>();
+  // Chat completions may stream several function calls in one delta, and its
+  // tool index belongs to a choice. A call is keyed by both, so two calls at
+  // index zero in two choices stay apart and their arguments never join.
+  const calls = new Map<string, { id?: string; name: string; arguments: string; opened: boolean }>();
+  const usageChunks: WireObject[] = [];
+  const settle = (done: boolean, succeeded: boolean): void => {
+    state.finished = true;
+    state.succeeded = succeeded;
+    if (conversion !== undefined) { conversion.done = done; conversion.succeeded = succeeded; conversion.failed = !succeeded; }
+  };
+  let announced = false;
+  const identify = (chunk?: WireObject): void => {
+    if (base !== undefined) return;
+    id = isWireText(chunk?.id) ? chunk.id : `resp_${randomBytes(12).toString("hex")}`;
+    base = { id, object: "response", created_at: isWireNumber(chunk?.created) ? chunk.created : Math.floor(Date.now() / 1000), background: false, error: null, model: asked.model, output: [] };
+  };
+  // The response is announced with its first item, so a stream that fails before it says anything writes only the failure.
+  const begin = (): string => {
+    identify();
+    if (announced) return "";
+    announced = true;
+    return event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
+  };
+  // Chat Completions promises a terminal [DONE]. An end after partial chunks,
+  // or an upstream error event, is not a completed inference; calling it
   // completed would make a client execute an incomplete tool turn.
-  if (upstreamError !== undefined || !terminal) {
-    const error = upstreamError === undefined
-      ? { code: "upstream_stream_interrupted", message: "the upstream stream ended before its terminal event" }
-      : { code: "upstream_stream_error", message: "the upstream returned an error event" };
-    return output + event("response.failed", { response: { ...base, status: "failed", error } });
-  }
-  const textByChoice = new Map<number, string>();
-  // Chat completions may stream several function calls in one delta.  Their
-  // argument fragments belong to the call's index, not to the whole turn.
-  // Keeping that identity is what prevents two valid `{}` arguments becoming
-  // the invalid combined string `{}{}` before Codex sees them again.
-  // OpenAI's tool index belongs to a choice.  A multi-choice stream therefore
-  // has more than one valid tool at index zero; keying only by that index loses
-  // one call and joins its arguments with another. CLIProxyAPI's conformance
-  // fixtures exercise exactly this collision.
-  const calls = new Map<string, { choiceIndex: number; callIndex: number; id?: string; name: string; arguments: string }>();
-  let thinking = "";
-  for (const chunk of chunks) {
-    const choices = isWireArray(chunk.choices) ? chunk.choices : [];
-    for (const choice of choices) {
-      if (!isWireObject(choice)) continue;
-      const choiceIndex = isWireNumber(choice.index) && Number.isInteger(choice.index) && choice.index >= 0 ? choice.index : 0;
-      if (!isWireObject(choice.delta)) continue;
-      const row = choice.delta;
-      if (isWireText(row.content)) textByChoice.set(choiceIndex, `${textByChoice.get(choiceIndex) ?? ""}${row.content}`);
-      const reasoning = row.reasoning_content ?? row.reasoning;
-      if (choiceIndex === 0 && isWireText(reasoning)) thinking += reasoning;
-      if (isWireArray(row.tool_calls)) for (const call of row.tool_calls) if (isWireObject(call)) {
-        const functionValue = isWireObject(call.function) ? call.function : undefined;
-        const callIndex = isWireNumber(call.index) && Number.isInteger(call.index) && call.index >= 0 ? call.index : 0;
-        const key = `${choiceIndex}:${callIndex}`;
-        const current = calls.get(key) ?? { choiceIndex, callIndex, name: "", arguments: "" };
-        if (isWireText(call.id)) current.id = call.id;
-        if (isWireText(functionValue?.name)) current.name = functionValue.name;
-        if (isWireText(functionValue?.arguments)) current.arguments += functionValue.arguments;
-        calls.set(key, current);
+  const fail = (code: string, message: string, done: boolean): string => { settle(done, false); return begin() + event("response.failed", { response: { ...base, status: "failed", error: { code, message } } }); };
+  const add = (slot: string, kind: "reasoning" | "message" | "function_call", item: WireObject): string => {
+    const announcement = begin();
+    slots.set(slot, items.length);
+    items.push({ kind, item, text: "" });
+    const at = { output_index: items.length - 1, item_id: item.id };
+    return announcement + event("response.output_item.added", { output_index: at.output_index, item })
+      + (kind === "reasoning" ? event("response.reasoning_summary_part.added", { ...at, summary_index: 0, part: { type: "summary_text", text: "" } })
+        : kind === "message" ? event("response.content_part.added", { ...at, content_index: 0, part: { type: "output_text", text: "", annotations: [] } }) : "");
+  };
+  const append = (slot: string, delta: string): string => {
+    const index = slots.get(slot)!;
+    const held = items[index]!;
+    held.text += delta;
+    const at = { output_index: index, item_id: held.item.id };
+    return held.kind === "reasoning" ? event("response.reasoning_summary_text.delta", { ...at, summary_index: 0, delta })
+      : held.kind === "message" ? event("response.output_text.delta", { ...at, content_index: 0, delta })
+        : event("response.function_call_arguments.delta", { ...at, call_id: held.item.call_id, delta });
+  };
+  const text = (choiceIndex: number, delta: string): string => {
+    const slot = `text:${choiceIndex}`;
+    const opened = slots.has(slot) ? "" : add(slot, "message", { id: choiceIndex === 0 ? `msg_${id}` : `msg_${id}_${choiceIndex}`, type: "message", role: "assistant", status: "in_progress", content: [] });
+    return opened + append(slot, delta);
+  };
+  const complete = (): string => {
+    if ([...calls.values()].some((call) => !call.opened)) return fail("invalid_tool_call", "the compatible upstream returned an incomplete tool call", true);
+    let output = begin() + (items.length === 0 ? text(0, "") : "");
+    const done = items.map(({ kind, item, text: whole }, index): WireObject => {
+      const at = { output_index: index, item_id: item.id };
+      if (kind === "reasoning") {
+        const part = { type: "summary_text", text: whole };
+        const finished = { ...item, summary: [part] };
+        output += event("response.reasoning_summary_text.done", { ...at, summary_index: 0, text: whole }) + event("response.reasoning_summary_part.done", { ...at, summary_index: 0, part }) + event("response.output_item.done", { output_index: index, item: finished });
+        return finished;
+      }
+      if (kind === "message") {
+        const part = { type: "output_text", text: whole, annotations: [] };
+        const finished = { ...item, status: "completed", content: [part] };
+        output += event("response.output_text.done", { ...at, content_index: 0, text: whole }) + event("response.content_part.done", { ...at, content_index: 0, part }) + event("response.output_item.done", { output_index: index, item: finished });
+        return finished;
+      }
+      const finished = { ...item, status: "completed", arguments: whole };
+      output += event("response.function_call_arguments.done", { ...at, call_id: item.call_id, name: item.name, arguments: whole, ...(isWireText(item.namespace) ? { namespace: item.namespace } : {}) }) + event("response.output_item.done", { output_index: index, item: finished });
+      return finished;
+    });
+    settle(true, true);
+    // Grok Build refuses a response.completed without usage, so zeros stand in
+    // for figures a Chat provider did not send.
+    return output + event("response.completed", { response: { ...base, status: "completed", output: done, tools: asked.tools, tool_choice: asked.tool_choice, usage: responseUsage(usageChunks) } });
+  };
+  const process = (source: IncrementalModelEventV1): string => {
+    if (state.finished || source.kind === "comment") return "";
+    if (source.kind === "malformed") return fail("upstream_stream_error", "the upstream sent an event that is not JSON", false);
+    if (source.kind === "terminal") return complete();
+    if (source.event === "error" || isWireObject(source.payload.error)) return fail("upstream_stream_error", "the upstream returned an error event", false);
+    const chunk = source.payload;
+    identify(chunk);
+    let output = "";
+    if (isWireObject(chunk.usage)) usageChunks.push(chunk);
+    for (const choice of isWireArray(chunk.choices) ? chunk.choices : []) {
+      if (!isWireObject(choice) || !isWireObject(choice.delta)) continue;
+      const choiceIndex = chatIndex(choice.index);
+      const delta = choice.delta;
+      const reasoning = delta.reasoning_content ?? delta.reasoning;
+      // A Chat provider's reasoning is a Responses reasoning item with the text as its summary.
+      if (choiceIndex === 0 && isWireText(reasoning) && reasoning.length > 0) output += (slots.has("reasoning") ? "" : add("reasoning", "reasoning", { id: `rs_${id}`, type: "reasoning", summary: [] })) + append("reasoning", reasoning);
+      if (isWireText(delta.content) && delta.content.length > 0) output += text(choiceIndex, delta.content);
+      for (const candidate of isWireArray(delta.tool_calls) ? delta.tool_calls : []) {
+        if (!isWireObject(candidate)) continue;
+        const key = `call:${choiceIndex}:${chatIndex(candidate.index)}`;
+        const named = isWireObject(candidate.function) ? candidate.function : {};
+        const fragment = isWireText(named.arguments) ? named.arguments : "";
+        const call = calls.get(key) ?? { name: "", arguments: "", opened: false };
+        calls.set(key, call);
+        if (isWireText(candidate.id)) call.id = candidate.id;
+        if (isWireText(named.name)) call.name = named.name;
+        if (call.opened) { if (fragment.length > 0) output += append(key, fragment); continue; }
+        call.arguments += fragment;
+        if (call.id === undefined || call.name.length === 0) continue;
+        call.opened = true;
+        const declaration = declarations.find((tool) => tool.name === call.name);
+        output += add(key, "function_call", { id: `fc_${call.id}`, type: "function_call", call_id: call.id, name: declaration?.localName ?? call.name, status: "in_progress", arguments: "", ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }) });
+        if (call.arguments.length > 0) output += append(key, call.arguments);
       }
     }
-  }
-  if ([...calls.values()].some((call) => call.id === undefined || call.name.length === 0)) {
-    const error = { code: "invalid_tool_call", message: "the compatible upstream returned an incomplete tool call" };
-    if (state !== undefined) state.failed = true;
-    return output + event("response.failed", { response: { ...base, status: "failed", error } });
-  }
-  // A Chat provider's reasoning comes first, as a Responses reasoning item with the text as its summary.
-  const reasoned: WireValue[] = [];
-  if (thinking.length > 0) {
-    const item: WireObject = { id: `rs_${id}`, type: "reasoning", summary: [] };
-    const part = { type: "summary_text", text: thinking };
-    output += event("response.output_item.added", { output_index: 0, item });
-    output += event("response.reasoning_summary_part.added", { output_index: 0, item_id: item.id, summary_index: 0, part: { type: "summary_text", text: "" } });
-    output += event("response.reasoning_summary_text.delta", { output_index: 0, item_id: item.id, summary_index: 0, delta: thinking });
-    output += event("response.reasoning_summary_text.done", { output_index: 0, item_id: item.id, summary_index: 0, text: thinking });
-    output += event("response.reasoning_summary_part.done", { output_index: 0, item_id: item.id, summary_index: 0, part });
-    reasoned.push({ ...item, summary: [part] });
-    output += event("response.output_item.done", { output_index: 0, item: reasoned[0] });
-  }
-  const completeCalls = [...calls.values()].sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex);
-  if (completeCalls.length > 0) {
-    const declarations = responseToolDeclarations(asked);
-    const completed: WireValue[] = [...reasoned];
-    let outputIndex = reasoned.length;
-    // A chat stream can carry text in one choice and a tool call in another.
-    // Preserve both as distinct Responses output items; choosing only the tool
-    // branch silently drops assistant text before a valid invocation.
-    for (const [choiceIndex, text] of [...textByChoice.entries()].filter(([, value]) => value.length > 0).sort(([left], [right]) => left - right)) {
-      const item: WireObject = { id: `msg_${id}_${choiceIndex}`, type: "message", role: "assistant", status: "in_progress", content: [] };
-      output += event("response.output_item.added", { output_index: outputIndex, item });
-      output += event("response.content_part.added", { output_index: outputIndex, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
-      output += event("response.output_text.delta", { output_index: outputIndex, item_id: item.id, content_index: 0, delta: text });
-      const done = { ...item, status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
-      output += event("response.output_text.done", { output_index: outputIndex, item_id: item.id, content_index: 0, text });
-      output += event("response.content_part.done", { output_index: outputIndex, item_id: item.id, content_index: 0, part: done.content[0] });
-      output += event("response.output_item.done", { output_index: outputIndex, item: done });
-      completed.push(done);
-      outputIndex += 1;
-    }
-    for (const call of completeCalls) {
-      const callId = call.id;
-      if (!isWireText(callId)) continue;
-      const declaration = declarations.find((tool) => tool.name === call.name);
-      const returnedName = declaration?.localName ?? call.name;
-      const item: WireObject = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: returnedName, status: "in_progress", arguments: "" };
-      if (declaration?.namespace !== undefined) item.namespace = declaration.namespace;
-      output += event("response.output_item.added", { output_index: outputIndex, item });
-      output += event("response.function_call_arguments.delta", { output_index: outputIndex, item_id: item.id, call_id: callId, delta: call.arguments });
-      const done: WireObject = { ...item, name: returnedName, status: "completed", arguments: call.arguments };
-      if (declaration?.namespace !== undefined) done.namespace = declaration.namespace;
-      const doneEvent: WireObject = { output_index: outputIndex, item_id: item.id, call_id: callId, name: returnedName, arguments: call.arguments };
-      if (declaration?.namespace !== undefined) doneEvent.namespace = declaration.namespace;
-      output += event("response.function_call_arguments.done", doneEvent);
-      output += event("response.output_item.done", { output_index: outputIndex, item: done });
-      completed.push(done);
-      outputIndex += 1;
-    }
-    output += event("response.completed", { response: { ...base, status: "completed", output: completed, tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
-    if (state !== undefined) { state.succeeded = true; state.failed = false; }
     return output;
-  }
-  const text = [...textByChoice.entries()].sort(([left], [right]) => left - right).map(([, value]) => value).join("");
-  const item: WireObject = { id: `msg_${id}`, type: "message", role: "assistant", status: "in_progress", content: [] };
-  output += event("response.output_item.added", { output_index: reasoned.length, item });
-  output += event("response.content_part.added", { output_index: reasoned.length, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
-  output += event("response.output_text.delta", { output_index: reasoned.length, item_id: item.id, content_index: 0, delta: text });
-  const done = { ...item, status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
-  output += event("response.output_text.done", { output_index: reasoned.length, item_id: item.id, content_index: 0, text });
-  output += event("response.content_part.done", { output_index: reasoned.length, item_id: item.id, content_index: 0, part: done.content[0] });
-  output += event("response.output_item.done", { output_index: reasoned.length, item: done });
-  if (state !== undefined) { state.succeeded = true; state.failed = false; }
-  return output + event("response.completed", { response: { ...base, status: "completed", output: [...reasoned, done], tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
+  };
+  return eventRewriter(state, process, () => fail("upstream_stream_interrupted", "the upstream stream ended before its terminal event", false));
 };
+
+/** Rebuild a complete Responses SSE turn from the upstream's real chat chunks. */
+export const chatToResponses = (body: string, asked: WireObject, state?: ModelConversionState): string => rewriteWhole(createChatToResponsesStreamRewriter(asked, state), body);
 
 /** Rebuild one ordinary OpenAI Responses object from the compatible stream. */
 export const chatToResponse = (body: string, asked: WireObject): WireObject => {
