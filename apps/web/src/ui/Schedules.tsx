@@ -22,6 +22,8 @@ const DAYS: readonly ScheduleDayV1[] = ["mon", "tue", "wed", "thu", "fri", "sat"
 const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
 const RESULT: Record<ScheduleRunV1["result"], string> = { running: "Running", waiting: "Waits for your answer", succeeded: "Done", failed: "Failed", denied: "Did not run", expired: "Did not run", skipped: "Skipped", stopped: "Stopped" };
 const DONE: Record<ScheduleChangeV1["op"], string> = { create: "is on", make_live: "is on", resume: "is on", edit: "is saved", pause: "is paused", decline: "is declined", remove: "is removed", run_now: "runs now", stop: "is stopping", new_secret: "has a new secret", public: "is saved" };
+/* A trigger that waits for the owner cannot be public yet. */
+const WAITING: NonNullable<PublicUnavailable> = { said: "Turn the trigger on first.", signIn: false };
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 
 /* Times read the way this Mac shows them, in its own locale. */
@@ -251,7 +253,7 @@ function WebhookKey({ changed, reachable, onClose }: { changed: ScheduleChangedV
       <p className="k-said">Send a POST with a JSON body to this address, signed with this secret the Standard Webhooks way. The secret shows only now.</p>
       <div className="sched-line"><span className="k-name">Address</span><CopyName name={changed.address!} label="Copy address" /></div>
       {reachable ? <div className="sched-line"><span className="k-name">Public address</span><CopyName name={reachable} label="Copy public address" /></div> : null}
-      <div className="sched-line"><span className="k-name">Secret</span><CopyName name={changed.secret!} label="Copy secret" /></div>
+      <div className="sched-line"><span className="k-name">Signing secret</span><CopyName name={changed.secret!} label="Copy secret" /></div>
       <div className="note-acts"><button type="button" className="pill" onClick={onClose}>Done</button></div>
     </div>
   );
@@ -284,7 +286,7 @@ function Row({ schedule, schema, actions, events, unavailable, setup, onChange, 
           <button type="button" className="a-more" onClick={() => openTrust()}>Edit permissions</button>
         </div>
       ) : null}
-      {schedule.when.kind === "webhook" && schedule.status !== "proposed" && schedule.status !== "declined" && !editing ? <PublicWebhook schedule={schedule} {...(unavailable ? { unavailable } : {})} {...(setup ? { setup } : {})} onChange={onChange} /> : null}
+      {schedule.when.kind === "webhook" && schedule.status !== "declined" && !editing ? <PublicWebhook schedule={schedule} {...(schedule.status === "proposed" ? { unavailable: WAITING } : unavailable ? { unavailable } : {})} {...(setup ? { setup } : {})} onChange={onChange} /> : null}
       {schedule.pauseReason ? <WarnNote role="status">{schedule.pauseReason}</WarnNote> : null}
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
       {editing ? <Timetable initial={schedule} schema={schema} actions={actions} {...(trigger(schedule.when) ? { only: "webhook" as const, events: events ?? [] } : {})} onSave={async (when, input, action) => { await onChange({ op: "edit", scheduleId: schedule.scheduleId, tool: schedule.tool, when, input, ...(action ? { action } : {}) }); toast(`The schedule ${DONE.edit}`); setEditing(false); }} onCancel={() => setEditing(false)} /> : (

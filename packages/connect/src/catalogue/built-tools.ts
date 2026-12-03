@@ -69,9 +69,8 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   if (inputSchema === undefined || inputSchema.length > 65_536) return refused("inputSchema must be a JSON schema for an object.");
   if (request.class !== "read" && request.class !== "write") return refused("class must be read or write. A read tool may only send GET or HEAD.");
   const reads = request.class === "read";
-  /* A tool whose needs.json names what it needs may wait for the person to connect it, with no connection yet. */
-  const fewest = needs === undefined ? 1 : 0;
-  if (!Array.isArray(request.connections) || request.connections.length < fewest || request.connections.length > 8) return refused(`connections must list ${fewest} to 8 entries of { alias, connection, placement }: alias is the short name the program passes, connection is the connectionId from search.${fewest === 1 ? " A tool that waits for the person to connect a service names it in needs.json instead." : ""}`);
+  /* A tool with no connection sends nowhere: it only works on its input, or waits for the person to connect what its needs.json names. */
+  if (!Array.isArray(request.connections) || request.connections.length > 8) return refused("connections must list 0 to 8 entries of { alias, connection, placement }: alias is the short name the program passes, connection is the connectionId from search. A tool that waits for the person to connect a service names it in needs.json instead.");
   const connected = listToolConnections(database).filter((row) => row.lifecycleState === "connected" && !isBuiltToolsConnection(row));
   const connections: BuiltToolConnectionV1[] = [];
   const reachable = new Set<string>();

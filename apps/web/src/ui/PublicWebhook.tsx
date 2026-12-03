@@ -52,7 +52,7 @@ export function PublicWebhook({ schedule, unavailable, setup, onChange }: { sche
       {unavailable?.signIn ? <div className="note-acts"><button type="button" className="pill" onClick={openAccount}>Sign in</button></div> : null}
       {on ? (
         <>
-          <div className="sched-line"><span className="k-name">Public address</span><CopyName name={schedule.public!.address} label="Copy address" /></div>
+          <div className="sched-line"><span className="k-name">Public address</span><CopyName name={schedule.public!.address} label="Copy public address" /></div>
           <div className="field">
             <label htmlFor={`${id}-by`}>Who signs its calls</label>
             <Select value={provider} onValueChange={(value) => setProvider(value as WebhookProviderV1)}>
@@ -100,7 +100,7 @@ export function PublicWebhook({ schedule, unavailable, setup, onChange }: { sche
       {shown ? (
         <div className="sched-form" role="status">
           <p className="k-said">Type this secret in at {PROVIDERS[shown.provider]} as the webhook secret for the public address. The secret shows only now.</p>
-          <div className="sched-line"><span className="k-name">Secret</span><CopyName name={shown.secret} label="Copy secret" /></div>
+          <div className="sched-line"><span className="k-name">Signing secret</span><CopyName name={shown.secret} label="Copy secret" /></div>
           <div className="note-acts"><button type="button" className="pill" onClick={() => setShown(null)}>Done</button></div>
         </div>
       ) : null}
