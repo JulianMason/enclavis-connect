@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import type { DatabaseSync } from "node:sqlite";
+import { durableLifecycle, type Transitions } from "./durable-lifecycle.js";
 import { durationWords, trustAmount, trustOn } from "../trust/trust-settings.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
 import { cronWords, macZone, nextCron, parseCron, zoneValid } from "./cron.js";
@@ -110,15 +111,60 @@ export const insertSchedule = (db: DatabaseSync, schedule: { readonly tool: stri
   return scheduleId;
 };
 
-export type SchedulePatch = { readonly status?: ScheduleV1["status"]; readonly pauseReason?: string | null; readonly pauseFix?: RunFixV1 | null; readonly version?: number | null; readonly nextAt?: string | null; readonly failures?: number; readonly input?: string; readonly action?: string; readonly when?: ScheduleTimetableV1 };
-const patchColumns: Readonly<Record<keyof SchedulePatch, string>> = { status: "status", pauseReason: "pause_reason", pauseFix: "pause_fix", version: "version", nextAt: "next_at", failures: "failures", input: "input_json", action: "action_name", when: "timetable_json" };
-/** Changes a schedule only while it is still in one of the states the change expects. A new pause reason clears the old fix unless it names its own. */
-export const updateSchedule = (db: DatabaseSync, scheduleId: string, from: readonly ScheduleV1["status"][], change: SchedulePatch, at: string): boolean => {
+type ScheduleStatus = ScheduleV1["status"];
+/** Every way a schedule's status may change, by who may cause it. A pair that keeps the status changes the rest of the row. */
+const scheduleTransitions = {
+  /** The person turns a proposed schedule on, or a paused one back on. */
+  make_live: [["proposed", "live"]],
+  resume: [["paused", "live"]],
+  /** The person changes what or when it runs, asks for a run now, pauses, declines or removes it. */
+  edit: [["proposed", "proposed"], ["live", "live"], ["paused", "paused"]],
+  run_now: [["live", "live"]],
+  pause: [["live", "paused"]],
+  decline: [["proposed", "declined"]],
+  remove: [["proposed", "removed"], ["live", "removed"], ["paused", "removed"], ["declined", "removed"]],
+  /** The runner takes a due slot; a webhook call or an event wakes a live schedule. */
+  claim: [["live", "live"]],
+  wake: [["live", "live"]],
+  /** A run's outcome counts: a failure adds one and the third in a row pauses, a success clears the count. */
+  count: [["live", "live"], ["paused", "paused"], ["live", "paused"]],
+  /** The runner finds the schedule cannot run as saved. */
+  hold: [["live", "paused"]],
+  /** A tool decision pauses it until the person confirms, or moves it on to the new live version. */
+  tool: [["live", "paused"], ["live", "live"]],
+} as const satisfies Transitions<ScheduleStatus, string>;
+export type ScheduleCause = keyof typeof scheduleTransitions;
+const schedules = durableLifecycle<ScheduleStatus, ScheduleCause>({ table: "schedules", key: "schedule_id", state: "status", noun: "a schedule", transitions: scheduleTransitions });
+/* The person's own change moves runs_from past every run already started, so a run in flight cannot count against the schedule as it is now. */
+const personChanges: ReadonlySet<ScheduleCause> = new Set(["make_live", "resume", "edit", "pause"]);
+const afterLastRun = "runs_from = (SELECT COALESCE(MAX(run_id), 0) + 1 FROM schedule_runs WHERE schedule_runs.schedule_id = schedules.schedule_id)";
+
+export type SchedulePatch = { readonly status?: ScheduleStatus; readonly pauseReason?: string | null; readonly pauseFix?: RunFixV1 | null; readonly version?: number | null; readonly nextAt?: string | null; readonly failures?: number; readonly input?: string; readonly action?: string; readonly when?: ScheduleTimetableV1 };
+const patchColumns: Readonly<Record<Exclude<keyof SchedulePatch, "status">, string>> = { pauseReason: "pause_reason", pauseFix: "pause_fix", version: "version", nextAt: "next_at", failures: "failures", input: "input_json", action: "action_name", when: "timetable_json" };
+/**
+ * Changes a schedule only while it is still in one of the states the change expects. A new pause reason clears the old fix unless it names its own.
+ * With `run`, the change follows that run and lands only when the person has not changed the schedule since the run began.
+ */
+export const updateSchedule = (db: DatabaseSync, scheduleId: string, cause: ScheduleCause, from: readonly ScheduleStatus[], change: SchedulePatch, at: string, run?: number): boolean => {
   const patch: SchedulePatch = change.pauseReason !== undefined && change.pauseFix === undefined ? { ...change, pauseFix: null } : change;
-  const keys = (Object.keys(patch) as (keyof SchedulePatch)[]).filter((key) => patch[key] !== undefined);
+  const keys = (Object.keys(patchColumns) as (keyof typeof patchColumns)[]).filter((key) => patch[key] !== undefined);
   const values = keys.map((key) => key === "when" ? JSON.stringify(patch.when) : patch[key] as string | number | null);
-  return db.prepare(`UPDATE schedules SET ${keys.map((key) => `${patchColumns[key]} = ?, `).join("")}updated_at = ? WHERE schedule_id = ? AND status IN (${from.map(() => "?").join(", ")})`).run(...values, at, scheduleId, ...from).changes === 1;
+  const set = `${keys.map((key) => `${patchColumns[key]} = ?, `).join("")}updated_at = ?${personChanges.has(cause) ? `, ${afterLastRun}` : ""}`;
+  const where = run === undefined ? "schedule_id = ?" : "schedule_id = ? AND runs_from <= ?";
+  const params = [...values, at, scheduleId, ...(run === undefined ? [] : [run])];
+  const to = change.status;
+  return to === undefined ? from.some((state) => schedules.move(db, cause, [state], state, set, where, ...params).length === 1) : schedules.move(db, cause, from, to, set, where, ...params).length === 1;
 };
+/** A failed run counts against its schedule unless the person changed the schedule after the run began. The third in a row pauses a live schedule in the same write. */
+export const countScheduleFailure = (db: DatabaseSync, scheduleId: string, runId: number, pauseReason: string, at: string): void => {
+  const where = "schedule_id = ? AND runs_from <= ?";
+  if (schedules.move(db, "count", ["live"], "paused", "failures = failures + 1, pause_reason = ?, pause_fix = 'run', updated_at = ?", `${where} AND failures >= 2`, pauseReason.slice(0, 600), at, scheduleId, runId).length === 1) return;
+  for (const state of ["live", "paused"] as const) if (schedules.move(db, "count", [state], state, "failures = failures + 1, updated_at = ?", where, at, scheduleId, runId).length === 1) return;
+};
+/** A webhook call or an event gives a live schedule a slot now, unless it already has one. */
+export const wakeSchedule = (db: DatabaseSync, scheduleId: string, at: string): void => { schedules.move(db, "wake", ["live"], "live", "next_at = COALESCE(next_at, ?), updated_at = ?", "schedule_id = ?", at, at, scheduleId); };
+/** A renamed built tool keeps its schedules. The status does not change. */
+export const renameScheduleTool = (db: DatabaseSync, from: string, to: string): void => { db.prepare("UPDATE schedules SET tool_name = ? WHERE tool_name = ?").run(to, from); };
 
 /**
  * A new live version, a rollback or a retire stops each live schedule of that
@@ -128,21 +174,43 @@ export const updateSchedule = (db: DatabaseSync, scheduleId: string, from: reado
 export const pauseSchedulesForTool = (db: DatabaseSync, tool: string, reason: string, at: string, keepVersion?: number): void => {
   const live = db.prepare("SELECT schedule_id, agent_id FROM schedules WHERE tool_name = ? AND status = 'live' AND version IS NOT ?").all(tool, keepVersion ?? null) as { schedule_id: string; agent_id: string }[];
   for (const schedule of live) {
-    if (keepVersion !== undefined && !trustOn(db, "confirm_triggers", { agentId: schedule.agent_id, scheduleId: schedule.schedule_id })) db.prepare("UPDATE schedules SET version = ?, updated_at = ? WHERE schedule_id = ?").run(keepVersion, at, schedule.schedule_id);
-    else db.prepare("UPDATE schedules SET status = 'paused', pause_reason = ?, pause_fix = NULL, updated_at = ? WHERE schedule_id = ?").run(reason.slice(0, 600), at, schedule.schedule_id);
+    if (keepVersion !== undefined && !trustOn(db, "confirm_triggers", { agentId: schedule.agent_id, scheduleId: schedule.schedule_id })) schedules.move(db, "tool", ["live"], "live", "version = ?, updated_at = ?", "schedule_id = ?", keepVersion, at, schedule.schedule_id);
+    else schedules.move(db, "tool", ["live"], "paused", "pause_reason = ?, pause_fix = NULL, updated_at = ?", "schedule_id = ?", reason.slice(0, 600), at, schedule.schedule_id);
   }
 };
 
 export const dueSchedules = (db: DatabaseSync, at: string): readonly ScheduleV1[] => (db.prepare("SELECT * FROM schedules WHERE status = 'live' AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at").all(at) as ScheduleRow[]).map((row) => scheduleOf(db, row, 1));
 /** Moves a due schedule on to its next slot. False when another tick or a change got there first. */
-export const claimSlot = (db: DatabaseSync, scheduleId: string, slot: string, next: string | null, at: string): boolean => db.prepare("UPDATE schedules SET next_at = ?, updated_at = ? WHERE schedule_id = ? AND status = 'live' AND next_at = ?").run(next, at, scheduleId, slot).changes === 1;
+export const claimSlot = (db: DatabaseSync, scheduleId: string, slot: string, next: string | null, at: string): boolean => schedules.move(db, "claim", ["live"], "live", "next_at = ?, updated_at = ?", "schedule_id = ? AND next_at = ?", next, at, scheduleId, slot).length === 1;
 
-export const addScheduleRun = (db: DatabaseSync, run: { readonly scheduleId: string; readonly slotAt: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }, at: string): number =>
+type RunResult = ScheduleRunResultV1;
+const openResults = ["running", "waiting"] as const;
+const fromOpen = (to: readonly RunResult[]): (readonly [RunResult, RunResult])[] => openResults.flatMap((was) => to.map((next) => [was, next] as const));
+/** Every way a run's result may change. Only an open run moves; a run that ended keeps its result. */
+const runTransitions = {
+  /** The ledger shows the run going or waiting for an answer, or names its invocation. */
+  track: fromOpen(openResults),
+  /** The run ends with what it did, or fails before it began. */
+  settle: fromOpen(["succeeded", "failed"]),
+  /** Nobody answered in time, the person chose Deny, or pressed Undo. */
+  answer: fromOpen(["denied", "expired"]),
+  /** The person stopped the run, or removed its schedule. */
+  withdraw: fromOpen(["stopped", "expired"]),
+} satisfies Transitions<RunResult, string>;
+export type ScheduleRunCause = keyof typeof runTransitions;
+const runs = durableLifecycle<RunResult, ScheduleRunCause>({ table: "schedule_runs", key: "run_id", state: "result", noun: "a schedule run", transitions: runTransitions });
+
+export const addScheduleRun = (db: DatabaseSync, run: { readonly scheduleId: string; readonly slotAt: string; readonly result: "running" | "skipped"; readonly version?: number; readonly reason?: string }, at: string): number =>
   Number(db.prepare("INSERT INTO schedule_runs (schedule_id, slot_at, started_at, finished_at, result, version, reason, invocation_id) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)").run(run.scheduleId, run.slotAt, at, run.result === "running" ? null : at, run.result, run.version ?? null, run.reason?.slice(0, 600) ?? null).lastInsertRowid);
-export type OpenScheduleRun = { readonly runId: number; readonly scheduleId: string; readonly startedAt: string; readonly result: "running" | "waiting"; readonly invocationId: string | null };
-export const openScheduleRuns = (db: DatabaseSync): readonly OpenScheduleRun[] => (db.prepare("SELECT run_id, schedule_id, started_at, result, invocation_id FROM schedule_runs WHERE result IN ('running', 'waiting')").all() as Array<{ run_id: number; schedule_id: string; started_at: string; result: "running" | "waiting"; invocation_id: string | null }>).map((row) => ({ runId: row.run_id, scheduleId: row.schedule_id, startedAt: row.started_at, result: row.result, invocationId: row.invocation_id }));
-/** Changes a run that is still open. False when it had already finished, so its result stays as it was. */
-export const updateScheduleRun = (db: DatabaseSync, runId: number, patch: { readonly result?: ScheduleRunResultV1; readonly reason?: string; readonly invocationId?: string }, at: string): boolean => {
-  const done = patch.result !== undefined && patch.result !== "running" && patch.result !== "waiting";
-  return db.prepare("UPDATE schedule_runs SET result = COALESCE(?, result), reason = COALESCE(?, reason), invocation_id = COALESCE(?, invocation_id), finished_at = CASE WHEN ? THEN ? ELSE finished_at END WHERE run_id = ? AND result IN ('running', 'waiting')").run(patch.result ?? null, patch.reason?.slice(0, 600) ?? null, patch.invocationId ?? null, done ? 1 : 0, at, runId).changes === 1;
+export type OpenScheduleRun = { readonly runId: number; readonly scheduleId: string; readonly agentId: string; readonly scheduleStatus: ScheduleStatus; readonly startedAt: string; readonly result: "running" | "waiting"; readonly invocationId: string | null };
+export const openScheduleRuns = (db: DatabaseSync): readonly OpenScheduleRun[] => (db.prepare("SELECT r.run_id, r.schedule_id, s.agent_id, s.status, r.started_at, r.result, r.invocation_id FROM schedule_runs r JOIN schedules s ON s.schedule_id = r.schedule_id WHERE r.result IN ('running', 'waiting')").all() as Array<{ run_id: number; schedule_id: string; agent_id: string; status: ScheduleStatus; started_at: string; result: "running" | "waiting"; invocation_id: string | null }>)
+  .map((row) => ({ runId: row.run_id, scheduleId: row.schedule_id, agentId: row.agent_id, scheduleStatus: row.status, startedAt: row.started_at, result: row.result, invocationId: row.invocation_id }));
+/** Changes a run that is still open. Without a result it keeps its state. False when it had already finished, so its result stays as it was. */
+export const updateScheduleRun = (db: DatabaseSync, runId: number, cause: ScheduleRunCause, patch: { readonly result?: RunResult; readonly reason?: string; readonly invocationId?: string }, at: string): boolean => {
+  const to = patch.result;
+  const done = to !== undefined && to !== "running" && to !== "waiting";
+  const set = "reason = COALESCE(?, reason), invocation_id = COALESCE(?, invocation_id), finished_at = CASE WHEN ? THEN ? ELSE finished_at END";
+  const params = [patch.reason?.slice(0, 600) ?? null, patch.invocationId ?? null, done ? 1 : 0, at, runId];
+  if (to === undefined) return openResults.some((state) => runs.move(db, cause, [state], state, set, "run_id = ?", ...params).length === 1);
+  return runs.move(db, cause, runTransitions[cause].filter(([, next]) => next === to).map(([was]) => was), to, set, "run_id = ?", ...params).length === 1;
 };

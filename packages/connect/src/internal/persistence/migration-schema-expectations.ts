@@ -9,6 +9,7 @@ import { builtToolEventsColumns, builtToolLiveIndexExpectation, builtToolVersion
 import { builtToolStepsColumns, builtToolStopsColumns, scheduleRunsColumns, schedulesColumns } from "./migration-v84-schedules.js";
 import { builtToolVersionsColumnsV86, trialRunsColumnsV86 } from "./migration-v86-tool-folders.js";
 import { eventHooksColumnsV88, harnessTokensColumns, toolEventsColumns, toolEventsIndexExpectation } from "./migration-v88-events-and-tokens.js";
+import { scheduleIndexExpectations } from "./migration-v99-schedule-runs-from.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
 import { webhookDeliveriesColumns, webhookRoutesColumns } from "./migration-v95-webhook-routes.js";
@@ -264,6 +265,7 @@ const v95Expectation: SchemaExpectation = { ...v94Expectation, version: 95, tabl
 const v96Expectation: SchemaExpectation = { ...v95Expectation, version: 96 };
 const v97Expectation: SchemaExpectation = { ...v96Expectation, version: 97, tables: [...v96Expectation.tables.map((table) => table.name === "invocations" ? { ...table, columns: table.columns.filter((column) => column !== "request_inline") } : table), { name: "invocation_requests", columns: [...invocationRequestsColumns] }] };
 const v98Expectation: SchemaExpectation = { ...v97Expectation, version: 98, tables: [...v97Expectation.tables, { name: "invocation_attempts", columns: [...invocationAttemptsColumns] }, { name: "invocation_attempts_unreadable", columns: ["invocation_id"] }], triggers: [...(v97Expectation.triggers ?? []), { name: "invocation_attempts_insert", table: "invocations", statement: invocationAttemptsInsertTrigger }, { name: "invocation_attempts_update", table: "invocations", statement: invocationAttemptsUpdateTrigger }] };
+const v99Expectation: SchemaExpectation = { ...v98Expectation, version: 99, tables: v98Expectation.tables.map((table) => table.name === "schedules" ? { ...table, columns: [...table.columns, "runs_from"] } : table), indexes: [...v98Expectation.indexes, ...scheduleIndexExpectations.map((index) => ({ ...index, columns: [...index.columns] }))] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -558,6 +560,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v96Expectation,
   v97Expectation,
   v98Expectation,
+  v99Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

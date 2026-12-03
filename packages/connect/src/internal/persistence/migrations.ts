@@ -24,6 +24,7 @@ import { migrationV95 } from "./migration-v95-webhook-routes.js";
 import { migrationV96 } from "./migration-v96-hosted-webhook-calls.js";
 import { migrationV97 } from "./migration-v97-invocation-requests.js";
 import { migrationV98 } from "./migration-v98-invocation-attempts.js";
+import { migrationV99 } from "./migration-v99-schedule-runs-from.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -59,6 +60,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV96,
   migrationV97,
   migrationV98,
+  migrationV99,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

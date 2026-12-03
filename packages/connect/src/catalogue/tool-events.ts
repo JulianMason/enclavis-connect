@@ -6,6 +6,7 @@ import { agentDisplayName } from "../internal/agents/agent-adapter.js";
 import { builtToolRecipe, builtToolRows, isBuiltToolsConnection, listBuiltTools, toolNameOf } from "../internal/persistence/built-tool-store.js";
 import { dataChanges } from "../internal/persistence/built-tool-data.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
+import { wakeSchedule } from "../internal/persistence/schedule-store.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { writeCounter } from "../internal/persistence/write-counter.js";
@@ -145,7 +146,7 @@ export const eventRouter = (database: DatabaseSync, deliver: Delivery) => {
         const whole = JSON.stringify({ event: { ...event, data: JSON.parse(row.data_json) as unknown } });
         // A call's input is at most 64 KiB; a larger event comes without its data, and says so.
         const input = whole.length <= 65_536 ? whole : JSON.stringify({ event: { ...event, dataLeftOut: true } });
-        if (add.run(schedule.schedule_id, row.event_id, input, at).changes === 1) database.prepare("UPDATE schedules SET next_at = COALESCE(next_at, ?), updated_at = ? WHERE schedule_id = ? AND status = 'live'").run(at, at, schedule.schedule_id);
+        if (add.run(schedule.schedule_id, row.event_id, input, at).changes === 1) wakeSchedule(database, schedule.schedule_id, at);
       }
       deliver(row);
     }
