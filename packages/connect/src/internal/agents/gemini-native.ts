@@ -189,6 +189,9 @@ const usage = (response: WireObject): WireObject | undefined => {
   const completion = response.usageMetadata.candidatesTokenCount;
   const total = response.usageMetadata.totalTokenCount;
   if (!isWireNumber(prompt) || !isWireNumber(completion) || !isWireNumber(total)) return undefined;
+  // Gemini counts its thinking apart from the answer; Chat counts it inside completion_tokens.
+  const thought = response.usageMetadata.thoughtsTokenCount;
+  if (isWireNumber(thought) && thought > 0) return { prompt_tokens: prompt, completion_tokens: completion + thought, total_tokens: total, completion_tokens_details: { reasoning_tokens: thought } };
   return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: total };
 };
 
