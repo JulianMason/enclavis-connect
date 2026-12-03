@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { wakeSchedule } from "../internal/persistence/schedule-store.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
 import { VERIFIERS } from "./webhook-signatures.js";
 
@@ -88,7 +89,7 @@ export const admitWebhookCall = (database: DatabaseSync, scheduleId: string, key
   if (waiting >= 100) return 429;
   const added = database.prepare("INSERT INTO webhook_calls (schedule_id, delivery_id, input_json, received_at, run_id) VALUES (?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING").run(scheduleId, key, JSON.stringify(input), at).changes === 1;
   if (!added) return 200;
-  database.prepare("UPDATE schedules SET next_at = COALESCE(next_at, ?), updated_at = ? WHERE schedule_id = ? AND status = 'live'").run(at, at, scheduleId);
+  wakeSchedule(database, scheduleId, at);
   return 202;
 };
 

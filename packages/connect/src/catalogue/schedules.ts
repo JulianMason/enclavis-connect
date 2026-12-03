@@ -16,7 +16,7 @@ import { projectionChanged } from "../internal/persistence/projection-changes.js
 import { cronWords, parseCron } from "../internal/persistence/cron.js";
 import { runStopped, stopRun } from "../internal/persistence/built-tool-step-store.js";
 import { STOPPED_TEXT, wakeRun } from "./built-tool-steps.js";
-import { addScheduleRun, claimSlot, dueSchedules, findSchedule, insertSchedule, nextAfter, nextAfterDue, openScheduleRuns, parseTimetable, scheduleMinuteMs, updateSchedule, updateScheduleRun, type OpenScheduleRun } from "../internal/persistence/schedule-store.js";
+import { addScheduleRun, claimSlot, countScheduleFailure, dueSchedules, findSchedule, insertSchedule, nextAfter, nextAfterDue, openScheduleRuns, parseTimetable, scheduleMinuteMs, updateSchedule, updateScheduleRun, type OpenScheduleRun } from "../internal/persistence/schedule-store.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { claimWebhookCall, nextWebhookCall, type WebhookCall } from "./webhook-trigger.js";
 
@@ -64,6 +64,18 @@ export const proposeSchedule = (database: DatabaseSync, attachmentId: string, re
 
 const plain = (text: string | null | undefined, otherwise: string): string => { const value = text?.replace(/^Uncaught:?\s*/i, "").replace(/^[a-z]+(_[a-z]+)+:\s*/, "").trim() ?? ""; return value.length === 0 ? otherwise : `${value[0]!.toUpperCase()}${value.slice(1)}${/[.!?]$/.test(value) ? "" : "."}`; };
 const ownerDenied = "the owner denied this invocation";
+const requestId = (scheduleId: string, runId: number): string => `schedule-${scheduleId}-${runId}`;
+type Ledger = { invocation_id: string; lifecycle_state: string; approval_decision: string | null; failure_reason: string | null; failure_message: string | null; effect_reason: string | null; continuation_id: string | null };
+const ledgerColumns = "invocation_id, lifecycle_state, approval_decision, failure_reason, failure_message, effect_reason, continuation_id";
+/* A run's invocation: by its id once the run names it, before that by its request under the harness's attachments, so each lookup uses an index. */
+const ledgerOf = (database: DatabaseSync, run: OpenScheduleRun): Ledger | undefined => (run.invocationId !== null
+  ? database.prepare(`SELECT ${ledgerColumns} FROM invocations WHERE invocation_id = ?`).get(run.invocationId)
+  : database.prepare(`SELECT ${ledgerColumns} FROM invocations WHERE attachment_id IN (SELECT attachment_id FROM attachments WHERE agent_id = ?) AND client_request_id = ?`).get(run.agentId, requestId(run.scheduleId, run.runId))) as Ledger | undefined;
+/* A run that waits for an answer goes with its removed schedule; a run already sending finishes. */
+const withdrawWaiting = (database: DatabaseSync, run: OpenScheduleRun, invocation: Ledger, at: string): void => {
+  if (invocation.continuation_id !== null) cancelInvocationApproval(database, { invocationId: invocation.invocation_id, continuationId: invocation.continuation_id }, at);
+  updateScheduleRun(database, run.runId, "withdraw", { result: "expired", reason: "You removed the schedule, so this run did not happen.", invocationId: invocation.invocation_id }, at);
+};
 
 /**
  * Runs live schedules on their timetables. The daemon owns the clock and
@@ -75,21 +87,18 @@ const ownerDenied = "the owner denied this invocation";
  */
 export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogue, "invoke">): (() => Promise<void>) => {
   const runs = new Set<Promise<void>>();
-  const requestId = (scheduleId: string, runId: number): string => `schedule-${scheduleId}-${runId}`;
+  // A run that began before this runner did and never reached the ledger cannot reach it now.
+  const runnerStartedAt = Date.now();
   const fail = (scheduleId: string, runId: number, reason: string, at: string): void => {
-    if (!updateScheduleRun(database, runId, { result: "failed", reason }, at)) return;
-    const schedule = findSchedule(database, scheduleId);
-    if (schedule === undefined) return;
-    const failures = schedule.failures + 1;
-    updateSchedule(database, scheduleId, ["live", "paused"], failures >= 3 && schedule.status === "live" ? { failures, status: "paused", pauseReason: `It failed three times in a row, so it is paused. Last reason: ${reason} Turn it on, then try Run now.`, pauseFix: "run" } : { failures }, at);
+    if (updateScheduleRun(database, runId, "settle", { result: "failed", reason }, at)) countScheduleFailure(database, scheduleId, runId, `It failed three times in a row, so it is paused. Last reason: ${reason} Turn it on, then try Run now.`, at);
   };
   /* A schedule that cannot run as saved pauses at once with the reason and where to fix it, in place of failing again on every slot. */
   const invalid = (scheduleId: string, runId: number | undefined, reason: string, at: string, fix: Exclude<RunFixV1, "run"> = "edit"): void => {
-    if (runId !== undefined) updateScheduleRun(database, runId, { result: "failed", reason }, at);
+    if (runId !== undefined && !updateScheduleRun(database, runId, "settle", { result: "failed", reason }, at)) return;
     const agent = agentDisplayName(findSchedule(database, scheduleId)?.agentId ?? "") ?? "the harness";
     const pauseReason = fix === "edit" ? `This schedule is not valid, so it is paused: ${reason} Edit it, then turn it on.`
       : `This schedule cannot run, so it is paused. ${reason} ${fix === "scope" ? `Change Tool access for ${agent}` : `Choose Give access back for ${agent}`}, then turn it on.`;
-    updateSchedule(database, scheduleId, ["live"], { status: "paused", pauseReason, pauseFix: fix, nextAt: null }, at);
+    updateSchedule(database, scheduleId, "hold", ["live"], { status: "paused", pauseReason, pauseFix: fix, nextAt: null }, at, runId);
   };
   /* A refused or failed run, said for the person: a harness reads the code, the person reads what they can change. */
   const refused = (scheduleId: string, runId: number, code: string | null | undefined, message: string | null | undefined, at: string): void => {
@@ -100,33 +109,33 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     fail(scheduleId, runId, person?.text ?? plain(message, "The run failed."), at);
   };
   const reconcile = (run: OpenScheduleRun, now: number, at: string): void => {
-    const invocation = database.prepare("SELECT invocation_id, lifecycle_state, approval_decision, failure_reason, failure_message, effect_reason, continuation_id FROM invocations WHERE client_request_id = ?").get(requestId(run.scheduleId, run.runId)) as { invocation_id: string; lifecycle_state: string; approval_decision: string | null; failure_reason: string | null; failure_message: string | null; effect_reason: string | null; continuation_id: string | null } | undefined;
-    if (invocation === undefined) { if (now - Date.parse(run.startedAt) > 120_000) fail(run.scheduleId, run.runId, "Connect stopped before this run began.", at); return; }
+    const invocation = ledgerOf(database, run);
+    if (invocation === undefined) { if (Date.parse(run.startedAt) < runnerStartedAt || now - Date.parse(run.startedAt) > 120_000) fail(run.scheduleId, run.runId, "Connect stopped before this run began.", at); return; }
     const id = invocation.invocation_id;
     const lifetime = approvalLifetimeMs(database);
     switch (invocation.lifecycle_state) {
       case "approval_pending":
-        if (lifetime !== undefined && now - Date.parse(run.startedAt) > lifetime / 60_000 * scheduleMinuteMs() && invocation.continuation_id !== null) {
+        if (run.scheduleStatus === "removed") withdrawWaiting(database, run, invocation, at);
+        else if (lifetime !== undefined && now - Date.parse(run.startedAt) > lifetime / 60_000 * scheduleMinuteMs() && invocation.continuation_id !== null) {
           cancelInvocationApproval(database, { invocationId: id, continuationId: invocation.continuation_id }, at);
-          updateScheduleRun(database, run.runId, { result: "expired", reason: `Nobody answered within ${durationWords(lifetime)}, so this run did not happen.`, invocationId: id }, at);
-        } else if (run.result !== "waiting") updateScheduleRun(database, run.runId, { result: "waiting", invocationId: id }, at);
+          updateScheduleRun(database, run.runId, "answer", { result: "expired", reason: `Nobody answered within ${durationWords(lifetime)}, so this run did not happen.`, invocationId: id }, at);
+        } else if (run.result !== "waiting") updateScheduleRun(database, run.runId, "track", { result: "waiting", invocationId: id }, at);
         return;
       case "accepted": case "dispatching":
-        if (run.result !== "running" || run.invocationId === null) updateScheduleRun(database, run.runId, { result: "running", invocationId: id }, at);
+        if (run.result !== "running" || run.invocationId === null) updateScheduleRun(database, run.runId, "track", { result: "running", invocationId: id }, at);
         return;
       case "succeeded":
-        updateScheduleRun(database, run.runId, { result: "succeeded", invocationId: id }, at);
-        updateSchedule(database, run.scheduleId, ["live", "paused"], { failures: 0 }, at);
+        if (updateScheduleRun(database, run.runId, "settle", { result: "succeeded", invocationId: id }, at)) updateSchedule(database, run.scheduleId, "count", ["live", "paused"], { failures: 0 }, at);
         return;
       case "failed":
-        if (invocation.approval_decision === "deny") { updateScheduleRun(database, run.runId, invocation.failure_message === ownerDenied ? { result: "denied", reason: "You chose Deny, so this run did not happen.", invocationId: id } : { result: "expired", reason: plain(invocation.failure_message, "Nobody answered, so this run did not happen."), invocationId: id }, at); return; }
-        if (invocation.failure_message === UNDONE_TEXT) { updateScheduleRun(database, run.runId, { result: "denied", reason: "You pressed Undo, so this run did not happen.", invocationId: id }, at); return; }
-        if (invocation.failure_message?.startsWith(STOPPED_TEXT) === true) { updateScheduleRun(database, run.runId, { result: "stopped", reason: invocation.failure_message.replace(STOPPED_TEXT, "You stopped this run."), invocationId: id }, at); return; }
-        updateScheduleRun(database, run.runId, { invocationId: id }, at);
+        if (invocation.approval_decision === "deny") { updateScheduleRun(database, run.runId, "answer", invocation.failure_message === ownerDenied ? { result: "denied", reason: "You chose Deny, so this run did not happen.", invocationId: id } : { result: "expired", reason: plain(invocation.failure_message, "Nobody answered, so this run did not happen."), invocationId: id }, at); return; }
+        if (invocation.failure_message === UNDONE_TEXT) { updateScheduleRun(database, run.runId, "answer", { result: "denied", reason: "You pressed Undo, so this run did not happen.", invocationId: id }, at); return; }
+        if (invocation.failure_message?.startsWith(STOPPED_TEXT) === true) { updateScheduleRun(database, run.runId, "withdraw", { result: "stopped", reason: invocation.failure_message.replace(STOPPED_TEXT, "You stopped this run."), invocationId: id }, at); return; }
+        updateScheduleRun(database, run.runId, "track", { invocationId: id }, at);
         refused(run.scheduleId, run.runId, invocation.failure_reason, invocation.failure_message, at);
         return;
       default:
-        updateScheduleRun(database, run.runId, { invocationId: id }, at);
+        updateScheduleRun(database, run.runId, "track", { invocationId: id }, at);
         fail(run.scheduleId, run.runId, "The run stopped after it may have sent a change, so Connect did not send it again. Check it before the next run.", at);
     }
   };
@@ -134,7 +143,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     // A run a webhook call started takes that call, so the call never runs twice.
     const addRun = (...args: Parameters<typeof addScheduleRun>): number => { const runId = addScheduleRun(...args); if (call !== undefined) claimWebhookCall(database, schedule.scheduleId, call.deliveryId, runId); return runId; };
     const skip = (reason: string): void => { addRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "skipped", ...(schedule.version === undefined ? {} : { version: schedule.version }), reason }, at); };
-    const pause = (reason: string): void => { updateSchedule(database, schedule.scheduleId, ["live"], { status: "paused", pauseReason: reason }, at); skip(reason); };
+    const pause = (reason: string): void => { updateSchedule(database, schedule.scheduleId, "hold", ["live"], { status: "paused", pauseReason: reason }, at); skip(reason); };
     if (openScheduleRuns(database).some((run) => run.scheduleId === schedule.scheduleId)) return skip("The last run had not finished, so this one did not start.");
     if (connectPaused(database)) return skip("Connect is paused, so this run did not start.");
     const live = listBuiltTools(database).find((tool) => tool.name === schedule.tool && tool.status === "live");
@@ -154,7 +163,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
       address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: called.key },
     }).then((outcome) => {
       // A call refused before Connect wrote it down leaves no ledger row to read back, so its reason lands here.
-      if (outcome.status !== "failed" || database.prepare("SELECT 1 FROM invocations WHERE client_request_id = ?").get(requestId(schedule.scheduleId, runId)) !== undefined) return;
+      if (outcome.status !== "failed" || database.prepare("SELECT 1 FROM invocations WHERE attachment_id = ? AND client_request_id = ?").get(attachment.attachment_id, requestId(schedule.scheduleId, runId)) !== undefined) return;
       refused(schedule.scheduleId, runId, outcome.reason, outcome.message, new Date().toISOString());
       projectionChanged(database);
     }, (error: unknown) => console.error(JSON.stringify({ event: "schedule_run_failed", message: error instanceof Error ? error.message : String(error) })));
@@ -237,7 +246,7 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
     case "make_live": case "resume": {
       const version = liveVersion(schedule.tool);
       if (version === undefined) return "Make the tool live first. A schedule runs only a live tool.";
-      return updateSchedule(database, id, change.op === "make_live" ? ["proposed"] : ["paused"], { status: "live", version, pauseReason: null, failures: 0, nextAt: next(schedule.when) }, at) ? undefined : changed;
+      return updateSchedule(database, id, change.op, change.op === "make_live" ? ["proposed"] : ["paused"], { status: "live", version, pauseReason: null, failures: 0, nextAt: next(schedule.when) }, at) ? undefined : changed;
     }
     case "edit": {
       const input = change.input === undefined ? undefined : scheduleInput(change.input);
@@ -247,11 +256,11 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
       const tool = change.action === undefined ? undefined : listBuiltTools(database).filter((item) => item.name === schedule.tool).sort((one, two) => Number(two.status === "live") - Number(one.status === "live"))[0];
       const called = tool === undefined ? undefined : actionKey(tool, change.action);
       if (typeof called === "string") return called;
-      return updateSchedule(database, id, ["proposed", "live", "paused"], { ...(input === undefined ? {} : { input }), ...(called === undefined ? {} : { action: change.action }), when, ...(schedule.status === "live" ? { nextAt: next(when) } : {}) }, at) ? undefined : changed;
+      return updateSchedule(database, id, "edit", ["proposed", "live", "paused"], { ...(input === undefined ? {} : { input }), ...(called === undefined ? {} : { action: change.action }), when, ...(schedule.status === "live" ? { nextAt: next(when) } : {}) }, at) ? undefined : changed;
     }
     case "run_now":
       if (openScheduleRuns(database).some((run) => run.scheduleId === id)) return "A run is still going. Wait for it to finish.";
-      return updateSchedule(database, id, ["live"], { nextAt: at }, at) ? undefined : "Turn the schedule on first.";
+      return updateSchedule(database, id, "run_now", ["live"], { nextAt: at }, at) ? undefined : "Turn the schedule on first.";
     case "stop": {
       // Stop only takes power away: a waiting run is withdrawn, a running one fails at its next step, wait or change.
       const run = openScheduleRuns(database).find((item) => item.scheduleId === id);
@@ -259,22 +268,21 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
       const invocation = run.invocationId === null ? undefined : database.prepare("SELECT lifecycle_state, continuation_id FROM invocations WHERE invocation_id = ?").get(run.invocationId) as { lifecycle_state: string; continuation_id: string | null } | undefined;
       if (invocation?.lifecycle_state === "approval_pending" && invocation.continuation_id !== null) {
         cancelInvocationApproval(database, { invocationId: run.invocationId!, continuationId: invocation.continuation_id }, at);
-        updateScheduleRun(database, run.runId, { result: "stopped", reason: "You stopped this run before it began." }, at);
+        updateScheduleRun(database, run.runId, "withdraw", { result: "stopped", reason: "You stopped this run before it began." }, at);
         return undefined;
       }
       if (run.invocationId === null) return "This run is starting. Try again in a moment.";
       if (!runStopped(database, run.invocationId)) { stopRun(database, run.invocationId, at); wakeRun(run.invocationId); }
       return undefined;
     }
-    case "pause": return updateSchedule(database, id, ["live"], { status: "paused", pauseReason: null, nextAt: null }, at) ? undefined : changed;
-    case "decline": return updateSchedule(database, id, ["proposed"], { status: "declined" }, at) ? undefined : changed;
+    case "pause": return updateSchedule(database, id, "pause", ["live"], { status: "paused", pauseReason: null, nextAt: null }, at) ? undefined : changed;
+    case "decline": return updateSchedule(database, id, "decline", ["proposed"], { status: "declined" }, at) ? undefined : changed;
     case "remove": {
-      if (!updateSchedule(database, id, ["proposed", "live", "paused", "declined"], { status: "removed", nextAt: null }, at)) return changed;
-      // A run that waits for an answer goes with its schedule; a run already sending finishes.
-      for (const run of openScheduleRuns(database).filter((item) => item.scheduleId === id && item.result === "waiting" && item.invocationId !== null)) {
-        const continuation = (database.prepare("SELECT continuation_id FROM invocations WHERE invocation_id = ?").get(run.invocationId) as { continuation_id: string | null } | undefined)?.continuation_id;
-        if (continuation != null) cancelInvocationApproval(database, { invocationId: run.invocationId!, continuationId: continuation }, at);
-        updateScheduleRun(database, run.runId, { result: "expired", reason: "You removed the schedule, so this run did not happen." }, at);
+      if (!updateSchedule(database, id, "remove", ["proposed", "live", "paused", "declined"], { status: "removed", nextAt: null }, at)) return changed;
+      // A run that asks for an answer later is withdrawn by the runner when it does.
+      for (const run of openScheduleRuns(database).filter((item) => item.scheduleId === id)) {
+        const invocation = ledgerOf(database, run);
+        if (invocation?.lifecycle_state === "approval_pending") withdrawWaiting(database, run, invocation, at);
       }
       return undefined;
     }

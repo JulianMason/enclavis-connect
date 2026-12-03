@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { pauseSchedulesForTool } from "./schedule-store.js";
+import { pauseSchedulesForTool, renameScheduleTool } from "./schedule-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import type { BuiltToolActionV1, BuiltToolNeedV1, BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { actionWords, toolWords } from "../../contracts/operation-label.js";
@@ -202,7 +202,7 @@ export const renameBuiltTool = (db: DatabaseSync, name: string, to: string, at: 
     if (db.prepare("SELECT 1 AS hit FROM built_tool_versions WHERE name = ?").get(to) !== undefined) { db.exec("ROLLBACK"); return "Another built tool has that name. Choose a different one."; }
     if (db.prepare("UPDATE built_tool_versions SET name = ? WHERE name = ?").run(to, name).changes === 0) { db.exec("ROLLBACK"); return "This tool changed. Look again."; }
     db.prepare("UPDATE built_tool_events SET name = ? WHERE name = ?").run(to, name);
-    db.prepare("UPDATE schedules SET tool_name = ? WHERE tool_name = ?").run(to, name);
+    renameScheduleTool(db, name, to);
     db.prepare("UPDATE trial_runs SET tool_name = ? WHERE tool_name = ?").run(to, name);
     const built = listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
     if (built !== undefined) {
