@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { defaultToolkitId, type CanaryStopV1 } from "../../contracts/types.js";
 import { rejectPendingForAttachmentRelease } from "./invocation-store.js";
+import { attachmentRepairRequired } from "./attachment-repair-store.js";
+import { readUntilAuthorityWrite } from "./authority-reads.js";
 import { projectionChanged } from "./projection-changes.js";
 
 /**
@@ -136,6 +138,10 @@ const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_pa
 /** Every attachment that still holds an agent's configuration, staged or settled. */
 export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
   (db.prepare(`SELECT ${columns} FROM attachments WHERE lifecycle_state <> 'detached' ORDER BY created_at, attachment_id`).all() as unknown as RawRow[]).map(toRow);
+
+/** Whether this attachment generation may still call: live, and not left needing repair. */
+export const attachmentStaysCurrent = (db: DatabaseSync, attachmentId: string, generation: number): (() => boolean) =>
+  readUntilAuthorityWrite(db, () => liveAttachments(db).some((row) => row.attachmentId === attachmentId && row.generation === generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) && !attachmentRepairRequired(db, attachmentId, generation));
 
 /** The unfinished changes a start must finish or undo. */
 export const stagedAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
