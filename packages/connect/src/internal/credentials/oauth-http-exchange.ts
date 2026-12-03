@@ -1,3 +1,5 @@
+import { createPrivateKey, sign } from "node:crypto";
+
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operations.js";
 
@@ -6,7 +8,8 @@ const grantEndedCodes = new Set(["invalid_grant", "refresh_token_already_used", 
 
 /** An OAuth endpoint answered, so the request's effect is known even if it failed. Only a grant ended answer below 500 ends the grant. */
 export class KnownOAuthExchangeFailure extends Error {
-  constructor(message: string, readonly grantEnded = false) { super(message); }
+  /** code is the provider's own error code, as a device sign in reads "authorization_pending" or "slow_down". */
+  constructor(message: string, readonly grantEnded = false, readonly code?: string) { super(message); }
 }
 
 const errorCode = (body: string): string | undefined => {
@@ -61,6 +64,15 @@ const codexAccountIdFromToken = (idToken: unknown): string | undefined => {
   return nested ?? validAccountId(payload["https://api.openai.com/auth.chatgpt_account_id"]);
 };
 
+/** RFC 7523 as Google service accounts use it: the account's email asks the token address for its scopes, signed with its private key. */
+const serviceAccountAssertion = (request: { readonly clientId: string; readonly clientSecret: string; readonly scopes: readonly string[]; readonly tokenEndpoint: string }): string => {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const issued = Math.floor(Date.now() / 1000);
+  const unsigned = `${part({ alg: "RS256", typ: "JWT" })}.${part({ iss: request.clientId, scope: request.scopes.join(" "), aud: request.tokenEndpoint, iat: issued, exp: issued + 3600 })}`;
+  try { return `${unsigned}.${sign("sha256", Buffer.from(unsigned), createPrivateKey({ key: Buffer.from(request.clientSecret, "base64"), format: "der", type: "pkcs8" })).toString("base64url")}`; }
+  catch { throw new KnownOAuthExchangeFailure("Connect could not read the private key in the service account key."); }
+};
+
 /**
  * The one token-exchange transport used by Connections.  It has no automatic
  * refresh, redirect following or retry: the durable operation owner is the
@@ -72,11 +84,15 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const accessField = ["access", "_token"].join("");
   const refreshField = ["refresh", "_token"].join("");
   const refreshGrant = ["refresh", "_token"].join("");
-  const isClaude = request.subscriptionProfile === "claude_subscription" && request.kind !== "client_credentials";
-  const form = request.kind === "client_credentials"
+  const isClaude = request.subscriptionProfile === "claude_subscription" && request.kind !== "client_credentials" && request.kind !== "device_code";
+  const form = request.kind === "client_credentials" && request.clientAuthentication === "jwt_bearer"
+    ? new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: serviceAccountAssertion(request) }).toString()
+    : request.kind === "client_credentials"
     ? new URLSearchParams({ grant_type: "client_credentials", ...(request.scopes.length === 0 ? {} : { scope: request.scopes.join(" ") }), ...(request.audience === undefined ? {} : { audience: request.audience }), ...(request.clientAuthentication === "body" ? { client_id: request.clientId, client_secret: request.clientSecret } : {}) }).toString()
     : request.kind === "authorization_code"
     ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
+    : request.kind === "device_code"
+    ? new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: request.clientId, device_code: request.deviceCode }).toString()
     : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), [refreshGrant]: request.refreshToken, ...(request.subscriptionProfile === "codex_subscription" ? { scope: "openid profile email" } : {}) }).toString();
   if (request.kind === "client_credentials" && !mayCarryCredential(request.tokenEndpoint)) throw new KnownOAuthExchangeFailure("The token address must start with https, or be on this computer.");
   const response = await sendOutbound({
@@ -93,9 +109,9 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   // payload, so an error page never obscures the actual OAuth outcome.
   if (request.kind === "client_credentials" && (response.status < 200 || response.status >= 300)) {
     const words = providerWords(response.body);
-    throw new KnownOAuthExchangeFailure(words === undefined ? `The token address refused the client ID and secret (HTTP ${response.status}).` : `The token address said ${words.replace(/[.!]?$/, ".")}`);
+    throw new KnownOAuthExchangeFailure(words === undefined ? `The token address refused the ${request.clientAuthentication === "jwt_bearer" ? "service account key" : "client ID and secret"} (HTTP ${response.status}).` : `The token address said ${words.replace(/[.!]?$/, ".")}`);
   }
-  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(`OAuth token endpoint rejected the ${request.kind === "authorization_code" ? "authorization code" : "refresh token"}`, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""));
+  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(`OAuth token endpoint rejected the ${request.kind === "authorization_code" ? "authorization code" : request.kind === "device_code" ? "device code" : "refresh token"}`, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""), errorCode(response.body));
   let body: Record<string, unknown>;
   try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("OAuth token endpoint returned invalid JSON"); }
   const accessToken = body[accessField];
@@ -112,6 +128,29 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   if (request.subscriptionProfile !== "codex_subscription") return grant;
   const accountId = validAccountId(body.account_id) ?? codexAccountIdFromToken(body.id_token);
   return accountId === undefined ? grant : { ...grant, accountId };
+};
+
+/** RFC 8628 3.1: asks for a device code. The person opens the returned page, which already carries the short code, and signs in there. */
+export const requestDeviceAuthorization = async (request: { readonly endpoint: string; readonly clientId: string; readonly scopes: readonly string[] }): Promise<{ readonly deviceCode: string; readonly verificationUrl: string; readonly intervalSeconds: number; readonly expiresInSeconds: number }> => {
+  const response = await sendOutbound({
+    url: request.endpoint,
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams({ client_id: request.clientId, ...(request.scopes.length === 0 ? {} : { scope: request.scopes.join(" ") }) }).toString(),
+    timeoutMs: 15_000,
+    overallTimeoutMs: 30_000,
+    maximumBytes: 16 * 1024,
+  });
+  const words = response.status < 200 || response.status >= 300 ? providerWords(response.body) : undefined;
+  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(words === undefined ? `The sign in address refused to start (HTTP ${response.status}).` : `The sign in address said ${words.replace(/[.!]?$/, ".")}`);
+  let body: Record<string, unknown>;
+  try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("The sign in address did not answer in a form Connect reads."); }
+  const page = typeof body.verification_uri_complete === "string" ? body.verification_uri_complete : undefined;
+  let pageUrl: URL | undefined;
+  try { pageUrl = page === undefined ? undefined : new URL(page); } catch { pageUrl = undefined; }
+  if (typeof body.device_code !== "string" || body.device_code.length === 0 || body.device_code.length > 2048 || pageUrl?.protocol !== "https:") throw new KnownOAuthExchangeFailure("The sign in address did not give a page to sign in on.");
+  const seconds = (value: unknown, fallback: number, most: number): number => typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, most) : fallback;
+  return { deviceCode: body.device_code, verificationUrl: pageUrl.toString(), intervalSeconds: seconds(body.interval, 5, 60), expiresInSeconds: seconds(body.expires_in, 600, 1800) };
 };
 
 /** RFC 7009 token revocation: one form POST, no retry. A 2xx answer means the provider ended the token; any other answer is a known failure. */

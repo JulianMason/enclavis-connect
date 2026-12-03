@@ -312,7 +312,7 @@ export function ThingPanel({
       if (thing.packageControl && onPackageAction && makeWhole) onPackageAction(thing, makeWhole);
       else start(deed.run());
     }}>{page ? null : ICONS["agents"]}<span>{deed.word}</span></button> : null}
-    {linked?.signsInAgain ? <button className={look("main")} type="button" onClick={() => onConnectionIntent!("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>Sign in again</span></button> : null}
+    {(section.key === "connections" || section.key === "models") && thing.control?.signsInAgain && onConnectionIntent ? <button className={look("main")} type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>Sign in again</span></button> : null}
     {(section.key === "connections" || section.key === "models") && thing.control?.edits && onConnectionIntent ? <button className={look("quiet")} type="button" onClick={() => onConnectionIntent("edit", thing)}>{thing.control.edits.environment ? "Change environment" : thing.control.edits.clientCredentials ? "Change client ID or address" : "Change key or address"}</button> : null}
     {page && held && section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <button className="btn" type="button" onClick={() => setRenaming(true)}>Rename</button> : null}
     {harness ? <>
@@ -471,7 +471,7 @@ export function ThingPanel({
           {(section.key === "connections" || section.key === "models") && thing.control?.authorityId === "local"
             ? <ConnectionCheck key={thing.control.connectionId} connectionId={thing.control.connectionId} label={thing.name} lastChecked={thing.control.lastChecked} failed={thing.control.lastCheckFailed} />
             : null}
-          {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one, keeps) => onConnectionIntent("disconnect", one, keeps) : undefined} /> : null}
+          {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one, keeps) => onConnectionIntent("disconnect", one, keeps) : undefined} onSignInAgain={onConnectionIntent ? (one) => onConnectionIntent("reauthorize", one) : undefined} /> : null}
         </dl>
         {/* Who may use which tools, what always runs, and the tokens: each a list of its own under the facts. */}
         {scoped && thing.accessControl ? <ToolScopeRows control={thing.accessControl} title={section.key === "agents" ? "Tool access" : "Harness access"} onChange={onAccessIntent ? () => onAccessIntent(thing.accessControl!) : undefined} /> : null}

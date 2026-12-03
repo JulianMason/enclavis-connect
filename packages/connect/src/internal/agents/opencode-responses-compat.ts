@@ -29,6 +29,8 @@ export const needsChatCompatibility = (provider: string, path: string, request: 
     return path === "/v1/responses" && !zenResponsesModel(request.model);
   }
   if (identity === "opencode-go") return path === "/v1/messages" || path === "/v1/responses" && request.model === "glm-5.2";
+  // Moonshot and Vertex AI's OpenAI endpoint serve Chat Completions only, so Responses calls go to them as Chat.
+  if (path === "/v1/responses" && (/^(moonshot|kimi)/.test(identity) || /api\.(moonshot|kimi)\.|aiplatform\.googleapis\.com\/.*\/endpoints\/openapi/i.test(endpoint))) return true;
   return path === "/v1/messages" && identity !== "anthropic" && identity !== "claude" && !/anthropic/i.test(endpoint);
 };
 
@@ -203,6 +205,9 @@ export const responsesToChat = (asked: WireObject): WireObject => {
   const items: readonly WireValue[] = isWireText(asked.input) ? [{ type: "message", role: "user", content: [{ text: asked.input }] }] : isWireArray(asked.input) ? asked.input : [];
   // Chat has no image in a tool message, and its tool messages must follow their calls unbroken.
   let toolImages: WireObject[] = [];
+  // A reasoning item goes back with the assistant turn after it, as some Chat providers (Kimi) require.
+  let reasoning = "";
+  const reasoned = (): WireObject => { const kept = reasoning; reasoning = ""; return kept.length > 0 ? { reasoning_content: kept } : {}; };
   const showToolImages = (): void => { if (toolImages.length > 0) messages.push({ role: "user", content: toolImages }); toolImages = []; };
   for (const item of items) {
     if (!isWireObject(item)) continue;
@@ -214,10 +219,12 @@ export const responsesToChat = (asked: WireObject): WireObject => {
     // empty upstream conversation.
     if (row.type === "message" || (row.type === undefined && (row.role === "assistant" || row.role === "developer" || row.role === "system" || row.role === "user"))) {
       const content = chatParts(row.content, responsesImage) ?? responseContent(row.content);
-      if (content.length > 0) messages.push({ role: row.role === "assistant" ? "assistant" : row.role === "developer" || row.role === "system" ? "system" : "user", content });
+      if (content.length > 0) messages.push({ role: row.role === "assistant" ? "assistant" : row.role === "developer" || row.role === "system" ? "system" : "user", content, ...(row.role === "assistant" ? reasoned() : {}) });
+    } else if (row.type === "reasoning") {
+      reasoning += [...(isWireArray(row.summary) ? row.summary : []), ...(isWireArray(row.content) ? row.content : [])].map((part) => isWireObject(part) && isWireText(part.text) ? part.text : "").join("");
     } else if (row.type === "function_call" && isWireText(row.call_id) && isWireText(row.name)) {
       const namespace = isWireText(row.namespace) ? row.namespace : undefined;
-      messages.push({ role: "assistant", content: null, tool_calls: [{ id: row.call_id, type: "function", function: { name: namespace === undefined ? row.name : `${namespace}__${row.name}`, arguments: isWireText(row.arguments) ? row.arguments : "" } }] });
+      messages.push({ role: "assistant", content: null, tool_calls: [{ id: row.call_id, type: "function", function: { name: namespace === undefined ? row.name : `${namespace}__${row.name}`, arguments: isWireText(row.arguments) ? row.arguments : "" } }], ...reasoned() });
     } else if (row.type === "function_call_output" && isWireText(row.call_id)) {
       const parts = chatParts(row.output, responsesImage);
       const output = parts === undefined ? undefined : toolOutput(parts);
@@ -294,6 +301,7 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
     const text: string[] = [];
     const calls: WireValue[] = [];
     const results: WireValue[] = [];
+    const thought: string[] = [];
     // Text and images in order; images from tool results follow in a user message after them.
     const parts: WireObject[] = [];
     for (const candidate of blocks) {
@@ -302,6 +310,8 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
       const image = messagesImage(block);
       if (image !== undefined) parts.push(image);
       else if (block.type === "text" && isWireText(block.text)) { text.push(block.text); parts.push({ type: "text", text: block.text }); }
+      else if (block.type === "thinking" && isWireText(block.thinking)) thought.push(block.thinking);
+      else if (block.type === "redacted_thinking") continue;
       else if (block.type === "tool_use" && isWireText(block.id) && isWireText(block.name)) calls.push({ id: block.id, type: "function", function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) } });
       else if (block.type === "tool_result" && isWireText(block.tool_use_id)) {
         const shown = chatParts(block.content, messagesImage);
@@ -314,12 +324,13 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
     const images = parts.some((part) => part.type === "image_url");
     if (calls.length > 0 && role !== "assistant") throw new Error("Anthropic tool_use must be in an assistant message");
     if (results.length > 0 && role !== "user") throw new Error("Anthropic tool_result must be in a user message");
-    if (calls.length > 0) messages.push({ role: "assistant", content: text.join("") || null, tool_calls: calls });
+    const reasoning = role === "assistant" && thought.length > 0 ? { reasoning_content: thought.join("") } : {};
+    if (calls.length > 0) messages.push({ role: "assistant", content: text.join("") || null, tool_calls: calls, ...reasoning });
     // Tool results are their own Chat messages.  A following text block is
     // retained as a distinct user message so it cannot be mistaken for a
     // tool result by an OpenAI-compatible upstream.
     messages.push(...results);
-    if (calls.length === 0 && (text.length > 0 || images)) messages.push({ role, content: images ? parts : text.join("") });
+    if (calls.length === 0 && (text.length > 0 || images)) messages.push({ role, content: images ? parts : text.join(""), ...reasoning });
   }
   const converted: WireObject = { model: asked.model, stream: true, messages };
   if (isWireNumber(asked.max_tokens)) converted.max_tokens = asked.max_tokens;
@@ -356,6 +367,7 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
   const first = chunks.find((chunk) => isWireText(chunk.id));
   const id = isWireText(first?.id) ? `msg_${first.id}` : `msg_${randomBytes(12).toString("hex")}`;
   const textByChoice = new Map<number, string>();
+  let thinking = "";
   // Chat's tool-call index is scoped to a choice and may begin at a non-zero
   // value.  It is an identity for assembling fragments, never the outbound
   // Anthropic content-block index.
@@ -369,6 +381,8 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
     if (!isWireObject(row.delta)) continue;
     const delta = row.delta;
     if (isWireText(delta.content)) textByChoice.set(choiceIndex, `${textByChoice.get(choiceIndex) ?? ""}${delta.content}`);
+    const reasoning = delta.reasoning_content ?? delta.reasoning;
+    if (choiceIndex === 0 && isWireText(reasoning)) thinking += reasoning;
     if (isWireArray(delta.tool_calls)) for (const candidate of delta.tool_calls) {
       if (!isWireObject(candidate)) continue;
       const call = candidate;
@@ -397,6 +411,8 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
   const startUsage = { input_tokens: isWireNumber(usage.input_tokens) ? usage.input_tokens - cachedInput : 0, output_tokens: 0, ...(cachedInput > 0 ? { cache_read_input_tokens: cachedInput } : {}) };
   let output = event("message_start", { message: { id, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: startUsage } });
   let index = 0;
+  // Chat gives no signature for its reasoning, so the block carries an empty one.
+  if (thinking.length > 0) { output += event("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } }); output += event("content_block_delta", { index, delta: { type: "thinking_delta", thinking } }); output += event("content_block_stop", { index }); index += 1; }
   for (const [, text] of [...textByChoice.entries()].filter(([, value]) => value.length > 0).sort(([left], [right]) => left - right)) { output += event("content_block_start", { index, content_block: { type: "text", text: "" } }); output += event("content_block_delta", { index, delta: { type: "text_delta", text } }); output += event("content_block_stop", { index }); index += 1; }
   for (const call of [...calls.values()].sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex)) { output += event("content_block_start", { index, content_block: { type: "tool_use", id: call.id, name: call.name, input: {} } }); output += event("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: call.arguments } }); output += event("content_block_stop", { index }); index += 1; }
   return output + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: usage?.output_tokens ?? 0 } }) + event("message_stop", {});
@@ -428,6 +444,7 @@ export const chatToMessage = (body: string, asked: WireObject): WireObject => {
       if (block === undefined) continue;
       const delta = event.payload.delta;
       if (block.type === "text" && isWireText(delta.text)) block.text = `${isWireText(block.text) ? block.text : ""}${delta.text}`;
+      if (block.type === "thinking" && isWireText(delta.thinking)) block.thinking = `${isWireText(block.thinking) ? block.thinking : ""}${delta.thinking}`;
       if (block.type === "tool_use" && isWireText(delta.partial_json)) partialInputs.set(index, `${partialInputs.get(index) ?? ""}${delta.partial_json}`);
     }
     if (event.event === "message_delta" && isWireObject(event.payload.delta)) {
@@ -496,6 +513,7 @@ export const chatToResponses = (body: string, asked: WireObject, state?: ModelCo
   // one call and joins its arguments with another. CLIProxyAPI's conformance
   // fixtures exercise exactly this collision.
   const calls = new Map<string, { choiceIndex: number; callIndex: number; id?: string; name: string; arguments: string }>();
+  let thinking = "";
   for (const chunk of chunks) {
     const choices = isWireArray(chunk.choices) ? chunk.choices : [];
     for (const choice of choices) {
@@ -504,6 +522,8 @@ export const chatToResponses = (body: string, asked: WireObject, state?: ModelCo
       if (!isWireObject(choice.delta)) continue;
       const row = choice.delta;
       if (isWireText(row.content)) textByChoice.set(choiceIndex, `${textByChoice.get(choiceIndex) ?? ""}${row.content}`);
+      const reasoning = row.reasoning_content ?? row.reasoning;
+      if (choiceIndex === 0 && isWireText(reasoning)) thinking += reasoning;
       if (isWireArray(row.tool_calls)) for (const call of row.tool_calls) if (isWireObject(call)) {
         const functionValue = isWireObject(call.function) ? call.function : undefined;
         const callIndex = isWireNumber(call.index) && Number.isInteger(call.index) && call.index >= 0 ? call.index : 0;
@@ -521,11 +541,24 @@ export const chatToResponses = (body: string, asked: WireObject, state?: ModelCo
     if (state !== undefined) state.failed = true;
     return output + event("response.failed", { response: { ...base, status: "failed", error } });
   }
+  // A Chat provider's reasoning comes first, as a Responses reasoning item with the text as its summary.
+  const reasoned: WireValue[] = [];
+  if (thinking.length > 0) {
+    const item: WireObject = { id: `rs_${id}`, type: "reasoning", summary: [] };
+    const part = { type: "summary_text", text: thinking };
+    output += event("response.output_item.added", { output_index: 0, item });
+    output += event("response.reasoning_summary_part.added", { output_index: 0, item_id: item.id, summary_index: 0, part: { type: "summary_text", text: "" } });
+    output += event("response.reasoning_summary_text.delta", { output_index: 0, item_id: item.id, summary_index: 0, delta: thinking });
+    output += event("response.reasoning_summary_text.done", { output_index: 0, item_id: item.id, summary_index: 0, text: thinking });
+    output += event("response.reasoning_summary_part.done", { output_index: 0, item_id: item.id, summary_index: 0, part });
+    reasoned.push({ ...item, summary: [part] });
+    output += event("response.output_item.done", { output_index: 0, item: reasoned[0] });
+  }
   const completeCalls = [...calls.values()].sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex);
   if (completeCalls.length > 0) {
     const declarations = responseToolDeclarations(asked);
-    const completed: WireValue[] = [];
-    let outputIndex = 0;
+    const completed: WireValue[] = [...reasoned];
+    let outputIndex = reasoned.length;
     // A chat stream can carry text in one choice and a tool call in another.
     // Preserve both as distinct Responses output items; choosing only the tool
     // branch silently drops assistant text before a valid invocation.
@@ -565,15 +598,15 @@ export const chatToResponses = (body: string, asked: WireObject, state?: ModelCo
   }
   const text = [...textByChoice.entries()].sort(([left], [right]) => left - right).map(([, value]) => value).join("");
   const item: WireObject = { id: `msg_${id}`, type: "message", role: "assistant", status: "in_progress", content: [] };
-  output += event("response.output_item.added", { output_index: 0, item });
-  output += event("response.content_part.added", { output_index: 0, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
-  output += event("response.output_text.delta", { output_index: 0, item_id: item.id, content_index: 0, delta: text });
+  output += event("response.output_item.added", { output_index: reasoned.length, item });
+  output += event("response.content_part.added", { output_index: reasoned.length, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
+  output += event("response.output_text.delta", { output_index: reasoned.length, item_id: item.id, content_index: 0, delta: text });
   const done = { ...item, status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
-  output += event("response.output_text.done", { output_index: 0, item_id: item.id, content_index: 0, text });
-  output += event("response.content_part.done", { output_index: 0, item_id: item.id, content_index: 0, part: done.content[0] });
-  output += event("response.output_item.done", { output_index: 0, item: done });
+  output += event("response.output_text.done", { output_index: reasoned.length, item_id: item.id, content_index: 0, text });
+  output += event("response.content_part.done", { output_index: reasoned.length, item_id: item.id, content_index: 0, part: done.content[0] });
+  output += event("response.output_item.done", { output_index: reasoned.length, item: done });
   if (state !== undefined) { state.succeeded = true; state.failed = false; }
-  return output + event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
+  return output + event("response.completed", { response: { ...base, status: "completed", output: [...reasoned, done], tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
 };
 
 /** Rebuild one ordinary OpenAI Responses object from the compatible stream. */

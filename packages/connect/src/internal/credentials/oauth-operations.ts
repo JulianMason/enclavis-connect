@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "./os-credential-store.js";
-import { KnownOAuthExchangeFailure, revokeOAuthToken } from "./oauth-http-exchange.js";
+import { KnownOAuthExchangeFailure, requestDeviceAuthorization, revokeOAuthToken } from "./oauth-http-exchange.js";
 import { normalizeOAuthSubscriptionProfile } from "./oauth-profile.js";
 import type { OAuthAuthorizationParametersV1, OAuthSubscriptionProfile } from "../../contracts/types.js";
 
@@ -25,6 +25,8 @@ export interface OAuthBeginRequest {
   readonly authorizationParameters?: OAuthAuthorizationParametersV1;
   /** Connect derives this from the staging connection before any token exists. */
   readonly grantLocator?: CredentialLocator;
+  /** RFC 8628: authorizationEndpoint is the device authorization address, and the person signs in on the page it names. Nothing listens on this Mac. */
+  readonly grant?: "device_code";
 }
 
 /** What a machine to machine sign in sends to its token address. It lives only in Keychain once saved. */
@@ -34,13 +36,14 @@ export interface OAuthClientCredentials {
   readonly clientSecret: string;
   readonly scopes: readonly string[];
   readonly audience?: string;
-  readonly clientAuthentication: "basic" | "body";
+  readonly clientAuthentication: "basic" | "body" | "jwt_bearer";
 }
 
 export type OAuthExchangeRequest =
   | ({ readonly kind: "client_credentials"; readonly subscriptionProfile: OAuthSubscriptionProfile } & OAuthClientCredentials)
   | { readonly kind: "authorization_code"; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret?: string; readonly redirectUri: string; readonly code: string; readonly codeVerifier: string; readonly state?: string }
-  | { readonly kind: "refresh_token"; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret?: string; readonly refreshToken: string };
+  | { readonly kind: "refresh_token"; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret?: string; readonly refreshToken: string }
+  | { readonly kind: "device_code"; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly tokenEndpoint: string; readonly clientId: string; readonly deviceCode: string };
 
 export interface OAuthGrantMaterial {
   readonly accessToken: string;
@@ -204,7 +207,7 @@ interface StoredGrant extends OAuthGrantMaterial {
   readonly grant?: "client_credentials";
   readonly scopes?: readonly string[];
   readonly audience?: string;
-  readonly clientAuthentication?: "basic" | "body";
+  readonly clientAuthentication?: "basic" | "body" | "jwt_bearer";
   readonly tokenEndpoint?: string;
   readonly clientId?: string;
   readonly clientSecret?: string;
@@ -231,7 +234,7 @@ const storedGrant = (value: string | undefined): StoredGrant | undefined => {
     if (candidate.tokenEndpoint !== undefined && (typeof candidate.tokenEndpoint !== "string" || safeUrl(candidate.tokenEndpoint, true) === undefined)) return undefined;
     if (candidate.revocationEndpoint !== undefined && (typeof candidate.revocationEndpoint !== "string" || safeUrl(candidate.revocationEndpoint, true) === undefined)) return undefined;
     if (candidate.clientId !== undefined && (typeof candidate.clientId !== "string" || candidate.clientId.length === 0 || candidate.clientId.length > 512)) return undefined;
-    if (candidate.clientSecret !== undefined && (typeof candidate.clientSecret !== "string" || candidate.clientSecret.length === 0 || candidate.clientSecret.length > 512 || /[\r\n]/.test(candidate.clientSecret))) return undefined;
+    if (candidate.clientSecret !== undefined && (typeof candidate.clientSecret !== "string" || candidate.clientSecret.length === 0 || candidate.clientSecret.length > 8192 || /[\r\n]/.test(candidate.clientSecret))) return undefined;
     return { ...candidate, ...(candidate.expiresAt === undefined ? { expiresAt: accessTokenExpiry(candidate.accessToken) } : {}) } as unknown as StoredGrant;
   } catch { return undefined; }
 };
@@ -243,7 +246,7 @@ const plainText = (value: unknown, limit: number): value is string => typeof val
 /** The one check for client credentials, as typed and as stored. A token address may be https or this computer only. */
 const validClientCredentials = (value: Partial<Record<keyof OAuthClientCredentials, unknown>>): OAuthClientCredentials | undefined => {
   const scopes = Array.isArray(value.scopes) ? [...new Set(value.scopes.map((scope) => typeof scope === "string" ? scope.trim() : ""))] : undefined;
-  if (!plainText(value.tokenEndpoint, maximumTextLength) || safeUrl(value.tokenEndpoint, true) === undefined || !plainText(value.clientId, 512) || !plainText(value.clientSecret, 512) || value.audience !== undefined && !plainText(value.audience, maximumTextLength) || value.clientAuthentication !== "basic" && value.clientAuthentication !== "body" || scopes === undefined || scopes.length > 32 || scopes.some((scope) => !plainText(scope, 256) || /\s/.test(scope))) return undefined;
+  if (!plainText(value.tokenEndpoint, maximumTextLength) || safeUrl(value.tokenEndpoint, true) === undefined || !plainText(value.clientId, 512) || !plainText(value.clientSecret, value.clientAuthentication === "jwt_bearer" ? 8192 : 512) || value.audience !== undefined && !plainText(value.audience, maximumTextLength) || value.clientAuthentication !== "basic" && value.clientAuthentication !== "body" && value.clientAuthentication !== "jwt_bearer" || scopes === undefined || scopes.length > 32 || scopes.some((scope) => !plainText(scope, 256) || /\s/.test(scope))) return undefined;
   return { tokenEndpoint: value.tokenEndpoint, clientId: value.clientId.trim(), clientSecret: value.clientSecret, scopes, ...(value.audience === undefined ? {} : { audience: value.audience }), clientAuthentication: value.clientAuthentication };
 };
 
@@ -428,19 +431,65 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     }
   };
 
+  /**
+   * A device sign in has no callback, so each status read asks the token address once, no sooner than the provider's interval.
+   * The ask goes out under the dispatch fence; a pending or slow down answer puts the operation back to waiting.
+   */
+  const nextDevicePoll = new Map<string, number>();
+  const pollDevice = async (operationId: string): Promise<void> => {
+    const row = rowFor(database, operationId);
+    if (row?.lifecycleState !== "pending_callback" || !row.operationLocator || !row.grantLocator || Date.parse(row.expiresAt) <= now().getTime() || (nextDevicePoll.get(operationId) ?? 0) > now().getTime()) return;
+    let privateState: { grant?: unknown; deviceCode?: unknown; tokenEndpoint?: unknown; clientId?: unknown; intervalSeconds?: unknown; revocationEndpoint?: unknown };
+    try { privateState = JSON.parse(await credentials.read({ kind: "oauth_operation", account: row.operationLocator }) ?? "{}") as typeof privateState; } catch { return; }
+    if (privateState.grant !== "device_code" || typeof privateState.deviceCode !== "string" || typeof privateState.tokenEndpoint !== "string" || typeof privateState.clientId !== "string") return;
+    const interval = (typeof privateState.intervalSeconds === "number" ? privateState.intervalSeconds : 5) * 1000;
+    if (Number(database.prepare("UPDATE oauth_operations SET lifecycle_state = 'dispatching', updated_at = ? WHERE operation_id = ? AND lifecycle_state = 'pending_callback'").run(now().toISOString(), operationId).changes) !== 1) return;
+    try {
+      const grant = await exchange({ kind: "device_code", subscriptionProfile: row.subscriptionProfile, tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId, deviceCode: privateState.deviceCode });
+      if (!grant.accessToken || grant.accessToken.length > 16_384 || (grant.refreshToken !== undefined && grant.refreshToken.length > 16_384)) throw new Error("OAuth exchange returned invalid grant material");
+      await credentials.put({ kind: "oauth_grant", account: row.grantLocator }, JSON.stringify({ ...grant, tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId, ...(typeof privateState.revocationEndpoint === "string" ? { revocationEndpoint: privateState.revocationEndpoint } : {}) }));
+      nextDevicePoll.delete(operationId);
+      if (!mark(operationId, "succeeded", undefined, ["dispatching"])) return;
+      try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* reconcile removes the transient record later */ }
+    } catch (error) {
+      const code = error instanceof KnownOAuthExchangeFailure ? error.code : undefined;
+      if (code === "authorization_pending" || code === "slow_down") {
+        nextDevicePoll.set(operationId, now().getTime() + interval + (code === "slow_down" ? 5000 : 0));
+        mark(operationId, "pending_callback", undefined, ["dispatching"]);
+        return;
+      }
+      nextDevicePoll.delete(operationId);
+      try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* the durable fence remains */ }
+      try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
+      const known = error instanceof KnownOAuthExchangeFailure;
+      if (code === "expired_token") mark(operationId, "expired", undefined, ["dispatching"]);
+      else mark(operationId, known ? "failed" : "effect_unknown", !known ? "effect_unknown" : code === "access_denied" ? "provider_denied" : "exchange_failed", ["dispatching"]);
+    }
+  };
+  /** Only a sign in still waiting is polled, so a callback mid exchange never holds a reader behind its lease. */
+  const pollIfWaiting = async (operationId: string): Promise<void> => {
+    if (rowFor(database, operationId)?.lifecycleState === "pending_callback") await withOperationLease(operationId, () => pollDevice(operationId)).catch(() => undefined);
+  };
+  const latestAuthorization = (connectionId: string): string | undefined => {
+    const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown } | undefined;
+    return typeof raw?.operation_id === "string" ? raw.operation_id : undefined;
+  };
+
   owner = {
     pendingSubscriptionProfiles,
     begin: async (request) => {
       const prepared = valid(request);
       if (!prepared) throw new Error("Connect refused an invalid OAuth authorization request");
       const operationId = newId();
+      // The device code is asked for first: until a page exists there is nothing to record or clean up.
+      const device = request.grant === "device_code" ? await requestDeviceAuthorization({ endpoint: prepared.authorization.toString(), clientId: prepared.clientId, scopes: prepared.scopes }) : undefined;
       return await withOperationLease(operationId, async () => {
         const state = bytes(random);
         const codeVerifier = bytes(random);
         const challenge = createHash("sha256").update(codeVerifier).digest("base64url");
         const operationLocator = credentialLocator(operationId, "oauth_operation", 1);
         const grantLocator = request.grantLocator ?? credentialLocator(operationId, "oauth_grant", 1);
-        const expiresAt = new Date(now().getTime() + authorizationLifetimeMs).toISOString();
+        const expiresAt = new Date(now().getTime() + (device === undefined ? authorizationLifetimeMs : device.expiresInSeconds * 1000)).toISOString();
         const requestDigest = digest(JSON.stringify({ connectionId: request.connectionId ?? null, provider: prepared.provider, subscriptionProfile: prepared.subscriptionProfile, authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, redirectUri: prepared.redirect.toString(), scopes: prepared.scopes, authorizationParameters: prepared.authorizationParameters }));
         const stamp = now().toISOString();
         // Name the OS-store entry durably before writing it. If this process dies
@@ -449,13 +498,14 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
         database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, subscription_profile, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'authorize', ?, ?, 'staging', ?, ?, ?, ?, ?, NULL, ?, ?)")
           .run(operationId, request.connectionId ?? null, prepared.provider, prepared.subscriptionProfile, operationLocator.account, grantLocator.account, digest(state), requestDigest, expiresAt, stamp, stamp);
         try {
-          await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, ...(prepared.clientSecret === undefined ? {} : { clientSecret: prepared.clientSecret }), ...(prepared.revocation === undefined ? {} : { revocationEndpoint: prepared.revocation.toString() }), redirectUri: prepared.redirect.toString(), scopes: prepared.scopes, authorizationParameters: prepared.authorizationParameters }));
+          await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, ...(device === undefined ? {} : { grant: "device_code", deviceCode: device.deviceCode, verificationUrl: device.verificationUrl, intervalSeconds: device.intervalSeconds }), authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, ...(prepared.clientSecret === undefined ? {} : { clientSecret: prepared.clientSecret }), ...(prepared.revocation === undefined ? {} : { revocationEndpoint: prepared.revocation.toString() }), redirectUri: prepared.redirect.toString(), scopes: prepared.scopes, authorizationParameters: prepared.authorizationParameters }));
           if (!mark(operationId, "pending_callback", undefined, ["staging"])) throw new Error("Connect could not start its OAuth operation");
         } catch (error) {
           try { await credentials.remove(operationLocator); } catch { /* original durable failure is clearer */ }
           mark(operationId, "failed", "exchange_failed", ["staging"]);
           throw error;
         }
+        if (device !== undefined) return { status: "authorization_pending", operationId, provider: prepared.provider, subscriptionProfile: prepared.subscriptionProfile, expiresAt, authorizationUrl: device.verificationUrl };
         prepared.authorization.searchParams.set("response_type", "code");
         prepared.authorization.searchParams.set("client_id", prepared.clientId);
         prepared.authorization.searchParams.set("redirect_uri", prepared.redirect.toString());
@@ -479,23 +529,26 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     },
 
     statusForConnection: async (connectionId) => {
-      const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown } | undefined;
-      if (typeof raw?.operation_id !== "string") return { status: "rejected", reason: "unknown_operation" };
+      const operationId = latestAuthorization(connectionId);
+      if (operationId === undefined) return { status: "rejected", reason: "unknown_operation" };
       // A sign in page past its time ends here, so Sign in again starts a fresh one rather than handing back the stale address.
-      const operationId = raw.operation_id;
       await withOperationLease(operationId, () => expireAuthorization(operationId)).catch(() => undefined);
+      await pollIfWaiting(operationId);
       return await status(operationId);
     },
 
     cancelAuthorization,
 
     challengeForConnection: async (connectionId) => {
+      const latest = latestAuthorization(connectionId);
+      if (latest !== undefined) await pollIfWaiting(latest);
       const raw = database.prepare("SELECT operation_id, provider, subscription_profile, expires_at, operation_locator FROM oauth_operations WHERE connection_id = ? AND lifecycle_state IN ('pending_callback', 'dispatching') ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown; provider?: unknown; subscription_profile?: unknown; expires_at?: unknown; operation_locator?: unknown } | undefined;
       const subscriptionProfile = normalizeOAuthSubscriptionProfile(typeof raw?.subscription_profile === "string" ? raw.subscription_profile : undefined);
       if (typeof raw?.operation_id !== "string" || typeof raw.provider !== "string" || subscriptionProfile === undefined || typeof raw.expires_at !== "string" || typeof raw.operation_locator !== "string") return undefined;
       const privateValue = await credentials.read({ kind: "oauth_operation", account: raw.operation_locator });
-      let privateState: { state?: unknown; codeVerifier?: unknown; authorizationEndpoint?: unknown; clientId?: unknown; redirectUri?: unknown; scopes?: unknown; authorizationParameters?: unknown };
+      let privateState: { state?: unknown; codeVerifier?: unknown; authorizationEndpoint?: unknown; clientId?: unknown; redirectUri?: unknown; scopes?: unknown; authorizationParameters?: unknown; grant?: unknown; verificationUrl?: unknown };
       try { privateState = JSON.parse(privateValue ?? "{}") as typeof privateState; } catch { return undefined; }
+      if (privateState.grant === "device_code") return typeof privateState.verificationUrl === "string" ? { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, subscriptionProfile, expiresAt: raw.expires_at, authorizationUrl: privateState.verificationUrl } : undefined;
       if (typeof privateState.state !== "string" || typeof privateState.codeVerifier !== "string" || typeof privateState.authorizationEndpoint !== "string" || typeof privateState.clientId !== "string" || typeof privateState.redirectUri !== "string" || !Array.isArray(privateState.scopes) || !privateState.scopes.every((scope) => typeof scope === "string")) return undefined;
       const parameterRecord = privateState.authorizationParameters !== undefined && typeof privateState.authorizationParameters === "object" && privateState.authorizationParameters !== null && !Array.isArray(privateState.authorizationParameters)
         ? Object.fromEntries(Object.entries(privateState.authorizationParameters).map(([name, value]) => [name, typeof value === "string" ? value : ""]))

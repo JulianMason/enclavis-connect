@@ -8,7 +8,7 @@ type Row = NonNullable<Thing["signIns"]>[number];
    state, when its service last answered with a way to ask again, and its
    own way out. Removing one leaves the others in place, and the
    confirm says so. */
-export function SignIns({ thing, onRemove }: { thing: Thing; onRemove?: (one: Thing, keeps: string) => void }) {
+export function SignIns({ thing, onRemove, onSignInAgain }: { thing: Thing; onRemove?: (one: Thing, keeps: string) => void; onSignInAgain?: (one: Thing) => void }) {
   const rows = thing.signIns ?? [];
   if (rows.length < 2) return null;
   const keeps = (left: number) =>
@@ -21,13 +21,13 @@ export function SignIns({ thing, onRemove }: { thing: Thing; onRemove?: (one: Th
     </div>
     <div className="keys">
       <ul aria-label={`${thing.name} sign ins`}>
-        {rows.map((row) => <SignInRow key={row.control.connectionId} row={row} onRemove={onRemove ? (named) => onRemove({ ...thing, name: named, control: row.control, signIns: undefined }, keeps(rows.length - 1)) : undefined} />)}
+        {rows.map((row) => <SignInRow key={row.control.connectionId} row={row} onSignInAgain={onSignInAgain && row.control.signsInAgain ? () => onSignInAgain({ ...thing, name: row.label, control: row.control, signIns: undefined }) : undefined} onRemove={onRemove ? (named) => onRemove({ ...thing, name: named, control: row.control, signIns: undefined }, keeps(rows.length - 1)) : undefined} />)}
       </ul>
     </div>
   </>;
 }
 
-function SignInRow({ row, onRemove }: { row: Row; onRemove?: (named: string) => void }) {
+function SignInRow({ row, onRemove, onSignInAgain }: { row: Row; onRemove?: (named: string) => void; onSignInAgain?: () => void }) {
   const named = `the ${row.way} sign in${row.added ? ` added ${row.added}` : ""}`;
   const local = row.control.authorityId === "local";
   const { busy, said, check, when } = useRecheck(row.control.connectionId, row.label, row.control.lastChecked, row.control.lastCheckFailed);
@@ -46,6 +46,7 @@ function SignInRow({ row, onRemove }: { row: Row; onRemove?: (named: string) => 
             {busy ? "Checking…" : "Check"}
           </button>
         ) : null}
+        {onSignInAgain ? <button type="button" className="field-act" aria-label={`Sign in again for ${named}`} onClick={onSignInAgain}>Sign in again</button> : null}
         {onRemove ? <button type="button" className="field-act" aria-label={`Remove ${named}`} onClick={() => onRemove(named)}>Remove</button> : null}
       </div>
       {said ? <span className={`check-said${said.bad ? " bad" : ""}`} role="status">{said.text}</span> : null}

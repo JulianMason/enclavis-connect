@@ -1528,6 +1528,9 @@
                           "claude_subscription",
                           "generic_oauth"
                         ]
+                      },
+                      "grant": {
+                        "const": "device_code"
                       }
                     }
                   },
@@ -1565,7 +1568,8 @@
                       "clientAuthentication": {
                         "enum": [
                           "basic",
-                          "body"
+                          "body",
+                          "jwt_bearer"
                         ]
                       },
                       "deliveryAudience": {
@@ -1849,6 +1853,9 @@
                           "claude_subscription",
                           "generic_oauth"
                         ]
+                      },
+                      "grant": {
+                        "const": "device_code"
                       }
                     }
                   },
@@ -1886,7 +1893,8 @@
                       "clientAuthentication": {
                         "enum": [
                           "basic",
-                          "body"
+                          "body",
+                          "jwt_bearer"
                         ]
                       },
                       "deliveryAudience": {
@@ -2071,7 +2079,8 @@
                       "clientAuthentication": {
                         "enum": [
                           "basic",
-                          "body"
+                          "body",
+                          "jwt_bearer"
                         ]
                       },
                       "deliveryAudience": {
@@ -3071,6 +3080,9 @@
                       "claude_subscription",
                       "generic_oauth"
                     ]
+                  },
+                  "grant": {
+                    "const": "device_code"
                   }
                 }
               },
@@ -3108,7 +3120,8 @@
                   "clientAuthentication": {
                     "enum": [
                       "basic",
-                      "body"
+                      "body",
+                      "jwt_bearer"
                     ]
                   },
                   "deliveryAudience": {
