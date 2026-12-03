@@ -16,7 +16,8 @@ import { ModelDispatchabilityError, type ModelDeliveryOwnerV1, type ModelPhysica
 import { currentModelAttempt, markConnectionCheck } from "../persistence/invocation-store.js";
 import { answerCompatible, answerNative, type TranslatedCallV1 } from "./model-endpoint-translated.js";
 import { askStreamUsage, refusesStreamUsage, relayModelAnswer } from "./model-endpoint-relay.js";
-import { EndpointRefusal, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, maximumCallsAtOnce, claudeLocalModelAlias, affinityPattern, headers, send, sendRaw, sendArtifact, failure, countsTokensOnly, type AuthenticatedPrincipal, type ModelEndpointOptions, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, refuses, maximumCallsAtOnce, claudeLocalModelAlias, affinityPattern, headers, send, sendRaw, sendArtifact, failure, countsTokensOnly, type AuthenticatedPrincipal, type ModelEndpointOptions, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, normalizeCodexSubscriptionRequest, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import type { CallSlots } from "./model-endpoint-mcp.js";

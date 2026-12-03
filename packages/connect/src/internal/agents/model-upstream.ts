@@ -12,7 +12,8 @@ import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-g
 import { geminiNativeCall } from "./gemini-native.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 import { isWireArray, isWireBoolean, isWireObject, isWireText, type WireObject } from "./wire-value.js";
-import { EndpointRefusal, affinityPattern, beforeDeadline, credentialReadMs, grantWatchMs, maximumAnswerBytes, maximumStreamBytes, providerRequestId, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, affinityPattern, beforeDeadline, credentialReadMs, grantWatchMs, maximumAnswerBytes, maximumStreamBytes, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { providerRequestId } from "./model-usage.js";
 
 /**
  * The headers an agent may have carried upstream, by name.

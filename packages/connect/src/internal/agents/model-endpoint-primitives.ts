@@ -9,12 +9,9 @@ import type { Catalogue } from "../../catalogue/index.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import type { EndpointWitness } from "./canary-witness.js";
-import type { ModelConversionFailure } from "./opencode-responses-compat.js";
-import { isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
-import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
-import { createIncrementalModelEventParser } from "./model-contract.js";
+import { type WireObject } from "./wire-value.js";
 import { type GrantRegister } from "./grants.js";
-import { type ModelDeliveryOwnerV1, type ModelUsageV1, type ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
+import { type ModelDeliveryOwnerV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 
 type AuthenticatedPrincipal =
@@ -91,111 +88,6 @@ const toolNamed = (message: unknown): string | undefined => {
 /** Whether a JSON-RPC answer carries an error rather than a result. */
 const refuses = (value: unknown): boolean =>
   typeof value === "object" && value !== null && (value as { error?: unknown }).error != null;
-
-/**
- * Whether an answer that arrived whole says the model refused.
- *
- * An upstream may report a failure under a 200, and both dialects report it the
- * same way: a body whose top level is an error. A canary counts an answer the
- * agent received, so a refusal dressed as success counts as nothing.
- */
-const bodyRefuses = (body: string): boolean => {
-  try { return refuses(JSON.parse(body) as unknown); } catch {
-    // The OpenCode compatibility seam intentionally buffers chat-completions
-    // SSE so it can translate it to the caller's dialect. A 200 error event
-    // is still a refusal, just like one observed while relaying a native
-    // stream; do not let it satisfy an attachment canary.
-    const watch = createModelStreamRefusalWatch();
-    watch.read(Buffer.from(body));
-    watch.finish();
-    return watch.refused();
-  }
-};
-
-const providerErrorCode = (connection: ModelConnectionRow, path: string, body: string): ProviderNoEffectEvidenceV1 | undefined => {
-  try {
-    const value = parseWireObject(JSON.parse(body));
-    if (value === undefined) return undefined;
-    const error = isWireObject(value.error) ? value.error : undefined;
-    const dialect = path === "/v1/messages" || path === "/messages" ? "anthropic_messages" : path === "/v1/responses" || path === "/responses" ? "openai_responses" : "openai_chat";
-    // Provider is user-supplied metadata. Only the built-in cards with their
-    // exact approved origin/profile establish the vocabulary needed to prove
-    // a no-effect retry; compatible or custom origins remain non-retryable.
-    const certified = connection.provider === "OpenAI" && connection.endpoint === "https://api.openai.com/v1" && connection.wireProfile === "openai_compatible" && connection.subscriptionProfile === "generic_oauth"
-      ? "OpenAI"
-      : connection.provider === "Claude" && connection.endpoint === "https://api.anthropic.com/v1" && (connection.subscriptionProfile === "claude_subscription" || connection.wireProfile === "anthropic_api")
-        ? "Claude"
-        : undefined;
-    if (certified === undefined) return undefined;
-    // OpenAI's retry vocabulary is error.code; Anthropic's is error.type.
-    // Keep these provider/dialect pairs exact so a compatible endpoint cannot
-    // smuggle an arbitrary field into the retry classifier.
-    const code = certified === "Claude" && dialect === "anthropic_messages" ? error?.type : certified === "OpenAI" ? error?.code : undefined;
-    if (!isWireText(code) || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
-    return { schema: "ProviderNoEffectEvidenceV1", provider: certified, dialect, code, source: "structured_error_code" };
-  } catch { return undefined; }
-};
-
-const providerRequestId = (headers: Readonly<Record<string, string>>): string | undefined => {
-  const value = headers["x-request-id"] ?? headers["request-id"];
-  return value !== undefined && value.length > 0 && value.length <= 256 && /^[\x21-\x7e]+$/.test(value) ? value : undefined;
-};
-
-const retryAfterMs = (headers: Readonly<Record<string, string>>): number | undefined => {
-  const value = headers["retry-after"];
-  if (value === undefined || !/^\d{1,4}$/.test(value)) return undefined;
-  const seconds = Number(value);
-  return Number.isSafeInteger(seconds) && seconds <= 3600 ? seconds * 1000 : undefined;
-};
-
-/** The figures each dialect reports, copied as sent: OpenAI style input
- *  includes its cached part, Anthropic style input does not, and Gemini counts
- *  thinking apart from the answer. */
-const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
-  const usage = value === undefined ? undefined : isWireObject(value.usage) ? value.usage : isWireObject(value.usageMetadata) ? value.usageMetadata : undefined;
-  if (usage === undefined) return undefined;
-  type MutableUsage = { -readonly [Key in keyof ModelUsageV1]: ModelUsageV1[Key] };
-  const result: MutableUsage = {};
-  const copy = (source: WireValue | undefined, target: keyof ModelUsageV1): void => { if (isWireNumber(source) && Number.isFinite(source) && source >= 0) result[target] = source; };
-  const detail = (key: string, field: string): WireValue | undefined => { const held = usage[key]; return isWireObject(held) ? held[field] : undefined; };
-  copy(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount, "inputTokens");
-  copy(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount, "outputTokens");
-  copy(usage.total_tokens ?? usage.totalTokenCount, "totalTokens");
-  copy(usage.cache_read_input_tokens ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.cachedContentTokenCount, "cacheReadTokens");
-  copy(usage.cache_creation_input_tokens, "cacheWriteTokens");
-  copy(detail("output_tokens_details", "reasoning_tokens") ?? detail("completion_tokens_details", "reasoning_tokens") ?? usage.thoughtsTokenCount, "reasoningTokens");
-  copy(usage.cost_usd, "costUsd");
-  return Object.keys(result).length === 0 ? undefined : result;
-};
-
-const usageFromEventValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
-  if (value === undefined) return undefined;
-  let usage = usageFromValue(value);
-  if (isWireObject(value.response)) usage = mergeUsage(usage, usageFromEventValue(value.response));
-  if (isWireObject(value.message)) usage = mergeUsage(usage, usageFromEventValue(value.message));
-  return usage;
-};
-
-const mergeUsage = (prior: ModelUsageV1 | undefined, next: ModelUsageV1 | undefined): ModelUsageV1 | undefined => {
-  if (prior === undefined) return next;
-  if (next === undefined) return prior;
-  return { ...prior, ...Object.fromEntries(Object.entries(next).filter(([, figure]) => figure !== undefined)) };
-};
-
-const usageFromBody = (body: string): ModelUsageV1 | undefined => {
-  let latest: ModelUsageV1 | undefined;
-  const inspect = (value: WireValue | undefined): void => {
-    if (!isWireObject(value)) return;
-    latest = mergeUsage(latest, usageFromEventValue(value));
-    inspect(isWireObject(value.response) ? value.response : undefined);
-    inspect(isWireObject(value.message) ? value.message : undefined);
-  };
-  try { inspect(parseWireValue(JSON.parse(body))); } catch { /* SSE or an incomplete JSON body; inspect data records below. */ }
-  const parser = createIncrementalModelEventParser((event) => { if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) inspect(parseWireValue(event.payload)); });
-  parser.push(Buffer.from(body, "utf8"));
-  parser.finish();
-  return latest;
-};
 
 /** The one tool address. An agent's configuration names this and nothing else. */
 const toolPath = "/mcp";
@@ -408,39 +300,12 @@ const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome
       ? `effect_unknown_${outcome.reason}`
       : `failed_${outcome.reason}`;
 
-const codexFailureStatus = (failure: ModelConversionFailure | undefined): number => {
-  const code = failure?.code?.toLowerCase();
-  const type = failure?.type.toLowerCase();
-  if (code === "rate_limit_exceeded" || code === "insufficient_quota" || type === "rate_limit_error") return 429;
-  if (code === "authentication_error" || code === "invalid_api_key" || type === "authentication_error") return 401;
-  if (code === "permission_denied" || type === "permission_error") return 403;
-  if (code === "invalid_request_error" || type === "invalid_request_error") return 400;
-  if (code === "server_error" || code === "overloaded_error" || type === "server_error" || type === "overloaded_error") return 503;
-  return 502;
-};
-
-const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConversionFailure | undefined): ProviderNoEffectEvidenceV1 | undefined => {
-  const code = failure?.code;
-  if (connection.subscriptionProfile !== "codex_subscription" || connection.endpoint !== "https://chatgpt.com/backend-api/codex" || code === undefined || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
-  return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
-};
-
 export {
   invocationOutcomeClass,
-  codexFailureStatus,
-  codexFailureEvidence,
   EndpointRefusal,
   asks,
   toolNamed,
   refuses,
-  bodyRefuses,
-  providerErrorCode,
-  providerRequestId,
-  retryAfterMs,
-  usageFromValue,
-  usageFromEventValue,
-  mergeUsage,
-  usageFromBody,
   toolPath,
   maximumRequestBytes,
   maximumAnswerBytes,

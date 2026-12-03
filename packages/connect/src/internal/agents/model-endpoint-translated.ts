@@ -8,7 +8,8 @@ import { createResponsesToChatCompletionsStreamRewriter, responseFailureOf, resp
 import { chatSseToGemini, createChatToGeminiStreamRewriter } from "./gemini-inbound.js";
 import { chatCompletionToSse, createGeminiToChatStreamRewriter, geminiLostSignature, geminiToChatCompletion, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { relayModelAnswer, type ModelForward } from "./model-endpoint-relay.js";
-import { codexFailureEvidence, codexFailureStatus, providerErrorCode, providerRequestId, refuses, retryAfterMs, usageFromBody, type AuthenticatedPrincipal, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { refuses, type AuthenticatedPrincipal, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { codexFailureEvidence, codexFailureStatus, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { chatToMessage, chatToResponse, composeRewriters, createChatToMessagesStreamRewriter, createChatToResponsesStreamRewriter, type ModelConversionFailure, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import type { WireObject } from "./wire-value.js";
 
