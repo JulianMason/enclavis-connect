@@ -125,7 +125,7 @@ export const createToolSourceMaintenance = (given: ToolCheckParts, longestWaitMs
         for (const id of waits.keys()) if (!unanswered.some((source) => source.connectionId === id)) waits.delete(id);
         for (const source of unanswered) {
           const waited = waits.get(source.connectionId);
-          if (waited === undefined) { waits.set(source.connectionId, { at: Date.now() + RETRY_FIRST_MS, wait: RETRY_FIRST_MS }); continue; }
+          if (waited === undefined) { const first = Math.min(RETRY_FIRST_MS, longestWaitMs); waits.set(source.connectionId, { at: Date.now() + first, wait: first }); continue; }
           if (Date.now() < waited.at || checkRunning(parts.database, source.connectionId)) continue;
           const outcome = await checkAlone(parts.database, source.connectionId, () => checkToolSource(parts, source));
           if (outcome !== "not_checked") recorded = true;
