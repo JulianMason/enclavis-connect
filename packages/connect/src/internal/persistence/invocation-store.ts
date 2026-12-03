@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { ModelRouteGenerationRow } from "./model-route-store.js";
 import { currentModelRoute } from "./model-switch-store.js";
 import { modelRouteTargetIsEligible, noteModelRouteAdmission, selectModelRouteTarget } from "../agents/model-route-selection.js";
@@ -129,6 +129,45 @@ const replay = (value: InvocationRow): InvocationOutcomeV1 => {
   return { schema: "InvocationResultV1", status: "effect_unknown", invocationId: value.invocation_id, reconciliationId: value.reconciliation_id ?? value.invocation_id, reason: value.effect_reason ?? "process_crash" };
 };
 
+/**
+ * Every way a call's lifecycle_state may change after beginInvocation writes it
+ * as accepted, and who may cause it. This module is the only writer of the
+ * column, and every write is one guarded compare and swap through `move`.
+ */
+const transitions = {
+  /** A caller takes accepted work to send it. */
+  claim: [["accepted", "dispatching"]],
+  /** A call, or a program for its step, waits for the person. */
+  ask: [["accepted", "approval_pending"], ["dispatching", "approval_pending"]],
+  /** The person answers Allow or Deny. */
+  answer: [["approval_pending", "accepted"], ["approval_pending", "failed"]],
+  /** A call ends: refused before it was sent, or with what sending it did. */
+  settle: [["accepted", "failed"], ["dispatching", "succeeded"], ["dispatching", "failed"], ["dispatching", "effect_unknown"]],
+  /** A wait nobody can answer any more ends: expiry, cancel, a rule change, a detached harness. */
+  refuse: [["approval_pending", "failed"]],
+  /** The start-up sweep: a run between saved steps goes on; what cannot run again ends. */
+  restart: [["dispatching", "accepted"], ["accepted", "failed"], ["approval_pending", "failed"]],
+  /** A trusted provider adapter learns what an unknown effect did. */
+  reconcile: [["effect_unknown", "succeeded"], ["effect_unknown", "failed"]],
+} as const satisfies Record<string, readonly (readonly [LifecycleState, LifecycleState])[]>;
+type Cause = keyof typeof transitions;
+const moved = new Map<string, Set<() => void>>();
+/** Moves the matching rows from one of `from` to `to`, and returns the ids that moved. `set` and `where` take `params` in that order. */
+const move = (db: DatabaseSync, cause: Cause, from: readonly LifecycleState[], to: LifecycleState, set: string, where: string, ...params: SQLInputValue[]): readonly string[] => {
+  const declared: readonly (readonly [LifecycleState, LifecycleState])[] = transitions[cause];
+  if (from.length === 0 || !from.every((state) => declared.some(([was, next]) => was === state && next === to))) throw new Error(`connectd refused an undeclared ${cause} move of an invocation to ${to}`);
+  const rows = db.prepare(`UPDATE invocations SET lifecycle_state = ?${set === "" ? "" : `, ${set}`} WHERE (${where}) AND lifecycle_state IN (${from.map(() => "?").join(", ")}) RETURNING invocation_id`).all(to, ...params, ...from) as Array<{ invocation_id: string }>;
+  for (const { invocation_id: invocationId } of rows) for (const wake of moved.get(invocationId) ?? []) wake();
+  return rows.map((value) => value.invocation_id);
+};
+/** Resolves when the call's lifecycle next moves, or after `ms`, whichever comes first. */
+export const invocationMoved = (invocationId: string, ms: number): Promise<void> => new Promise((resolve) => {
+  const waiters = moved.get(invocationId) ?? new Set<() => void>();
+  const done = (): void => { clearTimeout(timer); waiters.delete(done); if (waiters.size === 0) moved.delete(invocationId); resolve(); };
+  const timer = setTimeout(done, Math.max(0, ms));
+  waiters.add(done); moved.set(invocationId, waiters);
+});
+
 /** What a harness hears when the owner pressed Undo on its call. */
 /** The most canonical input a harness's tool call may carry, so it can be resumed after a restart. */
 export const TOOL_INPUT_BYTES = 64 * 1024;
@@ -148,7 +187,7 @@ export const endedWithoutAnswer = (db: DatabaseSync, invocationId: string): bool
     && value.failure_message !== OWNER_DENIED_TEXT && value.failure_message !== UNDONE_TEXT;
 };
 
-/** Inserts the recoverable accepted state or returns its one durable successor. */
+/** Creates the call as accepted, the one lifecycle write outside `move`, or returns its one durable successor. */
 export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, at: string): BeginInvocation => {
   const sameRequest = db.prepare("SELECT invocation_id FROM invocations WHERE attachment_id = ? AND client_request_id = ?").get(identity.request.attachmentId, identity.request.clientRequestId) as { invocation_id?: string } | undefined;
   if (sameRequest?.invocation_id !== undefined && sameRequest.invocation_id !== identity.invocationId) return { status: "conflict", invocationId: identity.invocationId };
@@ -318,8 +357,8 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
     if (selected === undefined || (!modelKeyMatches && !catalogueMatches)) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const affinity = input.affinityKey !== undefined && route.policy.affinity?.enabled === true ? (() => { const digest = affinityDigest(input.affinityKey!, input, target); return { affinityDigest: digest, affinityExpiresAt: priorAffinityExpiry(db, input.identity.request.attachmentId, digest, at) ?? new Date(Date.parse(at) + route.policy.affinity!.ttlSeconds * 1000).toISOString() }; })() : {};
     const initial: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: 0, attemptId: attemptId(input.identity.invocationId, 0), status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false, ...affinity };
-    const changed = db.prepare("UPDATE invocations SET model_attempt_format = 'lease_v1', route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND model_attempt_format = 'legacy' AND model_attempts_json = '[]'").run(route.routeId, route.generation, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([initial]), at, input.identity.invocationId).changes;
-    if (Number(changed) !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
+    const changed = move(db, "claim", ["accepted"], "dispatching", "model_attempt_format = 'lease_v1', route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy' AND model_attempts_json = '[]'", route.routeId, route.generation, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([initial]), at, input.identity.invocationId).length;
+    if (changed !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
     db.exec("COMMIT");
     noteModelRouteAdmission(db, route);
     return { status: "accepted", invocationId: input.identity.invocationId, route, target };
@@ -399,7 +438,7 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
   const reconciliationId = lifecycle === "effect_unknown" ? invocationId : null;
   const effectReason = lifecycle === "effect_unknown" ? settlement.effectReason ?? "connection_lost" : null;
   const settledAttempt = settleAttemptFact(attempt, at, settlement.terminalClass, { ...settlement, outputStarted });
-  db.prepare("UPDATE invocations SET lifecycle_state = ?, model_attempts_json = ?, result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'lease_v1' AND lifecycle_state = 'dispatching' AND model_attempts_json = ?").run(lifecycle, JSON.stringify([...attempts.slice(0, -1), settledAttempt]), inline?.canonicalJson ?? null, artifact?.artifactId ?? null, outputDigest, inline?.mediaType ?? artifact?.mediaType ?? null, inline === undefined ? artifact?.size ?? null : Buffer.byteLength(inline.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId, stored.model_attempts_json);
+  move(db, "settle", ["dispatching"], lifecycle, "model_attempts_json = ?, result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'lease_v1' AND model_attempts_json = ?", JSON.stringify([...attempts.slice(0, -1), settledAttempt]), inline?.canonicalJson ?? null, artifact?.artifactId ?? null, outputDigest, inline?.mediaType ?? artifact?.mediaType ?? null, inline === undefined ? artifact?.size ?? null : Buffer.byteLength(inline.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId, stored.model_attempts_json);
   return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
 };
 
@@ -408,7 +447,7 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
 export const recordUpstreamWait = (db: DatabaseSync, invocationId: string, ms: number): void => { db.prepare("UPDATE invocations SET upstream_ms = COALESCE(upstream_ms, 0) + ? WHERE invocation_id = ?").run(Math.max(0, Math.round(ms)), invocationId); };
 export const markConnectionCheck = (db: DatabaseSync, invocationId: string): void => { db.prepare("UPDATE invocations SET connection_check = 1 WHERE invocation_id = ?").run(invocationId); };
 export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => {
-  const claimed = db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
+  const claimed = move(db, "claim", ["accepted"], "dispatching", "updated_at = ?", "invocation_id = ?", at, invocationId).length === 1;
   if (claimed) traceMark(invocationId, "dispatched");
   return claimed;
 };
@@ -423,7 +462,7 @@ export const expiredApprovalText = (db: DatabaseSync): string => `Nobody answere
 export const expireApprovals = (db: DatabaseSync, at: string): number => {
   const lifetime = approvalLifetimeMs(db);
   if (lifetime === undefined) return 0;
-  return Number(db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ? WHERE lifecycle_state = 'approval_pending' AND updated_at < ? AND client_request_id NOT LIKE 'schedule-%' AND NOT EXISTS (SELECT 1 FROM invocations AS parent WHERE parent.invocation_id = invocations.parent_invocation_id AND parent.client_request_id LIKE 'schedule-%')").run(expiredApprovalText(db), at, new Date(Date.parse(at) - lifetime).toISOString()).changes);
+  return move(db, "refuse", ["approval_pending"], "failed", "approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ?", "updated_at < ? AND client_request_id NOT LIKE 'schedule-%' AND NOT EXISTS (SELECT 1 FROM invocations AS parent WHERE parent.invocation_id = invocations.parent_invocation_id AND parent.client_request_id LIKE 'schedule-%')", expiredApprovalText(db), at, new Date(Date.parse(at) - lifetime).toISOString()).length;
 };
 /** A harness's open approval requests, oldest first. */
 export const openApprovalRequests = (db: DatabaseSync, attachmentId: string): readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt?: string }[] => {
@@ -438,7 +477,7 @@ export const requestInvocationApproval = (db: DatabaseSync, invocationId: string
   const pending = continuation(existing); if (pending !== undefined) return existing.continuation_id === approval.continuationId && existing.continuation_digest === approval.continuationDigest ? { status: "pending", continuation: pending } : { status: "invalid" };
   if (existing.lifecycle_state === "accepted" && existing.approval_decision === "approve") return { status: "approved" };
   if (existing.lifecycle_state !== "accepted") return { status: "settled", outcome: replay(existing) };
-  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'approval_pending', continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND continuation_id IS NULL").run(approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).changes;
+  const changed = move(db, "ask", ["accepted"], "approval_pending", "continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ?", "invocation_id = ? AND continuation_id IS NULL", approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).length;
   const stored = changed === 1 ? row(db, invocationId) : undefined; const made = stored === undefined ? undefined : continuation(stored);
   if (made !== undefined) traceMark(invocationId, "asked");
   return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
@@ -447,7 +486,7 @@ export const requestInvocationApproval = (db: DatabaseSync, invocationId: string
 /** A code parent has no upstream effect of its own, so it may yield its lease while one child waits. */
 export const pauseConductorInvocationForApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {
   const existing = row(db, invocationId); if (existing === undefined || existing.lifecycle_state !== "dispatching") return { status: "invalid" };
-  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'approval_pending', continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).changes;
+  const changed = move(db, "ask", ["dispatching"], "approval_pending", "continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ?", "invocation_id = ?", approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).length;
   const stored = changed === 1 ? row(db, invocationId) : undefined; const made = stored === undefined ? undefined : continuation(stored);
   return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
 };
@@ -464,8 +503,8 @@ export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly in
   if (existing?.lifecycle_state === "accepted" && existing.approval_decision === "approve" && input.decision === "approve" && existing.continuation_id === input.continuationId && existing.continuation_kind === "approval") return { status: "approved" };
   if (existing === undefined || existing.lifecycle_state !== "approval_pending" || existing.continuation_id !== input.continuationId || existing.continuation_kind !== "approval") return { status: "invalid" };
   traceMark(input.invocationId, "answered");
-  if (input.decision === "approve") return db.prepare("UPDATE invocations SET lifecycle_state = 'accepted', approval_decision = 'approve', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes === 1 ? { status: "approved" } : { status: "invalid" };
-  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(OWNER_DENIED_TEXT, at, input.invocationId, input.continuationId).changes;
+  if (input.decision === "approve") return move(db, "answer", ["approval_pending"], "accepted", "approval_decision = 'approve', updated_at = ?", "invocation_id = ? AND continuation_id = ?", at, input.invocationId, input.continuationId).length === 1 ? { status: "approved" } : { status: "invalid" };
+  const changed = move(db, "answer", ["approval_pending"], "failed", "approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ?", "invocation_id = ? AND continuation_id = ?", OWNER_DENIED_TEXT, at, input.invocationId, input.continuationId).length;
   const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };
 };
 
@@ -480,41 +519,35 @@ export const cancelInvocationApproval = (db: DatabaseSync, input: { readonly inv
     const selected = row(db, input.invocationId);
     if (selected === undefined || selected.lifecycle_state !== "approval_pending" || selected.continuation_kind !== "approval" || selected.continuation_id !== input.continuationId) { db.exec("ROLLBACK"); return undefined; }
     const parentInvocationId = selected.parent_invocation_id ?? selected.invocation_id;
-    const pending = db.prepare("SELECT invocation_id FROM invocations WHERE lifecycle_state = 'approval_pending' AND (invocation_id = ? OR parent_invocation_id = ?)").all(parentInvocationId, parentInvocationId) as Array<{ invocation_id: string }>;
-    for (const item of pending) {
-      db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'cancelled', failure_message = 'the pending invocation was cancelled before dispatch', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending'").run(at, item.invocation_id);
-    }
+    move(db, "refuse", ["approval_pending"], "failed", "approval_decision = 'deny', failure_reason = 'cancelled', failure_message = 'the pending invocation was cancelled before dispatch', updated_at = ?", "invocation_id = ? OR parent_invocation_id = ?", at, parentInvocationId, parentInvocationId);
     db.exec("COMMIT");
     return replayInvocation(db, input.invocationId);
   } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
 };
 
 export const rejectInvocationForPolicyChange = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string }, at: string): InvocationOutcomeV1 | undefined => {
-  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'policy_changed', failure_message = 'the Toolkit policy became more restrictive while this approval was pending', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes;
+  const changed = move(db, "refuse", ["approval_pending"], "failed", "continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'policy_changed', failure_message = 'the Toolkit policy became more restrictive while this approval was pending', updated_at = ?", "invocation_id = ? AND continuation_id = ?", at, input.invocationId, input.continuationId).length;
   return changed === 1 ? replayInvocation(db, input.invocationId) : undefined;
 };
 
 /** Close approvals whose agent attachment was rolled back before they could resume. */
-export const rejectPendingForAttachmentRelease = (db: DatabaseSync, attachmentId: string, at: string): void => {
-  db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'harness_detached: the harness was detached before this approval could resume, so the call did not run. Do not retry.', updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'approval_pending'").run(at, attachmentId);
-};
-export const rejectPendingForReleasedAttachments = (db: DatabaseSync, at: string): void => {
-  db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'harness_detached: the harness was detached before this approval could resume, so the call did not run. Do not retry.', updated_at = ? WHERE lifecycle_state = 'approval_pending' AND NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.attachment_id = invocations.attachment_id AND attachments.lifecycle_state = 'attached')").run(at);
-};
+const detachedApproval = "continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'harness_detached: the harness was detached before this approval could resume, so the call did not run. Do not retry.', updated_at = ?";
+export const rejectPendingForAttachmentRelease = (db: DatabaseSync, attachmentId: string, at: string): void => { move(db, "refuse", ["approval_pending"], "failed", detachedApproval, "attachment_id = ?", at, attachmentId); };
+const rejectPendingForReleasedAttachments = (db: DatabaseSync, at: string): void => { move(db, "refuse", ["approval_pending"], "failed", detachedApproval, "NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.attachment_id = invocations.attachment_id AND attachments.lifecycle_state = 'attached')", at); };
 
 /**
  * Builds before child lineage could approve a program and leave the step it
  * waited on without a link to it. Nothing can ever resume such a pair, so both
  * settle once at startup instead of offering an approval for a dead program.
  */
-export const settleStrandedLegacyPrograms = (db: DatabaseSync, at: string): number => {
+const settleStrandedLegacyPrograms = (db: DatabaseSync, at: string): number => {
   const stranded = db.prepare(`SELECT p.invocation_id AS parent, c.invocation_id AS child FROM invocations p JOIN invocations c ON c.attachment_id = p.attachment_id AND c.parent_invocation_id IS NULL AND substr(c.client_request_id, 1, 70) = 'code-' || p.invocation_id || '-' WHERE p.lifecycle_state = 'accepted' AND p.approval_decision = 'approve' AND p.parent_invocation_id IS NULL AND json_extract(p.resource_address, '$.schema') = 'ConductorAddressV1' AND c.lifecycle_state IN ('accepted', 'approval_pending')`).all() as Array<{ parent: string; child: string }>;
   if (stranded.length === 0) return 0;
   db.exec("BEGIN IMMEDIATE");
   try {
     for (const { parent, child } of stranded) {
-      db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, approval_decision = NULL, failure_reason = 'cancelled', failure_message = 'Connect cancelled this step because the program that asked for it was started by an older version and can no longer continue. Nothing was sent.', updated_at = ? WHERE invocation_id = ? AND lifecycle_state IN ('accepted', 'approval_pending')").run(at, child);
-      db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = 'cancelled', failure_message = 'Connect stopped this program because it was started by an older version and its approved step can no longer continue. Run it again.', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, parent);
+      move(db, "restart", ["accepted", "approval_pending"], "failed", "continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, approval_decision = NULL, failure_reason = 'cancelled', failure_message = 'Connect cancelled this step because the program that asked for it was started by an older version and can no longer continue. Nothing was sent.', updated_at = ?", "invocation_id = ?", at, child);
+      move(db, "restart", ["accepted"], "failed", "failure_reason = 'cancelled', failure_message = 'Connect stopped this program because it was started by an older version and its approved step can no longer continue. Run it again.', updated_at = ?", "invocation_id = ?", at, parent);
     }
     db.exec("COMMIT");
   } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
@@ -526,7 +559,7 @@ export const settleStrandedLegacyPrograms = (db: DatabaseSync, at: string): numb
  * Whether it reached the provider is unknown, so it settles as effect unknown
  * with process_crash rather than showing as running forever.
  */
-export const settleInterruptedDispatches = (db: DatabaseSync, startedAt: string, at: string): number => {
+const settleInterruptedDispatches = (db: DatabaseSync, startedAt: string, at: string): number => {
   const rows = db.prepare("SELECT invocation_id, model_attempt_format FROM invocations WHERE lifecycle_state = 'dispatching' AND updated_at < ?").all(startedAt) as Array<{ invocation_id: string; model_attempt_format: string }>;
   for (const { invocation_id: invocationId, model_attempt_format: format } of rows) {
     if (format === "legacy") { settle(db, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" }, at); continue; }
@@ -534,6 +567,42 @@ export const settleInterruptedDispatches = (db: DatabaseSync, startedAt: string,
     if (attempt?.status === "admitted") settleModelInvocation(db, invocationId, attempt.attemptId, { outputStarted: false, terminalClass: "effect_unknown", effectReason: "process_crash" }, at);
   }
   return rows.length;
+};
+
+/** A call a restart left accepted that runs again; `pastHold` when its hold and saved steps are already behind it. */
+export interface RestartRun { readonly invocationId: string; readonly pastHold: boolean }
+const restartSwept = new WeakMap<DatabaseSync, (runs: readonly RestartRun[]) => void>();
+/** The catalogue that runs calls again; the sweep hands it the list once everything else has settled. */
+export const whenRestartSwept = (db: DatabaseSync, run: (runs: readonly RestartRun[]) => void): void => { restartSwept.set(db, run); };
+const savedSteps = "EXISTS (SELECT 1 FROM built_tool_steps s WHERE s.invocation_id = invocations.invocation_id)";
+const leftOver = "updated_at < ? AND NOT EXISTS (SELECT 1 FROM held_calls h WHERE h.invocation_id = invocations.invocation_id)";
+const stoppedBeforeRun = "Connect stopped before this run began, so it did not run. The next run starts at its usual time.";
+const stoppedBeforeCall = "Connect stopped before this call ran and cannot run it again, so it did not run. Run it again if it is still needed.";
+
+/**
+ * Settles what an earlier daemon left open, once at start and before schedules
+ * run. Nothing in accepted has been sent, because only a claim sends. So a
+ * harness's own tool call, or a built tool run between saved steps, runs again
+ * through the same invoke, where its approval and hold still apply. A schedule
+ * run, a program and its steps, an attach check and any other address end
+ * failed instead: their caller died with the daemon, and a schedule runs again
+ * at its next slot. A held call keeps its own timer. Work dispatching may have
+ * reached its provider, so it settles as effect unknown.
+ */
+export const recoverInvocationsAfterRestart = (db: DatabaseSync, startedAt: string, at: string): { readonly programs: number; readonly interrupted: number } => {
+  const programs = settleStrandedLegacyPrograms(db, at);
+  move(db, "restart", ["dispatching"], "accepted", "", `updated_at < ? AND ${savedSteps} AND NOT EXISTS (SELECT 1 FROM built_tool_steps o WHERE o.invocation_id = invocations.invocation_id AND o.sending = 1 AND o.result_json IS NULL)`, startedAt);
+  const interrupted = settleInterruptedDispatches(db, startedAt, at);
+  rejectPendingForReleasedAttachments(db, at);
+  // A waiting approval belongs to the call that waited for it, and no call outlives the daemon.
+  refusePendingApprovals(db, "Connect restarted before anyone answered this approval, so the call did not run.", at);
+  const failed = "failure_reason = 'cancelled', failure_message = ?, updated_at = ?";
+  move(db, "restart", ["accepted"], "failed", failed, `${leftOver} AND NOT ${savedSteps} AND client_request_id LIKE 'schedule-%'`, stoppedBeforeRun, at, startedAt);
+  move(db, "restart", ["accepted"], "failed", failed, `${leftOver} AND NOT ${savedSteps} AND (client_request_id LIKE 'code-%' OR parent_invocation_id IS NOT NULL OR connection_check = 1 OR json_extract(resource_address, '$.schema') IS NOT 'ResourceAddressV1' OR json_extract(resource_address, '$.authorityId') IS NOT 'local')`, stoppedBeforeCall, at, startedAt);
+  const runs = (db.prepare(`SELECT invocation_id, ${savedSteps} AS steps FROM invocations WHERE lifecycle_state = 'accepted' AND ${leftOver}`).all(startedAt) as Array<{ invocation_id: string; steps: number }>)
+    .map((value) => ({ invocationId: value.invocation_id, pastHold: value.steps === 1 }));
+  restartSwept.get(db)?.(runs);
+  return { programs, interrupted };
 };
 
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */
@@ -563,8 +632,7 @@ export const answeredApproval = (db: DatabaseSync, invocationId: string): Invoca
 export const stillRunning = (db: DatabaseSync, invocationId: string): boolean => { const state = row(db, invocationId)?.lifecycle_state; return state === "accepted" || state === "dispatching"; };
 /** Refuses approvals nobody can answer any more: one call or program with its waiting step, or every one this Connect holds. */
 export const refusePendingApprovals = (db: DatabaseSync, message: string, at: string, invocationId?: string, reason: "permission_denied" | "cancelled" = "permission_denied"): number =>
-  Number(db.prepare(`UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = ?, failure_message = ?, updated_at = ? WHERE lifecycle_state = 'approval_pending'${invocationId === undefined ? "" : " AND (invocation_id = ? OR parent_invocation_id = ?)"}`)
-    .run(reason, message, at, ...(invocationId === undefined ? [] : [invocationId, invocationId])).changes);
+  move(db, "refuse", ["approval_pending"], "failed", "approval_decision = 'deny', failure_reason = ?, failure_message = ?, updated_at = ?", invocationId === undefined ? "1" : "invocation_id = ? OR parent_invocation_id = ?", reason, message, at, ...(invocationId === undefined ? [] : [invocationId, invocationId])).length;
 /** The owner projection exposes only redacted, content-bound pending approvals. */
 export const listPendingInvocationApprovals = (db: DatabaseSync): readonly PendingInvocationApprovalV1[] => (db.prepare("SELECT invocation_id, continuation_id, continuation_digest, continuation_prompt FROM invocations WHERE lifecycle_state = 'approval_pending' ORDER BY created_at, invocation_id").all() as Array<{ invocation_id: string; continuation_id: string; continuation_digest: string; continuation_prompt: string }>).map((value) => ({ schema: "PendingInvocationApprovalV1", invocationId: value.invocation_id, continuationId: value.continuation_id, decisionDigest: value.continuation_digest, prompt: value.continuation_prompt }));
 
@@ -577,9 +645,9 @@ const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string, effec
   const context = effectJson(effect);
   if (effect !== undefined && context === undefined) throw new Error("connectd refused an invalid trusted provider receipt");
   rejectHostedConductorProjection(db, outcome);
-  if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, context ?? null, at, outcome.invocationId); return; }
-  if (outcome.status === "failed") { db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state IN ('accepted', 'dispatching')").run(outcome.reason, outcome.message, context ?? null, at, outcome.invocationId); return; }
-  db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'dispatching'").run(outcome.reconciliationId, outcome.reason, context ?? null, at, outcome.invocationId);
+  if (outcome.status === "completed") { move(db, "settle", ["dispatching"], "succeeded", "result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy'", outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, context ?? null, at, outcome.invocationId); return; }
+  if (outcome.status === "failed") { move(db, "settle", ["accepted", "dispatching"], "failed", "failure_reason = ?, failure_message = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy'", outcome.reason, outcome.message, context ?? null, at, outcome.invocationId); return; }
+  move(db, "settle", ["dispatching"], "effect_unknown", "reconciliation_id = ?, effect_reason = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy'", outcome.reconciliationId, outcome.reason, context ?? null, at, outcome.invocationId);
 };
 export const settleInvocation = (db: DatabaseSync, outcome: InvocationResultV1, at: string, effect?: HostedProviderEffectV1): InvocationOutcomeV1 => { settle(db, outcome, at, effect); return replayInvocation(db, outcome.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: outcome.invocationId, reconciliationId: outcome.invocationId, reason: "process_crash" }; };
 
@@ -613,8 +681,8 @@ export const hasAgentCardCartReceipt = (db: DatabaseSync, attachmentId: string, 
 export const settleHostedProviderReconciliation = (db: DatabaseSync, invocation: HostedProviderReconciliationInvocation, outcome: "completed" | "failed" | "uncertain", at: string, effect: HostedProviderEffectV1, output?: InvocationOutputV1, message?: string): InvocationOutcomeV1 => {
   const context = effectJson(effect);
   if (context === undefined || !sameHostedEffect(invocation.effect, effect)) return replayInvocation(db, invocation.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: invocation.invocationId, reconciliationId: invocation.invocationId, reason: "process_crash" };
-  if (outcome === "completed" && output !== undefined) db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'effect_unknown'").run(output.kind === "inline_json" ? output.canonicalJson : null, output.kind === "artifact" ? output.artifactId : null, output.sha256, output.mediaType, output.size, context, at, invocation.invocationId);
-  else if (outcome === "failed" && message !== undefined) db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = 'dispatch_failed', failure_message = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'effect_unknown'").run(message, context, at, invocation.invocationId);
+  if (outcome === "completed" && output !== undefined) move(db, "reconcile", ["effect_unknown"], "succeeded", "result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy'", output.kind === "inline_json" ? output.canonicalJson : null, output.kind === "artifact" ? output.artifactId : null, output.sha256, output.mediaType, output.size, context, at, invocation.invocationId);
+  else if (outcome === "failed" && message !== undefined) move(db, "reconcile", ["effect_unknown"], "failed", "failure_reason = 'dispatch_failed', failure_message = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy'", message, context, at, invocation.invocationId);
   else db.prepare("UPDATE invocations SET provider_effect_context = ?, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'effect_unknown'").run(context, at, invocation.invocationId);
   return replayInvocation(db, invocation.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: invocation.invocationId, reconciliationId: invocation.invocationId, reason: "process_crash" };
 };

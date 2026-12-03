@@ -79,16 +79,8 @@ export const clearSteps = (db: DatabaseSync, invocationId: string): void => {
 export const stopRun = (db: DatabaseSync, invocationId: string, at: string): void => { db.prepare("INSERT OR IGNORE INTO built_tool_stops (invocation_id, stopped_at) VALUES (?, ?)").run(invocationId, at); };
 export const runStopped = (db: DatabaseSync, invocationId: string): boolean => db.prepare("SELECT 1 FROM built_tool_stops WHERE invocation_id = ?").get(invocationId) !== undefined;
 
-/**
- * Runs a stopped daemon left in the middle that can go on: they saved steps
- * and no change was in flight. Each goes back to accepted so the same call
- * runs again and its saved steps return in place of running. A run with a
- * change in flight stays as it is and settles as effect unknown.
- */
-export const takeResumableStepRuns = (db: DatabaseSync): readonly string[] => {
-  const rows = db.prepare("SELECT DISTINCT s.invocation_id AS id FROM built_tool_steps s JOIN invocations i ON i.invocation_id = s.invocation_id WHERE i.lifecycle_state = 'dispatching' AND NOT EXISTS (SELECT 1 FROM built_tool_steps o WHERE o.invocation_id = s.invocation_id AND o.sending = 1 AND o.result_json IS NULL)").all() as Array<{ id: string }>;
-  for (const { id } of rows) db.prepare("UPDATE invocations SET lifecycle_state = 'accepted' WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(id);
+/** Drops saved steps and stops of runs that are over; the restart sweep has already put a run that can go on back to accepted. */
+export const dropFinishedStepRows = (db: DatabaseSync): void => {
   db.prepare("DELETE FROM built_tool_steps WHERE invocation_id NOT IN (SELECT invocation_id FROM invocations WHERE lifecycle_state IN ('accepted', 'dispatching'))").run();
   db.prepare("DELETE FROM built_tool_stops WHERE invocation_id NOT IN (SELECT invocation_id FROM invocations WHERE lifecycle_state IN ('accepted', 'dispatching', 'approval_pending'))").run();
-  return rows.map((row) => row.id);
 };
