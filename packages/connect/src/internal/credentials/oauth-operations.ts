@@ -466,6 +466,10 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       else mark(operationId, known ? "failed" : "effect_unknown", !known ? "effect_unknown" : code === "access_denied" ? "provider_denied" : "exchange_failed", ["dispatching"]);
     }
   };
+  /** Only a sign in still waiting is polled, so a callback mid exchange never holds a reader behind its lease. */
+  const pollIfWaiting = async (operationId: string): Promise<void> => {
+    if (rowFor(database, operationId)?.lifecycleState === "pending_callback") await withOperationLease(operationId, () => pollDevice(operationId)).catch(() => undefined);
+  };
   const latestAuthorization = (connectionId: string): string | undefined => {
     const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown } | undefined;
     return typeof raw?.operation_id === "string" ? raw.operation_id : undefined;
@@ -529,7 +533,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       if (operationId === undefined) return { status: "rejected", reason: "unknown_operation" };
       // A sign in page past its time ends here, so Sign in again starts a fresh one rather than handing back the stale address.
       await withOperationLease(operationId, () => expireAuthorization(operationId)).catch(() => undefined);
-      await withOperationLease(operationId, () => pollDevice(operationId)).catch(() => undefined);
+      await pollIfWaiting(operationId);
       return await status(operationId);
     },
 
@@ -537,7 +541,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
 
     challengeForConnection: async (connectionId) => {
       const latest = latestAuthorization(connectionId);
-      if (latest !== undefined) await withOperationLease(latest, () => pollDevice(latest)).catch(() => undefined);
+      if (latest !== undefined) await pollIfWaiting(latest);
       const raw = database.prepare("SELECT operation_id, provider, subscription_profile, expires_at, operation_locator FROM oauth_operations WHERE connection_id = ? AND lifecycle_state IN ('pending_callback', 'dispatching') ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown; provider?: unknown; subscription_profile?: unknown; expires_at?: unknown; operation_locator?: unknown } | undefined;
       const subscriptionProfile = normalizeOAuthSubscriptionProfile(typeof raw?.subscription_profile === "string" ? raw.subscription_profile : undefined);
       if (typeof raw?.operation_id !== "string" || typeof raw.provider !== "string" || subscriptionProfile === undefined || typeof raw.expires_at !== "string" || typeof raw.operation_locator !== "string") return undefined;
