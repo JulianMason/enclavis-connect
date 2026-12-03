@@ -3,10 +3,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
+import { allRoutes, CLEARED, moveSetup, routeOfSchedule, setupHeld, type WebhookRoute } from "../internal/persistence/webhook-route-store.js";
 import { sendOutbound } from "../internal/upstream/http-request.js";
-import { allRoutes, hookSecretId, routeOfSchedule, type WebhookRoute } from "./webhook-public.js";
+import { hookSecretId } from "./webhook-public.js";
 import type { WebhookProvider } from "./webhook-signatures.js";
-import { keepWebhookSecret, webhookSecret } from "./webhook-trigger.js";
+import { forgetWebhookSecret, keepWebhookSecret, webhookSecret } from "./webhook-trigger.js";
 
 /*
  * Setting up a trigger's hook at the provider with the person's own connection:
@@ -19,6 +20,7 @@ const API: Readonly<Record<string, string>> = { github: "https://api.github.com"
 /* Slack and Google are signed in to through Enclavis's own app there. Until the owner gives that app's client, no hook can be set up at either. */
 const SIGN_IN_CLIENT: Readonly<Record<string, string>> = { slack: "ENCLAVIS_CONNECT_SLACK_CLIENT_ID", google: "ENCLAVIS_CONNECT_GOOGLE_CLIENT_ID" };
 export const WAITING = "Waiting for sign in setup";
+export const CHANGED = "This trigger changed while Connect set up its hook. Look again.";
 /** Providers whose sign in setup the owner has not given yet. */
 export const setupWaiting = (): WebhookProvider[] => (["slack", "google"] as const).filter((provider) => !process.env[SIGN_IN_CLIENT[provider]!]);
 const CHECK_MS = 3_600_000;
@@ -56,6 +58,8 @@ type Registrar = {
   drop(token: string, target: string, hook: string): Promise<string | undefined>;
   /** Whether the provider still sends to url; a string when it could not tell. */
   holds(token: string, target: string, hook: string, url: string, now: number): Promise<boolean | string>;
+  /** The provider's hooks that send to url, where it can list them; a string when it could not tell. */
+  find?(token: string, target: string, url: string): Promise<readonly string[] | string>;
 };
 const linearQuery = (token: string, query: string, variables: Record<string, unknown>): Promise<Answer> => call("linear", token, "POST", "/graphql", { query, variables });
 const LINEAR_EVENTS = ["Issue", "Comment", "Project", "ProjectUpdate", "Cycle", "Document", "IssueLabel", "Reaction"];
@@ -77,6 +81,7 @@ const REGISTRARS: Readonly<Partial<Record<WebhookProvider, Registrar>>> = {
     },
     drop: async (token, target, hook) => { const answer = await call("github", token, "DELETE", `/repos/${target}/hooks/${hook}`); return ok(answer) || gone(answer) ? undefined : refused("github", answer); },
     holds: async (token, target, hook, url) => { const answer = await call("github", token, "GET", `/repos/${target}/hooks/${hook}`); return ok(answer) ? answer.json?.config?.url === url && answer.json?.active !== false : gone(answer) ? false : refused("github", answer); },
+    find: async (token, target, url) => { const answer = await call("github", token, "GET", `/repos/${target}/hooks?per_page=100`); return ok(answer) && Array.isArray(answer.json) ? answer.json.filter((hook: any) => hook?.config?.url === url).map((hook: any) => String(hook.id)) : refused("github", answer); },
   },
   linear: {
     target: /^(?:|[0-9a-f-]{36})$/,
@@ -97,6 +102,11 @@ const REGISTRARS: Readonly<Partial<Record<WebhookProvider, Registrar>>> = {
       const held = answer.json?.data?.webhook;
       return held === undefined ? refused("linear", answer) : held?.url === url && held?.enabled !== false;
     },
+    find: async (token, _target, url) => {
+      const answer = await linearQuery(token, "query Hooks { webhooks(first: 100) { nodes { id url } } }", {});
+      const nodes = answer.json?.data?.webhooks?.nodes;
+      return ok(answer) && Array.isArray(nodes) ? nodes.filter((hook: any) => hook?.url === url).map((hook: any) => String(hook.id)) : refused("linear", answer);
+    },
   },
   stripe: {
     target: /^$/,
@@ -106,6 +116,7 @@ const REGISTRARS: Readonly<Partial<Record<WebhookProvider, Registrar>>> = {
     },
     drop: async (token, _target, hook) => { const answer = await call("stripe", token, "DELETE", `/v1/webhook_endpoints/${encodeURIComponent(hook)}`); return ok(answer) || gone(answer) ? undefined : refused("stripe", answer); },
     holds: async (token, _target, hook, url) => { const answer = await call("stripe", token, "GET", `/v1/webhook_endpoints/${encodeURIComponent(hook)}`); return ok(answer) ? answer.json?.url === url && answer.json?.status === "enabled" : gone(answer) ? false : refused("stripe", answer); },
+    find: async (token, _target, url) => { const answer = await call("stripe", token, "GET", "/v1/webhook_endpoints?limit=100"); return ok(answer) && Array.isArray(answer.json?.data) ? answer.json.data.filter((hook: any) => hook?.url === url).map((hook: any) => String(hook.id)) : refused("stripe", answer); },
   },
   // The person's own Slack app, by its app id: its events go to the public address. Slack keeps the signing secret, which the person pastes.
   slack: {
@@ -150,23 +161,36 @@ const tokenOf = async (database: DatabaseSync, credentials: CredentialStore, con
   if (token === undefined) throw new Error("The connection picked for this hook is gone, off, or has no key.");
   return token;
 };
-const keep = (database: DatabaseSync, scheduleId: string, fields: { hook?: string | null; state: WebhookRoute["setupState"] | null; said?: string | null; tries: number; next?: number | null }): void => {
-  database.prepare("UPDATE webhook_routes SET setup_hook = COALESCE(?, setup_hook), setup_state = ?, setup_said = ?, setup_tries = ?, setup_next_at = ? WHERE schedule_id = ?")
-    .run(fields.hook ?? null, fields.state ?? null, fields.said?.slice(0, 600) ?? null, fields.tries, fields.next == null ? null : new Date(fields.next).toISOString(), scheduleId);
-};
 const reached = async <T>(work: () => Promise<T>, provider: WebhookProvider): Promise<T | string> => {
   try { return await work(); } catch (error) { return error instanceof Error && error.message.startsWith("The connection") ? error.message : `Connect could not reach ${NAMES[provider]}.`; }
 };
 
-/* Makes the hook for the route's address. The secret already held is used again, so calls signed with it keep passing; Stripe gives its own. */
+const drop = (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute, registrar: Registrar, hook: string): Promise<string | undefined> =>
+  reached(async () => registrar.drop(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", hook), route.provider);
+
+/* Takes away the hooks the provider sends to the address with that were made but never kept here. A set up that began after the route was read moved it first, so its hook is never taken. */
+const sweep = async (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute, registrar: Registrar): Promise<string | undefined> => {
+  if (registrar.find === undefined) return undefined;
+  const found = await reached(async () => registrar.find!(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", route.publicUrl), route.provider);
+  if (typeof found === "string") return found;
+  if (!setupHeld(database, route)) return CHANGED;
+  for (const hook of found) { const said = await drop(database, credentials, route, registrar, hook); if (said !== undefined) return said; }
+  return undefined;
+};
+
+/* Makes the hook for the route's address, kept only while the route is as read; a hook it may not keep is taken away again. The secret already held is used again, so calls signed with it keep passing; Stripe gives its own. */
 const make = async (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute, registrar: Registrar, pasted?: string): Promise<string | undefined> => {
   const held = pasted ?? (await webhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), undefined))?.secret;
   if (route.provider === "slack" && held === undefined) return "Paste the signing secret Slack shows for the app.";
   const secret = held ?? randomBytes(32).toString("hex");
   const made = await reached(async () => registrar.make(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", route.publicUrl, secret), route.provider);
   if (typeof made === "string") return made;
-  await keepWebhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), made.secret ?? secret);
-  keep(database, route.scheduleId, { hook: made.hook, state: "registered", tries: 0, next: Date.now() + CHECK_MS });
+  if (!setupHeld(database, route) || (await keepWebhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), made.secret ?? secret), !moveSetup(database, route, "register", "registered", { hook: made.hook, said: null, tries: 0, next: Date.now() + CHECK_MS }))) {
+    const now = routeOfSchedule(database, route.scheduleId);
+    if (now?.setupHook !== made.hook) await drop(database, credentials, route, registrar, made.hook);
+    if (now === undefined) await forgetWebhookSecret(credentials, hookSecretId(route.scheduleId, route.provider));
+    return CHANGED;
+  }
   console.error(JSON.stringify({ event: "webhook_hook_registered", provider: route.provider }));
   return undefined;
 };
@@ -182,26 +206,29 @@ export const setupRefusal = (provider: WebhookProvider, target: string): string 
 
 /** Sets up the hook at the trigger's provider with the connection picked; a string is why it could not. */
 export const setUpHook = async (database: DatabaseSync, credentials: CredentialStore, scheduleId: string, connectionId: string, target: string, pasted?: string): Promise<string | undefined> => {
-  const route = routeOfSchedule(database, scheduleId)!;
+  const route = routeOfSchedule(database, scheduleId);
+  if (route === undefined) return CHANGED;
   const refusal = setupRefusal(route.provider, target);
   if (refusal !== undefined) return refusal;
   const registrar = REGISTRARS[route.provider]!;
-  if (route.setupHook !== undefined) await dropHook(database, credentials, route);
-  database.prepare("UPDATE webhook_routes SET setup_connection = ?, setup_target = ? WHERE schedule_id = ?").run(connectionId, target === "" ? null : target, scheduleId);
-  const said = await make(database, credentials, routeOfSchedule(database, scheduleId)!, registrar, pasted);
-  if (said !== undefined) database.prepare("UPDATE webhook_routes SET setup_connection = NULL, setup_target = NULL, setup_hook = NULL, setup_state = NULL, setup_said = NULL, setup_tries = 0, setup_next_at = NULL WHERE schedule_id = ?").run(scheduleId);
+  if (route.setupHook !== undefined && !(await dropHook(database, credentials, route))) return CHANGED;
+  const cleared = routeOfSchedule(database, scheduleId);
+  if (cleared === undefined || cleared.setupHook !== undefined || !moveSetup(database, cleared, "begin", null, { ...CLEARED, connection: connectionId, target: target === "" ? null : target })) return CHANGED;
+  const begun = routeOfSchedule(database, scheduleId)!;
+  const said = await make(database, credentials, begun, registrar, pasted);
+  if (said !== undefined && said !== CHANGED) moveSetup(database, begun, "clear", null, CLEARED);
   return said;
 };
 
-/** Takes the hook away at the provider, when it can, and forgets it here. */
-export const dropHook = async (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute): Promise<void> => {
+/** Takes the hook away at the provider, when it can, and forgets it here; false when the route changed meanwhile. */
+export const dropHook = async (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute): Promise<boolean> => {
   const registrar = REGISTRARS[route.provider];
   if (registrar !== undefined && route.setupHook !== undefined && route.setupConnection !== undefined) {
     // ponytail: a hook the provider would not take away now stays there, sending to an address that answers removed.
-    const said = await reached(async () => registrar.drop(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", route.setupHook!), route.provider);
+    const said = await drop(database, credentials, route, registrar, route.setupHook);
     console.error(JSON.stringify({ event: "webhook_hook_removed", provider: route.provider, ...(said === undefined ? {} : { left: true }) }));
-  }
-  database.prepare("UPDATE webhook_routes SET setup_connection = NULL, setup_target = NULL, setup_hook = NULL, setup_state = NULL, setup_said = NULL, setup_tries = 0, setup_next_at = NULL WHERE schedule_id = ?").run(route.scheduleId);
+  } else if (registrar !== undefined && route.setupState === "retrying" && route.setupConnection !== undefined) await sweep(database, credentials, route, registrar);
+  return moveSetup(database, route, "clear", null, CLEARED);
 };
 
 /**
@@ -210,21 +237,27 @@ export const dropHook = async (database: DatabaseSync, credentials: CredentialSt
  * five seconds up to an hour, until it has failed TRIES times.
  */
 export const reconcileHooks = async (database: DatabaseSync, credentials: CredentialStore, now = Date.now()): Promise<void> => {
-  for (const route of allRoutes(database)) {
-    const registrar = REGISTRARS[route.provider];
-    if (registrar === undefined || route.setupHook === undefined || route.setupConnection === undefined || route.setupState === "failed") continue;
+  for (const { scheduleId } of allRoutes(database)) {
+    let route = routeOfSchedule(database, scheduleId);
+    const registrar = route === undefined ? undefined : REGISTRARS[route.provider];
+    if (route === undefined || registrar === undefined || route.setupConnection === undefined || route.setupState === undefined || route.setupState === "failed") continue;
     if (route.setupNextAt !== undefined && Date.parse(route.setupNextAt) > now) continue;
     if (route.setupState === "registered") {
-      const holds = await reached(async () => registrar.holds(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", route.setupHook!, route.publicUrl, now), route.provider);
-      if (holds === true) { keep(database, route.scheduleId, { state: "registered", tries: 0, next: now + CHECK_MS }); continue; }
-      if (typeof holds === "string") { keep(database, route.scheduleId, { state: "registered", said: holds, tries: route.setupTries, next: now + later(route.setupTries) }); continue; }
+      const holds = await reached(async () => registrar.holds(await tokenOf(database, credentials, route!.setupConnection!), route!.setupTarget ?? "", route!.setupHook!, route!.publicUrl, now), route.provider);
+      if (holds === true) { moveSetup(database, route, "check", "registered", { said: null, tries: 0, next: now + CHECK_MS }); continue; }
+      if (typeof holds === "string") { moveSetup(database, route, "check", "registered", { said: holds, next: now + later(route.setupTries) }); continue; }
       console.error(JSON.stringify({ event: "webhook_hook_lost", provider: route.provider }));
     }
-    // The old hook sends to an address that is gone or lost; it is taken away before the new one is made.
-    await reached(async () => registrar.drop(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", route.setupHook!), route.provider);
-    const said = await make(database, credentials, route, registrar);
-    if (said === undefined) continue;
+    let said: string | undefined;
+    if (route.setupHook !== undefined) {
+      // The old hook sends to an address that is gone or lost; it is taken away before the new one is made.
+      await drop(database, credentials, route, registrar, route.setupHook);
+      if (!moveSetup(database, route, "lose", "retrying", { hook: null })) continue;
+      route = routeOfSchedule(database, scheduleId)!;
+    } else said = await sweep(database, credentials, route, registrar);
+    said ??= await make(database, credentials, route, registrar);
+    if (said === undefined || said === CHANGED) continue;
     const tries = route.setupTries + 1;
-    keep(database, route.scheduleId, { state: tries >= TRIES ? "failed" : "retrying", said, tries, next: tries >= TRIES ? null : now + later(tries) });
+    moveSetup(database, route, "retry", tries >= TRIES ? "failed" : "retrying", { said, tries, next: tries >= TRIES ? null : now + later(tries) });
   }
 };

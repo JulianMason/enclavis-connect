@@ -1,12 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ScheduleChangeV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
-import { dropRoute, hookSecretId, movedRoute, routeOfSchedule, saveRoute, setRouteProvider } from "../../catalogue/webhook-public.js";
-import { dropHook, NAMES, setupRefusal, setUpHook } from "../../catalogue/webhook-registration.js";
+import { hookSecretId } from "../../catalogue/webhook-public.js";
+import { CHANGED, dropHook, NAMES, setupRefusal, setUpHook } from "../../catalogue/webhook-registration.js";
 import { forgetWebhookSecret, issueWebhookSecret, keepWebhookSecret, webhookSecret } from "../../catalogue/webhook-trigger.js";
 import type { WebhookRoutes } from "../adapters/enclavis/webhook-routes.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
+import { dropRoute, movedRoute, routeOfSchedule, saveRoute, setRouteProvider } from "../persistence/webhook-route-store.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 type Place = { readonly credentials: CredentialStore; readonly routes?: WebhookRoutes };
@@ -25,7 +26,7 @@ export const changePublicWebhook = async (database: DatabaseSync, place: Place |
     if (route === undefined) return done();
     const refused = await place.routes.remove(route.routeId);
     if (refused !== undefined) return refuse(refused);
-    await dropPublicWebhook(database, place, before.scheduleId, false);
+    await dropPublicWebhook(database, place, before.scheduleId, route.routeId);
     return done();
   }
   const provider = asked.provider ?? route?.provider ?? "generic";
@@ -39,18 +40,21 @@ export const changePublicWebhook = async (database: DatabaseSync, place: Place |
   if (route === undefined) {
     const made = await place.routes.create(`${toolWords(before.tool)} webhook`, provider);
     if (typeof made === "string") return refuse(made);
-    saveRoute(database, before.scheduleId, made.routeId, made.publicUrl, provider);
+    if (!saveRoute(database, before.scheduleId, made.routeId, made.publicUrl, provider)) { await place.routes.remove(made.routeId); return refuse(CHANGED); }
     publicUrl = made.publicUrl;
   } else if (route.provider !== provider) {
     // Enclavis answers Slack's address check only on an address made for Slack, so moving to or from Slack takes a new address.
     const moved = (route.provider === "slack") !== (provider === "slack") ? await place.routes.create(`${toolWords(before.tool)} webhook`, provider) : undefined;
     if (typeof moved === "string") return refuse(moved);
     // A hook set up for the provider before goes with it.
-    if (route.setupHook !== undefined) await dropHook(database, place.credentials, route);
-    if (moved !== undefined) { movedRoute(database, before.scheduleId, moved.routeId, moved.publicUrl); publicUrl = moved.publicUrl; await place.routes.remove(route.routeId); }
+    if ((route.setupHook !== undefined && !(await dropHook(database, place.credentials, route))) || (moved !== undefined && !movedRoute(database, before.scheduleId, route.routeId, moved.routeId, moved.publicUrl))) {
+      if (moved !== undefined) await place.routes.remove(moved.routeId);
+      return refuse(CHANGED);
+    }
+    if (moved !== undefined) { publicUrl = moved.publicUrl; await place.routes.remove(route.routeId); }
     // One provider's secret is never given to another.
     if (route.provider !== "generic") await forgetWebhookSecret(place.credentials, hookSecretId(before.scheduleId, route.provider));
-    setRouteProvider(database, before.scheduleId, provider);
+    if (!setRouteProvider(database, before.scheduleId, moved?.routeId ?? route.routeId, provider)) return refuse(CHANGED);
   }
   if (asked.setup !== undefined) {
     const said = await setUpHook(database, place.credentials, before.scheduleId, asked.setup.connection, asked.setup.target ?? "", provider === "slack" ? asked.secret : undefined);
@@ -64,13 +68,18 @@ export const changePublicWebhook = async (database: DatabaseSync, place: Place |
   return done({ publicAddress: publicUrl!, ...(shown === undefined ? {} : { secret: shown }) });
 };
 
-/** Forgets a trigger's public address on this Mac, and asks Enclavis to remove it when asked to; a removed schedule never waits on Enclavis. */
-export const dropPublicWebhook = async (database: DatabaseSync, place: Place | undefined, scheduleId: string, tellEnclavis: boolean): Promise<void> => {
-  const route = routeOfSchedule(database, scheduleId);
-  if (route === undefined) return;
-  // ponytail: a removal Enclavis never heard of leaves its address answering unknown_route until Enclavis drops it.
-  if (tellEnclavis) await place?.routes?.remove(route.routeId).catch(() => undefined);
-  if (place !== undefined && route.setupHook !== undefined) await dropHook(database, place.credentials, route);
-  dropRoute(database, scheduleId);
+/**
+ * Forgets a trigger's public address on this Mac, and asks Enclavis to remove
+ * each address but the one already removed; a removed schedule never waits on
+ * Enclavis. A hook or address made meanwhile is taken away before the row goes.
+ */
+export const dropPublicWebhook = async (database: DatabaseSync, place: Place | undefined, scheduleId: string, removed?: string): Promise<void> => {
+  let told = removed;
+  for (let route = routeOfSchedule(database, scheduleId); route !== undefined; route = routeOfSchedule(database, scheduleId)) {
+    // ponytail: a removal Enclavis never heard of leaves its address answering unknown_route until Enclavis drops it.
+    if (route.routeId !== told) { told = route.routeId; await place?.routes?.remove(route.routeId).catch(() => undefined); continue; }
+    if (place !== undefined && route.setupConnection !== undefined) { await dropHook(database, place.credentials, route); continue; }
+    if (dropRoute(database, route)) break;
+  }
   if (place !== undefined) await forgetWebhookSecret(place.credentials, hookSecretId(scheduleId, "github"));
 };

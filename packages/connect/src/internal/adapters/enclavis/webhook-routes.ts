@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { webhookDeliveryCapabilityV1, type JsonV1 } from "@enclavis/connect-sdk/contracts";
 import { toolWords } from "../../../contracts/operation-label.js";
-import { allRoutes, deliverWebhook, markRoutesRemake, movedRoute, routeOfSchedule, routesToRemake } from "../../../catalogue/webhook-public.js";
+import { deliverWebhook } from "../../../catalogue/webhook-public.js";
 import { reconcileHooks } from "../../../catalogue/webhook-registration.js";
 import type { WebhookProvider } from "../../../catalogue/webhook-signatures.js";
 import type { CredentialStore } from "../../credentials/os-credential-store.js";
+import { allRoutes, markRoutesRemake, movedRoute, recoverSetups, routesToRemake } from "../../persistence/webhook-route-store.js";
 import { trustOn } from "../../trust/trust-settings.js";
 import type { RemoteChannel } from "./remote-channel.js";
 
@@ -64,8 +65,7 @@ export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes
       const made = await ask({ action: "create", label: `${toolWords(route.tool)} webhook`.slice(0, 80), provider: route.provider });
       if (typeof made === "string" || made.status !== "created" || !routeMade(made)) return;
       // A trigger turned off meanwhile does not keep the new address.
-      if (routeOfSchedule(database, route.scheduleId)?.routeId !== route.routeId) { await ask({ action: "remove", routeId: made.routeId }); continue; }
-      movedRoute(database, route.scheduleId, made.routeId, made.publicUrl);
+      if (!movedRoute(database, route.scheduleId, route.routeId, made.routeId, made.publicUrl)) { await ask({ action: "remove", routeId: made.routeId }); continue; }
       await ask({ action: "remove", routeId: route.routeId });
       console.error(JSON.stringify({ event: "webhook_route_remade" }));
     }
@@ -82,6 +82,7 @@ export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes
       return routeResult(await channel.request("webhook.route", { schema: "WebhookRouteRequestV1", requestId, ...payload }), requestId) ?? "Enclavis gave an answer Connect cannot read. Try again.";
     } catch { return "Connect could not reach Enclavis. Try again when this Mac is online."; }
   };
+  recoverSetups(database);
   const ticker = setInterval(tick, tickMs); ticker.unref();
   tick();
   return {
