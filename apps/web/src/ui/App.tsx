@@ -12,6 +12,7 @@ import type { UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/s
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolFilesV1, BuiltToolRunV1, BuiltToolScreenV1, BuiltToolsReadV1, EventHookChangedV1, EventHooksReadV1, ScheduleChangedV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { CommunityReadV1 } from "../../../../packages/connect/src/contracts/hosted-types";
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
 import type { TrustReadV1 } from "../../../../packages/connect/src/contracts/trust-types";
@@ -220,6 +221,8 @@ export function App() {
     changeEvents: async (change) => transport.action<EventHookChangedV1>({ schema: "connect.control.v1", actionId: "events.change", operation: "commit", input: { ...change } }),
     trust: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },
     connect: (need, back) => { afterIntent.current = back; askIntent({ kind: "add_tool_source", protocol: need.protocol, source: need.address, label: need.name }); },
+    community: async (q, offset) => transport.action<CommunityReadV1>({ schema: "connect.control.v1", actionId: "community.read", operation: "query", input: { ...(q ? { q } : {}), ...(offset ? { offset } : {}) } }),
+    changeCommunity: async (change) => { const changed = await transport.action<{ id?: string; name?: string; version?: number }>({ schema: "connect.control.v1", actionId: "community.change", operation: "commit", input: { ...change } }); await refresh(); return changed; },
   }), [askIntent, refresh, transport]);
   const trust = useMemo<TrustControl>(() => ({
     read: async () => transport.action<TrustReadV1>({ schema: "connect.control.v1", actionId: "trust.read", operation: "query", input: {} }),

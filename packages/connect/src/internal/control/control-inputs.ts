@@ -10,6 +10,7 @@ import type { WorkspaceOpenInput } from "../host/herdr-workspaces.js";
 import type { HeldRemovalRequestV1 } from "./held-removals.js";
 import type { ControlApiChangeV1 } from "./control-api-port.js";
 import type { ProductControlActionV1 } from "./product-control.js";
+import type { CommunityChangeV1, FeedbackNoteV1 } from "../../contracts/hosted-types.js";
 
 type Fields<Kind extends ProductControlActionV1["kind"]> = Omit<Extract<ProductControlActionV1, { readonly kind: Kind }>, "kind">;
 type Without<Type, Key extends PropertyKey> = Type extends unknown ? Omit<Type, Key> : never;
@@ -31,6 +32,9 @@ export type ControlInputTypesV1 = {
   "tokens.change commit": Fields<"tokens_change">["change"];
   "schedules.change commit": ScheduleChangeV1;
   "enclavis.room_wake commit": RoomWakeChangeV1;
+  "community.read query": Fields<"community_read">;
+  "community.change commit": CommunityChangeV1;
+  "feedback.send commit": FeedbackNoteV1;
   "channels.configure prepare": ChannelBindingCommandV1;
   "product_state.patch commit": Fields<"product_state_patch">;
   "connections.add prepare": ConnectionCommandV1;

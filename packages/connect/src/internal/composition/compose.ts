@@ -10,6 +10,7 @@ import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createModelDelivery } from "../../catalogue/model-delivery.js";
 import { startScheduleRunner } from "../../catalogue/schedules.js";
+import { startCatalogueFeed } from "../../packages/catalogue-feed.js";
 import { relabelBuiltTools } from "../persistence/built-tool-store.js";
 import { startFollowingHarnessSettings } from "../trust/trust-inherit.js";
 import { TRUST, trustAmount } from "../trust/trust-settings.js";
@@ -196,6 +197,12 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     packageHost = createdPackageHost;
     const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter(), executable: createExecutableIntegrationProtocolAdapter(executableIntegrations) });
+    // Production is the shipped default; only an invalid override leaves hosted access unavailable.
+    let hosted: { readonly deployment: string; readonly signInOrigin: string } | undefined;
+    try {
+      const deployment = normalizeEnclavisDeployment(process.env.ENCLAVIS_CONNECT_DEPLOYMENT?.trim() || DEFAULT_ENCLAVIS_DEPLOYMENT);
+      hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
+    } catch {}
     const localConnections = createLocalConnections({
       database: database.database,
       credentials,
@@ -207,6 +214,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       // A provider-specific path here would make each user pre-register an
       // implementation detail that buys no security.
       oauthRedirectUri: oauthCallback.origin,
+      ...(hosted === undefined ? {} : { oauthClientMetadataUrl: `${hosted.deployment}/v1/connect/oauth/client-metadata.json` }),
       prepareOAuthCallback: oauthCallback.prepareProfile,
       releaseOAuthCallback: oauthCallback.releaseProfile,
       protocolRegistry,
@@ -217,12 +225,6 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let authorityCatalogue: Catalogue | undefined;
     const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
-    // Production is the shipped default; only an invalid override leaves hosted access unavailable.
-    let hosted: { readonly deployment: string; readonly signInOrigin: string } | undefined;
-    try {
-      const deployment = normalizeEnclavisDeployment(process.env.ENCLAVIS_CONNECT_DEPLOYMENT?.trim() || DEFAULT_ENCLAVIS_DEPLOYMENT);
-      hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
-    } catch {}
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);
       enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName);
@@ -335,6 +337,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Schedules start after the restart settled, so a run never meets a call the restart is still closing.
     relabelBuiltTools(database.database, new Date().toISOString());
     startScheduleRunner(database.database, localCatalogue);
+    if (hosted !== undefined) startCatalogueFeed(hosted.deployment);
     startEventSender(database.database, credentials);
     await startTelemetryExport(database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.

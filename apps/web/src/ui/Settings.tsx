@@ -7,6 +7,7 @@ import { useHolds } from "../product-control/Holds";
 import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
 import { Confirm } from "./AccountSheets";
+import { Feedback } from "./Feedback";
 import { FolderPath } from "./FolderPath";
 import { CopyName } from "./Note";
 import { Switch } from "./Switch";
@@ -233,6 +234,7 @@ export function Settings({ actions, health, onAction }: {
         <div className="list">
           <div className="set" data-find="set-diagnostics">{ICONS.doctor}<span>Health checks and the support file</span>{button(diagnostics, "Open diagnostics")}</div>
           <Telemetry />
+          <Feedback />
         </div>
       </section>
     </div>

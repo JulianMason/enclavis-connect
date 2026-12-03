@@ -7,6 +7,7 @@ import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import { searchPackageSourceCandidates } from "./source-candidate-directory.js";
+import { catalogueFeed } from "./catalogue-feed.js";
 import { searchPublishedIntegrationSources } from "./published-integration-source.js";
 import { sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
@@ -164,6 +165,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
           ...(manifest.contributions.length === 0 ? {} : { contributions: manifest.contributions.map(contributionSummary) }),
           ...(requirementSummary(manifest).length === 0 ? {} : { requiredConnections: requirementSummary(manifest) }),
           ...(manifest.unsupported === undefined || manifest.unsupported.length === 0 ? {} : { unsupported: manifest.unsupported }),
+          ...(manifest.source.kind !== "generated_descriptor" || catalogueFeed()?.revoked.get(manifest.source.capabilityId) === undefined ? {} : { withdrawn: catalogueFeed()!.revoked.get(manifest.source.capabilityId)! }),
         }),
         lifecycle: {
           generation: row.generation,

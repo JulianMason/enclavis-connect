@@ -435,10 +435,10 @@ const packageRow = (item: PackageItem, agents: readonly AgentItem[], used: Reado
   name: item.label,
   icon: "packages",
   state,
-  meta: trouble ?? originOf(item) ?? `Version ${item.revision}`,
+  meta: trouble ?? (item.withdrawn ? `Withdrawn: ${item.withdrawn.replaceAll("_", " ")}` : undefined) ?? originOf(item) ?? `Version ${item.revision}`,
   on,
   idle: state === "Off",
-  warn: trouble !== undefined || item.lifecycleState === "updating",
+  warn: trouble !== undefined || item.withdrawn !== undefined || item.lifecycleState === "updating",
   packageControl: packageControlOf(item, agents, trouble, used),
   fields: fields(
     ["Version", String(item.revision)],
@@ -448,6 +448,7 @@ const packageRow = (item: PackageItem, agents: readonly AgentItem[], used: Reado
     ...(item.contributions ? [["Brings", item.contributions.map((entry) => entry.label).join(", ")] as Field] : []),
     ...(item.requiredConnections ? [["Needs", item.requiredConnections.map((entry) => `${entry.label} (${entry.selectionState === "selected" ? "connected" : "waiting"})`).join(", ")] as Field] : []),
     ...(item.unsupported ? [["Not supported here", item.unsupported.map((entry) => entry.id).join(", ")] as Field] : []),
+    ...(item.withdrawn ? [["Withdrawn", `Enclavis took this out of its catalogue. The reason it gave: ${item.withdrawn.replaceAll("_", " ")}. It stays installed until you remove it.`] as Field] : []),
     ["Status", state],
   ),
   };

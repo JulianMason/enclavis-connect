@@ -20,9 +20,11 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
   const makeServer = (): Server => createServer({ maxHeaderSize: 8 * 1024, requireHostHeader: true }, (request, response) => {
     void (async () => {
       const headers = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
-      if (request.method !== "GET" || request.headers.host !== new URL(origin).host) { response.writeHead(400, headers); response.end("Invalid OAuth callback."); return; }
       const address = new URL(request.url ?? "/", origin);
       const validPath = address.pathname === callbackPath(profile);
+      // A client named by its metadata document comes back on 127.0.0.1 (connect-hosted-services.v1 F3), so that host is taken on the generic callback path only.
+      const loopbackIp = profile === "generic_oauth" && validPath && request.headers.host === `127.0.0.1:${new URL(origin).port}`;
+      if (request.method !== "GET" || request.headers.host !== new URL(origin).host && !loopbackIp) { response.writeHead(400, headers); response.end("Invalid OAuth callback."); return; }
       if (!validPath || address.search.length > 4096) { response.writeHead(404, headers); response.end("Not found."); return; }
       let state = address.searchParams.get("state");
       let code = address.searchParams.get("code") ?? undefined;

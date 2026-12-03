@@ -4,8 +4,10 @@ import { toast } from "sonner";
 
 import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolFilesV1, BuiltToolNeedV1, BuiltToolDecisionV1, BuiltToolScreenV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
+import type { CommunityChangeV1, CommunityReadV1 } from "../../../../packages/connect/src/contracts/hosted-types";
 import type { TrustChangeV1 } from "../../../../packages/connect/src/contracts/trust-types";
 import type { ToolCallReader } from "./Activity";
+import { Community } from "./Community";
 import { WarnNote } from "./Note";
 import { plural } from "./RoomWakeRows";
 import { PastRuns, nextRun } from "./Schedules";
@@ -47,6 +49,10 @@ export interface BuiltToolControl {
   trust(change: TrustChangeV1): Promise<void>;
   /** Opens the add connection sheet filled in for one thing a tool needs, then calls back when it closes. */
   connect(need: BuiltToolNeedV1, back: () => void): void;
+  /** One page of the Enclavis community catalogue, found by words. Anyone may read it. */
+  community(q: string, offset?: number): Promise<CommunityReadV1>;
+  /** Installs, publishes, removes or reports one community package. A refusal throws with Connect's reason. */
+  changeCommunity(change: CommunityChangeV1): Promise<{ readonly id?: string; readonly name?: string; readonly version?: number }>;
 }
 /* A tool someone shared with Copy to share, brought in for one harness. Connect checks it as it checks any proposal, and it waits for the person. */
 function BringIn({ harnesses, control, onDone, onClose }: { harnesses: BuiltToolsReadV1["harnesses"]; control: BuiltToolControl; onDone: (name: string) => void; onClose: () => void }) {
@@ -101,6 +107,7 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
   useEffect(() => { if (opens) setOpen(opens); }, [opens]);
   const [past, setPast] = useState(false);
   const [bringing, setBringing] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [tick, setTick] = useState(0);
   // Where each page before this one starts, so Previous goes back the way Next came.
   const [back, setBack] = useState<readonly number[]>([]);
@@ -171,10 +178,12 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
         <p className="a-note after">A harness can build a tool for itself. It runs only on the addresses it names, and it never sees a key. Turn on Review before a built tool goes live in Permissions to decide each one first.</p>
         {read && read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
         {control && read ? <button type="button" className="a-more" onClick={() => setBringing(true)}>Bring in a tool</button> : null}
+        {control && read ? <button type="button" className="a-more" onClick={() => setSharing(true)}>Community tools</button> : null}
       </div>
       {/* The dialog sits over the whole window, as the Approval dialog does. Inside the panel its scrim and blur stop at the panel edge. */}
       {control && read && opened.length > 0 ? createPortal(<ToolSheet key={open} versions={opened} read={read} control={control} {...(calls ? { calls } : {})} onDone={() => setTick((value) => value + 1)} onRenamed={(name) => { setOpen(name); setTick((value) => value + 1); }} onClose={() => setOpen(null)} />, document.body) : null}
       {bringing && control && read ? createPortal(<BringIn harnesses={read.harnesses} control={control} onDone={(name) => { setBringing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setBringing(false)} />, document.body) : null}
+      {sharing && control && read ? createPortal(<Community harnesses={read.harnesses} control={control} onDone={(name) => { setSharing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setSharing(false)} />, document.body) : null}
       {past && read ? createPortal(<PastRuns runs={read.pastRuns} onClose={() => setPast(false)} />, document.body) : null}
     </div>
   );
