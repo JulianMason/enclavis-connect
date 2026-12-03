@@ -42,6 +42,8 @@ export interface EnclavisAuthorityAdapter {
   readonly connections: Connections;
   readonly catalogue: Catalogue;
   accountSnapshot(): EnclavisAccountSnapshotV1;
+  /** The Enclavis access token while signed in, refreshed first when asked. */
+  accessToken(forceRefresh?: boolean): Promise<string | undefined>;
   beginSignIn(): Promise<EnclavisSignInChallengeV1>;
   signOut(): Promise<void>;
   cancelSignIn(): void;
@@ -143,6 +145,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   };
   return {
     connections,
+    accessToken: (forceRefresh) => account.accessToken(forceRefresh),
     catalogue,
     accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, ...(snapshot.state === "ready" && unanswered.size > 0 ? { state: "unavailable", reason: "enclavis_not_answering" } as const : {}), channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
     beginSignIn: () => account.beginSignIn(),

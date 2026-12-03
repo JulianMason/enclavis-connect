@@ -101,7 +101,7 @@ const NEED = { named: "The tool uses it", connected: "Waits for the tool to use 
 
 export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, onClose }: { versions: readonly Version[]; read: BuiltToolsReadV1; control: BuiltToolControl; calls?: ToolCallReader; onDone: () => void; onRenamed: (name: string) => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("Overview");
-  const [form, setForm] = useState<"rename" | "copy" | null>(null);
+  const [form, setForm] = useState<"rename" | "copy" | "share" | null>(null);
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -135,6 +135,13 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
     catch (error) { setRefused(said(error)); }
     finally { setBusy(false); }
   };
+  const share = async (shared: number) => {
+    setBusy(true);
+    setRefused(null);
+    try { await control.changeCommunity({ op: "publish", name: version.name, version: shared }); toast(`${title} version ${shared} is shared. Anyone can install it.`); setForm(null); }
+    catch (error) { setRefused(said(error)); }
+    finally { setBusy(false); }
+  };
   const schedules = (only: "timed" | "webhook") => (
     <div className="scroll">
       {schemaOf(liveFiles) === undefined ? <p className="a-none">{typeof liveFiles === "string" ? liveFiles : "Reading the tool."}</p> : <ToolSchedules tool={version.name} schema={schemaOf(liveFiles)!} actions={actionsOf(liveFiles)} live={live !== undefined} schedules={read.schedules} left={read.schedulesLeft[version.name] ?? 0} harnesses={read.harnesses} only={only} events={read.events[version.name]} eventNames={read.eventNames} {...(read.publicUnavailable ? { publicUnavailable: read.publicUnavailable } : {})} publicSetup={read.publicSetup} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} onTrust={async (change) => { await control.trust(change); onDone(); }} />}
@@ -150,6 +157,16 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
       {form === "copy" ? <Rename name={`${title} copy`} hint={`A copy of version ${version.version}, for ${version.proposerLabel}. It waits for you to make it live. Schedules and Always allow stay with ${title}.`}
         onSave={async (words) => { try { const added = await control.add({ name: version.name, version: version.version, to: slugOf(words) }); toast(`Made ${toolWords(added.name)}. It waits for you to make it live.`); onRenamed(added.name); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
+      {form === "share" && live ? (
+        <section className="acct-diff sched-list" aria-label="Share to community">
+          <h4>Share to community</h4>
+          <p className="k-said">{`Anyone can find and install version ${live.version} of ${title}. Connect shares its program, input and skills, with your name from Enclavis. It names the services the tool needs, so others connect their own. It never shares keys or the data the tool keeps. Connect looks for secrets first and stops if it finds one.`}</p>
+          <div className="note-acts">
+            <button type="button" className="cta" disabled={busy} onClick={() => void share(live.version)}>{busy ? "Working" : "Share"}</button>
+            <button type="button" className="pill" disabled={busy} onClick={() => setForm(null)}>Cancel</button>
+          </div>
+        </section>
+      ) : null}
       {running && live && schemaOf(liveFiles) !== undefined ? <RunByHand tool={live} schema={schemaOf(liveFiles)!} actions={actionsOf(liveFiles)} control={control} onClose={() => setRunning(false)} /> : null}
       <dl className="fields">
         <div><dt>State</dt><dd>Version {version.version} · {STATE[version.status]}{against ? `. Version ${against.version} is live` : ""}</dd></div>
@@ -190,6 +207,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("rename")}>Rename</button>
           <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("copy")}>Make a copy</button>
           <button type="button" className="pill" onClick={() => void copy()}>Copy to share</button>
+          {live ? <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("share")}>Share to community</button> : null}
           {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
           <button type="button" className="a-more" onClick={() => { onClose(); openTrust(); }}>Edit permissions</button>
         </div>

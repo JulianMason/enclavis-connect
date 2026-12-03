@@ -32,6 +32,12 @@ It carries sign in, hosted connection and catalogue projections, remote commands
 It holds no hosted credentials and no policy engine. Each resource has one authority: local Connect or one Enclavis deployment.
 Every local journey still works when the link is absent.
 
+**Hosted services** (`connect-hosted-services.v1`). Four small services that Enclavis hosts. Connect uses them with or without a sign in.
+- The catalogue feed is signed. Connect checks it against a pinned key, keeps the last good one and never takes a lower sequence (`packages/catalogue-feed.ts`).
+- Community tools: anyone can browse and install. A signed in person can share, stop sharing and report (`internal/control/hosted-commands.ts`).
+- When a sign in server reads client metadata documents, Connect uses the hosted document address as its client id and registers nothing.
+- Feedback shows its redacted diagnostics before it sends them.
+
 **Product Control.** Every meaningful action goes through one control contract, `connect.control.v1`.
 The desktop app, the browser, the CLI, tests and agents all use it. Each action is a query, a command or a presentation intent.
 
@@ -105,6 +111,7 @@ The plugin sits behind a non-default feature, and the desktop crate refuses to c
 - The npm package is not published. The CLI ships as a local tarball.
 - Attached agents are not yet proven end to end against real agents.
 - Room wake and agent import are in progress.
+- The hosted services are proven on loopback against a scratch server only. They wait for the hosted deploy, and the catalogue feed waits for a feed signed with the production key.
 - Some agent area tests fail while the agent work continues. Three source files are over the 1,000 line guard limit.
 
 ## The archive

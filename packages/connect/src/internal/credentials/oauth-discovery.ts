@@ -76,7 +76,7 @@ const clientFor = async (credentials: CredentialStore, issuer: string, server: R
  * How to sign in to an MCP address that asks for it: RFC 9728 resource metadata, then RFC 8414 or
  * OpenID metadata for the server it names, then a client. Undefined when the address does not ask.
  */
-export const discoverSignIn = async (source: string, redirectUri: string, credentials: CredentialStore): Promise<OAuthInput | SignInUnavailable | undefined> => {
+export const discoverSignIn = async (source: string, redirectUri: string, credentials: CredentialStore, clientMetadataUrl?: string): Promise<OAuthInput | SignInUnavailable | undefined> => {
   const challenge = await probe(source);
   if (challenge === false) return undefined;
   const address = new URL(source);
@@ -97,7 +97,8 @@ export const discoverSignIn = async (source: string, redirectUri: string, creden
   const authorizationEndpoint = endpoint(server.authorization_endpoint)!;
   const tokenEndpoint = endpoint(server.token_endpoint)!;
   const known = knownOAuthClients.find((client) => client.authorizationEndpoint === authorizationEndpoint && client.tokenEndpoint === tokenEndpoint);
-  const client = known === undefined ? await clientFor(credentials, issuer, server, redirectUri, host) : { clientId: known.clientId };
+  // A server that reads client metadata documents takes Connect's document address as its client id, so nothing is registered (connect-hosted-services.v1 F3).
+  const client = known !== undefined ? { clientId: known.clientId } : clientMetadataUrl !== undefined && server.client_id_metadata_document_supported === true ? { clientId: clientMetadataUrl } : await clientFor(credentials, issuer, server, redirectUri, host);
   if ("cause" in client) return client;
   const scopes = (parameter(challenge, "scope")?.split(" ").filter(Boolean) ?? strings(resource?.scopes_supported) ?? []).slice(0, 32);
   const revocationEndpoint = endpoint(server.revocation_endpoint);
@@ -107,9 +108,9 @@ export const discoverSignIn = async (source: string, redirectUri: string, creden
 };
 
 /** A tool source added by address asks Connect to find out whether it needs a sign in. Anything else adds without a credential. */
-export const resolveDetectedSignIn = async (command: Extract<ConnectionCommandV1, { readonly kind: "add_tool_source" }>, redirectUri: string, credentials: CredentialStore): Promise<ConnectionCommandV1 | SignInUnavailable> => {
+export const resolveDetectedSignIn = async (command: Extract<ConnectionCommandV1, { readonly kind: "add_tool_source" }>, redirectUri: string, credentials: CredentialStore, clientMetadataUrl?: string): Promise<ConnectionCommandV1 | SignInUnavailable> => {
   const source = command.source.trim();
   // The callback is registered in the form the authorization request sends it, so a bare origin gains its slash.
-  const found = command.protocol === "mcp" && parseStdioSource(source) === undefined && mayCarryCredential(source) && redirectUri.length > 0 ? await discoverSignIn(source, new URL(redirectUri).toString(), credentials) : undefined;
+  const found = command.protocol === "mcp" && parseStdioSource(source) === undefined && mayCarryCredential(source) && redirectUri.length > 0 ? await discoverSignIn(source, new URL(redirectUri).toString(), credentials, clientMetadataUrl) : undefined;
   return found !== undefined && "cause" in found ? found : { ...command, credential: found ?? { kind: "none" } };
 };

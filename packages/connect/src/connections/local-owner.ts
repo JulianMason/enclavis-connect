@@ -134,6 +134,8 @@ export interface LocalConnectionsOptions {
   readonly oauth?: OAuthOperations;
   /** Dedicated loopback callback address, never the authenticated Desktop UI origin. */
   readonly oauthRedirectUri?: string;
+  /** Connect's client metadata document address, the client id for a server that reads one. Its redirect is the IPv4 loopback literal. */
+  readonly oauthClientMetadataUrl?: string;
   readonly prepareOAuthCallback?: (profile: OAuthSubscriptionProfile) => Promise<void>;
   readonly releaseOAuthCallback?: (profile: OAuthSubscriptionProfile) => Promise<void>;
   readonly probe?: UpstreamProbe;
@@ -170,6 +172,7 @@ export const createLocalConnections = ({
   credentials,
   oauth,
   oauthRedirectUri,
+  oauthClientMetadataUrl,
   prepareOAuthCallback,
   releaseOAuthCallback,
   probe = createHttpUpstreamProbe(),
@@ -421,7 +424,7 @@ export const createLocalConnections = ({
           revocationEndpoint: change.oauth.revocationEndpoint,
           scopes: change.oauth.scopes,
           authorizationParameters: change.oauth.authorizationParameters,
-          redirectUri: oauthRedirectFor(subscriptionProfile),
+          redirectUri: change.oauth.clientId === oauthClientMetadataUrl ? oauthRedirectFor(subscriptionProfile).replace("://localhost:", "://127.0.0.1:") : oauthRedirectFor(subscriptionProfile),
           grantLocator: locator,
         });
         return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
@@ -630,11 +633,11 @@ export const createLocalConnections = ({
       const holdNewest = supersede.claim();
       await ensureRecovered();
       const planId = newId();
-      const command = requested.kind === "add_tool_source" && requested.credential.kind === "detect" ? await resolveDetectedSignIn(requested, oauthRedirectFor("generic_oauth"), credentials) : requested;
+      const command = requested.kind === "add_tool_source" && requested.credential.kind === "detect" ? await resolveDetectedSignIn(requested, oauthRedirectFor("generic_oauth"), credentials, oauthClientMetadataUrl) : requested;
       if ("cause" in command) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: command.cause, fix: command.fix };
       // A tool source signs in again the way its address asks today, found as when it was added.
       const again = command.kind === "reauthorize" && oauthRedirectFor("generic_oauth").length > 0 ? currentState().toolSources.find((row) => row.connectionId === command.connectionId) : undefined;
-      const signIn = again === undefined ? undefined : await discoverSignIn(again.source, new URL(oauthRedirectFor("generic_oauth")).toString(), credentials).catch(() => undefined);
+      const signIn = again === undefined ? undefined : await discoverSignIn(again.source, new URL(oauthRedirectFor("generic_oauth")).toString(), credentials, oauthClientMetadataUrl).catch(() => undefined);
       if (signIn !== undefined && "cause" in signIn) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: signIn.cause, fix: signIn.fix };
       const at = now();
       dropExpired(elapsedMs(), at.getTime());

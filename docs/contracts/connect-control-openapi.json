@@ -163,6 +163,18 @@
                     "$ref": "#/components/schemas/enclavis.allow.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/community.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/community.change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/feedback.preview.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/feedback.send.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/enclavis.room_wake.commit"
                   },
                   {
@@ -1040,6 +1052,132 @@
           }
         },
         "title": "ScheduleChangeV1"
+      },
+      "CommunityQueryV1": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "number"
+          }
+        },
+        "title": "CommunityQueryV1"
+      },
+      "CommunityChangeV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "id",
+              "sha256",
+              "agentId"
+            ],
+            "properties": {
+              "op": {
+                "const": "install"
+              },
+              "id": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "name",
+              "version"
+            ],
+            "properties": {
+              "op": {
+                "const": "publish"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "id"
+            ],
+            "properties": {
+              "op": {
+                "const": "unpublish"
+              },
+              "id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "id",
+              "reason"
+            ],
+            "properties": {
+              "op": {
+                "const": "report"
+              },
+              "id": {
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "malware",
+                  "secret",
+                  "broken",
+                  "spam",
+                  "other"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "title": "CommunityChangeV1"
+      },
+      "FeedbackNoteV1": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "category": {
+            "enum": [
+              "other",
+              "problem",
+              "idea",
+              "question"
+            ]
+          },
+          "diagnostics": {
+            "type": "object",
+            "properties": {}
+          }
+        },
+        "title": "FeedbackNoteV1"
       },
       "EnclavisRoomWakeV1": {
         "anyOf": [
@@ -4552,6 +4690,122 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "EnclavisAuthorityAdapter"
       },
+      "community.read.query": {
+        "type": "object",
+        "title": "community.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "community.read"
+          },
+          "input": {
+            "$ref": "#/components/schemas/CommunityQueryV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "community.change.commit": {
+        "type": "object",
+        "title": "community.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "community.change"
+          },
+          "input": {
+            "$ref": "#/components/schemas/CommunityChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "feedback.preview.query": {
+        "type": "object",
+        "title": "feedback.preview query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "feedback.preview"
+          },
+          "input": {
+            "type": "object",
+            "title": "FeedbackPreviewQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
+      "feedback.send.commit": {
+        "type": "object",
+        "title": "feedback.send commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "feedback.send"
+          },
+          "input": {
+            "$ref": "#/components/schemas/FeedbackNoteV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "EnclavisAuthorityAdapter"
+      },
       "enclavis.room_wake.commit": {
         "type": "object",
         "title": "enclavis.room_wake commit",
@@ -7844,6 +8098,10 @@
               "enclavis.sign_out",
               "enclavis.retry",
               "enclavis.allow",
+              "community.read",
+              "community.change",
+              "feedback.preview",
+              "feedback.send",
               "enclavis.room_wake",
               "catalogue.explain_policy",
               "catalogue.search",

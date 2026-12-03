@@ -184,6 +184,8 @@ export interface PackageSummaryV1 {
   readonly contributions?: readonly PackageContributionSummaryV1[];
   readonly requiredConnections?: readonly PackageRequirementSummaryV1[];
   readonly lifecycle?: PackageLifecycleSummaryV1;
+  /** The reason code the signed catalogue feed gave when it withdrew this package's source. */
+  readonly withdrawn?: string;
 }
 /** One fresh look at the Skill copies Connect holds. `changed` counts copies whose recorded state moved, which also advances product.changes. */
 export interface SkillCopiesInspectionV1 { readonly schema: "SkillCopiesInspectionV1"; readonly looked: number; readonly changed: number; readonly lookedAt: string }

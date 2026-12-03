@@ -65,7 +65,7 @@ pub(crate) fn answer(response: &str) -> Result<serde_json::Value, String> {
     let value: serde_json::Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
     if !(200..300).contains(&status) {
         let code = value.get("error").and_then(serde_json::Value::as_str).unwrap_or("connectd refused that request");
-        if let (Some(message), "room_wake_refused" | "built_tool_changed" | "schedule_changed" | "event_hook_changed" | "connection_changed" | "trial_refused" | "run_refused" | "built_tool_data_refused" | "screen_refused" | "token_refused" | "command_link_refused") = (value.get("message").and_then(serde_json::Value::as_str), code) { return Err(format!("{code}: {message}")); }
+        if let (Some(message), "room_wake_refused" | "built_tool_changed" | "schedule_changed" | "event_hook_changed" | "connection_changed" | "trial_refused" | "run_refused" | "built_tool_data_refused" | "screen_refused" | "token_refused" | "command_link_refused" | "hosted_refused") = (value.get("message").and_then(serde_json::Value::as_str), code) { return Err(format!("{code}: {message}")); }
         return Err(code.to_string());
     }
     Ok(value)

@@ -21,6 +21,9 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 // Searching only the system folders keeps this machine's agents out of it.
 process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH = "/usr/bin:/bin";
 process.env.PATH = "/usr/bin:/bin";
+// A composed host fetches the catalogue feed from its Enclavis deployment at start. A closed loopback port keeps that off the network.
+process.env.ENCLAVIS_CONNECT_DEPLOYMENT = "http://127.0.0.1:9";
+process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN = "http://127.0.0.1:9";
 
 describe("sole C0 composition path", () => {
   it.each(["malformed JSON", "an invalid product projection"])("rejects a 200 control status response with %s within the timeout", async (kind) => {
