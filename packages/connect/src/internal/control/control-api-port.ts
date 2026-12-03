@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { bindLoopback, rememberedPort, rememberPort } from "../agents/model-endpoint-primitives.js";
+import { bindLoopback, rememberedPort, rememberPort } from "../agents/loopback-address.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { connectControlApiAddressFile } from "../lifecycle/data-directory.js";
