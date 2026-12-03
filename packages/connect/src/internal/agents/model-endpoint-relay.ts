@@ -2,13 +2,14 @@ import type { ServerResponse } from "node:http";
 import { ModelDispatchabilityError, type ModelOutputObserverV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
 import { createIncrementalModelEventParser, type IncrementalModelEventV1 } from "./model-contract.js";
-import { EndpointRefusal, bodyRefuses, failure, mergeUsage, providerRequestId, retryAfterMs, send, usageFromBody, usageFromEventValue, waitForRoom, type AuthenticatedPrincipal, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, waitForRoom, type AuthenticatedPrincipal, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { bodyRefuses, mergeUsage, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue } from "./model-usage.js";
 import { classifyStreamEvent, streamFailureOf, type StreamEventClass, type StreamFailureClass, type StreamSettlementClass } from "./model-stream-settlement.js";
 import type { ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, isWireText, type WireObject } from "./wire-value.js";
 
 /** Sends one settled call upstream under its pass, optionally relaying its stream as it arrives. */
-export type ModelForward = (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse?: boolean, assertDispatchable?: () => void) => Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }>;
+export type ModelForward = (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, wholeTerminal?: (body: string) => boolean, assertDispatchable?: () => void) => Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }>;
 
 /**
  * A streamed Chat Completions call carries the provider's own usage figures
@@ -40,7 +41,18 @@ const withoutUsage = (event: IncrementalModelEventV1): IncrementalModelEventV1 |
 };
 
 /** Relays a stream progressively while Catalogue captures its durable result. */
-export const relayModelAnswer = async (forward: ModelForward, response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, rewrite?: ModelStreamRewriter, buffer = false, output?: ModelOutputObserverV1, assertDispatchable?: () => void, hideUsage = false): Promise<RelayAnswer> => {
+export const relayModelAnswer = async (
+  forward: ModelForward,
+  response: ServerResponse,
+  call: UpstreamCallV1,
+  token: string | undefined,
+  principal: AuthenticatedPrincipal,
+  stop: AbortController,
+  rewrite: ModelStreamRewriter | undefined,
+  output: ModelOutputObserverV1,
+  assertDispatchable?: () => void,
+  hideUsage = false,
+): Promise<RelayAnswer> => {
   // The status the upstream gave, and nothing else, is what this reports. A
   // model that refuses in a tidy stream of events is still a model that
   // refused, and calling that an answer would let Connect tell an owner
@@ -65,7 +77,6 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
   let completedForwarded = false;
   let savedProviderRequestId: string | undefined;
   let usage: ModelUsageV1 | undefined;
-  const chunks: Buffer[] = [];
   const bodyChunks: Buffer[] = [];
   const framed: Buffer[] = [];
   const converted: Buffer[] = [];
@@ -94,14 +105,12 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
   });
   const write = (bytes: Buffer): boolean => {
     if (bytes.byteLength === 0) return true;
-    if (buffer) { chunks.push(bytes); return true; }
     const commit = (): void => {
       if (!committed) {
         response.writeHead(given ?? 200, { "content-type": contentType ?? "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
         committed = true;
       }
     };
-    if (output === undefined) { commit(); return response.write(bytes); }
     return output.emit(bytes, () => { commit(); return response.write(bytes); });
   };
   let settlementReported = false;
@@ -169,9 +178,8 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
       },
       drain: () => waitForRoom(response),
       done: () => passesResponses ? responseCompleted && doneMarker : rewrite?.done() ?? doneMarker,
-    }, buffer, assertDispatchable);
+    }, undefined, assertDispatchable);
     if (rejected) {
-      if (output === undefined) send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
       return { status: given, outputStarted: started, completed: false, body: Buffer.from(answer.body), providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage: mergeUsage(usage, usageFromBody(answer.body)), retryAfterMs: retryAfterMs(answer.headers) };
     }
     incoming.finish();
@@ -198,21 +206,20 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     }
     const final = rewrite?.finish();
     if (final !== undefined && final.byteLength > 0) {
-      if (buffer) chunks.push(final);
-      else {
-        const accepted = write(final);
-        started = true;
-        if (!accepted) await waitForRoom(response);
-      }
+      const accepted = write(final);
+      started = true;
+      if (!accepted) await waitForRoom(response);
     }
-    if (!buffer && output !== undefined) output.finishStream(contentType ?? "text/event-stream");
+    output.finishStream(contentType ?? "text/event-stream");
     if ((call.path === "/responses" || call.path === "/responses/compact") && (explicitFailure !== undefined || !responseCompleted)) reportSettlement(explicitFailure ?? "upstream_eof_incomplete");
-    const completed: RelayAnswer = { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage, retryAfterMs: retryAfterMs(answer.headers) };
-    if (buffer) {
-      completed.body = Buffer.concat(chunks);
-      completed.contentType = contentType;
-    }
-    return completed;
+    return {
+      status: given,
+      outputStarted: started,
+      completed: true,
+      providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers),
+      usage,
+      retryAfterMs: retryAfterMs(answer.headers),
+    };
   } catch (error) {
     // Preserve failures proven before dispatch for Catalogue's bounded
     // retry grammar. Once output has started, or once the request may have
@@ -223,7 +230,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     // upstream that sends no [DONE] is still open. That answer was whole.
     if (completedForwarded && rewrite === undefined && (call.path === "/responses" || call.path === "/responses/compact") && explicitFailure === undefined && !malformed && response.destroyed && !(error instanceof EndpointRefusal)) {
       try {
-        output?.finishStream(contentType ?? "text/event-stream");
+        output.finishStream(contentType ?? "text/event-stream");
         reportSettlement("response_completed");
         return { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId, usage };
       } catch { /* An answer that cannot be replayed is not settled. */ }
@@ -237,9 +244,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
                 : error instanceof OutboundTransportError ? "transport_error"
                   : "unexpected");
     reportSettlement(settlementClass, error);
-    if (started && !buffer) response.destroy();
-    else if (output === undefined && error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
-    else if (output === undefined) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
+    if (started) response.destroy();
     return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage, failure: failurePayload };
   }
 };

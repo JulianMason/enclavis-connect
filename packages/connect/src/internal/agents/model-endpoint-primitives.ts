@@ -1,24 +1,17 @@
-import { randomBytes } from "node:crypto";
-import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname } from "node:path";
+import { type IncomingMessage, type ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { type ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { geminiNativeCall } from "./gemini-native.js";
 import { type OutboundDispatchState } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import type { EndpointWitness } from "./canary-witness.js";
-import type { ModelConversionFailure } from "./opencode-responses-compat.js";
-import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
-import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
-import { createIncrementalModelEventParser } from "./model-contract.js";
+import { type WireObject } from "./wire-value.js";
 import { type GrantRegister } from "./grants.js";
-import { type ModelDeliveryOwnerV1, type ModelUsageV1, type ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
+import { type ModelDeliveryOwnerV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 
 type AuthenticatedPrincipal =
@@ -96,111 +89,6 @@ const toolNamed = (message: unknown): string | undefined => {
 const refuses = (value: unknown): boolean =>
   typeof value === "object" && value !== null && (value as { error?: unknown }).error != null;
 
-/**
- * Whether an answer that arrived whole says the model refused.
- *
- * An upstream may report a failure under a 200, and both dialects report it the
- * same way: a body whose top level is an error. A canary counts an answer the
- * agent received, so a refusal dressed as success counts as nothing.
- */
-const bodyRefuses = (body: string): boolean => {
-  try { return refuses(JSON.parse(body) as unknown); } catch {
-    // The OpenCode compatibility seam intentionally buffers chat-completions
-    // SSE so it can translate it to the caller's dialect. A 200 error event
-    // is still a refusal, just like one observed while relaying a native
-    // stream; do not let it satisfy an attachment canary.
-    const watch = createModelStreamRefusalWatch();
-    watch.read(Buffer.from(body));
-    watch.finish();
-    return watch.refused();
-  }
-};
-
-const providerErrorCode = (connection: ModelConnectionRow, path: string, body: string): ProviderNoEffectEvidenceV1 | undefined => {
-  try {
-    const value = parseWireObject(JSON.parse(body));
-    if (value === undefined) return undefined;
-    const error = isWireObject(value.error) ? value.error : undefined;
-    const dialect = path === "/v1/messages" || path === "/messages" ? "anthropic_messages" : path === "/v1/responses" || path === "/responses" ? "openai_responses" : "openai_chat";
-    // Provider is user-supplied metadata. Only the built-in cards with their
-    // exact approved origin/profile establish the vocabulary needed to prove
-    // a no-effect retry; compatible or custom origins remain non-retryable.
-    const certified = connection.provider === "OpenAI" && connection.endpoint === "https://api.openai.com/v1" && connection.wireProfile === "openai_compatible" && connection.subscriptionProfile === "generic_oauth"
-      ? "OpenAI"
-      : connection.provider === "Claude" && connection.endpoint === "https://api.anthropic.com/v1" && (connection.subscriptionProfile === "claude_subscription" || connection.wireProfile === "anthropic_api")
-        ? "Claude"
-        : undefined;
-    if (certified === undefined) return undefined;
-    // OpenAI's retry vocabulary is error.code; Anthropic's is error.type.
-    // Keep these provider/dialect pairs exact so a compatible endpoint cannot
-    // smuggle an arbitrary field into the retry classifier.
-    const code = certified === "Claude" && dialect === "anthropic_messages" ? error?.type : certified === "OpenAI" ? error?.code : undefined;
-    if (!isWireText(code) || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
-    return { schema: "ProviderNoEffectEvidenceV1", provider: certified, dialect, code, source: "structured_error_code" };
-  } catch { return undefined; }
-};
-
-const providerRequestId = (headers: Readonly<Record<string, string>>): string | undefined => {
-  const value = headers["x-request-id"] ?? headers["request-id"];
-  return value !== undefined && value.length > 0 && value.length <= 256 && /^[\x21-\x7e]+$/.test(value) ? value : undefined;
-};
-
-const retryAfterMs = (headers: Readonly<Record<string, string>>): number | undefined => {
-  const value = headers["retry-after"];
-  if (value === undefined || !/^\d{1,4}$/.test(value)) return undefined;
-  const seconds = Number(value);
-  return Number.isSafeInteger(seconds) && seconds <= 3600 ? seconds * 1000 : undefined;
-};
-
-/** The figures each dialect reports, copied as sent: OpenAI style input
- *  includes its cached part, Anthropic style input does not, and Gemini counts
- *  thinking apart from the answer. */
-const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
-  const usage = value === undefined ? undefined : isWireObject(value.usage) ? value.usage : isWireObject(value.usageMetadata) ? value.usageMetadata : undefined;
-  if (usage === undefined) return undefined;
-  type MutableUsage = { -readonly [Key in keyof ModelUsageV1]: ModelUsageV1[Key] };
-  const result: MutableUsage = {};
-  const copy = (source: WireValue | undefined, target: keyof ModelUsageV1): void => { if (isWireNumber(source) && Number.isFinite(source) && source >= 0) result[target] = source; };
-  const detail = (key: string, field: string): WireValue | undefined => { const held = usage[key]; return isWireObject(held) ? held[field] : undefined; };
-  copy(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount, "inputTokens");
-  copy(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount, "outputTokens");
-  copy(usage.total_tokens ?? usage.totalTokenCount, "totalTokens");
-  copy(usage.cache_read_input_tokens ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.cachedContentTokenCount, "cacheReadTokens");
-  copy(usage.cache_creation_input_tokens, "cacheWriteTokens");
-  copy(detail("output_tokens_details", "reasoning_tokens") ?? detail("completion_tokens_details", "reasoning_tokens") ?? usage.thoughtsTokenCount, "reasoningTokens");
-  copy(usage.cost_usd, "costUsd");
-  return Object.keys(result).length === 0 ? undefined : result;
-};
-
-const usageFromEventValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
-  if (value === undefined) return undefined;
-  let usage = usageFromValue(value);
-  if (isWireObject(value.response)) usage = mergeUsage(usage, usageFromEventValue(value.response));
-  if (isWireObject(value.message)) usage = mergeUsage(usage, usageFromEventValue(value.message));
-  return usage;
-};
-
-const mergeUsage = (prior: ModelUsageV1 | undefined, next: ModelUsageV1 | undefined): ModelUsageV1 | undefined => {
-  if (prior === undefined) return next;
-  if (next === undefined) return prior;
-  return { ...prior, ...Object.fromEntries(Object.entries(next).filter(([, figure]) => figure !== undefined)) };
-};
-
-const usageFromBody = (body: string): ModelUsageV1 | undefined => {
-  let latest: ModelUsageV1 | undefined;
-  const inspect = (value: WireValue | undefined): void => {
-    if (!isWireObject(value)) return;
-    latest = mergeUsage(latest, usageFromEventValue(value));
-    inspect(isWireObject(value.response) ? value.response : undefined);
-    inspect(isWireObject(value.message) ? value.message : undefined);
-  };
-  try { inspect(parseWireValue(JSON.parse(body))); } catch { /* SSE or an incomplete JSON body; inspect data records below. */ }
-  const parser = createIncrementalModelEventParser((event) => { if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) inspect(parseWireValue(event.payload)); });
-  parser.push(Buffer.from(body, "utf8"));
-  parser.finish();
-  return latest;
-};
-
 /** The one tool address. An agent's configuration names this and nothing else. */
 const toolPath = "/mcp";
 /** One model request on every model route. A long coding session with its history, tool output and images passes 1 MiB easily. */
@@ -235,14 +123,6 @@ const credentialReadMs = 10_000;
 /** Claude Code validates this name locally before it ever calls a gateway. */
 const claudeLocalModelAlias = "claude-sonnet-4-6";
 const affinityPattern = /^[A-Za-z0-9._~-]{1,128}$/;
-
-/**
- * A buffered chat-completions stream is complete only at its own terminal
- * marker. OpenCode-compatible upstreams may keep that HTTP socket alive after
- * `[DONE]`; waiting for close turns an already complete compatibility turn
- * into a later timeout.
- */
-const hasChatCompletionTerminal = (body: string): boolean => /(?:^|\n)data:\s*\[DONE\][ \t]*(?:\n|$)/.test(body.replace(/\r\n/g, "\n"));
 
 const headers = {
   "content-type": "application/json",
@@ -279,16 +159,6 @@ class EndpointRefusal extends Error {
     super(plain);
   }
 }
-
-/** The named headers this request carried, and nothing besides. */
-const carriedFrom = (request: IncomingMessage): Readonly<Record<string, string>> => {
-  const named: Record<string, string> = {};
-  for (const name of carriedHeaders) {
-    const value = request.headers[name];
-    if (typeof value === "string") named[name] = value;
-  }
-  return named;
-};
 
 const passShape = /^[A-Za-z0-9_-]{43}$/;
 
@@ -358,27 +228,6 @@ const waitForRoom = (response: ServerResponse): Promise<void> => new Promise((re
 });
 
 /**
- * The query names each upstream wire format defines on the paths Connect calls.
- *
- * Anthropic's Messages API takes Claude Code's `beta`, and Gemini streams only
- * when asked with `alt`. Chat Completions and Responses define none, so a name
- * an agent sent for another API does not reach them.
- */
-const upstreamQueryNames = (path: string): readonly string[] =>
-  path === "/messages" || path === "/messages/count_tokens" ? ["beta"] : path.endsWith(":streamGenerateContent") ? ["alt"] : [];
-
-/**
- * The upstream call address. The endpoint the owner approved is never
- * rewritten, only extended, and the query keeps only the names the path's own
- * wire format defines.
- */
-const upstreamUrl = (endpoint: string, path: string, search: string): string => {
-  const names = upstreamQueryNames(path);
-  const kept = new URLSearchParams([...new URLSearchParams(search)].filter(([name]) => names.includes(name))).toString();
-  return `${endpoint.replace(/\/+$/, "")}${path}${kept === "" ? "" : `?${kept}`}`;
-};
-
-/**
  * The calls an agent may make, and where each one goes upstream.
  *
  * These are the same conversation in different clothes: one agent asks for a
@@ -400,80 +249,6 @@ const relayedPaths: Readonly<Record<string, string>> = {
   "/v1/completions": "/completions",
   "/v1/images/generations": "/images/generations",
 };
-
-/**
- * OpenCode's compatible endpoint speaks Chat Completions, while current Codex
- * speaks Responses. Direct OpenAI can also serve Claude Code's Messages route
- * through that same target dialect. These are explicit provider seams; other
- * providers retain their approved wire bytes unchanged.
- */
-
-/**
- * Whether a call is written in the Anthropic dialect.
- *
- * The path the agent chose says which dialect it speaks, and the dialect
- * decides how the owner's key is carried: Anthropic reads a key from
- * `x-api-key`, everything else from `Authorization`. Connect does not translate
- * between the two. An upstream that speaks neither says so itself, and the
- * agent is told what it said.
- */
-const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
-const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
-  geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
-    : connection.wireProfile === "gemini_api"
-    ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
-    : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
-type SubscriptionKind = "codex" | "claude";
-const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
-
-/**
- * Codex's subscription Responses endpoint is stricter than its OpenAI-shaped
- * clients. Keep this seam local to that credential profile: ordinary API-key
- * and other provider requests retain the exact wire object their caller sent.
- */
-const codexResponsesUnsupportedFields = [
-  "max_output_tokens",
-  "max_completion_tokens",
-  "temperature",
-  "top_p",
-  "truncation",
-  "prompt_cache_options",
-  "context_management",
-  "user",
-] as const;
-
-const hasModelTools = (value: WireObject): boolean =>
-  isWireArray(value.tools) && value.tools.length > 0
-  || isWireArray(value.input) && value.input.some((item) => isWireObject(item) && item.type === "additional_tools" && isWireArray(item.tools) && item.tools.length > 0);
-
-const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
-  const normalized = { ...asked };
-  for (const field of codexResponsesUnsupportedFields) delete normalized[field];
-  if (normalized.service_tier !== "priority") delete normalized.service_tier;
-  if (normalized.instructions === undefined || normalized.instructions === null) normalized.instructions = "";
-  if (isWireText(normalized.input)) {
-    normalized.input = [{ type: "message", role: "user", content: [{ type: "input_text", text: normalized.input }] }];
-  } else if (isWireArray(normalized.input)) {
-    normalized.input = normalized.input.map((item) => isWireObject(item) && item.role === "system" ? { ...item, role: "developer" } : item);
-  }
-  normalized.stream = true;
-  normalized.store = false;
-  // The subscription takes false: Codex 0.46 to 0.58 sent false with tools for its production models.
-  if (hasModelTools(normalized)) normalized.parallel_tool_calls = isWireBoolean(asked.parallel_tool_calls) ? asked.parallel_tool_calls : true;
-  else delete normalized.parallel_tool_calls;
-  normalized.include = ["reasoning.encrypted_content"];
-  return normalized;
-};
-
-/**
- * The headers an agent may have carried upstream, by name.
- *
- * Anthropic refuses a call with no version, and an agent names the parts of the
- * API it expects. Both belong to the request the agent wrote. Nothing else the
- * agent sent is passed on: a header Connect does not know the meaning of is a
- * header it cannot say is safe to repeat to the upstream.
- */
-const carriedHeaders = ["anthropic-version", "anthropic-beta", "x-client-request-id"] as const;
 
 /** Counting or compacting context is not a model answer a canary may claim. */
 const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens" || path === "/v1/responses/compact" || geminiNativeCall(path)?.method === "countTokens";
@@ -509,125 +284,12 @@ interface RelayAnswer {
   outputStarted: boolean;
   completed: boolean;
   body?: Buffer;
-  contentType?: string;
   providerRequestId?: string;
   usage?: ModelUsageV1;
   retryAfterMs?: number;
   /** The event that ended the stream as failed, when one did. */
   failure?: WireObject;
 }
-
-/**
- * What the file holding the served address had to say.
- *
- * A missing record and an unreadable one are not the same answer. Nothing was
- * ever written means no agent can be holding an address from this daemon. A
- * record this daemon cannot read means an agent may well be holding one, and
- * this daemon cannot say it is the address it is now serving on.
- */
-type AddressRecord =
-  | { readonly kind: "none" }
-  | { readonly kind: "lost" }
-  | { readonly kind: "port"; readonly port: number };
-
-/** A record is a port number in a line of text. Anything larger is not one. */
-const addressRecordLimit = 4096;
-
-/** The port this daemon served on last, when one was written and is usable. */
-const rememberedPort = (file: string | undefined): AddressRecord => {
-  if (file === undefined) return { kind: "none" };
-  let handle: number;
-  try {
-    // Opened without following a link and without waiting. The only file this
-    // daemon reads here is the file it wrote itself. A link put in its place
-    // names somewhere else, and a pipe put there would hold this start open for
-    // as long as nobody writes to it, which is to say for as long as it is left.
-    handle = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    // Not there at all is the one case where nothing was kept, so nothing was
-    // lost. Every other refusal is a record this daemon cannot read.
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "none" } : { kind: "lost" };
-  }
-  try {
-    const held = fstatSync(handle);
-    // Read only after it is known to be a plain file of a few bytes, so a pipe
-    // that never ends or a large file cannot be read into memory here.
-    if (!held.isFile() || held.size > addressRecordLimit) return { kind: "lost" };
-    const port = (JSON.parse(readFileSync(handle, "utf8")) as { readonly port?: unknown }).port;
-    // Below 1024 needs privilege this daemon does not have and must never ask
-    // for, so such a number is not a record this daemon can have written.
-    return typeof port === "number" && Number.isInteger(port) && port >= 1024 && port <= 65_535
-      ? { kind: "port", port }
-      : { kind: "lost" };
-  } catch { return { kind: "lost" }; }
-  finally { closeSync(handle); }
-};
-
-/**
- * Writes the served address whole or not at all.
- *
- * A half written file would read back as a lost address, which would send the
- * next start to a new port and break every attached agent. The rename is the
- * commit. A failure is thrown, never swallowed: the caller decides what to do
- * about an address it cannot write down, and it does not carry on serving on
- * one no later start will ask for.
- */
-const rememberPort = (file: string | undefined, port: number): void => {
-  if (file === undefined) return;
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  // A name nobody else can guess, made only if it is not already there, so a
-  // file laid in the way beforehand is neither written through nor followed.
-  const beside = `${file}.tmp-${randomBytes(12).toString("hex")}`;
-  try {
-    // Flushed before the rename, so a machine that stops right after it does
-    // not come back to a name that points at nothing.
-    writeFileSync(beside, `${JSON.stringify({ port })}\n`, { mode: 0o600, flag: "wx", flush: true });
-    renameSync(beside, file);
-    // The new name is flushed as well. Without this a machine that stops right
-    // after the rename can come back to the contents but not the name, which
-    // reads as a lost address and sends the next start to a new port. That is
-    // the very outcome this file exists to prevent.
-    //
-    // A flush that fails is raised, not swallowed. Reporting a name written
-    // down when it may not be is the failure this whole function is here to
-    // avoid, and the caller gives the socket back rather than serve on an
-    // address no later start may ask for. This is ordinary filesystem crash
-    // consistency: it does not promise anything about a drive's own cache.
-    const folder = openSync(dirname(file), "r");
-    try { fsyncSync(folder); } finally { closeSync(folder); }
-  } catch (error) {
-    // Sweeping up may itself be refused, in the very case that brought us here.
-    // The failure to report is the one the caller asked about, not this one.
-    try { rmSync(beside, { force: true }); } catch { throw error; }
-    throw error;
-  }
-};
-
-/**
- * Takes one address, and says whether it could be had.
- *
- * A port another program holds is an answer, not a failure: the caller then
- * takes a free one. Anything else is thrown, because a daemon that cannot bind
- * loopback at all must not carry on as though it had.
- */
-const bindLoopback = async (server: Server, port: number): Promise<boolean> =>
-  await new Promise<boolean>((resolve, reject) => {
-    const refused = (error: NodeJS.ErrnoException): void => {
-      server.off("listening", ready);
-      if (error.code === "EADDRINUSE" || error.code === "EACCES") resolve(false);
-      else reject(error);
-    };
-    const ready = (): void => { server.off("error", refused); resolve(true); };
-    server.once("error", refused);
-    server.once("listening", ready);
-    server.listen(port, "127.0.0.1");
-  });
-
-
-const requestHeader = (request: IncomingMessage, name: string): string | undefined => {
-  const value = request.headers[name];
-  return typeof value === "string" && affinityPattern.test(value) ? value : undefined;
-};
 
 const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome.status === "completed"
   ? "completed"
@@ -637,61 +299,12 @@ const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome
       ? `effect_unknown_${outcome.reason}`
       : `failed_${outcome.reason}`;
 
-/**
- * OpenCode uses generic session-affinity headers for custom providers such as
- * Connect. Its own Zen service requires the same identity under the native
- * x-opencode-session name, so translate it only for that exact approved
- * upstream. Other agents receive one delivery-local fallback.
- */
-const openCodeSessionHeaders = (connection: ModelConnectionRow, request: IncomingMessage, invocationId: string): Readonly<Record<string, string>> => {
-  let endpoint: URL;
-  try { endpoint = new URL(connection.endpoint); } catch { return {}; }
-  const provider = connection.provider.trim().toLowerCase();
-  if (!["opencode", "opencode-zen", "opencode-go"].includes(provider)
-    || endpoint.protocol !== "https:"
-    || endpoint.hostname !== "opencode.ai"
-    || !/^\/zen\/(?:go\/)?v1\/?$/.test(endpoint.pathname)) return {};
-  const session = requestHeader(request, "x-opencode-session")
-    ?? requestHeader(request, "x-session-id")
-    ?? requestHeader(request, "x-session-affinity")
-    ?? `enclavis-connect-${invocationId}`;
-  return { "x-opencode-session": session };
-};
-
-const codexFailureStatus = (failure: ModelConversionFailure | undefined): number => {
-  const code = failure?.code?.toLowerCase();
-  const type = failure?.type.toLowerCase();
-  if (code === "rate_limit_exceeded" || code === "insufficient_quota" || type === "rate_limit_error") return 429;
-  if (code === "authentication_error" || code === "invalid_api_key" || type === "authentication_error") return 401;
-  if (code === "permission_denied" || type === "permission_error") return 403;
-  if (code === "invalid_request_error" || type === "invalid_request_error") return 400;
-  if (code === "server_error" || code === "overloaded_error" || type === "server_error" || type === "overloaded_error") return 503;
-  return 502;
-};
-
-const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConversionFailure | undefined): ProviderNoEffectEvidenceV1 | undefined => {
-  const code = failure?.code;
-  if (connection.subscriptionProfile !== "codex_subscription" || connection.endpoint !== "https://chatgpt.com/backend-api/codex" || code === undefined || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
-  return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
-};
-
 export {
   invocationOutcomeClass,
-  openCodeSessionHeaders,
-  codexFailureStatus,
-  codexFailureEvidence,
   EndpointRefusal,
   asks,
   toolNamed,
   refuses,
-  bodyRefuses,
-  providerErrorCode,
-  providerRequestId,
-  retryAfterMs,
-  usageFromValue,
-  usageFromEventValue,
-  mergeUsage,
-  usageFromBody,
   toolPath,
   maximumRequestBytes,
   maximumAnswerBytes,
@@ -704,31 +317,16 @@ export {
   credentialReadMs,
   claudeLocalModelAlias,
   affinityPattern,
-  hasChatCompletionTerminal,
   headers,
   send,
   sendRaw,
   sendArtifact,
   failure,
-  carriedFrom,
-  passShape,
   bearer,
   readBody,
   beforeDeadline,
   waitForRoom,
-  upstreamUrl,
   relayedPaths,
-  anthropicDialect,
-  supportsConnectionDialect,
-  subscriptionKind,
-  codexResponsesUnsupportedFields,
-  hasModelTools,
-  normalizeCodexSubscriptionRequest,
-  carriedHeaders,
   countsTokensOnly,
-  addressRecordLimit,
-  rememberedPort,
-  rememberPort,
-  bindLoopback,
 };
-export type { AuthenticatedPrincipal, SubscriptionKind, UpstreamCallV1, Relay, RelayAnswer, AddressRecord };
+export type { AuthenticatedPrincipal, UpstreamCallV1, Relay, RelayAnswer };

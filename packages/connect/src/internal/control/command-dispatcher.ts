@@ -37,7 +37,7 @@ import { readHostedApprovals } from "./control-status.js";
 import { setToolScope } from "../persistence/tool-scope-store.js";
 import { renameToolConnection } from "../persistence/tool-connection-store.js";
 import { outboundProxyStatus, setOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
-import { rememberedPort, rememberPort } from "../agents/model-endpoint-primitives.js";
+import { rememberedPort, rememberPort } from "../agents/loopback-address.js";
 import { connectAgentAddressFile } from "../lifecycle/data-directory.js";
 import { controlSocketPath } from "./control-client.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
