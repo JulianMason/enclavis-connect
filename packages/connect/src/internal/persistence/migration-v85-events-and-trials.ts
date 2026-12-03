@@ -1,6 +1,7 @@
 /* Schema v85: trial runs of a version waiting for review, webhook calls that start a schedule, addresses that receive signed events and each delivery to them, what the person tells agents about a connection, and the person's trust choices, which now also keep Hold before sending. *
 
 /* A trial the person started from the review sheet. The window writes the row before the call, so a harness cannot pass its own call off as a trial. */
+import type { MigrationStep } from "./migrations.js";
 export const trialRunsTable = `CREATE TABLE trial_runs (
   client_request_id TEXT PRIMARY KEY CHECK (length(client_request_id) BETWEEN 1 AND 128),
   attachment_id     TEXT NOT NULL CHECK (length(attachment_id) BETWEEN 1 AND 256),
@@ -87,3 +88,5 @@ export const trialRunsColumns = ["client_request_id", "attachment_id", "tool_nam
 export const webhookCallsColumns = ["schedule_id", "delivery_id", "input_json", "received_at", "run_id"] as const;
 export const eventHooksColumns = ["hook_id", "address", "events_json", "status", "created_at", "updated_at"] as const;
 export const eventDeliveriesColumns = ["delivery_id", "hook_id", "event_id", "name", "body", "status", "attempts", "next_try_at", "response_status", "error", "created_at", "updated_at"] as const;
+
+export const migrationV85: MigrationStep = { version: 85, statements: [trialRunsTable, webhookCallsTable, eventHooksTable, eventDeliveriesTable, connectionNotesTable, trustSettingsTable, trustChangesTable, holdSendsIntoTrust, dropConnectionsHoldingSends] };

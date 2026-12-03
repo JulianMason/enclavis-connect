@@ -1,4 +1,5 @@
 /* Schema v96: a call Enclavis forwarded may carry up to 1 MiB, so a waiting call holds up to 1 MiB of input. SQLite cannot change a CHECK in place, so the table is made again with the same rows. */
+import type { MigrationStep } from "./migrations.js";
 export const webhookCallsV96 = [
   `CREATE TABLE webhook_calls_v96 (
   schedule_id  TEXT NOT NULL CHECK (length(schedule_id) BETWEEN 1 AND 64),
@@ -12,3 +13,5 @@ export const webhookCallsV96 = [
   "DROP TABLE webhook_calls",
   "ALTER TABLE webhook_calls_v96 RENAME TO webhook_calls",
 ] as const;
+
+export const migrationV96: MigrationStep = { version: 96, statements: [...webhookCallsV96] };

@@ -1,4 +1,5 @@
 /* Schema v84: built tools that run on a timetable, each run they made, and the saved steps of a built tool run. */
+import type { MigrationStep } from "./migrations.js";
 export const schedulesTable = `CREATE TABLE schedules (
   schedule_id    TEXT PRIMARY KEY CHECK (length(schedule_id) BETWEEN 1 AND 64),
   tool_name      TEXT NOT NULL CHECK (length(tool_name) BETWEEN 1 AND 64),
@@ -50,3 +51,5 @@ export const schedulesColumns = ["schedule_id", "tool_name", "input_json", "time
 export const scheduleRunsColumns = ["run_id", "schedule_id", "slot_at", "started_at", "finished_at", "result", "version", "reason", "invocation_id"] as const;
 export const builtToolStepsColumns = ["invocation_id", "name", "result_json", "sending", "attempts", "receipts_json", "next_try_at"] as const;
 export const builtToolStopsColumns = ["invocation_id", "stopped_at"] as const;
+
+export const migrationV84: MigrationStep = { version: 84, statements: [schedulesTable, scheduleRunsTable, builtToolStepsTable, builtToolStopsTable] };

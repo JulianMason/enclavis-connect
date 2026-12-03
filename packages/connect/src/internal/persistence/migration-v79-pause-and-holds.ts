@@ -1,4 +1,5 @@
 /* Schema v79: whether the owner paused Connect, and the removals held back for the undo window. */
+import type { MigrationStep } from "./migrations.js";
 
 export const connectPauseTable = `CREATE TABLE connect_pause (
   singleton  INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1),
@@ -19,3 +20,5 @@ export const heldRemovalsTable = `CREATE TABLE held_removals (
 
 export const connectPauseColumns = ["singleton", "paused", "changed_at"] as const;
 export const heldRemovalsColumns = ["hold_id", "kind", "item_id", "label", "input_json", "held_at", "purge_at"] as const;
+
+export const migrationV79: MigrationStep = { version: 79, statements: [connectPauseTable, heldRemovalsTable] };

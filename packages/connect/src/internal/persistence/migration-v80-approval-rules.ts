@@ -1,4 +1,5 @@
 /* Schema v80: the calls the owner chose to always allow, and an Undo window for forgetting one. */
+import type { MigrationStep } from "./migrations.js";
 import { heldRemovalsTable } from "./migration-v79-pause-and-holds.js";
 
 export const approvalRulesTable = `CREATE TABLE approval_rules (
@@ -19,3 +20,5 @@ export const heldRemovalsWithRulesStatements = [
 ] as const;
 
 export const approvalRulesColumns = ["rule_id", "agent_id", "connection_id", "operation_key", "created_at"] as const;
+
+export const migrationV80: MigrationStep = { version: 80, statements: [approvalRulesTable, ...heldRemovalsWithRulesStatements] };

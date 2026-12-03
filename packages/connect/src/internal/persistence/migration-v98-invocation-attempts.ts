@@ -7,6 +7,7 @@
    connection, generation, model or admission time is left out, as usage
    always left it out. An invocation whose attempts are not all kept is named
    in invocation_attempts_unreadable, so usage can say its totals may be low. */
+import type { MigrationStep } from "./migrations.js";
 const attemptNumber = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') IN ('integer', 'real') AND attempt.value ->> '${path}' >= 0 THEN attempt.value ->> '${path}' END`;
 const attemptMillis = (from: string, to: string): string => `CASE WHEN json_type(attempt.value, '${to}') = 'text' THEN nullif(max(-1, CAST(round((julianday(attempt.value ->> '${to}') - julianday(attempt.value ->> '${from}')) * 86400000) AS INTEGER)), -1) END`;
 const ownFailure = (part: "reason" | "message"): string => `CASE WHEN json_type(attempt.value, '$.failure.${part}') = 'text' THEN attempt.value ->> '$.failure.${part}' END`;
@@ -68,3 +69,5 @@ export const invocationAttemptsV98 = [
 ] as const;
 
 export const invocationAttemptsColumns = ["invocation_id", "position", "final", "attempt", "connection_id", "connection_generation", "upstream_model_id", "admitted_at", "status", "terminal_class", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "cost_usd", "reply_ms", "first_reply_ms", "failure_reason", "failure_message"] as const;
+
+export const migrationV98: MigrationStep = { version: 98, statements: [...invocationAttemptsV98] };

@@ -1,4 +1,6 @@
 /* Schema v86: a built tool is a folder. Each version keeps main.js as its source and every other file beside it, with the message it was saved with; a trial row also says when the person ran a live tool by hand. */
+import type { MigrationStep } from "./migrations.js";
+import { builtToolLiveIndex } from "./migration-v83-built-tools.js";
 
 /* Size is the Trust page's limit, checked when a version is saved. These caps only stop a row no limit could allow. */
 export const builtToolVersionsTableV86 = `CREATE TABLE built_tool_versions_v86 (
@@ -26,3 +28,5 @@ export const trialKindColumn = "ALTER TABLE trial_runs ADD COLUMN kind TEXT NOT 
 
 export const builtToolVersionsColumnsV86 = ["name", "version", "description", "input_schema", "source", "source_sha256", "hosts_json", "connections_json", "class", "proposer_agent", "status", "proposed_at", "decided_at", "files_json", "message"] as const;
 export const trialRunsColumnsV86 = ["client_request_id", "attachment_id", "tool_name", "version", "invocation_id", "started_at", "kind"] as const;
+
+export const migrationV86: MigrationStep = { version: 86, statements: [builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, builtToolLiveIndex, trialKindColumn] };
