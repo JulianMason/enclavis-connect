@@ -27,7 +27,7 @@ import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
-import { connectAgentAddressFile, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
+import { boundServiceLogs, connectAgentAddressFile, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { holdCredentials } from "../credentials/held-credentials.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
@@ -159,6 +159,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
+  boundServiceLogs(); setInterval(boundServiceLogs, 60 * 60_000).unref();
   const lock = acquireOwnerLock(dataDirectory());
   let database: OwnerDatabase;
   try {

@@ -1,4 +1,4 @@
-import { linkSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, linkSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
@@ -159,5 +159,23 @@ export const connectDataRuntimeRoot = (data = dataDirectory()): string => runtim
 export const connectDataSocketPath = (data = dataDirectory()): string => socketPath(data);
 /** The port harnesses reach Connect at, as the last start served it or as the owner set it for the next start. */
 export const connectAgentAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "agent-endpoint.json");
+/**
+ * Keeps the service logs launchd appends to bounded: past 4 MiB a log keeps only its newest whole lines, about 1 MiB, in the same
+ * file, so launchd's open file goes on appending to it. A line written during the trim can be lost.
+ */
+export const boundServiceLogs = (data = dataDirectory()): void => {
+  const capBytes = 4 * 1024 * 1024; const keepBytes = 1024 * 1024;
+  for (const name of ["connectd.log", "connectd.error.log"]) {
+    const path = join(data, name);
+    try {
+      const before = statSync(path); if (before.size <= capBytes) continue;
+      const kept = Buffer.alloc(keepBytes); const file = openSync(path, "r");
+      try { readSync(file, kept, 0, keepBytes, before.size - keepBytes); } finally { closeSync(file); }
+      writeFileSync(path, kept.subarray(kept.indexOf(10) + 1));
+      // The service diagnosis orders the two logs by their time, so a trim keeps it.
+      utimesSync(path, before.atime, before.mtime);
+    } catch { /* a log Connect cannot trim stays as it is */ }
+  }
+};
 /** The port the control API served on last, kept while it is off so scripts find it at the same place again. */
 export const connectControlApiAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "control-api-endpoint.json");

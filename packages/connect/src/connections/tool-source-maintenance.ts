@@ -67,9 +67,6 @@ export const checkAlone = <T>(database: DatabaseSync, connectionId: string, chec
 export const checkToolSource = async ({ database, credentials, protocols, artifacts, now = () => new Date(), oauth, renewEarlyMs }: ToolCheckParts, source: ToolConnectionRow): Promise<ConnectionCheckOutcome> => {
     // Built tools has no server to ask; its tools change only when the owner decides.
     if (isBuiltToolsConnection(source)) return "not_checked";
-    const startedAt = Date.now();
-    const trace = (event: string, bytes = 0): void => console.error(JSON.stringify({ event, sourceId: source.connectionId, protocol: source.protocol, elapsedMs: Date.now() - startedAt, bytes }));
-    trace("maintenance_start");
     retryWaits.get(database)?.delete(source.connectionId);
     // A sign in is renewed here, before it runs out, so no call waits on it. A renewal that fails puts the source in Needs you.
     if (oauth !== undefined && isOAuthAccountLabel(source.accountLabel) && source.credentialLocator !== undefined) {
@@ -89,8 +86,6 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
     if (needsConnectionSecret(source) && secret === undefined) return "not_checked";
     let discovered;
     try { discovered = await protocols.discover(source.protocol, source.source, secret); } catch { discovered = undefined; }
-    const bytes = discovered?.tools.reduce((total, tool) => total + Buffer.byteLength(tool.operationKey) + Buffer.byteLength(tool.label) + Buffer.byteLength(tool.description) + Buffer.byteLength(tool.inputSchema) + Buffer.byteLength(tool.deliveryRecipe ?? "") + (tool.appResource?.bytes.byteLength ?? 0), 0) ?? 0;
-    if (discovered !== undefined) trace("tool_snapshot_received", bytes);
     const stamp = now().toISOString();
     if (discovered === undefined || discovered.tools.length === 0
       || secret !== undefined && secret.length >= 8 && (JSON.stringify(discovered.tools).includes(secret) || discovered.tools.some((tool) => tool.appResource?.bytes.includes(Buffer.from(secret, "utf8"))))
@@ -109,7 +104,6 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
       deliveryRecipe: tool.deliveryRecipe,
       appArtifactId: tool.appResource === undefined ? undefined : storeMcpAppBundle(artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${source.label}: ${tool.label}`, stamp),
     })), stamp);
-    trace("tool_snapshot_applied", bytes);
     recordConnectionCheck(database, source.connectionId, stamp, "answered");
     return "answered";
 };
