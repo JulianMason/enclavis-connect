@@ -15,6 +15,7 @@ import {
 import { verifyPrebuiltExecutableIntegrationIdentity } from "@enclavis/connect-sdk/admission";
 import type { PackageExecutableTrustGrantV1, PackageInstallationTrustV1, PackageRevisionFileV1 } from "../persistence/package-store.js";
 import { spawnOwnedChild, terminateOwnedChild } from "../../../../../scripts/bounded-io.mjs";
+import { dataDirectory } from "../persistence/owner-database.js";
 import type { ExecutableIntegrationBridgeV1, ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistration, ExecutableIntegrationRegistrationMap } from "../executable-integrations/registration.js";
 
 const MAX_LINE_BYTES = 256 * 1024;
@@ -141,6 +142,23 @@ const materialize = (candidate: PackageExecutionHostCandidateV1): string => {
   }
 };
 
+const realOr = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
+/*
+ * Each package runs apart from every other one, as each Executor app runs in
+ * its own isolate: it reads and writes its own folder but not another
+ * package's folder or Connect's data, holds no keychain, and opens no socket.
+ * It reaches the network only through Connect's egress over stdio. The rest of
+ * the Mac stays as open to it as before. Later rules win in a profile.
+ */
+const isolationProfile = (root: string): string => [
+  "(version 1)",
+  "(allow default)",
+  "(deny network*)",
+  `(deny file-read* file-write* (subpath ${JSON.stringify(realOr(dataDirectory()))}) (prefix ${JSON.stringify(join(realOr(tmpdir()), HOST_DIRECTORY_PREFIX))}))`,
+  `(allow file-read* file-write* (subpath ${JSON.stringify(root)}))`,
+  "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))",
+].join("\n");
+
 const envelopeBase = (hostSessionId: string, requestId: string) => ({ protocol_version: "1.0" as const, host_session_id: hostSessionId, request_id: requestId });
 const denialFor = (request: Extract<ExecutableIntegrationEnvelopeV1, { readonly kind: "credential_lease_request" }>, hostSessionId: string, code: CredentialLeaseDenialV1["code"] = "policy_denied"): CredentialLeaseDenialV1 => ({
   ...envelopeBase(hostSessionId, request.request_id),
@@ -214,7 +232,8 @@ const startRunningChild = async (
     const hostSessionId = randomUUID();
     const childProcessIdentityDigest = digest([candidate.packageId, String(candidate.packageRevision), manifest.package_revision_digest, manifest.integration_id, hostSessionId].join("\u0000"));
     const source = sourceKey(candidate, manifest.integration_id);
-    const child = spawnOwnedChild(executable, args, {
+    const isolated = process.platform === "darwin";
+    const child = spawnOwnedChild(isolated ? "/usr/bin/sandbox-exec" : executable, isolated ? ["-p", isolationProfile(root), executable, ...args] : args, {
       cwd: root,
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",

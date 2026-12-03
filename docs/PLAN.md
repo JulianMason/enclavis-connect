@@ -106,6 +106,7 @@ The plugin sits behind a non-default feature, and the desktop crate refuses to c
 - Attached agents are not yet proven end to end against real agents.
 - Room wake and agent import are in progress.
 - Some agent area tests fail while the agent work continues. Three source files are over the 1,000 line guard limit.
+- Each executable package runs under its own macOS sandbox profile. It cannot read another package's folder, Connect's data or the keychain, and it opens no socket of its own.
 
 ## The archive
 
