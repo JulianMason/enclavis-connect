@@ -73,11 +73,11 @@ export const changeEventHook = async (database: DatabaseSync, credentials: Crede
  * Connect's own go to harness subscriptions the same way, with the
  * subscription's id in x-mcp-subscription-id as Executor sends it.
  */
-export const startEventSender = (database: DatabaseSync, credentials: CredentialStore): (() => void) => {
+export const startEventSender = (database: DatabaseSync, credentials: CredentialStore): (() => Promise<void>) => {
   let since = new Date(Date.now() - 300_000).toISOString();
-  const sending = new Set<number>();
+  const sending = new Map<number, Promise<void>>();
   const router = eventRouter(database, (row) => { if (queueForHarnesses(database, row, new Date().toISOString())) projectionChanged(database); });
-  let ending = false;
+  let ending: Promise<void> | undefined;
   const queue = (now: number): void => {
     const hooks = database.prepare("SELECT hook_id, events_json, created_at FROM event_hooks WHERE status = 'on' AND agent_id IS NULL").all() as Array<{ hook_id: string; events_json: string; created_at: string }>;
     // Read back a little before the last look, since a row may land with a time just before it; the unique key tells each one once.
@@ -124,16 +124,15 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
       const now = Date.now();
       queue(now);
       router.tick(now);
-      if (!ending) { ending = true; void endExpiredSubscriptions(database, credentials, now).catch((cause: unknown) => console.error(JSON.stringify({ event: "subscription_end_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => { ending = false; }); }
+      ending ??= endExpiredSubscriptions(database, credentials, now).catch((cause: unknown) => console.error(JSON.stringify({ event: "subscription_end_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => { ending = undefined; });
       const iso = new Date(now).toISOString();
       const due = database.prepare("SELECT d.delivery_id, d.hook_id, d.event_id, d.body, d.attempts, h.address, h.agent_id FROM event_deliveries d JOIN event_hooks h ON h.hook_id = d.hook_id WHERE d.status = 'waiting' AND h.status = 'on' AND (h.expires_at IS NULL OR h.expires_at > ?) AND d.next_try_at <= ? ORDER BY d.delivery_id LIMIT 20").all(iso, iso) as Due[];
       for (const row of due.filter((item) => !sending.has(item.delivery_id))) {
-        sending.add(row.delivery_id);
-        void send(row).catch((cause: unknown) => console.error(JSON.stringify({ event: "event_delivery_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => sending.delete(row.delivery_id));
+        sending.set(row.delivery_id, send(row).catch((cause: unknown) => console.error(JSON.stringify({ event: "event_delivery_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => sending.delete(row.delivery_id)));
       }
     } catch (error) { console.error(JSON.stringify({ event: "event_tick_failed", message: error instanceof Error ? error.message : String(error) })); }
   };
   const timer = setInterval(tick, 1_000);
   timer.unref();
-  return () => { clearInterval(timer); router.stop(); };
+  return async () => { clearInterval(timer); router.stop(); await Promise.all([ending, ...sending.values()]); };
 };
