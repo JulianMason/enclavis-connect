@@ -25,6 +25,7 @@ import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
+import { projectionChanged } from "../persistence/projection-changes.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { connectAgentAddressFile, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
@@ -227,7 +228,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);
-      enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName);
+      enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName, () => projectionChanged(database.database));
     }
     const remoteConnections: Connections = enclavis?.connections ?? { snapshot: async () => ({ schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", models: [], toolSources: [], generation: 0 }), prepare: async () => ({ schema: "ConnectionPlanV1", planId: "enclavis-unavailable", status: "rejected", reason: "not_authorized" }), apply: async () => ({ schema: "ConnectionResultV1", status: "rejected", planId: "enclavis-unavailable", reason: "unsupported_in_c0" }) };
     const connections = createFederatedConnections(localAuthority.connections, remoteConnections);

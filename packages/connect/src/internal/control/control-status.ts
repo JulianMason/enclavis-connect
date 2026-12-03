@@ -13,6 +13,7 @@ import { waitingSignIns } from "../agents/oauth-server.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
+import { withoutWaitingOnEnclavis } from "../adapters/enclavis/enclavis-authority-adapter.js";
 
 /** Where an attached agent sends its model calls. Metadata, never a secret. */
 export interface AgentOrigin { readonly origin: string }
@@ -32,11 +33,11 @@ export const createControlStatus = async (
   agent: AgentOrigin,
   catalogue?: Catalogue,
 ): Promise<ControlStatusV1> => {
-  // Signed in, both may wait on Enclavis, so they share one wait. Signed out, neither leaves this Mac.
-  const [product, hostedApprovals] = await Promise.all([
+  // Neither waits on Enclavis: its parts show what Connect last heard, or say they are not known yet.
+  const [product, hostedApprovals] = await withoutWaitingOnEnclavis(() => Promise.all([
     projection.snapshot(),
     readHostedApprovals(catalogue),
-  ]);
+  ]));
   if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
   const localApprovals = withApprovalCards(database.database, listPendingInvocationApprovals(database.database));
   return {

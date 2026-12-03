@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import type { JsonV1, RemoteAuthorityArtifactReferenceV1, RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import type { Catalogue } from "../../../catalogue/index.js";
@@ -24,6 +25,11 @@ const inactiveConnections = (state: EnclavisAccountSnapshotV1["state"]): Connect
 const inactivePage = (state: EnclavisAccountSnapshotV1["state"]): SearchPageV1 => state === "signed_out" || state === "authorizing"
   ? { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 }
   : { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: 0, degradation: "authority_unavailable" };
+const noInspection = { schema: "InvocationInspectionV1", status: "ready", continuations: [] } as const satisfies InvocationInspectionV1;
+type ReadKind = "connections.snapshot" | "catalogue.search" | "invocation.inspect";
+const showing = new AsyncLocalStorage<true>();
+/** Runs work that shows the person what Connect knows. Its Enclavis reads never wait: they answer with what Connect last heard, or say it is not known yet. */
+export const withoutWaitingOnEnclavis = <T>(work: () => Promise<T>): Promise<T> => showing.run(true, work);
 type Fields = { readonly [key: string]: JsonV1 };
 const text = (value: JsonV1 | undefined): boolean => typeof value === "string" && value.length > 0;
 const count = (value: JsonV1 | undefined): boolean => Number.isSafeInteger(value) && Number(value) >= 0;
@@ -37,6 +43,7 @@ const isConnectionSnapshot = (value: JsonV1): value is JsonV1 & ConnectionSnapsh
 const isSearchPage = (value: JsonV1): value is JsonV1 & SearchPageV1 => object(value) && value.schema === "SearchPageV1" && ["empty", "ready", "degraded", "catalogue_changed"].includes(String(value.status)) && count(value.total) && count(value.authorityRevision) && degradedHas(value)
   && (value.nextCursor === null || text(value.nextCursor))
   && rows(value.items, (item) => text(item.label) && typeof item.description === "string" && object(item.address) && item.address.authorityId === "enclavis" && text(item.address.connectionId) && count(item.address.connectionGeneration) && text(item.address.resourceKind) && text(item.address.operationKey));
+const isInspection = (value: JsonV1): value is JsonV1 & InvocationInspectionV1 => object(value) && value.schema === "InvocationInspectionV1" && Array.isArray(value.continuations);
 
 export interface EnclavisAuthorityAdapter {
   readonly connections: Connections;
@@ -63,7 +70,7 @@ export interface EnclavisAuthorityAdapter {
   close(): Promise<void>;
 }
 
-export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string, deviceName: () => Promise<string | undefined> = async () => undefined): EnclavisAuthorityAdapter => {
+export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string, deviceName: () => Promise<string | undefined> = async () => undefined, changed: () => void = () => undefined): EnclavisAuthorityAdapter => {
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
   const input = createRemoteInput(channel);
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
@@ -102,22 +109,33 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     await synchronizeRegistrations();
     return channel.request(kind, payload, timeoutMs, kind === "invocation.cancel" || kind === "invocation.retry" || kind === "artifact.cancel").then((value) => value as unknown as Result);
   };
-  // A read Enclavis answered with an error or an unknown shape. The account says Enclavis is not answering until a good answer comes back.
-  // A lost line is not counted here: the channel state already says that.
   // A read Enclavis refuses, overloads or answers late shows the last good answer to the same question, and gives up well inside the window's own 30 second wait.
-  const read = async <Result extends JsonV1>(kind: "connections.snapshot" | "catalogue.search", payload: JsonV1, valid: (value: JsonV1) => value is Result, fallback: Result): Promise<Result> => {
-    const key = `${kind} ${JSON.stringify(payload)}`;
-    const known = (): Result => (lastGood.get(key) as Result | undefined) ?? fallback;
+  // A read Enclavis answered with an error or an unknown shape: the account says Enclavis is not answering until a good answer comes back.
+  // A lost line or an inspect answer is not counted here. One ask runs per question at a time, and reads of it share it.
+  // A read that shows the person what Connect knows does not wait: a new answer to it, or Enclavis not answering, tells the window to read again.
+  const asking = new Map<string, Promise<boolean>>();
+  const ask = async (key: string, kind: ReadKind, payload: JsonV1, valid: (value: JsonV1) => boolean): Promise<boolean> => {
     const answer = await remote<JsonV1>(kind, payload, readTimeoutMs).catch(() => undefined);
-    if (answer === undefined) return known();
+    if (answer === undefined) return false;
     if (valid(answer)) {
-      unanswered.delete(kind); lastGood.delete(key); lastGood.set(key, answer);
+      const recovered = unanswered.delete(kind); const news = recovered || JSON.stringify(lastGood.get(key)) !== JSON.stringify(answer);
+      lastGood.delete(key); lastGood.set(key, answer);
       if (lastGood.size > lastGoodLimit) lastGood.delete(lastGood.keys().next().value as string);
-      return answer;
+      return news;
     }
-    if (!unanswered.has(kind)) console.error(JSON.stringify({ event: "enclavis_answer_unusable", kind, ...(object(answer) && answer.schema === "RemoteAuthorityErrorV1" && typeof answer.message === "string" ? { code: answer.message.slice(0, 120) } : {}) }));
+    if (kind === "invocation.inspect" || unanswered.has(kind)) return false;
+    console.error(JSON.stringify({ event: "enclavis_answer_unusable", kind, ...(object(answer) && answer.schema === "RemoteAuthorityErrorV1" && typeof answer.message === "string" ? { code: answer.message.slice(0, 120) } : {}) }));
     unanswered.add(kind);
-    return known();
+    return true;
+  };
+  const read = async <Result extends JsonV1>(kind: ReadKind, payload: JsonV1, valid: (value: JsonV1) => value is Result, fallback: Result): Promise<Result> => {
+    const key = `${kind} ${JSON.stringify(payload)}`;
+    let asked = asking.get(key);
+    // The ask runs outside the read's context, so the line it may open, and all that line later does, waits as usual.
+    if (asked === undefined) { asked = showing.exit(() => ask(key, kind, payload, valid)).finally(() => asking.delete(key)); asking.set(key, asked); }
+    if (showing.getStore() === undefined) await asked;
+    else void asked.then((news) => { if (news) changed(); });
+    return (lastGood.get(key) as Result | undefined) ?? fallback;
   };
   const connections: Connections = {
     // Shared reads degrade instead of throwing, so an Enclavis outage never reads as a local one.
@@ -138,7 +156,9 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     },
     execute: async () => failure("Conductor programs are local and invoke hosted children through the federated catalogue"),
     resume: (request: ResumeRequestV1): Promise<InvocationOutcomeV1> => remote("invocation.resume", request as unknown as JsonV1),
-    inspect: (request: InvocationInspectRequestV1): Promise<InvocationInspectionV1> => remote("invocation.inspect", request as unknown as JsonV1),
+    // Shown to the person, the whole list of hosted approvals is a read like the others.
+    inspect: async (request: InvocationInspectRequestV1): Promise<InvocationInspectionV1> => request.invocationId !== undefined || showing.getStore() === undefined ? remote("invocation.inspect", request as unknown as JsonV1)
+      : account.snapshot().state === "ready" ? read("invocation.inspect", request as unknown as JsonV1, isInspection, noInspection) : noInspection,
     cancel: (request) => remote("invocation.cancel", request as unknown as JsonV1),
     retry: (request) => remote("invocation.retry", request as unknown as JsonV1),
     result: (invocationId, continuationId, attachmentId) => remote("invocation.inspect", { schema: "RemoteInvocationResultRequestV1", invocationId, ...(continuationId === undefined ? {} : { continuationId }), attachmentId }),
