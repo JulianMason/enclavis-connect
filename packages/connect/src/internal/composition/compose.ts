@@ -23,7 +23,7 @@ import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
 import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
-import { compactOwnerDatabaseAfterStart } from "../persistence/owner-database-compaction.js";
+import { compactOwnerDatabase } from "../persistence/owner-database-compaction.js";
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -173,6 +173,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     removeStaleControlSocket(controlSocketPath());
     const database = openOwnerDatabase();
     lifetime.own("owner database", () => database.close());
+    await compactOwnerDatabase(database);
     const credentials = holdCredentials(watchCredentialStore(createOsCredentialStore()));
     const onePassword = createOnePasswordCredentialProvider(credentials);
     const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
@@ -355,7 +356,6 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lifetime.own("control server", () => startedControl.close());
     lifetime.own("grants", () => grants.revokeAll());
     lifetime.started();
-    compactOwnerDatabaseAfterStart(database);
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
     void herdr.settleOpenCode().catch(() => undefined);
 
