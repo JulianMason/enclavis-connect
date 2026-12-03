@@ -327,7 +327,7 @@ const builtTools = (source: ToolSourceStatus): boolean => source.authorityId ===
 
 /* A key, a client ID and secret, or an address can change in place; a browser sign in, a program or Built tools cannot. */
 /* A local program keeps its command; one imported with an environment may replace it. */
-const editsOf = (authorityId: string, address: string | undefined, method: string | undefined, other = false, client?: NonNullable<NonNullable<Thing["control"]>["edits"]>["client"]) => authorityId === "local" && address !== undefined && !other && (method === "api_key" || method === "none" || method === "client_credentials") ? { edits: { address, keyed: method === "api_key", ...(address.startsWith("stdio:") ? { environment: true as const } : {}), ...(method === "client_credentials" ? { clientCredentials: true as const, ...(client === undefined ? {} : { client }) } : {}) } } : {};
+const editsOf = (authorityId: string, address: string | undefined, method: string | undefined, other = false, client?: NonNullable<NonNullable<Thing["control"]>["edits"]>["client"]) => authorityId === "local" && address !== undefined && !other && client?.clientAuthentication !== "jwt_bearer" && (method === "api_key" || method === "none" || method === "client_credentials") ? { edits: { address, keyed: method === "api_key", ...(address.startsWith("stdio:") ? { environment: true as const } : {}), ...(method === "client_credentials" ? { clientCredentials: true as const, ...(client === undefined ? {} : { client }) } : {}) } } : {};
 
 const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,

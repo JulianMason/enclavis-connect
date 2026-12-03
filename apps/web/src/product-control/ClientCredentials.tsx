@@ -8,8 +8,8 @@ export type ClientDraft = { readonly tokenEndpoint: string; readonly clientId: s
 const EMPTY_CLIENT: ClientDraft = { tokenEndpoint: "", clientId: "", clientSecret: "", scope: "", audience: "", send: "basic" };
 
 /** The client sign in as saved, without its secret. */
-export type SavedClient = { readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly audience?: string; readonly clientAuthentication: "basic" | "body" };
-export const clientDraftOf = (saved: SavedClient | undefined): ClientDraft => saved === undefined ? EMPTY_CLIENT : { tokenEndpoint: saved.tokenEndpoint, clientId: saved.clientId, clientSecret: "", scope: saved.scopes.join(" "), audience: saved.audience ?? "", send: saved.clientAuthentication };
+export type SavedClient = { readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly audience?: string; readonly clientAuthentication: "basic" | "body" | "jwt_bearer" };
+export const clientDraftOf = (saved: SavedClient | undefined): ClientDraft => saved === undefined ? EMPTY_CLIENT : { tokenEndpoint: saved.tokenEndpoint, clientId: saved.clientId, clientSecret: "", scope: saved.scopes.join(" "), audience: saved.audience ?? "", send: saved.clientAuthentication === "body" ? "body" : "basic" };
 
 /** The credential Connect asks for, once the token address, client ID and secret are all there. A change to a saved sign in may leave the secret out to keep it, and an unchanged one asks for nothing. */
 export const clientCredential = (draft: ClientDraft, saved?: ClientDraft) => saved !== undefined && (Object.keys(draft) as (keyof ClientDraft)[]).every((key) => draft[key] === saved[key]) ? undefined : draft.tokenEndpoint.trim() && draft.clientId.trim() && (draft.clientSecret || saved) ? {

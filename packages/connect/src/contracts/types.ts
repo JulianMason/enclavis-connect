@@ -90,7 +90,7 @@ export type ConnectionCredentialInputV1 =
   | { readonly kind: "agentcard_user_token"; readonly value: string }
   | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; /** Optional provider client material. It crosses this input boundary only and is stored in Keychain with the grant. */ readonly clientSecret?: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** The provider's RFC 7009 revocation endpoint. When it is set, removing the connection ends the grant at the provider too. */ readonly revocationEndpoint?: string; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile; /** RFC 8628 device sign in: authorizationEndpoint is then the device authorization address. */ readonly grant?: "device_code" }
   /** A machine to machine sign in (OAuth 2.0 client_credentials). The secret is stored in Keychain with each token Connect fetches. */
-  | { readonly kind: "client_credentials"; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret: string; readonly scopes: readonly string[]; readonly audience?: string; /** How the client proves itself: an HTTP Basic header (the default) or form body fields. */ readonly clientAuthentication?: "basic" | "body"; readonly deliveryAudience?: string }
+  | { readonly kind: "client_credentials"; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret: string; readonly scopes: readonly string[]; readonly audience?: string; /** How the client proves itself: an HTTP Basic header (the default), form body fields, or, for a Google service account, an assertion signed with its private key (RFC 7523): the client ID is then its email and the secret its PKCS #8 key in base64. */ readonly clientAuthentication?: "basic" | "body" | "jwt_bearer"; readonly deliveryAudience?: string }
   | { readonly kind: "none" }
   /** A tool source added by address: Connect asks the address whether it needs a sign in and, when it does, finds how from the provider's metadata. */
   | { readonly kind: "detect" };
@@ -104,7 +104,7 @@ export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "agentcard_
 /** A changed machine to machine sign in. With no secret, Connect keeps the saved one. */
 export type EditedClientCredentialsV1 = Omit<Extract<ConnectionCredentialInputV1, { readonly kind: "client_credentials" }>, "clientSecret"> & { readonly clientSecret?: string };
 /** A machine to machine sign in as saved, without its secret. */
-export type SavedClientCredentialsV1 = { readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly audience?: string; readonly clientAuthentication: "basic" | "body" };
+export type SavedClientCredentialsV1 = { readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly audience?: string; readonly clientAuthentication: "basic" | "body" | "jwt_bearer" };
 
 export type ConnectionCommandV1 = (
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }

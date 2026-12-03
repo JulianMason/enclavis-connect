@@ -123,8 +123,10 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       const anthropicApi = identity?.wireProfile === "anthropic_api";
       const geminiApi = identity?.wireProfile === "gemini_api";
       const vertex = subscription === undefined && !geminiApi ? vertexModelGardenDiscovery(endpoint) : undefined;
+      // A Vertex API key speaks Gemini at the global address; its catalogue is the Model Garden list.
+      const vertexKey = geminiApi && /^https:\/\/aiplatform\.googleapis\.com\/(v1|v1beta1)\/publishers\/google$/.test(endpoint);
       // Anthropic pages its list at 20 by default; one page of up to 1000 is the whole list.
-      const probeUrl = vertex?.url ?? (subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
+      const probeUrl = vertex?.url ?? (vertexKey ? `${endpoint}/models?listAllVersions=true&pageSize=${maximumModels}` : subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
       // A key only travels where nothing in between can read it or answer in the
       // name of the upstream. Vertex has a documented catalogue route, so check
       // that exact derived destination rather than trusting the chat endpoint.
@@ -157,6 +159,7 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       if (secret !== undefined && carriesSecret(response.body, secret)) return undefined;
       if (subscription === "codex") return parseCodexModelKeys(response.body);
       if (vertex !== undefined) return parseVertexModelKeys(response.body);
+      if (vertexKey) return parseVertexModelKeys(response.body)?.map((model) => model.slice("google/".length));
       if (geminiApi) return parseGeminiModelKeys(response.body);
       const value = parseWireObject(JSON.parse(response.body));
       if (value === undefined || !isWireArray(value.data) || value.data.length > maximumModels) return undefined;

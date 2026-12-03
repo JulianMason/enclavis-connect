@@ -23,6 +23,8 @@ export interface Place {
   wire?: "anthropic_api" | "gemini_api";
   /** The plan sign in Connect can run for it. */
   signIn?: "claude_subscription" | "codex_subscription" | "xai_grok" | "kimi_code";
+  /** It also takes a Google Cloud service account key. */
+  serviceAccount?: true;
   /** Why Connect cannot add it from here, in the owner's words. */
   unavailable?: string;
   /** The shelf it stands on. Written by SHELVES, never by hand. */
@@ -145,7 +147,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
       kit: [["claude-sonnet-4-5", "200k"], ["claude-haiku-4-5", "200k"], ["nova-pro", "300k"], ["llama4-maverick", "1M"], ["pixtral-large", "128k"]] },
     { name: "Azure AI Foundry", logo: "azureai.svg", note: "Needs a key", address: "https://eu.services.ai.azure.com", unavailable: "Connect cannot add Azure AI Foundry yet. Its address holds your own resource, and it takes its key in a different header.", also: "microsoft", cost: "Billed to the Azure subscription",
       kit: [["gpt-5.1", "400k"], ["gpt-5.1-mini", "400k"], ["o4-mini", "200k"], ["grok-4", "256k"], ["llama-4-maverick", "1M"], ["phi-4", "16k"]] },
-    { name: "Google Vertex AI", logo: "vertexai.svg", note: "Needs a role", address: "https://aiplatform.googleapis.com", unavailable: "Connect cannot add Google Vertex AI from here yet. It needs a Google Cloud sign in for your project.", also: "gcp", cost: "Billed to the Google Cloud project",
+    { name: "Google Vertex AI", logo: "vertexai.svg", note: "Needs a key", address: "https://aiplatform.googleapis.com/v1/publishers/google", wire: "gemini_api", serviceAccount: true, also: "gcp", cost: "Billed to the Google Cloud project",
       kit: [["gemini-3-pro", "1M"], ["gemini-3-flash", "1M"], ["claude-sonnet-4-5", "200k"], ["llama-4-maverick", "1M"]] },
     { name: "NVIDIA NIM", logo: "nvidia.svg", note: "Needs a key", address: "https://integrate.api.nvidia.com/v1", cost: "$0.60 per million output tokens",
       kit: [["llama-3.3-nemotron-super-49b", "128k"], ["qwen3-coder-480b", "262k"], ["deepseek-r1", "164k"], ["llama-4-maverick", "1M"]] },

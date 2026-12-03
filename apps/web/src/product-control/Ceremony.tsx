@@ -21,6 +21,7 @@ import { ProductUpdate } from "./ProductUpdate";
 import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { Box, ClientCredentialsFields, clientCredential, clientDraftOf, type ClientDraft, type SavedClient } from "./ClientCredentials";
+import { EMPTY_SERVICE_ACCOUNT, ServiceAccountFields, serviceAccountInput } from "./ServiceAccount";
 import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
 import { policyFor } from "./tool-words";
@@ -45,7 +46,7 @@ export type WorkspaceHarness = { readonly agentId: string; readonly label: strin
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
-  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api" | "gemini_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
+  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api" | "gemini_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; /** Google Vertex AI also takes a service account key. */ readonly serviceAccount?: true; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true; readonly clientCredentials?: true; readonly client?: SavedClient }
@@ -286,10 +287,11 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [protocol, setProtocol] = useState<ToolProtocolV1>(intent.kind === "add_tool_source" && intent.protocol ? intent.protocol : "mcp");
   const [source, setSource] = useState(intent.kind === "add_tool_source" ? intent.source ?? "" : intent.kind === "edit_connection" ? intent.address : "");
   const [secret, setSecret] = useState("");
-  const wayOf = (next: ProductIntent): "plan" | "key" | "client" => next.kind === "add_model" && next.signIn ? "plan" : next.kind === "edit_connection" && next.clientCredentials ? "client" : "key";
+  const wayOf = (next: ProductIntent): "plan" | "key" | "client" | "account" => next.kind === "add_model" && next.signIn ? "plan" : next.kind === "edit_connection" && next.clientCredentials ? "client" : "key";
   const [way, setWay] = useState(wayOf(intent));
   const savedClient = useMemo(() => intent.kind === "edit_connection" && intent.client ? clientDraftOf(intent.client) : undefined, [intent]);
   const [client, setClient] = useState<ClientDraft>(() => clientDraftOf(intent.kind === "edit_connection" ? intent.client : undefined));
+  const [keyFile, setKeyFile] = useState(EMPTY_SERVICE_ACCOUNT);
   const [more, setMore] = useState(false);
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
@@ -336,7 +338,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
     }
     setScopeDraft({});
-    setSecret(""); setWay(wayOf(intent)); setClient(clientDraftOf(intent.kind === "edit_connection" ? intent.client : undefined)); setMore(false);
+    setSecret(""); setWay(wayOf(intent)); setClient(clientDraftOf(intent.kind === "edit_connection" ? intent.client : undefined)); setKeyFile(EMPTY_SERVICE_ACCOUNT); setMore(false);
   }, [intent]);
 
   /* A harness change lists the lines it writes before it is confirmed, so its
@@ -442,6 +444,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     const credential = typed ? { kind: "api_key" as const, value: typed } : { kind: "none" as const };
     if (intent.kind === "add_model") {
       const named = label.trim() ? { label: label.trim() } : {};
+      const vertex = way === "account" ? serviceAccountInput(keyFile) : undefined;
+      if (way === "account") return vertex && { actionId: "connections.add", label: vertex.provider, input: { ...vertex, authorityId, ...named } };
       if (signIn === undefined) return { actionId: "connections.add", label: provider.trim() || "the provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...named, ...(intent.wireProfile ? { wireProfile: intent.wireProfile } : {}), credential } };
       // The callback that finishes a plan sign in listens on this Mac, so the connection stays here.
       const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters, ...(signIn.grant === undefined ? {} : { grant: signIn.grant }) };
@@ -474,7 +478,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       return { actionId: "packages.install", label: intent.label, input };
     }
     return null;
-  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, machine, protocol, provider, secret, signIn, source]);
+  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, machine, protocol, provider, secret, keyFile, signIn, source, way]);
   /* A harness change with no lines to show cannot be confirmed: the owner
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
@@ -492,7 +496,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [checking, setChecking] = useState(false);
   const checkKeychain = () => { setChecking(true); void refresh().finally(() => setChecking(false)); };
   useEffect(() => { if (blocked) checkKeychain(); }, [intent]);
-  const valid = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) !== undefined : intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret) || machine !== undefined) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) && (way !== "client" || !signsIn || machine !== undefined) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
+  const valid = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) !== undefined : intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret) || machine !== undefined) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || (way === "account" ? serviceAccountInput(keyFile) !== undefined : Boolean(provider.trim() && endpoint.trim()))) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) && (way !== "client" || !signsIn || machine !== undefined) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (newest: () => boolean = () => true): Promise<Pending | "expired" | undefined> => {
     if (!draft) return undefined;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -663,16 +667,16 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       </section> : <form className="scroll" onSubmit={submit}>
         {keychainSay ? <WarnNote role="status"><strong>{keychainSay.what}</strong> {keychainSay.todo}<span className="unavailable-code">{keychainSay.code}</span></WarnNote> : null}
         {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
-          {intent.signIn ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{([["plan", `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
-          {signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
+          {intent.signIn || intent.serviceAccount ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{(intent.signIn ? [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const : [["key", "API key"], ["account", "Service account key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
+          {way === "account" ? <ServiceAccountFields draft={keyFile} onDraft={setKeyFile} /> : signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
             {keyFirst}
             {unfolded ? <>
               <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
               <Box id="cer-endpoint" label="Address"><input id="cer-endpoint" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" spellCheck={false} /></Box>
             </> : null}
           </>}
-          {signIn ? moreRow : null}
-          {(signIn ? more : unfolded) ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
+          {signIn || way === "account" ? moreRow : null}
+          {(signIn || way === "account" ? more : unfolded) ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
         </> : intent.kind === "add_tool_source" ? <>
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
             {keyFirst}

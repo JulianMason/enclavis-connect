@@ -1568,7 +1568,8 @@
                       "clientAuthentication": {
                         "enum": [
                           "basic",
-                          "body"
+                          "body",
+                          "jwt_bearer"
                         ]
                       },
                       "deliveryAudience": {
@@ -1892,7 +1893,8 @@
                       "clientAuthentication": {
                         "enum": [
                           "basic",
-                          "body"
+                          "body",
+                          "jwt_bearer"
                         ]
                       },
                       "deliveryAudience": {
@@ -2077,7 +2079,8 @@
                       "clientAuthentication": {
                         "enum": [
                           "basic",
-                          "body"
+                          "body",
+                          "jwt_bearer"
                         ]
                       },
                       "deliveryAudience": {
@@ -3117,7 +3120,8 @@
                   "clientAuthentication": {
                     "enum": [
                       "basic",
-                      "body"
+                      "body",
+                      "jwt_bearer"
                     ]
                   },
                   "deliveryAudience": {

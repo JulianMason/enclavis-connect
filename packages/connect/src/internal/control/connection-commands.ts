@@ -54,7 +54,7 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
 };
 
 /** A client credentials sign in without its secret, which an edit may leave out to keep the saved one. */
-const clientCredentialsOf = (value: Record<string, unknown>): EditedClientCredentialsV1 | undefined => value.kind === "client_credentials" && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.audience === undefined || text(value.audience)) && (value.clientAuthentication === undefined || value.clientAuthentication === "basic" || value.clientAuthentication === "body") && (value.deliveryAudience === undefined || text(value.deliveryAudience))
+const clientCredentialsOf = (value: Record<string, unknown>): EditedClientCredentialsV1 | undefined => value.kind === "client_credentials" && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.audience === undefined || text(value.audience)) && (value.clientAuthentication === undefined || value.clientAuthentication === "basic" || value.clientAuthentication === "body" || value.clientAuthentication === "jwt_bearer") && (value.deliveryAudience === undefined || text(value.deliveryAudience))
   ? { kind: "client_credentials", tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, clientAuthentication: value.clientAuthentication ?? "basic", ...(value.audience === undefined ? {} : { audience: value.audience }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }) }
   : undefined;
 

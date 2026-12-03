@@ -29,8 +29,8 @@ export const needsChatCompatibility = (provider: string, path: string, request: 
     return path === "/v1/responses" && !zenResponsesModel(request.model);
   }
   if (identity === "opencode-go") return path === "/v1/messages" || path === "/v1/responses" && request.model === "glm-5.2";
-  // Moonshot serves Chat Completions only, so Responses calls go to it as Chat.
-  if (path === "/v1/responses" && (/^(moonshot|kimi)/.test(identity) || /api\.(moonshot|kimi)\./i.test(endpoint))) return true;
+  // Moonshot and Vertex AI's OpenAI endpoint serve Chat Completions only, so Responses calls go to them as Chat.
+  if (path === "/v1/responses" && (/^(moonshot|kimi)/.test(identity) || /api\.(moonshot|kimi)\.|aiplatform\.googleapis\.com\/.*\/endpoints\/openapi/i.test(endpoint))) return true;
   return path === "/v1/messages" && identity !== "anthropic" && identity !== "claude" && !/anthropic/i.test(endpoint);
 };
 

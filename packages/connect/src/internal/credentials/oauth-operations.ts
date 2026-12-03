@@ -36,7 +36,7 @@ export interface OAuthClientCredentials {
   readonly clientSecret: string;
   readonly scopes: readonly string[];
   readonly audience?: string;
-  readonly clientAuthentication: "basic" | "body";
+  readonly clientAuthentication: "basic" | "body" | "jwt_bearer";
 }
 
 export type OAuthExchangeRequest =
@@ -207,7 +207,7 @@ interface StoredGrant extends OAuthGrantMaterial {
   readonly grant?: "client_credentials";
   readonly scopes?: readonly string[];
   readonly audience?: string;
-  readonly clientAuthentication?: "basic" | "body";
+  readonly clientAuthentication?: "basic" | "body" | "jwt_bearer";
   readonly tokenEndpoint?: string;
   readonly clientId?: string;
   readonly clientSecret?: string;
@@ -234,7 +234,7 @@ const storedGrant = (value: string | undefined): StoredGrant | undefined => {
     if (candidate.tokenEndpoint !== undefined && (typeof candidate.tokenEndpoint !== "string" || safeUrl(candidate.tokenEndpoint, true) === undefined)) return undefined;
     if (candidate.revocationEndpoint !== undefined && (typeof candidate.revocationEndpoint !== "string" || safeUrl(candidate.revocationEndpoint, true) === undefined)) return undefined;
     if (candidate.clientId !== undefined && (typeof candidate.clientId !== "string" || candidate.clientId.length === 0 || candidate.clientId.length > 512)) return undefined;
-    if (candidate.clientSecret !== undefined && (typeof candidate.clientSecret !== "string" || candidate.clientSecret.length === 0 || candidate.clientSecret.length > 512 || /[\r\n]/.test(candidate.clientSecret))) return undefined;
+    if (candidate.clientSecret !== undefined && (typeof candidate.clientSecret !== "string" || candidate.clientSecret.length === 0 || candidate.clientSecret.length > 8192 || /[\r\n]/.test(candidate.clientSecret))) return undefined;
     return { ...candidate, ...(candidate.expiresAt === undefined ? { expiresAt: accessTokenExpiry(candidate.accessToken) } : {}) } as unknown as StoredGrant;
   } catch { return undefined; }
 };
@@ -246,7 +246,7 @@ const plainText = (value: unknown, limit: number): value is string => typeof val
 /** The one check for client credentials, as typed and as stored. A token address may be https or this computer only. */
 const validClientCredentials = (value: Partial<Record<keyof OAuthClientCredentials, unknown>>): OAuthClientCredentials | undefined => {
   const scopes = Array.isArray(value.scopes) ? [...new Set(value.scopes.map((scope) => typeof scope === "string" ? scope.trim() : ""))] : undefined;
-  if (!plainText(value.tokenEndpoint, maximumTextLength) || safeUrl(value.tokenEndpoint, true) === undefined || !plainText(value.clientId, 512) || !plainText(value.clientSecret, 512) || value.audience !== undefined && !plainText(value.audience, maximumTextLength) || value.clientAuthentication !== "basic" && value.clientAuthentication !== "body" || scopes === undefined || scopes.length > 32 || scopes.some((scope) => !plainText(scope, 256) || /\s/.test(scope))) return undefined;
+  if (!plainText(value.tokenEndpoint, maximumTextLength) || safeUrl(value.tokenEndpoint, true) === undefined || !plainText(value.clientId, 512) || !plainText(value.clientSecret, value.clientAuthentication === "jwt_bearer" ? 8192 : 512) || value.audience !== undefined && !plainText(value.audience, maximumTextLength) || value.clientAuthentication !== "basic" && value.clientAuthentication !== "body" && value.clientAuthentication !== "jwt_bearer" || scopes === undefined || scopes.length > 32 || scopes.some((scope) => !plainText(scope, 256) || /\s/.test(scope))) return undefined;
   return { tokenEndpoint: value.tokenEndpoint, clientId: value.clientId.trim(), clientSecret: value.clientSecret, scopes, ...(value.audience === undefined ? {} : { audience: value.audience }), clientAuthentication: value.clientAuthentication };
 };
 
