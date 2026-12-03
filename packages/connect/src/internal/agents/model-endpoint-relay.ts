@@ -9,7 +9,7 @@ import type { ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, isWireText, type WireObject } from "./wire-value.js";
 
 /** Sends one settled call upstream under its pass, optionally relaying its stream as it arrives. */
-export type ModelForward = (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse?: boolean, assertDispatchable?: () => void) => Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }>;
+export type ModelForward = (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, wholeTerminal?: (body: string) => boolean, assertDispatchable?: () => void) => Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }>;
 
 /**
  * A streamed Chat Completions call carries the provider's own usage figures
@@ -170,7 +170,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
       },
       drain: () => waitForRoom(response),
       done: () => passesResponses ? responseCompleted && doneMarker : rewrite?.done() ?? doneMarker,
-    }, buffer, assertDispatchable);
+    }, undefined, assertDispatchable);
     if (rejected) {
       if (output === undefined) send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
       return { status: given, outputStarted: started, completed: false, body: Buffer.from(answer.body), providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage: mergeUsage(usage, usageFromBody(answer.body)), retryAfterMs: retryAfterMs(answer.headers) };

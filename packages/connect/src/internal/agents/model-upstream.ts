@@ -7,11 +7,9 @@ import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
-import { hasResponsesTerminal } from "./codex-chat-compat.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
 import { providerLimitsFrom } from "./provider-limits.js";
-import { isWireArray, isWireBoolean, isWireObject, isWireText, type WireObject } from "./wire-value.js";
 import { EndpointRefusal, affinityPattern, beforeDeadline, credentialReadMs, grantWatchMs, maximumAnswerBytes, maximumStreamBytes, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 import { providerRequestId } from "./model-usage.js";
 
@@ -103,60 +101,6 @@ type SubscriptionKind = "codex" | "claude";
 
 const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 
-/**
- * A buffered chat-completions stream is complete only at its own terminal
- * marker. OpenCode-compatible upstreams may keep that HTTP socket alive after
- * `[DONE]`; waiting for close turns an already complete compatibility turn
- * into a later timeout.
- */
-const hasChatCompletionTerminal = (body: string): boolean => /(?:^|\n)data:\s*\[DONE\][ \t]*(?:\n|$)/.test(body.replace(/\r\n/g, "\n"));
-
-/**
- * OpenCode's compatible endpoint speaks Chat Completions, while current Codex
- * speaks Responses. Direct OpenAI can also serve Claude Code's Messages route
- * through that same target dialect. These are explicit provider seams; other
- * providers retain their approved wire bytes unchanged.
- */
-
-/**
- * Codex's subscription Responses endpoint is stricter than its OpenAI-shaped
- * clients. Keep this seam local to that credential profile: ordinary API-key
- * and other provider requests retain the exact wire object their caller sent.
- */
-const codexResponsesUnsupportedFields = [
-  "max_output_tokens",
-  "max_completion_tokens",
-  "temperature",
-  "top_p",
-  "truncation",
-  "prompt_cache_options",
-  "context_management",
-  "user",
-] as const;
-
-const hasModelTools = (value: WireObject): boolean =>
-  isWireArray(value.tools) && value.tools.length > 0
-  || isWireArray(value.input) && value.input.some((item) => isWireObject(item) && item.type === "additional_tools" && isWireArray(item.tools) && item.tools.length > 0);
-
-const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
-  const normalized = { ...asked };
-  for (const field of codexResponsesUnsupportedFields) delete normalized[field];
-  if (normalized.service_tier !== "priority") delete normalized.service_tier;
-  if (normalized.instructions === undefined || normalized.instructions === null) normalized.instructions = "";
-  if (isWireText(normalized.input)) {
-    normalized.input = [{ type: "message", role: "user", content: [{ type: "input_text", text: normalized.input }] }];
-  } else if (isWireArray(normalized.input)) {
-    normalized.input = normalized.input.map((item) => isWireObject(item) && item.role === "system" ? { ...item, role: "developer" } : item);
-  }
-  normalized.stream = true;
-  normalized.store = false;
-  // The subscription takes false: Codex 0.46 to 0.58 sent false with tools for its production models.
-  if (hasModelTools(normalized)) normalized.parallel_tool_calls = isWireBoolean(asked.parallel_tool_calls) ? asked.parallel_tool_calls : true;
-  else delete normalized.parallel_tool_calls;
-  normalized.include = ["reasoning.encrypted_content"];
-  return normalized;
-};
-
 /** The one door every model call goes out by: the owner's key is read, carried and guarded here and nowhere else. */
 export const createUpstreamForward = ({ database, credentials, oauth, grants }: Pick<ModelEndpointOptions, "database" | "credentials" | "oauth" | "grants">) => {
   /** Keeps the plan use and limits an answer's headers reported. A reading is a side note, so it never fails the call. */
@@ -166,7 +110,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
   };
 
   /** The settled connection that serves this model, and the model's own name. */
-  const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse = false, assertDispatchable?: () => void): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
+  const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, wholeTerminal?: (body: string) => boolean, assertDispatchable?: () => void): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
     const connection = call.connection;
     if (!supportsConnectionDialect(connection, call.requestPath)) {
       throw new EndpointRefusal(400, `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
@@ -225,7 +169,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
         method: "POST",
         headers: {
           "content-type": "application/json",
-          accept: relay === undefined && !bufferedSse ? "application/json" : "text/event-stream",
+          accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream",
           // The agent's own named headers go first, so nothing it sends can
           // stand in place of the credential Connect adds.
           ...call.carried,
@@ -295,9 +239,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
           done: () => upstreamStatus >= 200 && upstreamStatus <= 299 && (relay?.done?.() ?? guard.complete()),
         },
       } satisfies Omit<OutboundRequest, "complete">;
-    const outbound: OutboundRequest = bufferedSse
-        ? { ...outboundBase, complete: call.path === "/responses" ? hasResponsesTerminal : hasChatCompletionTerminal }
-        : outboundBase;
+      const outbound: OutboundRequest = wholeTerminal === undefined ? outboundBase : { ...outboundBase, complete: wholeTerminal };
       assertDispatchable?.();
       outboundStarted = "possibly_sent";
       answer = await sendOutbound(outbound);
@@ -330,7 +272,5 @@ export {
   anthropicDialect,
   supportsConnectionDialect,
   subscriptionKind,
-  hasChatCompletionTerminal,
-  normalizeCodexSubscriptionRequest,
 };
 export type { SubscriptionKind };
