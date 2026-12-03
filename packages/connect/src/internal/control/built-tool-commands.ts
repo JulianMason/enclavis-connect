@@ -40,7 +40,7 @@ import { fitVersions, summaryOf, toolFiles, toolPage } from "./built-tool-read.j
 import { harnessTokens, makeHarnessToken, revokeHarnessToken } from "../persistence/harness-token-store.js";
 import { commandLink, linkCommand } from "../cli/command-link.js";
 import { changePublicWebhook, dropPublicWebhook } from "./webhook-public-commands.js";
-import { routeOfSchedule } from "../../catalogue/webhook-public.js";
+import { routeOfSchedule } from "../persistence/webhook-route-store.js";
 import { setupWaiting } from "../../catalogue/webhook-registration.js";
 import { SIGNED_OUT, type WebhookRoutes } from "../adapters/enclavis/webhook-routes.js";
 
@@ -173,7 +173,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     const result = change.op === "new_secret" ? { scheduleId: before!.scheduleId } : changeSchedule(database, change);
     if (typeof result === "string") return { status: 409, body: JSON.stringify({ error: "schedule_changed", message: result }) };
     projectionChanged(database);
-    if (change.op === "remove" && before?.when.kind === "webhook" && webhooks !== undefined) { await dropPublicWebhook(database, webhooks, before.scheduleId, true); await forgetWebhookSecret(webhooks.credentials, before.scheduleId); }
+    if (change.op === "remove" && before?.when.kind === "webhook" && webhooks !== undefined) { await dropPublicWebhook(database, webhooks, before.scheduleId); await forgetWebhookSecret(webhooks.credentials, before.scheduleId); }
     // The address and secret of a webhook trigger show once, to the person, when it is made or given a new secret.
     const webhook = result !== undefined && (change.op === "new_secret" || change.when?.kind === "webhook") && webhooks !== undefined
       ? { address: `${webhooks.origin()}/webhooks/${result.scheduleId}`, secret: await issueWebhookSecret(webhooks.credentials, result.scheduleId) } : {};

@@ -5,6 +5,7 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import { trustAmount, trustOn } from "../internal/trust/trust-settings.js";
 import { RUN_INPUT_BYTES } from "../internal/persistence/invocation-store.js";
 import { findSchedule } from "../internal/persistence/schedule-store.js";
+import { routeById } from "../internal/persistence/webhook-route-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { VERIFIERS, WEBHOOK_PROVIDERS, type WebhookProvider } from "./webhook-signatures.js";
 import { admitWebhookCall, isLiveWebhook, webhookSecret } from "./webhook-trigger.js";
@@ -12,35 +13,6 @@ import { admitWebhookCall, isLiveWebhook, webhookSecret } from "./webhook-trigge
 /** A call Enclavis forwards may carry up to 1 MiB, the public address's own cap; the run input made from it is held to RUN_INPUT_BYTES. This Mac's door keeps LOCAL_BODY_BYTES. */
 export const HOSTED_BODY_BYTES = 1_048_576;
 
-export type WebhookRoute = {
-  readonly scheduleId: string; readonly routeId: string; readonly publicUrl: string; readonly provider: WebhookProvider;
-  readonly setupConnection?: string; readonly setupTarget?: string; readonly setupHook?: string;
-  readonly setupState?: "registered" | "retrying" | "failed"; readonly setupSaid?: string; readonly setupTries: number; readonly setupNextAt?: string;
-};
-type RouteRow = { schedule_id: string; route_id: string; public_url: string; provider: WebhookProvider; setup_connection: string | null; setup_target: string | null; setup_hook: string | null; setup_state: WebhookRoute["setupState"] | null; setup_said: string | null; setup_tries: number; setup_next_at: string | null };
-const routeOfRow = (row: RouteRow | undefined): WebhookRoute | undefined => row === undefined ? undefined : {
-  scheduleId: row.schedule_id, routeId: row.route_id, publicUrl: row.public_url, provider: row.provider, setupTries: row.setup_tries,
-  ...(row.setup_connection === null ? {} : { setupConnection: row.setup_connection }), ...(row.setup_target === null ? {} : { setupTarget: row.setup_target }),
-  ...(row.setup_hook === null ? {} : { setupHook: row.setup_hook }), ...(row.setup_state === null ? {} : { setupState: row.setup_state }),
-  ...(row.setup_said === null ? {} : { setupSaid: row.setup_said }), ...(row.setup_next_at === null ? {} : { setupNextAt: row.setup_next_at }),
-};
-export const routeOfSchedule = (database: DatabaseSync, scheduleId: string): WebhookRoute | undefined => routeOfRow(database.prepare("SELECT * FROM webhook_routes WHERE schedule_id = ?").get(scheduleId) as RouteRow | undefined);
-export const routeById = (database: DatabaseSync, routeId: string): WebhookRoute | undefined => routeOfRow(database.prepare("SELECT * FROM webhook_routes WHERE route_id = ?").get(routeId) as RouteRow | undefined);
-export const allRoutes = (database: DatabaseSync): WebhookRoute[] => (database.prepare("SELECT * FROM webhook_routes ORDER BY created_at").all() as RouteRow[]).map((row) => routeOfRow(row)!);
-export const saveRoute = (database: DatabaseSync, scheduleId: string, routeId: string, publicUrl: string, provider: WebhookProvider): void => {
-  database.prepare("INSERT INTO webhook_routes (schedule_id, route_id, public_url, provider, created_at) VALUES (?, ?, ?, ?, ?)").run(scheduleId, routeId, publicUrl, provider, new Date().toISOString());
-};
-export const setRouteProvider = (database: DatabaseSync, scheduleId: string, provider: WebhookProvider): void => { database.prepare("UPDATE webhook_routes SET provider = ? WHERE schedule_id = ?").run(provider, scheduleId); };
-export const dropRoute = (database: DatabaseSync, scheduleId: string): void => { database.prepare("DELETE FROM webhook_routes WHERE schedule_id = ?").run(scheduleId); };
-/** After a new sign in, every route is made again: Enclavis sends a route's calls only to the sign in that made it. */
-export const markRoutesRemake = (database: DatabaseSync): void => { database.prepare("UPDATE webhook_routes SET remake = 1").run(); };
-export const routesToRemake = (database: DatabaseSync): { readonly scheduleId: string; readonly routeId: string; readonly tool: string; readonly provider: WebhookProvider }[] =>
-  database.prepare("SELECT r.schedule_id AS scheduleId, r.route_id AS routeId, s.tool_name AS tool, r.provider AS provider FROM webhook_routes r JOIN schedules s USING (schedule_id) WHERE r.remake = 1 ORDER BY r.created_at").all() as never;
-/** The new address replaces the old one; a hook registered at the provider is registered again for it. */
-export const movedRoute = (database: DatabaseSync, scheduleId: string, routeId: string, publicUrl: string): void => {
-  database.prepare("UPDATE webhook_routes SET route_id = ?, public_url = ?, remake = 0, setup_state = CASE WHEN setup_hook IS NULL THEN setup_state ELSE 'retrying' END, setup_tries = 0, setup_next_at = CASE WHEN setup_hook IS NULL THEN setup_next_at ELSE ? END WHERE schedule_id = ?")
-    .run(routeId, publicUrl, new Date().toISOString(), scheduleId);
-};
 /** A provider's secret is kept apart from the trigger's own, so this Mac's address keeps working with the one shown when it was made. */
 export const hookSecretId = (scheduleId: string, provider: WebhookProvider): string => provider === "generic" ? scheduleId : `${scheduleId}.hook`;
 
