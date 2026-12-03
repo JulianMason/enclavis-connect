@@ -30,48 +30,41 @@ const runningMaximum = 50;
    invocation created no earlier than a day before the window opens. */
 const invocationSpanMs = 86_400_000;
 
-/* One reading of a figure inside an attempt: a number at or above zero, or nothing. */
-const attemptNumber = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') IN ('integer', 'real') AND attempt.value ->> '${path}' >= 0 THEN attempt.value ->> '${path}' END`;
-const attemptMillis = (from: string, to: string): string => `CASE WHEN json_type(attempt.value, '${to}') = 'text' THEN nullif(max(-1, CAST(round((julianday(attempt.value ->> '${to}') - julianday(attempt.value ->> '${from}')) * 86400000) AS INTEGER)), -1) END`;
 /* Why an attempt did not answer: its own recorded failure; for the last attempt of
    an older row, the invocation's failure or effect reason; else its terminal class. */
 const attemptFailure = (part: "reason" | "message", failed: string, unknown: string, otherwise: string): string => `CASE
-      WHEN json_type(attempt.value, '$.failure.${part}') = 'text' THEN attempt.value ->> '$.failure.${part}'
-      WHEN attempt.value ->> '$.status' <> 'settled' OR attempt.value ->> '$.terminalClass' = 'success' THEN NULL
-      WHEN CAST(attempt.key AS INTEGER) = json_array_length(model_row.attempts) - 1 AND model_row.lifecycle_state = 'failed' THEN model_row.${failed}
-      WHEN CAST(attempt.key AS INTEGER) = json_array_length(model_row.attempts) - 1 AND model_row.lifecycle_state = 'effect_unknown' THEN ${unknown.startsWith("'") ? unknown : `model_row.${unknown}`}
+      WHEN attempt.failure_${part} IS NOT NULL THEN attempt.failure_${part}
+      WHEN attempt.status <> 'settled' OR attempt.terminal_class = 'success' THEN NULL
+      WHEN attempt.final AND model_row.lifecycle_state = 'failed' THEN model_row.${failed}
+      WHEN attempt.final AND model_row.lifecycle_state = 'effect_unknown' THEN ${unknown.startsWith("'") ? unknown : `model_row.${unknown}`}
       ELSE ${otherwise} END`;
 const harnessOf = (row: string): string => `coalesce(attachment.agent_id, CASE WHEN ${row}.attachment_id LIKE 'grant:%' THEN substr(${row}.attachment_id, 7) WHEN ${row}.attachment_id = 'local-agent' THEN 'local' END, ${row}.attachment_id)`;
 
 /* Every model attempt and every tool call in the window, as one row each.
    Rows are first narrowed on the indexed (model_attempt_format, created_at)
    pair, bounded on both ends; an attempt is never admitted before its
-   invocation was created, nor after the invocation was last written. */
+   invocation was created, nor after the invocation was last written. Each
+   attempt's figures come from invocation_attempts, written with the attempt. */
 const uses = `
 model_row AS (
-  SELECT invocation.*, CASE WHEN json_valid(invocation.model_attempts_json) AND json_type(invocation.model_attempts_json) = 'array' THEN invocation.model_attempts_json ELSE '[]' END AS attempts
-  FROM invocations AS invocation WHERE invocation.connection_check = 0 AND invocation.model_attempt_format = 'lease_v1' AND invocation.created_at >= :earliest AND invocation.created_at < :to AND invocation.updated_at >= :from
+  SELECT invocation.* FROM invocations AS invocation WHERE invocation.connection_check = 0 AND invocation.model_attempt_format = 'lease_v1' AND invocation.created_at >= :earliest AND invocation.created_at < :to AND invocation.updated_at >= :from
 ),
 model_use AS (
   SELECT 'model' AS kind, model_row.invocation_id, model_row.attachment_id, model_row.route_id, model_row.route_generation,
-    attempt.value ->> '$.attempt' AS attempt, attempt.value ->> '$.admittedAt' AS occurred_at,
+    attempt.attempt, attempt.admitted_at AS occurred_at,
     CASE WHEN model_row.lifecycle_state IN ('succeeded', 'failed', 'effect_unknown') THEN model_row.lifecycle_state ELSE 'in_flight' END AS lifecycle,
-    attempt.value ->> '$.terminalClass' AS terminal_class,
+    attempt.terminal_class,
     ${harnessOf("model_row")} AS harness,
-    attempt.value ->> '$.connectionId' AS connection, attempt.value ->> '$.connectionGeneration' AS generation,
-    coalesce((SELECT named.value ->> '$.provider' FROM json_each(:names) AS named WHERE named.key = attempt.value ->> '$.connectionId'), model_connection.provider) AS provider,
-    attempt.value ->> '$.upstreamModelId' AS model, NULL AS tool, NULL AS skill, NULL AS skill_label, model_connection.label AS connection_label,
-    ${attemptNumber("$.usage.inputTokens")} AS input_tokens, ${attemptNumber("$.usage.outputTokens")} AS output_tokens,
-    coalesce(${attemptNumber("$.usage.totalTokens")}, CASE WHEN ${attemptNumber("$.usage.inputTokens")} IS NOT NULL OR ${attemptNumber("$.usage.outputTokens")} IS NOT NULL THEN coalesce(${attemptNumber("$.usage.inputTokens")}, 0) + coalesce(${attemptNumber("$.usage.outputTokens")}, 0) END) AS total_tokens,
-    ${attemptNumber("$.usage.cacheReadTokens")} AS cache_read_tokens, ${attemptNumber("$.usage.cacheWriteTokens")} AS cache_write_tokens, ${attemptNumber("$.usage.reasoningTokens")} AS reasoning_tokens, ${attemptNumber("$.usage.costUsd")} AS cost_usd,
-    ${attemptMillis("$.admittedAt", "$.settledAt")} AS reply_ms, ${attemptMillis("$.admittedAt", "$.outputStartedAt")} AS first_reply_ms,
-    ${attemptFailure("reason", "failure_reason", "effect_reason", "attempt.value ->> '$.terminalClass'")} AS failure_reason,
+    attempt.connection_id AS connection, attempt.connection_generation AS generation,
+    coalesce((SELECT named.value ->> '$.provider' FROM json_each(:names) AS named WHERE named.key = attempt.connection_id), model_connection.provider) AS provider,
+    attempt.upstream_model_id AS model, NULL AS tool, NULL AS skill, NULL AS skill_label, model_connection.label AS connection_label,
+    attempt.input_tokens, attempt.output_tokens, attempt.total_tokens, attempt.cache_read_tokens, attempt.cache_write_tokens, attempt.reasoning_tokens, attempt.cost_usd,
+    attempt.reply_ms, attempt.first_reply_ms,
+    ${attemptFailure("reason", "failure_reason", "effect_reason", "attempt.terminal_class")} AS failure_reason,
     ${attemptFailure("message", "failure_message", "'Connect does not know whether this call finished.'", "'The model did not answer.'")} AS failure_message
-  FROM model_row, json_each(model_row.attempts) AS attempt
+  FROM model_row JOIN invocation_attempts AS attempt ON attempt.invocation_id = model_row.invocation_id
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = model_row.attachment_id
-  LEFT JOIN model_connections AS model_connection ON model_connection.connection_id = attempt.value ->> '$.connectionId'
-  WHERE json_type(attempt.value, '$.attempt') = 'integer' AND json_type(attempt.value, '$.connectionId') = 'text' AND json_type(attempt.value, '$.connectionGeneration') = 'integer'
-    AND json_type(attempt.value, '$.upstreamModelId') = 'text' AND json_type(attempt.value, '$.admittedAt') = 'text'
+  LEFT JOIN model_connections AS model_connection ON model_connection.connection_id = attempt.connection_id
 ),
 tool_row AS (
   SELECT invocation.*, CASE WHEN json_valid(invocation.resource_address) THEN invocation.resource_address ELSE '{}' END AS address
@@ -99,57 +92,53 @@ tool_use AS (
 const filtered = (filters: UsageFiltersV1): string => usageDimensions
   .filter((dimension) => filters[dimension] !== undefined)
   .map((dimension) => ` AND ${dimension} IN (SELECT value FROM json_each(:filter_${dimension}))`).join("");
-const picked = (filters: UsageFiltersV1, failedOnly: boolean): string => `WITH ${uses},
-picked AS MATERIALIZED (SELECT * FROM (SELECT * FROM model_use UNION ALL SELECT * FROM tool_use) WHERE occurred_at >= :from AND occurred_at < :to${filtered(filters)}${failedOnly ? " AND failure_reason IS NOT NULL" : ""})`;
+/* Only the columns a statement reads are kept, so the rows it holds stay narrow. */
+const picked = (columns: string, filters: UsageFiltersV1, failedOnly: boolean): string => `WITH ${uses},
+picked AS MATERIALIZED (SELECT ${columns} FROM (SELECT * FROM model_use UNION ALL SELECT * FROM tool_use) WHERE occurred_at >= :from AND occurred_at < :to${filtered(filters)}${failedOnly ? " AND failure_reason IS NOT NULL" : ""})`;
 
 /** The calls each dimension names: a model or provider only model calls, a tool or skill only tool calls. */
 const reaches: Record<UsageDimensionV1, string> = { provider: " AND kind = 'model'", model: " AND kind = 'model'", tool: " AND kind = 'tool'", skill: " AND kind = 'tool'", harness: "", connection: "" };
 
+/* The times of one measure in a group, sorted, and the time at rank ceil(n/2)
+   and at rank ceil(n * 19/20), written in whole numbers. */
+const sortedTimes = (name: string, taken: string, only: string): string => `json_group_array(${taken} ORDER BY ${taken}) FILTER (WHERE ${only}${taken} IS NOT NULL) AS ${name}_sorted, count(${taken}) FILTER (WHERE ${only}1) AS ${name}_counted`;
+const rankedTimes = (name: string): string => `CASE WHEN ${name}_counted > 0 THEN ${name}_sorted ->> ((${name}_counted + 1) / 2 - 1) END AS ${name}_typical, CASE WHEN ${name}_counted > 0 THEN ${name}_sorted ->> ((${name}_counted * 95 + 99) / 100 - 1) END AS ${name}_slowest`;
+
 /* One statement aggregates the whole window and each group of it together.
    Only the busiest groups are named; every other group is summed into one
    remainder row, so the groups still add up to the calls they cover. The
-   middle and slowest times are ranked in SQL: the call at rank ceil(n/2) and
-   the call at rank ceil(n * 19/20), written in whole numbers. */
-const groupStatement = (dimension: UsageDimensionV1, filters: UsageFiltersV1, failedOnly: boolean): string => `${picked(filters, failedOnly)},
-kept AS (SELECT ${dimension} AS member FROM picked WHERE ${dimension} IS NOT NULL${reaches[dimension]} GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT :groups),
-scoped AS (
-  SELECT 1 AS whole, 0 AS other, NULL AS grouped, NULL AS member, picked.* FROM picked
-  UNION ALL
-  SELECT 0, CASE WHEN ${dimension} IS NULL OR ${dimension} IN (SELECT member FROM kept) THEN 0 ELSE 1 END, CASE WHEN ${dimension} IN (SELECT member FROM kept) THEN ${dimension} END, ${dimension}, picked.* FROM picked WHERE 1${reaches[dimension]}
-),
-timed AS (
-  SELECT whole, other, grouped, 'first_reply' AS measure, first_reply_ms AS taken FROM scoped WHERE first_reply_ms IS NOT NULL
-  UNION ALL SELECT whole, other, grouped, 'reply', reply_ms FROM scoped WHERE kind = 'model' AND reply_ms IS NOT NULL
-  UNION ALL SELECT whole, other, grouped, 'tool', reply_ms FROM scoped WHERE kind = 'tool' AND reply_ms IS NOT NULL
-),
-ranked AS (SELECT whole, other, grouped, measure, taken, row_number() OVER (PARTITION BY whole, other, grouped, measure ORDER BY taken) AS place, count(*) OVER (PARTITION BY whole, other, grouped, measure) AS counted FROM timed),
-timing AS (
-  SELECT whole, other, grouped,
-    max(CASE WHEN measure = 'first_reply' AND place = (counted + 1) / 2 THEN taken END) AS first_reply_typical, max(CASE WHEN measure = 'first_reply' AND place = (counted * 95 + 99) / 100 THEN taken END) AS first_reply_slowest,
-    max(CASE WHEN measure = 'reply' AND place = (counted + 1) / 2 THEN taken END) AS reply_typical, max(CASE WHEN measure = 'reply' AND place = (counted * 95 + 99) / 100 THEN taken END) AS reply_slowest,
-    max(CASE WHEN measure = 'tool' AND place = (counted + 1) / 2 THEN taken END) AS tool_typical, max(CASE WHEN measure = 'tool' AND place = (counted * 95 + 99) / 100 THEN taken END) AS tool_slowest
-  FROM ranked GROUP BY whole, other, grouped
-),
-totals AS (
-  SELECT whole, other, grouped, count(DISTINCT member) AS members, count(*) FILTER (WHERE kind = 'model') AS model_calls, count(*) FILTER (WHERE kind = 'tool') AS tool_calls,
+   middle and slowest times are ranked in the same pass as the totals. */
+const groupColumns = (dimension: UsageDimensionV1): string => [...new Set([dimension, "kind", "lifecycle", "connection", "connection_label", "skill_label", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "reasoning_tokens", "cost_usd", "reply_ms", "first_reply_ms"])].join(", ");
+/* The figures of one group. The whole window is one group; a named group or the remainder is another. */
+const groupFigures = (dimension: UsageDimensionV1): string => `count(DISTINCT member) AS members, count(*) FILTER (WHERE kind = 'model') AS model_calls, count(*) FILTER (WHERE kind = 'tool') AS tool_calls,
     count(*) FILTER (WHERE lifecycle = 'succeeded') AS succeeded, count(*) FILTER (WHERE lifecycle = 'failed') AS failed, count(*) FILTER (WHERE lifecycle = 'effect_unknown') AS effect_unknown, count(*) FILTER (WHERE lifecycle = 'in_flight') AS running,
     sum(input_tokens) AS input_tokens, count(input_tokens) AS input_reported, sum(output_tokens) AS output_tokens, count(output_tokens) AS output_reported,
     sum(total_tokens) AS total_tokens, count(total_tokens) AS total_reported, sum(cache_read_tokens) AS cache_read_tokens, count(cache_read_tokens) AS cache_read_reported,
     sum(reasoning_tokens) AS reasoning_tokens, count(reasoning_tokens) AS reasoning_reported, sum(cost_usd) AS cost_usd, count(cost_usd) AS cost_reported,
     max(connection_label) AS connection_label, max(skill_label) AS skill_label,
-    CASE WHEN grouped IS NOT NULL AND (count(DISTINCT connection) = 1${dimension === "provider" ? " OR 1" : ""}) THEN max(connection) END AS a_connection
-  FROM scoped GROUP BY whole, other, grouped
+    CASE WHEN grouped IS NOT NULL AND (count(DISTINCT connection) = 1${dimension === "provider" ? " OR 1" : ""}) THEN max(connection) END AS a_connection,
+    ${sortedTimes("first_reply", "first_reply_ms", "")}, ${sortedTimes("reply", "reply_ms", "kind = 'model' AND ")}, ${sortedTimes("tool", "reply_ms", "kind = 'tool' AND ")}`;
+const groupStatement = (dimension: UsageDimensionV1, filters: UsageFiltersV1, failedOnly: boolean): string => `${picked(groupColumns(dimension), filters, failedOnly)},
+kept AS (SELECT ${dimension} AS member FROM picked WHERE ${dimension} IS NOT NULL${reaches[dimension]} GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT :groups),
+totals AS (
+  SELECT 1 AS whole, 0 AS other, NULL AS grouped, ${groupFigures(dimension)} FROM (SELECT NULL AS member, NULL AS grouped, picked.* FROM picked) HAVING count(*) > 0
+  UNION ALL
+  SELECT 0, other, grouped, ${groupFigures(dimension)} FROM (
+    SELECT CASE WHEN ${dimension} IS NULL OR ${dimension} IN (SELECT member FROM kept) THEN 0 ELSE 1 END AS other, CASE WHEN ${dimension} IN (SELECT member FROM kept) THEN ${dimension} END AS grouped, ${dimension} AS member, picked.*
+    FROM picked WHERE 1${reaches[dimension]}
+  ) GROUP BY other, grouped
 )
-SELECT totals.*, timing.first_reply_typical, timing.first_reply_slowest, timing.reply_typical, timing.reply_slowest, timing.tool_typical, timing.tool_slowest
-FROM totals LEFT JOIN timing ON timing.whole = totals.whole AND timing.other = totals.other AND timing.grouped IS totals.grouped
-ORDER BY totals.whole DESC, totals.other, totals.model_calls + totals.tool_calls DESC, totals.grouped`;
+SELECT whole, other, grouped, members, model_calls, tool_calls, succeeded, failed, effect_unknown, running, input_tokens, input_reported, output_tokens, output_reported, total_tokens, total_reported,
+  cache_read_tokens, cache_read_reported, reasoning_tokens, reasoning_reported, cost_usd, cost_reported, connection_label, skill_label, a_connection,
+  ${rankedTimes("first_reply")}, ${rankedTimes("reply")}, ${rankedTimes("tool")}
+FROM totals ORDER BY whole DESC, other, model_calls + tool_calls DESC, grouped`;
 
 /* Model and tool calls together, newest first: the calls still running and
    the latest calls, read from one pass over the window. */
 const callColumns = `kind, invocation_id, attachment_id, route_id, route_generation, attempt, occurred_at, lifecycle, terminal_class, connection, generation, model, tool, connection_label,
   input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, reply_ms, first_reply_ms, failure_reason, failure_message`;
 const newest = "ORDER BY occurred_at DESC, invocation_id, attempt DESC";
-const callStatement = (filters: UsageFiltersV1, failedOnly: boolean): string => `${picked(filters, failedOnly)}
+const callStatement = (filters: UsageFiltersV1, failedOnly: boolean): string => `${picked(callColumns, filters, failedOnly)}
 SELECT * FROM (SELECT 1 AS running, ${callColumns} FROM picked WHERE lifecycle = 'in_flight' ${newest} LIMIT :running)
 UNION ALL SELECT * FROM (SELECT 0, ${callColumns} FROM picked ${newest} LIMIT :limit)`;
 
@@ -255,9 +244,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
 
 /** Whether any model attempt in the ledger cannot be read, so its totals may be low. */
 export const usageLedgerMalformed = (database: DatabaseSync): boolean => ledgerRows<{ malformed: number }>(database, `SELECT EXISTS (
-  SELECT 1 FROM invocations AS invocation WHERE invocation.model_attempt_format = 'lease_v1' AND (NOT json_valid(invocation.model_attempts_json) OR json_type(invocation.model_attempts_json) <> 'array' OR EXISTS (
-    SELECT 1 FROM json_each(CASE WHEN json_valid(invocation.model_attempts_json) AND json_type(invocation.model_attempts_json) = 'array' THEN invocation.model_attempts_json ELSE '[]' END) AS attempt
-    WHERE NOT (json_type(attempt.value, '$.attempt') = 'integer' AND json_type(attempt.value, '$.connectionId') = 'text' AND json_type(attempt.value, '$.connectionGeneration') = 'integer' AND json_type(attempt.value, '$.upstreamModelId') = 'text' AND json_type(attempt.value, '$.admittedAt') = 'text'))))
+  SELECT 1 FROM invocation_attempts_unreadable AS unreadable JOIN invocations AS invocation ON invocation.invocation_id = unreadable.invocation_id WHERE invocation.model_attempt_format = 'lease_v1')
   AS malformed`)[0]?.malformed === 1;
 
 /** When the first model or tool call in the ledger began, or nothing when there is none. */

@@ -18,7 +18,7 @@ import { connectionNotesTable, eventDeliveriesTable, eventHooksTable, trialRunsT
 import { builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, trialKindColumn } from "./migration-v86-tool-folders.js";
 import { copyTrialRuns, dropTrialRuns, renameTrialRuns, trialRunsTableV87 } from "./migration-v87-tool-screens.js";
 import { copyEventDeliveries, dropEventDeliveries, eventDeliveriesTableV88, eventHooksAgentColumn, eventHooksExpiresColumn, harnessTokensTable, renameEventDeliveries, toolEventsByTool, toolEventsTable } from "./migration-v88-events-and-tokens.js";
-import { approvalAnswersTable } from "./migration-v89-approval-answers.js"; import { oauthClientsTable } from "./migration-v94-oauth-clients.js"; import { webhookDeliveriesTable, webhookRoutesTable } from "./migration-v95-webhook-routes.js"; import { webhookCallsV96 } from "./migration-v96-hosted-webhook-calls.js"; import { invocationRequestsV97 } from "./migration-v97-invocation-requests.js";
+import { approvalAnswersTable } from "./migration-v89-approval-answers.js"; import { oauthClientsTable } from "./migration-v94-oauth-clients.js"; import { webhookDeliveriesTable, webhookRoutesTable } from "./migration-v95-webhook-routes.js"; import { webhookCallsV96 } from "./migration-v96-hosted-webhook-calls.js"; import { invocationRequestsV97 } from "./migration-v97-invocation-requests.js"; import { invocationAttemptsV98 } from "./migration-v98-invocation-attempts.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 export const MIGRATION_CHAIN: readonly MigrationStep[] = [
@@ -555,7 +555,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 92, statements: ["ALTER TABLE invocations ADD COLUMN upstream_ms INTEGER CHECK (upstream_ms IS NULL OR upstream_ms >= 0)"] },
   { version: 93, statements: ["ALTER TABLE schedules ADD COLUMN action_name TEXT CHECK (action_name IS NULL OR length(action_name) BETWEEN 1 AND 64)"] },
   { version: 94, statements: [oauthClientsTable] }, { version: 95, statements: [webhookRoutesTable, webhookDeliveriesTable] }, { version: 96, statements: [...webhookCallsV96] },
-  { version: 97, statements: [...invocationRequestsV97] },
+  { version: 97, statements: [...invocationRequestsV97] }, { version: 98, statements: [...invocationAttemptsV98] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
