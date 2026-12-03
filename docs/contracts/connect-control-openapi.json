@@ -1528,6 +1528,9 @@
                           "claude_subscription",
                           "generic_oauth"
                         ]
+                      },
+                      "grant": {
+                        "const": "device_code"
                       }
                     }
                   },
@@ -1849,6 +1852,9 @@
                           "claude_subscription",
                           "generic_oauth"
                         ]
+                      },
+                      "grant": {
+                        "const": "device_code"
                       }
                     }
                   },
@@ -3071,6 +3077,9 @@
                       "claude_subscription",
                       "generic_oauth"
                     ]
+                  },
+                  "grant": {
+                    "const": "device_code"
                   }
                 }
               },

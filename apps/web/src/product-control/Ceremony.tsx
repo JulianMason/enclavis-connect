@@ -171,7 +171,7 @@ const intentTitle = (intent: ProductIntent): string => {
 
 /* The button says the thing it does. A plan sign in is named for the service
    people know, not the provider record behind it. */
-const BRAND: Record<keyof typeof OAUTH_SUBSCRIPTIONS, string> = { claude_subscription: "Claude", codex_subscription: "ChatGPT" };
+const BRAND: Record<keyof typeof OAUTH_SUBSCRIPTIONS, string> = { claude_subscription: "Claude", codex_subscription: "ChatGPT", xai_grok: "Grok" };
 const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS | undefined): string => {
   switch (intent.kind) {
     case "add_model": return plan ? `Sign in with ${BRAND[plan]}` : "Connect";
@@ -444,7 +444,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       const named = label.trim() ? { label: label.trim() } : {};
       if (signIn === undefined) return { actionId: "connections.add", label: provider.trim() || "the provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...named, ...(intent.wireProfile ? { wireProfile: intent.wireProfile } : {}), credential } };
       // The callback that finishes a plan sign in listens on this Mac, so the connection stays here.
-      const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters };
+      const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters, ...(signIn.grant === undefined ? {} : { grant: signIn.grant }) };
       return { actionId: "connections.add", label: signIn.provider, input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
     }
     if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: machine ?? (secret ? credential : { kind: "detect" }) } };
@@ -664,7 +664,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         {keychainSay ? <WarnNote role="status"><strong>{keychainSay.what}</strong> {keychainSay.todo}<span className="unavailable-code">{keychainSay.code}</span></WarnNote> : null}
         {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
           {intent.signIn ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{([["plan", `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
-          {signIn ? say(`Connect opens ${new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
+          {signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
             {keyFirst}
             {unfolded ? <>
               <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
@@ -739,7 +739,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn && intent.kind === "add_model" ? intent.signIn?.profile : undefined))}</button>}
           {intent.kind === "resume_approval" && intent.card?.remember ? <Menu>
             <MenuTrigger asChild><button className="pill" type="button" disabled={busy || working}>Always allow</button></MenuTrigger>
             <MenuContent align="start">

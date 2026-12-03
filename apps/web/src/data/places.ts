@@ -22,7 +22,7 @@ export interface Place {
   /** How Connect talks to it when that is not the OpenAI shape. */
   wire?: "anthropic_api" | "gemini_api";
   /** The plan sign in Connect can run for it. */
-  signIn?: "claude_subscription" | "codex_subscription";
+  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok";
   /** Why Connect cannot add it from here, in the owner's words. */
   unavailable?: string;
   /** The shelf it stands on. Written by SHELVES, never by hand. */
@@ -65,7 +65,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
     { name: "Mistral", logo: "mistral.svg", note: "Needs a key", address: "https://api.mistral.ai/v1", also: "codestral",
       cost: "$6 per million output tokens",
       kit: [["mistral-large", "128k"], ["codestral-2", "256k"]] },
-    { name: "xAI", logo: "xai.svg", note: "Needs a key", address: "https://api.x.ai/v1", also: "grok", cost: "$15 per million output tokens",
+    { name: "xAI", logo: "xai.svg", note: "Key or plan", address: "https://api.x.ai/v1", signIn: "xai_grok", also: "grok supergrok", plan: "Grok", cost: "$15 per million output tokens",
       kit: [["grok-4", "256k"], ["grok-4-fast", "2M"], ["grok-code-fast-1", "256k"]] },
     { name: "DeepSeek", logo: "deepseek.svg", note: "Needs a key", address: "https://api.deepseek.com/v1", cost: "$1.68 per million output tokens",
       kit: [["deepseek-chat", "128k"], ["deepseek-reasoner", "128k"]] },

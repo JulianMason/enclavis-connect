@@ -409,7 +409,7 @@ export const createLocalConnections = ({
         return rejectedResult(planId, "apply_failed");
       }
       try {
-        await prepareOAuthCallback?.(subscriptionProfile);
+        if (change.oauth.grant !== "device_code") await prepareOAuthCallback?.(subscriptionProfile);
         const challenge = await oauth.begin({
           connectionId,
           provider: change.oauth.provider,
@@ -423,6 +423,7 @@ export const createLocalConnections = ({
           authorizationParameters: change.oauth.authorizationParameters,
           redirectUri: oauthRedirectFor(subscriptionProfile),
           grantLocator: locator,
+          ...(change.oauth.grant === undefined ? {} : { grant: change.oauth.grant }),
         });
         return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
       } catch {
