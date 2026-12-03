@@ -4,25 +4,18 @@ import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { listCatalogueModels, listModelConnections } from "../persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../persistence/model-route-store.js"; import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
-import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { attachmentStaysCurrent, findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
 import { harnessTokenStaysCurrent, resolveHarnessToken, touchHarnessToken } from "../persistence/harness-token-store.js";
-import { signedInAppName } from "../persistence/oauth-client-store.js";
 import { attachmentRepairRequired } from "../persistence/attachment-repair-store.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
-import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
+import { deliverArtifact, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
-import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
 import { chatToAnthropic, speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
-import { createElicitationBroker } from "./mcp-elicitation.js";
-import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
-import { endHeldCall, heldCallsSince } from "../persistence/held-call-store.js";
-import { projectionChanged } from "../persistence/projection-changes.js";
 import { chatRequestToResponses, completedCodexResponse, hasResponsesTerminal } from "./codex-chat-compat.js";
 import { hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure } from "./opencode-responses-compat.js";
-import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
+import { parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { GeminiDialectRefusal, geminiNativeCall, geminiNativeUpstream, chatToGemini, geminiTokenCount } from "./gemini-native.js";
 import { normalizeModelRequest } from "./model-contract.js"; import { geminiToChatRequest } from "./gemini-inbound.js";
@@ -30,8 +23,7 @@ import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js"
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt, markConnectionCheck } from "../persistence/invocation-store.js";
-import { externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
-import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
+import { externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { receiveWebhook } from "../../catalogue/webhook-trigger.js";
 import { answerSignIn, signInChallenge } from "./oauth-server.js";
 
@@ -43,30 +35,20 @@ import { providerLimitsFrom } from "./provider-limits.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, asks, toolNamed, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, openCodeSessionHeaders, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
+import { createMcpDoor, type CallSlots } from "./model-endpoint-mcp.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
-  /**
-   * The owner's own name for each tool source.
-   *
-   * Read at the moment it is needed, never held, because the owner may connect
-   * or end a source between one message and the next, and a held copy would
-   * name a source that is gone or miss one that is there.
-   */
-  const sourceNames = (): ReadonlyMap<string, string> => new Map(listToolConnections(database).map((row) => [row.connectionId, row.label]));
-
   let origin = "";
-  let carrying = 0;
+  const slots: CallSlots = { carrying: 0 };
   // A connection that refused stream_options and then answered without it is
   // not asked again. This is held in memory only, so a restart asks once more.
   const refusingStreamUsage = new Set<string>();
-  const elicitations = createElicitationBroker();
-  // Tool requests still open, by caller and MCP request id, so a cancellation notice can name one.
-  const openRequests = new Map<string, { readonly attachmentId: string; readonly since: string; stopped: boolean }>();
   let reading = 0;
   const { hostedModels, hostedModelNamed, relayHostedModel } = createHostedModelRelay(enclavis, witness);
+  const mcp = createMcpDoor({ database, catalogue, artifacts, witness, observeExternalMcpHandshake, slots, origin: () => origin });
 
   /** Keeps the plan use and limits an answer's headers reported. A reading is a side note, so it never fails the call. */
   const noteProviderLimits = (connection: UpstreamCallV1["connection"], upstream: Readonly<Record<string, string>>): void => {
@@ -325,118 +307,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
 
       if (isMcpRequest && request.method === "POST") {
-        let message: unknown;
-        try { message = JSON.parse(await readBody(request)) as unknown; }
-        catch (error) { send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: error instanceof EndpointRefusal ? "Connect accepts a message of at most 1 MiB. Send a larger tool in parts: save_tool with stage: true for each part, then once without stage." : "Connect could not read that message." } }); return; }
-        // The pass is read again now the body is here. A request may be sent
-        // slowly enough that the pass it arrived with has since ended, and work
-        // done after that is work nobody authorized.
-        if (!principal.isCurrent()) { send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect authority ended before its message arrived." } }); return; }
-        // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link.
-        if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect")) {
-          const asked = toolNamed(message) === "ask_to_connect" ? askToConnect(database, principal.agentId, (message as { params?: { arguments?: { service?: unknown } } }).params?.arguments?.service) : undefined;
-          const answer = asked === undefined ? harnessWhoami(database, principal.agentId, (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId) ?? signedInAppName(database, principal.agentId)) ?? externalMcpDisplayName) : asked.ok ? { link: asked.link, next: asked.text } : undefined;
-          send(response, 200, { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: answer === undefined ? asked!.text : JSON.stringify(answer) }], ...(answer === undefined ? {} : { structuredContent: answer }), isError: answer === undefined } });
-          return;
-        }
-        // Every answer names the version this session speaks: the one initialize settled on, which the harness then sends back.
-        const version = negotiatedVersion(asks(message, "initialize") ? (message as { params?: { protocolVersion?: unknown } }).params?.protocolVersion : request.headers["mcp-protocol-version"]);
-        const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : principal.kind === "token" ? `token:${principal.tokenId}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;
-        // The harness took back a request: its waiting approval or held send ends; a call already sent upstream runs on.
-        if (asks(message, "notifications/cancelled")) {
-          const open = openRequests.get(`${principalKey}\n${JSON.stringify((message as { params?: { requestId?: unknown } }).params?.requestId ?? null)}`);
-          if (open !== undefined) {
-            open.stopped = true;
-            const ended = heldCallsSince(database, open.attachmentId, open.since).filter((invocationId) => endHeldCall(database, invocationId, "cancelled", HARNESS_STOPPED_TEXT, new Date().toISOString()));
-            if (ended.length > 0) projectionChanged(database);
-          }
-          response.writeHead(202, { ...headers, "mcp-protocol-version": version, "content-length": 0 }); response.end(); return;
-        }
-        if (stopped !== undefined && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list") && !asks(message, "ping")) {
-          send(response, 403, { jsonrpc: "2.0", id: typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null, error: { code: -32003, message: stopped.text, data: { reason: stopped.code } } });
-          return;
-        }
-        if (elicitations.settles(principalKey, message)) { response.writeHead(202, { ...headers, "mcp-protocol-version": version, "content-length": 0 }); response.end(); return; }
-        elicitations.observe(principalKey, message, principal.isCurrent);
-        if (attachment?.lifecycleState === "staging" && isExternalMcpAttachment(attachment)
-          && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list")) {
-          const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
-          send(response, 403, { jsonrpc: "2.0", id: errorId, error: { code: -32003, message: "Complete this MCP app's initialization and tools/list handshake before calling tools." } });
-          return;
-        }
-        // A tool call holds a socket to the source while it runs, exactly as a
-        // model call does, so the same bound answers both.
-        if (carrying >= maximumCallsAtOnce) { send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }); return; }
-        carrying += 1;
-        const stream = elicitations.open(principalKey, request, response, headers, version, principal.budgetMs);
-        let gone = false;
-        response.once("close", () => { gone = true; });
-        const requestKey = typeof message === "object" && message !== null && "id" in message ? `${principalKey}\n${JSON.stringify((message as { id?: unknown }).id ?? null)}` : undefined;
-        const open = { attachmentId: "", since: new Date().toISOString(), stopped: false };
-        let answer: McpAnswer;
-        let completedInvocation = false;
-        let invocationOutcome: string | undefined;
-        try {
-          // Every agent at this address is one caller for now. Telling them
-          // apart is the attachment's job, and no part of a pass belongs in a
-          // call's stored identity. What is left of that pass is the time the
-          // call has: authority ends when the pass does.
-          const agentId = principal.agentId;
-        const currentAttachment = principal.kind === "attachment" ? attachment : (agentId === undefined ? undefined : findLiveAttachment(database, agentId));
-          if (principal.kind === "attachment" && currentAttachment?.credentialToolKey !== "invoke") { send(response, 403, { jsonrpc: "2.0", id: null, error: { code: -32003, message: "This attachment is not authorised for MCP tools." } }); return; }
-          // The grant owner is the endpoint's authenticated agent identity. Use
-          // its current durable attachment for Toolkit policy resolution; the
-          // old literal was only a pre-Toolkit compatibility fallback.
-          open.attachmentId = currentAttachment?.attachmentId ?? "local-agent";
-          if (requestKey !== undefined) openRequests.set(requestKey, open);
-          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); if (watchedStagingCredential) markConnectionCheck(database, outcome.invocationId); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped), mcpSessionOf(request.headers["mcp-session-id"]));
-        } catch {
-          // A malformed source result or a local implementation fault must not
-          // tear down the HTTP request.  Agents receive one valid JSON-RPC
-          // internal error and can safely decide whether to retry.
-          const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
-          answer = { status: 200, value: { jsonrpc: "2.0", id: errorId, error: { code: -32603, message: "Connect could not complete this tool operation." } } };
-        } finally {
-          carrying -= 1;
-          if (requestKey !== undefined && openRequests.get(requestKey) === open) openRequests.delete(requestKey);
-        }
-        // A listing proves only that the agent can reach Connect and discover
-        // the catalogue. It must never satisfy the attachment tool canary:
-        // that claim means this exact tool actually ran upstream.
-        const answered = answer.status >= 200 && answer.status <= 299 && !refuses(answer.value);
-        const calledTool = asks(message, "tools/call") ? toolNamed(message) : undefined;
-        if (attachment?.lifecycleState === "staging") {
-          // SAFETY: MCP answers are locally constructed JSON values; the tag check establishes the wire-object representation used below.
-          const answerValue = Object.prototype.toString.call(answer.value) === "[object Object]" ? answer.value as WireObject : undefined;
-          const resultValue = isWireObject(answerValue?.result) ? answerValue.result : undefined;
-          const tools = isWireArray(resultValue?.tools) ? resultValue.tools : [];
-          const canaryStage = asks(message, "initialize") ? "initialize" : asks(message, "tools/list") ? "tools_list" : asks(message, "tools/call") ? "tools_call" : "other";
-          const advertisedInvoke = canaryStage === "tools_list" && tools.some((tool) => isWireObject(tool) && tool.name === "invoke");
-          const failureClass = canaryStage !== "tools_call" ? answered ? "none" : "refused" : completedInvocation ? "none" : answered ? "incomplete" : "refused";
-          console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: attachment.agentId, canaryStage, authenticated: true, answered, advertisedInvoke, toolName: calledTool, completedInvocation, responseStatus: answer.status, failureClass, invocationOutcome }));
-          const externalStage = canaryStage === "initialize" && answered ? "initialize" : canaryStage === "tools_list" && answered && advertisedInvoke ? "tools_list" : undefined;
-          if (externalStage !== undefined && isExternalMcpAttachment(attachment) && observeExternalMcpHandshake !== undefined) {
-            try { await observeExternalMcpHandshake(attachment.attachmentId, attachment.generation, externalStage); }
-            catch { console.error(JSON.stringify({ event: "external_mcp_handshake_settlement_failed", generation: attachment.generation, stage: externalStage })); }
-          }
-        }
-        if (answered && completedInvocation && calledTool === "invoke") witness?.saw(token, "tool", calledTool);
-        if (stream.finish(answer.value)) return;
-        if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": version, "content-length": 0 }); response.end(); return; }
-        const body = JSON.stringify(answer.value);
-        response.writeHead(answer.status, { ...headers, "mcp-protocol-version": version, ...(asks(message, "initialize") ? { "mcp-session-id": newMcpSession() } : {}), "content-length": Buffer.byteLength(body) });
-        response.end(body);
+        await mcp.answerPost({ request, response, principal, attachment, token, watchedStagingCredential, stopped });
         return;
       }
 
-      // Every answer here comes back on the call that asked for it. A client
-      // that opens a stream to wait for messages Connect never sends is told
-      // so, in the words its protocol uses, rather than told there is nothing
-      // at this address.
       if (isMcpRequest && (request.method === "GET" || request.method === "DELETE")) {
-        const body = JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect answers on the request that asked. It holds no stream open." } });
-        response.writeHead(405, { ...headers, allow: "POST", "mcp-protocol-version": negotiatedVersion(request.headers["mcp-protocol-version"]), "content-length": Buffer.byteLength(body) });
-        response.end(body);
+        mcp.refuseStream(request, response);
         return;
       }
 
@@ -491,16 +367,16 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         if (model.startsWith("enclavis/")) {
           if (counted) { send(response, 400, failure("Hosted token counting is not available through this contract.", "unsupported_model_dialect")); return; }
-          if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
+          if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
           const idempotencyKeyHeader = request.headers["idempotency-key"];
           const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
           const stop = new AbortController();
           const halt = (): void => { if (!response.writableEnded) stop.abort(); };
           response.once("close", halt);
-          carrying += 1;
+          slots.carrying += 1;
           try { await relayHostedModel(response, principal, path, askedUrl.search, asked, model, token, idempotencyKey, stop.signal); }
           catch (error) { if (!response.headersSent) send(response, error instanceof EndpointRefusal ? error.status : 502, error instanceof EndpointRefusal ? failure(error.plain, error.kind) : failure("The hosted model did not answer.", "upstream_unavailable")); else if (!response.writableEnded) response.destroy(); }
-          finally { response.off("close", halt); carrying -= 1; }
+          finally { response.off("close", halt); slots.carrying -= 1; }
           return;
         }
         const way = modelRouteFor(database, model); const route = way === "off" ? undefined : way;
@@ -521,7 +397,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // A native Gemini call to a model no Gemini connection serves is asked as Chat and answered as Gemini.
         const geminiAnswer = geminiCall !== undefined && !counted && route !== undefined && !route.targets.some((target) => listModelConnections(database).some((row) => row.connectionId === target.connectionId && row.wireProfile === "gemini_api")) ? geminiCall : undefined;
         if (geminiAnswer !== undefined) { try { asked = geminiToChatRequest(asked); } catch (error) { send(response, 400, failure(`Connect cannot carry ${error instanceof GeminiDialectRefusal ? error.message : "this request"} from a Gemini request to ${model}, so it did not send it.`, "unsupported_model_dialect")); return; } path = "/v1/chat/completions"; geminiCall = undefined; }
-        if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
+        if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
         // An agent that walks away must not leave a call running upstream in
         // its name, so its going stops the call it started.
         const stop = new AbortController();
@@ -593,7 +469,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 console.error(JSON.stringify({ event: "model_stream_usage_refused", provider: targetConnection.provider }));
               };
               const translated: TranslatedCallV1 = { forward, response, call, token, principal, stop, output, assertDispatchable, witness, connection: targetConnection, asked, path, model, geminiAnswer, nativeGemini, nativeMessages, streaming, codexChatCompatibility, codexMessagesCompatibility, codexCompatibility, usageKey, harnessAsksUsage, oneCall, withoutStreamUsage, usageRetried: () => { usageRetried = true; }, rememberRefusal, refuse: (text) => { refusedDialect = text; }, observeCodexFailure: (seen) => { observedCodexFailure = seen; } };
-              carrying += 1;
+              slots.carrying += 1;
               try {
               if (native) return await answerNative(translated);
               if (compatibility) return await answerCompatible(translated);
@@ -629,7 +505,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 if (error instanceof EndpointRefusal && error.kind === "unsupported_model_dialect") refusedDialect = error.plain;
                 if (error instanceof EndpointRefusal && error.dispatch === "not_sent") return { outcome: "proved_not_dispatched", reason: error.kind === "invalid_grant" ? "authority_changed_before_send" : error.kind === "credential_unavailable" || error.kind === "subscription_unavailable" ? "credential_unavailable_before_send" : error.kind === "unsupported_model_dialect" ? "unsupported_dialect_before_send" : "unsafe_endpoint_before_send", message: error.plain };
                 return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
-              } finally { carrying -= 1; }
+              } finally { slots.carrying -= 1; }
             },
           };
           const outcome = await modelDelivery.deliver(delivery);
