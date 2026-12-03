@@ -258,7 +258,7 @@ describe("endpoint admission and provider wire behavior", () => {
     const admitted = await connect.modelDelivery.deliver(delivery);
     expect(admitted).toMatchObject({ status: "completed", invocationId: identity.invocationId });
     expect(await connect.modelDelivery.deliver(delivery)).toMatchObject({ status: "completed", invocationId: identity.invocationId });
-    expect(connect.database.prepare("SELECT request_inline FROM invocations WHERE invocation_id = ?").get(identity.invocationId)).toEqual({ request_inline: requestInline });
+    expect(connect.database.prepare("SELECT request_inline FROM invocation_requests WHERE invocation_id = ?").get(identity.invocationId)).toEqual({ request_inline: requestInline });
     expect(server.seen).toEqual([]);
   });
 

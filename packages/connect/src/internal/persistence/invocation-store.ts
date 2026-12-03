@@ -16,7 +16,6 @@ import type { ModelDialectV1 } from "../agents/model-contract.js";
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
   readonly invocation_id: string; readonly attachment_id: string; readonly client_request_id: string; readonly resource_address: string; readonly catalogue_revision: number; readonly input_digest: string; readonly route_id: string | null; readonly route_generation: number | null; readonly selected_connection_id: string | null; readonly selected_connection_generation: number | null; readonly selected_upstream_model_id: string | null; readonly model_attempts_json: string; readonly model_attempt_format: "legacy" | "lease_v1";
-  readonly request_inline: string | null;
   readonly policy_context: string;
   readonly parent_invocation_id: string | null; readonly child_ordinal: number | null; readonly lifecycle_state: LifecycleState;
   readonly continuation_id: string | null; readonly continuation_kind: "approval" | "authorization" | null; readonly continuation_digest: string | null; readonly continuation_prompt: string | null; readonly approval_decision: OwnerDecisionV1 | null;
@@ -85,9 +84,11 @@ export interface HostedProviderReconciliationInvocation {
   readonly effect: HostedProviderEffectV1;
 }
 
-const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, route_id, route_generation, selected_connection_id, selected_connection_generation, selected_upstream_model_id, model_attempts_json, model_attempt_format, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, provider_effect_context";
+const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, route_id, route_generation, selected_connection_id, selected_connection_generation, selected_upstream_model_id, model_attempts_json, model_attempt_format, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, provider_effect_context";
 const maximumInlineResultBytes = 256 * 1024;
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
+const storedRequest = (db: DatabaseSync, invocationId: string): string | null => (db.prepare("SELECT request_inline FROM invocation_requests WHERE invocation_id = ?").get(invocationId) as { request_inline: string } | undefined)?.request_inline ?? null;
+const storeRequest = (db: DatabaseSync, invocationId: string, request: string | null): void => { if (request !== null) db.prepare("INSERT INTO invocation_requests (invocation_id, request_inline) VALUES (?, ?)").run(invocationId, request); };
 const conductorAddress = (resourceAddress: string): boolean => {
   try {
     const address = parseWireValue(JSON.parse(resourceAddress) as unknown);
@@ -116,7 +117,7 @@ const rejectHostedConductorProjection = (db: DatabaseSync, outcome: InvocationRe
   const invocation = row(db, outcome.invocationId);
   if (invocation !== undefined && conductorAddress(invocation.resource_address) && containsHostedSummary(outcome.output.canonicalJson)) throw new Error("connectd refused to persist hosted catalogue summaries in a Conductor invocation");
 };
-const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || identity.requestInline === null || value.request_inline === identity.requestInline);
+const same = (value: InvocationRow, identity: InvocationIdentity, stored: string | null): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (stored === null || identity.requestInline === null || stored === identity.requestInline);
 const continuation = (value: InvocationRow): InvocationContinuationV1 | undefined => value.lifecycle_state === "approval_pending" && value.continuation_id !== null && value.continuation_kind === "approval" && value.continuation_digest !== null && value.continuation_prompt !== null ? { schema: "InvocationContinuationV1", status: "continuation", invocationId: value.invocation_id, continuationId: value.continuation_id, continuationKind: "approval", decisionDigest: value.continuation_digest, prompt: value.continuation_prompt } : undefined;
 const replay = (value: InvocationRow): InvocationOutcomeV1 => {
   const pending = continuation(value); if (pending !== undefined) return pending;
@@ -153,13 +154,19 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
   if (sameRequest?.invocation_id !== undefined && sameRequest.invocation_id !== identity.invocationId) return { status: "conflict", invocationId: identity.invocationId };
   const existing = row(db, identity.invocationId);
   if (existing !== undefined) {
-    if (!same(existing, identity)) return { status: "conflict", invocationId: identity.invocationId };
+    const stored = storedRequest(db, identity.invocationId);
+    if (!same(existing, identity, stored)) return { status: "conflict", invocationId: identity.invocationId };
     // A V18 accepted row may learn its exact request only from a retry which
     // proved its identity. It can never learn one after dispatch.
-    if (existing.lifecycle_state === "accepted" && existing.request_inline === null) db.prepare("UPDATE invocations SET request_inline = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND request_inline IS NULL").run(identity.requestInline, at, identity.invocationId);
+    if (existing.lifecycle_state === "accepted" && stored === null) storeRequest(db, identity.invocationId, identity.requestInline);
     return existing.lifecycle_state === "accepted" ? { status: "accepted", invocationId: identity.invocationId } : { status: "replay", outcome: replay(existing) };
   }
-  db.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)").run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.requestInline, identity.policyContext, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
+  db.exec("SAVEPOINT begin_invocation");
+  try {
+    db.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)").run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.policyContext, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
+    storeRequest(db, identity.invocationId, identity.requestInline);
+    db.exec("RELEASE begin_invocation");
+  } catch (error) { db.exec("ROLLBACK TO begin_invocation"); db.exec("RELEASE begin_invocation"); throw error; }
   traceMark(identity.invocationId, "begun");
   return { status: "accepted", invocationId: identity.invocationId };
 };
@@ -536,7 +543,7 @@ export const resolvePendingConductorChild = (db: DatabaseSync, parentInvocationI
 };
 
 /** Returns the durable owner-local identity of an already-admitted program child. */
-export const frozenConductorChildInvocation = (db: DatabaseSync, parentInvocationId: string, childOrdinal: number): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline"> | undefined => {
+export const frozenConductorChildInvocation = (db: DatabaseSync, parentInvocationId: string, childOrdinal: number): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision"> | undefined => {
   const value = db.prepare(`SELECT ${columns} FROM invocations WHERE parent_invocation_id = ? AND child_ordinal = ?`).get(parentInvocationId, childOrdinal) as unknown as InvocationRow | undefined;
   return value === undefined ? undefined : value;
 };
@@ -545,7 +552,7 @@ export const pendingConductorChildInvocation = (db: DatabaseSync, parentInvocati
   const rows = db.prepare(`SELECT ${columns} FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal`).all(parentInvocationId) as unknown as InvocationRow[];
   return rows.length === 1 ? rows[0] : undefined;
 };
-export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline" | "policy_context"> | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : value; };
+export const frozenInvocation = (db: DatabaseSync, invocationId: string): (Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "policy_context"> & { readonly request_inline: string | null }) | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : { ...value, request_inline: storedRequest(db, invocationId) }; };
 /** How a waiting approval ended; nothing while it still waits or its approved call still runs. */
 export const answeredApproval = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => {
   const value = row(db, invocationId);

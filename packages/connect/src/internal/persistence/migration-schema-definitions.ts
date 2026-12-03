@@ -592,3 +592,66 @@ export const providerLimitReadingsTable = `CREATE TABLE provider_limit_readings 
   read_at       TEXT    NOT NULL,
   windows_json  TEXT    NOT NULL CHECK (json_valid(windows_json) AND json_type(windows_json) = 'array' AND length(windows_json) <= 4096)
 ) STRICT`;
+
+export const attachmentsCredentialDetachingTable = `
+CREATE TABLE attachments_v43 (
+  attachment_id TEXT NOT NULL PRIMARY KEY,
+  agent_id TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
+  generation INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('staging', 'attached', 'detaching', 'detached')),
+  binary_path TEXT NOT NULL CHECK (length(binary_path) BETWEEN 1 AND 1024),
+  binary_version TEXT NOT NULL CHECK (length(binary_version) BETWEEN 1 AND 128),
+  config_path TEXT NOT NULL CHECK (length(config_path) BETWEEN 1 AND 1024),
+  source_digest TEXT NOT NULL CHECK (length(source_digest) = 64),
+  managed_digest TEXT NOT NULL CHECK (length(managed_digest) = 64),
+  restore_digest TEXT NOT NULL CHECK (length(restore_digest) = 64),
+  restore_bytes TEXT CHECK (restore_bytes IS NULL OR length(restore_bytes) <= 1048576),
+  model_canary TEXT NOT NULL CHECK (model_canary IN ('pending', 'pass', 'fail', 'skipped')),
+  tool_canary TEXT NOT NULL CHECK (tool_canary IN ('pending', 'pass', 'fail', 'skipped')),
+  plan_id TEXT NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
+  plan_digest TEXT NOT NULL CHECK (length(plan_digest) = 64),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  toolkit_id TEXT NOT NULL CHECK (length(toolkit_id) BETWEEN 1 AND 128),
+  verifier_digest TEXT NOT NULL DEFAULT '${"0".repeat(64)}' CHECK (length(verifier_digest) = 64),
+  delivery_mode TEXT NOT NULL DEFAULT 'managed_credential_file' CHECK (delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file')),
+  managed_effect_digest TEXT NOT NULL DEFAULT '${"0".repeat(64)}' CHECK (length(managed_effect_digest) = 64),
+  credential_binding_digest TEXT NOT NULL DEFAULT '${"0".repeat(64)}' CHECK (length(credential_binding_digest) = 64),
+  predecessor_attachment_id TEXT,
+  credential_model_key TEXT CHECK (credential_model_key IS NULL OR length(credential_model_key) BETWEEN 1 AND 256),
+  credential_tool_key TEXT CHECK (credential_tool_key IS NULL OR credential_tool_key = 'invoke'),
+  CHECK (lifecycle_state <> 'attached' OR (model_canary IN ('pass', 'skipped') AND tool_canary IN ('pass', 'skipped')))
+) STRICT`.trim();
+
+export const attachmentsWithExternalMcpTable = attachmentsCredentialDetachingTable
+  .replace("CREATE TABLE attachments_v43", "CREATE TABLE attachments_v60")
+  .replace(
+    "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file')",
+    "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file', 'one_time_bearer')",
+  );
+/** Rebuilds the closed model transport constraint without losing connections or catalogue rows. */
+export const modelConnectionsWithGeminiWireProfileTable = `
+CREATE TABLE model_connections_v55 (
+  connection_id      TEXT    NOT NULL PRIMARY KEY,
+  authority_id       TEXT    NOT NULL CHECK (authority_id = 'local'),
+  provider           TEXT    NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
+  endpoint           TEXT    NOT NULL CHECK (length(endpoint) BETWEEN 1 AND 2048),
+  label              TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 128),
+  enabled            INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  generation         INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('staging', 'connected', 'disabled', 'verification_required', 'disconnected')),
+  credential_kind    TEXT    NOT NULL CHECK (credential_kind IN ('api_key', 'none')),
+  credential_locator TEXT             CHECK (credential_locator IS NULL OR length(credential_locator) BETWEEN 1 AND 256),
+  account_label      TEXT             CHECK (account_label IS NULL OR length(account_label) BETWEEN 1 AND 128),
+  plan_id            TEXT    NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
+  plan_digest        TEXT    NOT NULL CHECK (length(plan_digest) = 64),
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL,
+  revision           INTEGER NOT NULL DEFAULT 0 CHECK (revision BETWEEN 0 AND ${maximumSafeInteger}),
+  model_key          TEXT             CHECK (model_key IS NULL OR length(model_key) BETWEEN 1 AND 256),
+  eligibility_reason TEXT             CHECK (eligibility_reason IS NULL OR length(eligibility_reason) BETWEEN 1 AND 128),
+  eligibility_until  TEXT,
+  subscription_profile TEXT NOT NULL DEFAULT 'generic_oauth' CHECK (subscription_profile IN ('codex_subscription', 'claude_subscription', 'generic_oauth')),
+  wire_profile       TEXT    NOT NULL DEFAULT 'openai_compatible' CHECK (wire_profile IN ('openai_compatible', 'anthropic_api', 'gemini_api')),
+  CHECK ((credential_kind = 'none') = (credential_locator IS NULL))
+) STRICT`.trim();

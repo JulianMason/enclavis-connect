@@ -12,6 +12,7 @@ import { eventHooksColumnsV88, harnessTokensColumns, toolEventsColumns, toolEven
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
 import { webhookDeliveriesColumns, webhookRoutesColumns } from "./migration-v95-webhook-routes.js";
+import { invocationRequestsColumns } from "./migration-v97-invocation-requests.js";
 import { connectionNotesColumns, eventDeliveriesColumns, eventHooksColumns, trialRunsColumns, trustChangesColumns, trustSettingsColumns, webhookCallsColumns } from "./migration-v85-events-and-trials.js";
 
 interface TableExpectation {
@@ -260,6 +261,7 @@ const v93Expectation: SchemaExpectation = { ...v92Expectation, version: 93, tabl
 const v94Expectation: SchemaExpectation = { ...v93Expectation, version: 94, tables: [...v93Expectation.tables, { name: "oauth_clients", columns: [...oauthClientsColumns] }] };
 const v95Expectation: SchemaExpectation = { ...v94Expectation, version: 95, tables: [...v94Expectation.tables, { name: "webhook_routes", columns: [...webhookRoutesColumns] }, { name: "webhook_deliveries", columns: [...webhookDeliveriesColumns] }] };
 const v96Expectation: SchemaExpectation = { ...v95Expectation, version: 96 };
+const v97Expectation: SchemaExpectation = { ...v96Expectation, version: 97, tables: [...v96Expectation.tables.map((table) => table.name === "invocations" ? { ...table, columns: table.columns.filter((column) => column !== "request_inline") } : table), { name: "invocation_requests", columns: [...invocationRequestsColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -552,6 +554,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v94Expectation,
   v95Expectation,
   v96Expectation,
+  v97Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

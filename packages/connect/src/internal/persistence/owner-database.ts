@@ -46,6 +46,7 @@ export const plannedTableNames = [
   "attachments",
   "agent_installations",
   "invocations",
+  "invocation_requests",
   "artifacts",
   "package_revisions",
   "package_installations",

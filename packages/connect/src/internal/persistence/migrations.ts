@@ -6,7 +6,7 @@ export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
 }
-import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageProjectionReceiptsByFolderTable, packageProjectionIntentsByFolderTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable, productStateGenerationsTable, connectInstallationTable, modelsSwitchedOffTable, providerLimitReadingsTable } from "./migration-schema-definitions.js";
+import { maximumSafeInteger, attachmentsCredentialDetachingTable, attachmentsWithExternalMcpTable, modelConnectionsWithGeminiWireProfileTable, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageProjectionReceiptsByFolderTable, packageProjectionIntentsByFolderTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable, productStateGenerationsTable, connectInstallationTable, modelsSwitchedOffTable, providerLimitReadingsTable } from "./migration-schema-definitions.js";
 import { workspacesTable } from "./migration-v66-workspaces.js";
 import { connectPauseTable, heldRemovalsTable } from "./migration-v79-pause-and-holds.js";
 import { approvalRulesTable, heldRemovalsWithRulesStatements } from "./migration-v80-approval-rules.js";
@@ -18,71 +18,8 @@ import { connectionNotesTable, eventDeliveriesTable, eventHooksTable, trialRunsT
 import { builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, trialKindColumn } from "./migration-v86-tool-folders.js";
 import { copyTrialRuns, dropTrialRuns, renameTrialRuns, trialRunsTableV87 } from "./migration-v87-tool-screens.js";
 import { copyEventDeliveries, dropEventDeliveries, eventDeliveriesTableV88, eventHooksAgentColumn, eventHooksExpiresColumn, harnessTokensTable, renameEventDeliveries, toolEventsByTool, toolEventsTable } from "./migration-v88-events-and-tokens.js";
-import { approvalAnswersTable } from "./migration-v89-approval-answers.js"; import { oauthClientsTable } from "./migration-v94-oauth-clients.js"; import { webhookDeliveriesTable, webhookRoutesTable } from "./migration-v95-webhook-routes.js"; import { webhookCallsV96 } from "./migration-v96-hosted-webhook-calls.js";
+import { approvalAnswersTable } from "./migration-v89-approval-answers.js"; import { oauthClientsTable } from "./migration-v94-oauth-clients.js"; import { webhookDeliveriesTable, webhookRoutesTable } from "./migration-v95-webhook-routes.js"; import { webhookCallsV96 } from "./migration-v96-hosted-webhook-calls.js"; import { invocationRequestsV97 } from "./migration-v97-invocation-requests.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
-
-const attachmentsCredentialDetachingTable = `
-CREATE TABLE attachments_v43 (
-  attachment_id TEXT NOT NULL PRIMARY KEY,
-  agent_id TEXT NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
-  generation INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
-  lifecycle_state TEXT NOT NULL CHECK (lifecycle_state IN ('staging', 'attached', 'detaching', 'detached')),
-  binary_path TEXT NOT NULL CHECK (length(binary_path) BETWEEN 1 AND 1024),
-  binary_version TEXT NOT NULL CHECK (length(binary_version) BETWEEN 1 AND 128),
-  config_path TEXT NOT NULL CHECK (length(config_path) BETWEEN 1 AND 1024),
-  source_digest TEXT NOT NULL CHECK (length(source_digest) = 64),
-  managed_digest TEXT NOT NULL CHECK (length(managed_digest) = 64),
-  restore_digest TEXT NOT NULL CHECK (length(restore_digest) = 64),
-  restore_bytes TEXT CHECK (restore_bytes IS NULL OR length(restore_bytes) <= 1048576),
-  model_canary TEXT NOT NULL CHECK (model_canary IN ('pending', 'pass', 'fail', 'skipped')),
-  tool_canary TEXT NOT NULL CHECK (tool_canary IN ('pending', 'pass', 'fail', 'skipped')),
-  plan_id TEXT NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
-  plan_digest TEXT NOT NULL CHECK (length(plan_digest) = 64),
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  toolkit_id TEXT NOT NULL CHECK (length(toolkit_id) BETWEEN 1 AND 128),
-  verifier_digest TEXT NOT NULL DEFAULT '${"0".repeat(64)}' CHECK (length(verifier_digest) = 64),
-  delivery_mode TEXT NOT NULL DEFAULT 'managed_credential_file' CHECK (delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file')),
-  managed_effect_digest TEXT NOT NULL DEFAULT '${"0".repeat(64)}' CHECK (length(managed_effect_digest) = 64),
-  credential_binding_digest TEXT NOT NULL DEFAULT '${"0".repeat(64)}' CHECK (length(credential_binding_digest) = 64),
-  predecessor_attachment_id TEXT,
-  credential_model_key TEXT CHECK (credential_model_key IS NULL OR length(credential_model_key) BETWEEN 1 AND 256),
-  credential_tool_key TEXT CHECK (credential_tool_key IS NULL OR credential_tool_key = 'invoke'),
-  CHECK (lifecycle_state <> 'attached' OR (model_canary IN ('pass', 'skipped') AND tool_canary IN ('pass', 'skipped')))
-) STRICT`.trim();
-
-const attachmentsWithExternalMcpTable = attachmentsCredentialDetachingTable
-  .replace("CREATE TABLE attachments_v43", "CREATE TABLE attachments_v60")
-  .replace(
-    "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file')",
-    "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file', 'one_time_bearer')",
-  );
-/** Rebuilds the closed model transport constraint without losing connections or catalogue rows. */
-const modelConnectionsWithGeminiWireProfileTable = `
-CREATE TABLE model_connections_v55 (
-  connection_id      TEXT    NOT NULL PRIMARY KEY,
-  authority_id       TEXT    NOT NULL CHECK (authority_id = 'local'),
-  provider           TEXT    NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-  endpoint           TEXT    NOT NULL CHECK (length(endpoint) BETWEEN 1 AND 2048),
-  label              TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 128),
-  enabled            INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-  generation         INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
-  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('staging', 'connected', 'disabled', 'verification_required', 'disconnected')),
-  credential_kind    TEXT    NOT NULL CHECK (credential_kind IN ('api_key', 'none')),
-  credential_locator TEXT             CHECK (credential_locator IS NULL OR length(credential_locator) BETWEEN 1 AND 256),
-  account_label      TEXT             CHECK (account_label IS NULL OR length(account_label) BETWEEN 1 AND 128),
-  plan_id            TEXT    NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
-  plan_digest        TEXT    NOT NULL CHECK (length(plan_digest) = 64),
-  created_at         TEXT    NOT NULL,
-  updated_at         TEXT    NOT NULL,
-  revision           INTEGER NOT NULL DEFAULT 0 CHECK (revision BETWEEN 0 AND ${maximumSafeInteger}),
-  model_key          TEXT             CHECK (model_key IS NULL OR length(model_key) BETWEEN 1 AND 256),
-  eligibility_reason TEXT             CHECK (eligibility_reason IS NULL OR length(eligibility_reason) BETWEEN 1 AND 128),
-  eligibility_until  TEXT,
-  subscription_profile TEXT NOT NULL DEFAULT 'generic_oauth' CHECK (subscription_profile IN ('codex_subscription', 'claude_subscription', 'generic_oauth')),
-  wire_profile       TEXT    NOT NULL DEFAULT 'openai_compatible' CHECK (wire_profile IN ('openai_compatible', 'anthropic_api', 'gemini_api')),
-  CHECK ((credential_kind = 'none') = (credential_locator IS NULL))
-) STRICT`.trim();
 
 export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 1, statements: [] },
@@ -618,6 +555,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 92, statements: ["ALTER TABLE invocations ADD COLUMN upstream_ms INTEGER CHECK (upstream_ms IS NULL OR upstream_ms >= 0)"] },
   { version: 93, statements: ["ALTER TABLE schedules ADD COLUMN action_name TEXT CHECK (action_name IS NULL OR length(action_name) BETWEEN 1 AND 64)"] },
   { version: 94, statements: [oauthClientsTable] }, { version: 95, statements: [webhookRoutesTable, webhookDeliveriesTable] }, { version: 96, statements: [...webhookCallsV96] },
+  { version: 97, statements: [...invocationRequestsV97] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

@@ -213,7 +213,7 @@ describe("calling one connected tool", () => {
       if (completed.status !== "completed" || completed.output.kind !== "inline_json") throw new Error("the scoped program did not complete inline");
       expect(JSON.parse(completed.output.canonicalJson)).toEqual({ labels: ["Countries"], blocked: "refused", invoked: "completed", malformed: "refused" });
       // SAFETY: The SELECT projects these three columns from invocation rows filtered to this parent.
-      const callbacks = scoped.owner.database.prepare("SELECT attachment_id, child_ordinal, request_inline FROM invocations WHERE parent_invocation_id = ? ORDER BY child_ordinal").all(completed.invocationId) as Array<{ attachment_id: string; child_ordinal: number; request_inline: string }>;
+      const callbacks = scoped.owner.database.prepare("SELECT invocation.attachment_id, invocation.child_ordinal, request.request_inline FROM invocations AS invocation LEFT JOIN invocation_requests AS request USING (invocation_id) WHERE invocation.parent_invocation_id = ? ORDER BY invocation.child_ordinal").all(completed.invocationId) as Array<{ attachment_id: string; child_ordinal: number; request_inline: string }>;
       // The unadmitted describe and the malformed cursor are refused before they earn a ledger row.
       expect(callbacks).toHaveLength(2);
       expect(callbacks.every((callback) => callback.attachment_id === "attachment-1")).toBe(true);
