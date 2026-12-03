@@ -1,13 +1,66 @@
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 const DIAGNOSIS_LIMIT: Duration = Duration::from_secs(8);
 const RESET_LIMIT: Duration = Duration::from_secs(30);
 const ANSWER_BYTES: u64 = 16 * 1024;
+/// One start, stop or restart at a time, whoever asked: the window or the launch.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// Where a lifecycle change leaves the service. Every value the window can be sent is here.
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Terminal { Stopped, Ready, Settling }
+
+/// Where a lifecycle change is, as the window hears it.
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Phase { Begun, Settled }
+
+/// Tells the window a lifecycle change began or settled, so it holds what it shows meanwhile.
+fn tell(app: &AppHandle, action: &str, phase: Phase) {
+    let detail = serde_json::json!({ "action": action, "phase": phase });
+    if let Some(view) = app.get_webview_window("main") {
+        let _ = view.eval(format!("window.dispatchEvent(new CustomEvent('connect-lifecycle', {{ detail: {detail} }}))"));
+    }
+}
+
+/// Runs one lifecycle change to its end on the calling thread. Never call it on the main thread.
+pub(crate) fn run_lifecycle(app: &AppHandle, action: &str) -> Result<(), String> {
+    let args = super::lifecycle_args(action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?;
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    tell(app, action, Phase::Begun);
+    let result = super::invoke_sidecar(app, args);
+    tell(app, action, Phase::Settled);
+    result
+}
+
+/// A lifecycle change from the window. It runs off the main thread, so the window keeps drawing.
+#[tauri::command]
+pub async fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || run_lifecycle(&app, &action)).await.map_err(|_| "Connect stopped before it answered.".to_string())?
+}
+
+/// The product.lifecycle answer: where the change left the service, and why when it failed.
+pub(crate) fn lifecycle_reply(app: &AppHandle, action: &str) -> Result<serde_json::Value, String> {
+    if super::lifecycle_args(action).is_none() { return Err("unsupported Connect lifecycle action".to_string()); }
+    if run_lifecycle(app, action).is_ok() {
+        let terminal = match action { "stop" => Terminal::Stopped, "start" | "restart" | "rollback" => Terminal::Ready, _ => Terminal::Settling };
+        return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal }));
+    }
+    let status_body = serde_json::json!({ "schema": "connect.control.v1", "actionId": "product.status", "operation": "query", "input": {} }).to_string();
+    let running = super::control_post_request("/v1/control/action", &status_body)
+        .and_then(|request| super::control_request_within(&request, Duration::from_secs(2)))
+        .is_ok();
+    let terminal = if running { Terminal::Ready } else { Terminal::Stopped };
+    let reason = format!("{}_failed", action.split('-').next().unwrap_or(action));
+    Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal, "status": "failed", "reason": reason }))
+}
 
 /// Runs the service binary once on this app's data folder and socket. It returns whether the run
 /// ended well and what it wrote, or an error naming `what` when it does not end within `limit`.
@@ -45,7 +98,7 @@ fn run_sidecar(app: &AppHandle, args: &[&str], limit: Duration, what: &str) -> R
 #[tauri::command]
 pub async fn connect_service_state(app: AppHandle) -> Result<serde_json::Value, String> {
     if !super::sidecar_path(&app)?.exists() { return Ok(serde_json::json!({ "schema": "ConnectServiceDiagnosisV1", "cause": "app_damaged" })); }
-    let (_, said) = run_sidecar(&app, &["lifecycle", "diagnose"], DIAGNOSIS_LIMIT, "service diagnosis")?;
+    let (_, said) = tauri::async_runtime::spawn_blocking(move || run_sidecar(&app, &["lifecycle", "diagnose"], DIAGNOSIS_LIMIT, "service diagnosis")).await.map_err(|_| "service diagnosis stopped".to_string())??;
     let value: serde_json::Value = serde_json::from_str(said.trim()).map_err(|_| "service diagnosis gave an invalid answer".to_string())?;
     if value.get("schema").and_then(serde_json::Value::as_str) != Some("ConnectServiceDiagnosisV1") || !value.get("cause").is_some_and(serde_json::Value::is_string) {
         return Err("service diagnosis gave an invalid answer".to_string());
@@ -58,7 +111,7 @@ pub async fn connect_service_state(app: AppHandle) -> Result<serde_json::Value, 
 #[tauri::command]
 pub async fn connect_reset(app: AppHandle, apply: bool) -> Result<String, String> {
     let args: &[&str] = if apply { &["owner", "reset", "--apply"] } else { &["owner", "reset"] };
-    match run_sidecar(&app, args, RESET_LIMIT, "data reset")? {
+    match tauri::async_runtime::spawn_blocking(move || run_sidecar(&app, args, RESET_LIMIT, "data reset")).await.map_err(|_| "The reset did not finish.".to_string())?? {
         (true, said) => Ok(said),
         (false, _) => Err("The reset did not finish.".to_string()),
     }

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
 import { keychainSaid } from "../product-control/keychain";
+import type { LifecyclePhaseV1 } from "../product-control/types";
 import { refused } from "../product-control/plain";
 import { settledRepairs } from "../product-control/repair-said";
 import { useProductChanges } from "../product-control/useProductChanges";
@@ -124,18 +125,32 @@ export function App() {
      and name of the row it was picked by once the catalogue is here. */
   const rowAt = useRef<typeof import("../data/registry")["rowAt"] | undefined>(undefined);
   const catalogueAsked = useRef(false);
+  /* Each read is numbered, so an answer that comes back after a newer one was used is dropped. */
+  const asked = useRef(0);
+  const applied = useRef(0);
+  /* The service run the last good read saw. */
+  const seen = useRef<string | null>(null);
+  /* A start, stop or restart the Mac app is running. A read that fails meanwhile changes nothing on
+     screen. It ends when the change settles, when a read sees a new service run, or after a minute. */
+  const acting = useRef<{ readonly until: number; readonly since: string | null } | null>(null);
   const refresh = useCallback(async () => {
+    const mine = ++asked.current;
     try {
       const next = await withEveryModel(transport, await transport.status());
+      if (mine < applied.current) return;
+      applied.current = mine;
       const daemon = next.product.daemon;
+      seen.current = daemon.diagnostics.startedAt;
+      if (acting.current !== null && acting.current.since !== seen.current) acting.current = null;
       staleSince.current = daemon.status === "degraded" && daemon.reason === "stale_projection" ? staleSince.current ?? Date.now() : null;
       setStatus(next);
       settledRepairs(next.product.agentAccess.agents);
       setProjection(projectControlStatus(withoutHeld(next), staleSince.current === null ? 0 : Date.now() - staleSince.current, rowAt.current));
       setFailure(null);
     } catch (error) {
-      setProjection(null);
-      // A new value on each failed read, so the unavailable screen reads the cause again on the same beat.
+      if (mine < applied.current || (acting.current !== null && Date.now() < acting.current.until)) return;
+      applied.current = mine;
+      // The last good projection stays, so the window comes back where it was. A new value on each failed read, so the unavailable screen reads the cause again on the same beat.
       setFailure(error instanceof ControlTransportFailure ? { code: error.code, message: error.message } : { code: "unknown", message: refused("unknown") });
     }
   }, [transport]);
@@ -275,6 +290,11 @@ export function App() {
   /* A change that got no answer may have run, so the window reads everything again as soon as Connect answers. */
   useEffect(() => SCENARIOS ? undefined : onAnsweredAgain(refresh), [refresh]);
   useEffect(() => {
+    const heard = (event: Event) => { acting.current = (event as CustomEvent<LifecyclePhaseV1>).detail.phase === "begun" ? { until: Date.now() + 60_000, since: seen.current } : null; };
+    window.addEventListener("connect-lifecycle", heard);
+    return () => window.removeEventListener("connect-lifecycle", heard);
+  }, []);
+  useEffect(() => {
     const connected = (status?.product.connections.toolSources.length ?? 0) + (status?.product.enclavisConnections.toolSources.length ?? 0);
     if (connected === 0 || catalogueAsked.current) return;
     catalogueAsked.current = true;
@@ -317,17 +337,16 @@ export function App() {
   }, [status, productIntent]);
   const written = SCENARIOS ? stageOf(key || FIRST.key) : projection?.stage ?? LOADING_STAGE;
 
-  /* Starting and stopping have to land somewhere, or the lifecycle flow says
-     "Connect is ready" over a header that still reads Stopped. The written
-     scenario is where the window starts; from then on this is the truth, until
-     another scenario is chosen. */
+  /* A named scenario's flows start and stop a pretend Connect, so they land
+     here until another scenario is chosen. In production the health is only
+     what the service last said. */
   const [live, setLive] = useState<Health | null>(null);
   /* Where the boot below is meant to end up, when it was asked for rather than
      simply the window opening. Written by Start Connect, read once and wiped. */
   const landing = useRef<Health | null>(null);
   useEffect(() => { setLive(null); landing.current = null; }, [key]);
   const stage = useMemo(
-    () => (live === null || live === written.health
+    () => (!SCENARIOS || live === null || live === written.health
       ? written
       : { ...written, health: live, stale: live === "Stopped" ? true : undefined }),
     [written, live],
@@ -391,20 +410,21 @@ export function App() {
   const starting = !ready && waited >= 1000;
   const slow = !ready && waited >= 5000 && !!stage.because;
 
-  if (!SCENARIOS && !projection) {
-    return (
+  /* While the service does not answer, the window says why. What it showed before stays as it
+     was, hidden, and comes back in place once a read works again. */
+  const outage = !SCENARIOS && (projection === null || failure !== null);
+  useEffect(() => { document.body.toggleAttribute("data-outage", outage); }, [outage]);
+  return (<>
+    {outage ? (
       <div className="shell">
         <div className="bar"><span className="brand">Enclavis Connect</span></div>
         <main className="stage">
           {failure ? <Unavailable failure={failure} transport={transport} onRetry={refresh} /> : <p className="lifting alone"><span>Loading Connect…</span></p>}
         </main>
       </div>
-    );
-  }
-
-  return (
-    <HoldProvider value={holds}>
-    <div className="shell">
+    ) : null}
+    {SCENARIOS || projection ? <HoldProvider value={holds}>
+    <div className="shell" style={outage ? { display: "none" } : undefined}>
       <div className={`stage app-stage${still ? " still" : ""}`}>
         <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
         {signIn ? (
@@ -413,7 +433,7 @@ export function App() {
             <p className="acct-say">You can change this later under Harnesses.</p>
           </Confirm>
         ) : null}
-        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={productIntent.kind === "disconnect" && productIntent.browser ? async () => { await askBrowser("browser.status"); await refresh(); } : refresh} onClose={() => { setProductIntent(null); afterIntent.current?.(); afterIntent.current = null; }} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
+        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={productIntent.kind === "disconnect" && productIntent.browser ? async () => { await askBrowser("browser.status"); await refresh(); } : refresh} onClose={() => { setProductIntent(null); afterIntent.current?.(); afterIntent.current = null; }} onSwitch={setProductIntent} /> : null}
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>
@@ -431,6 +451,6 @@ export function App() {
       {SCENARIOS ? <Scenarios stage={key || FIRST.key} setStage={setKey} /> : null}
       <Toaster />
     </div>
-    </HoldProvider>
-  );
+    </HoldProvider> : null}
+  </>);
 }

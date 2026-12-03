@@ -26,7 +26,7 @@ import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
 import { policyFor } from "./tool-words";
 import { mayHaveRun } from "./transport";
-import type { ControlTransport, ProductControlEnvelope } from "./types";
+import type { ControlTransport, LifecycleAcceptedV1, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
 import { awaitAnswer, unanswered } from "./lost-approval";
@@ -76,14 +76,18 @@ const ENDED = ["owner_denied", "plan_expired", "invalid_or_expired_update_plan"]
 const REPLAN = ["plan_expired", "generation_conflict", "invalid_confirmation", "invalid_or_expired_update_plan"];
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
+const UNCHECKED: ResultDisposition = { kind: "failure", message: "Connect gave an answer it could not check. Refresh, then try again." };
+const lifecycleDisposition = (answer: LifecycleAcceptedV1): ResultDisposition => {
+  if (answer.status === "failed") return { kind: "failure", message: answer.terminal === "stopped" ? "Connect did not come back. Start Connect again. Your setup is safe." : "Connect is still running, but that did not finish. Try again." };
+  switch (answer.terminal) {
+    case "stopped": case "ready": case "settling": return { kind: "success" };
+    default: { const unknown: never = answer.terminal; void unknown; return UNCHECKED; }
+  }
+};
 const disposition = (result: unknown, packageChange = false): ResultDisposition => {
   const value = record(result);
-  if (value?.schema === "LifecycleAcceptedV1" && value.status === "failed") {
-    const stopped = value.terminal === "stopped";
-    return { kind: "failure", message: stopped ? "Connect did not come back. Start Connect again. Your setup is safe." : "Connect is still running, but that did not finish. Try again." };
-  }
-  if (value?.schema === "LifecycleAcceptedV1" && ["settling", "stopped", "ready"].includes(String(value.terminal))) return { kind: "success" };
-  if (value === undefined || typeof value.status !== "string") return { kind: "failure", message: "Connect gave an answer it could not check. Refresh, then try again." };
+  if (value?.schema === "LifecycleAcceptedV1") return lifecycleDisposition(result as LifecycleAcceptedV1);
+  if (value === undefined || typeof value.status !== "string") return UNCHECKED;
   const status = value.status;
   if (["applied", "acquired", "updated", "detached", "settled", "opened", "completed", "revoked", "stopped", "scheduled", "focused", "started", "resumed", "fresh_start"].includes(status)) return { kind: "success" };
   if (status === "authorization_pending" && typeof value.authorizationUrl === "string") return { kind: "pending", url: value.authorizationUrl, message: "Finish signing in in your browser, then come back to Connect." };
@@ -263,7 +267,7 @@ const subjectOf = (intent: ProductIntent): string | undefined => {
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, connections, account, heldCalls, keychain, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; /** Whether the owner has an Enclavis account to keep things on. */ account?: boolean; /** Calls waiting out their hold before sending. */ heldCalls?: readonly string[] | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
+export function Ceremony({ intent, transport, connections, account, heldCalls, keychain, refresh, onClose, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; /** Whether the owner has an Enclavis account to keep things on. */ account?: boolean; /** Calls waiting out their hold before sending. */ heldCalls?: readonly string[] | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onSwitch?: (intent: ProductIntent) => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [raised, setRaised] = useState<string[] | null>(null);
   const [going, setGoing] = useState(false);
@@ -319,7 +323,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
 
   useEffect(() => {
     setQuiet((intent.kind === "agent_action" || intent.kind === "add_tool_source") && intent.inPlace === true && !intent.unavailableReason); tried.current = false;
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false);
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false); setSpent(false); setRecovery("complete_original_generation");
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -592,9 +596,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     }
     if (intent.kind === "lifecycle") {
       const result = await run("product.lifecycle", "commit", { action: intent.action });
-      const terminal = record(result)?.terminal;
-      if (terminal === "stopped") onLifecycle?.("Stopped");
-      if (terminal === "ready") { onLifecycle?.("Ready"); await refresh(); }
+      if (result !== undefined) await refresh();
       await settle(result);
     }
   };
@@ -641,7 +643,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const keyFirst = listed ? <>{credentialBox}{moreRow}</> : null;
 
   if (quiet) return null;
-  if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
+  if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} /></Sheet>;
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} onPlanAgain={() => { setWaiting(null); return go(); }} /></Sheet>;
   if (intent.kind === "workspace") return <Sheet label={intentTitle(intent)} onClose={close}><Workspaces intent={intent} transport={transport} onSwitch={onSwitch} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;

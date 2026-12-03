@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
-import type { ControlTransport, ProductControlEnvelope } from "./types";
+import type { ControlTransport, LifecycleAcceptedV1, ProductControlEnvelope } from "./types";
 
 /* The shapes the Updater answers with. They live behind the daemon's private
    boundary, so the parts this sheet reads are written out here. */
@@ -29,7 +29,7 @@ type Stage =
 const envelope = (operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId: "product.update", operation, input });
 
 /** Check, review, update, then restart. Nothing is replaced until the owner says Update. */
-export function ProductUpdate({ transport, onDone, onRestarted }: { transport: ControlTransport; onDone: () => void; onRestarted?: (health: "Ready" | "Stopped") => void }) {
+export function ProductUpdate({ transport, onDone }: { transport: ControlTransport; onDone: () => void }) {
   const [stage, setStage] = useState<Stage>({ at: "checking" });
   const { working: pressing, once } = useOnce();
   const fail = (fallback: string) => (error: unknown) => setStage({ at: "lost", message: error instanceof Error ? error.message : fallback });
@@ -51,8 +51,7 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
   const restart = async () => {
     setStage({ at: "restarting" });
     try {
-      const answer = await transport.action<{ terminal?: string; status?: string }>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "restart" } });
-      onRestarted?.(answer.terminal === "stopped" ? "Stopped" : "Ready");
+      const answer = await transport.action<LifecycleAcceptedV1>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "restart" } });
       if (answer.status !== "failed") { onDone(); return; }
       setStage(answer.terminal === "stopped"
         ? { at: "lost", message: "Connect did not come back. Start Connect again. Your setup is safe." }

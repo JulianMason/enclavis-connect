@@ -148,7 +148,7 @@ export const UsageTotals = ({ totals }: { readonly totals: UsageGroupV1 }) => {
 
 /** Production usage is aggregated by the daemon from the canonical invocation
  * ledger. The page only asks: which days, grouped how, narrowed to what. */
-export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, onExport }: { readonly usage: UsageSnapshotV1; readonly faces?: UsageFaces; readonly has?: { readonly models: boolean; readonly agents: boolean }; readonly stopped?: boolean; readonly offline?: boolean; readonly onQuery?: UsageQuery; readonly onExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled"> }) {
+export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, onExport }: { readonly usage: UsageSnapshotV1; readonly faces?: UsageFaces; readonly has?: { readonly models: boolean; readonly agents: boolean }; readonly stopped?: boolean; readonly offline?: boolean; readonly onQuery?: UsageQuery; readonly onExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved"> }) {
   const [key, setKey] = useState<WindowKey>("today");
   const [from, setFrom] = useState(() => localDay(new Date(usage.availableFrom ?? usage.windows.days30.from)));
   const [to, setTo] = useState(() => localDay(new Date()));
@@ -175,10 +175,10 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
     try {
       const full = await onQuery({ from: range.from, to: range.to, groupBy, ...(filters.length === 0 ? {} : { filters: filtersOf(filters) }), calls: exportLimit });
       const body = format === "csv" ? csv(full) : JSON.stringify({ schema: "UsageExportV1", window: { from: full.from, to: full.to }, filters: full.filters, calls: full.calls.map(exportCall) }, null, 2);
-      const result = await onExport(`connect-usage-${full.from.slice(0, 10)}-${full.to.slice(0, 10)}.${format}`, body, format === "csv" ? "text/csv" : "application/json");
+      await onExport(`connect-usage-${full.from.slice(0, 10)}-${full.to.slice(0, 10)}.${format}`, body, format === "csv" ? "text/csv" : "application/json");
       const all = full.totals.modelCalls + full.totals.toolCalls;
       const saved = full.calls.length < all ? ` It holds the latest ${number(full.calls.length)} of ${count(all, "call")}.` : "";
-      setExportState(result === "saved" ? `Saved to Downloads.${saved}` : "Export cancelled.");
+      setExportState(`Saved to Downloads.${saved}`);
     } catch (error) { setExportState(error instanceof Error ? error.message : "Connect could not save the export. Try again. If it happens again, restart Connect."); }
   };
   const loadCustom = () => {

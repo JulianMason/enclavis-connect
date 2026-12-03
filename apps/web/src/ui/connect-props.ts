@@ -26,7 +26,7 @@ export interface ConnectProps {
   accountSnapshot?: EnclavisAccountSnapshotV1;
   usageSnapshot?: UsageSnapshotV1;
   onUsageQuery?: UsageQuery;
-  onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
+  onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved">;
   onToolCalls?: ToolCallReader;
   builtTools?: BuiltToolControl;
   trust?: TrustControl;
