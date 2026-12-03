@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { canonicalJson } from "../canonical-json.js";
+import type { MigrationStep } from "./migrations.js";
 
 interface LegacyConductorProjectionRow {
   readonly invocation_id: SQLOutputValue;
@@ -75,3 +76,8 @@ export const normalizeLegacyConductorHostedProjections = (db: DatabaseSync): voi
     if (update.run(receipt, sha256(receipt), Buffer.byteLength(receipt), row.invocation_id, row.result_inline).changes !== 1) throw new Error("connectd could not atomically replace a legacy hosted projection");
   }
 };
+
+// Existing Conductor rows may have retained a federated catalogue page.
+// v61 has no schema DDL; its transaction replaces only those remote facts
+// with the same bounded receipt used by the current invocation owner.
+export const migrationV61: MigrationStep = { version: 61, statements: [], after: normalizeLegacyConductorHostedProjections };

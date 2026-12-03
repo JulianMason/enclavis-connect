@@ -1,4 +1,5 @@
 /* Schema v88: events a built tool sends, harness subscriptions to signed events, and named tokens a person makes for one harness. */
+import type { MigrationStep } from "./migrations.js";
 
 /* One event a built tool sent from a run that finished, or one Connect noted itself (connect.run.finished and the like). seq orders them; event_id is the replay guard; agent_id is the harness the run was for. */
 export const toolEventsTable = `CREATE TABLE tool_events (
@@ -53,3 +54,5 @@ export const toolEventsColumns = ["seq", "event_id", "tool_name", "name", "data_
 export const eventHooksColumnsV88 = ["hook_id", "address", "events_json", "status", "created_at", "updated_at", "agent_id", "expires_at"] as const;
 export const harnessTokensColumns = ["token_id", "agent_id", "name", "token_sha256", "created_at", "expires_at", "last_used_at", "revoked_at"] as const;
 export const toolEventsIndexExpectation = { name: "tool_events_by_tool", table: "tool_events", columns: ["tool_name", "name"], unique: false, where: undefined } as const;
+
+export const migrationV88: MigrationStep = { version: 88, statements: [toolEventsTable, toolEventsByTool, eventHooksAgentColumn, eventHooksExpiresColumn, eventDeliveriesTableV88, copyEventDeliveries, dropEventDeliveries, renameEventDeliveries, harnessTokensTable] };

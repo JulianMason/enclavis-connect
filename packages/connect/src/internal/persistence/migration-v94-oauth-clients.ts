@@ -1,4 +1,5 @@
 /* Schema v94: MCP apps that registered to sign in to Connect by themselves. */
+import type { MigrationStep } from "./migrations.js";
 
 /*
  * One registered app: the name it gave, where its sign in may return, and the
@@ -15,3 +16,5 @@ export const oauthClientsTable = `CREATE TABLE oauth_clients (
 ) STRICT`;
 
 export const oauthClientsColumns = ["client_id", "name", "redirect_uris_json", "created_at", "refresh_sha256", "access_token_id"] as const;
+
+export const migrationV94: MigrationStep = { version: 94, statements: [oauthClientsTable] };

@@ -1,4 +1,5 @@
 /* Schema v83: tools a harness built for itself, one row per version, and what happened to each. */
+import type { MigrationStep } from "./migrations.js";
 export const builtToolVersionsTable = `CREATE TABLE built_tool_versions (
   name             TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
   version          INTEGER NOT NULL CHECK (version >= 1),
@@ -32,3 +33,5 @@ export const builtToolEventsTable = `CREATE TABLE built_tool_events (
 export const builtToolVersionsColumns = ["name", "version", "description", "input_schema", "source", "source_sha256", "hosts_json", "connections_json", "class", "proposer_agent", "status", "proposed_at", "decided_at"] as const;
 export const builtToolEventsColumns = ["seq", "kind", "name", "version", "actor", "invocation_id", "at"] as const;
 export const builtToolLiveIndexExpectation = { name: "built_tool_versions_live", table: "built_tool_versions", columns: ["name"], unique: true, where: "status = 'live'" } as const;
+
+export const migrationV83: MigrationStep = { version: 83, statements: [builtToolVersionsTable, builtToolLiveIndex, builtToolEventsTable] };

@@ -1,4 +1,5 @@
 /* Schema v95: webhook triggers reachable from the internet through Enclavis, and each call Enclavis forwarded. */
+import type { MigrationStep } from "./migrations.js";
 
 /*
  * One trigger's public route: the id and address Enclavis gave it, and which
@@ -37,3 +38,5 @@ export const webhookDeliveriesTable = `CREATE TABLE webhook_deliveries (
 
 export const webhookRoutesColumns = ["schedule_id", "route_id", "public_url", "provider", "created_at", "setup_connection", "setup_target", "setup_hook", "setup_state", "setup_said", "setup_tries", "setup_next_at", "remake"] as const;
 export const webhookDeliveriesColumns = ["delivery_id", "route_id", "schedule_id", "status", "code", "at"] as const;
+
+export const migrationV95: MigrationStep = { version: 95, statements: [webhookRoutesTable, webhookDeliveriesTable] };

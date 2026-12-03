@@ -1,4 +1,5 @@
 /* Schema v66: the workspaces the owner opened in the Harness Orchestration Pane, so one can be resumed. */
+import type { MigrationStep } from "./migrations.js";
 
 /** At most this many workspaces are kept; opening one more drops the oldest. */
 export const WORKSPACES_KEPT = 30;
@@ -14,3 +15,5 @@ export const workspacesTable = `CREATE TABLE workspaces (
 ) STRICT`;
 
 export const workspacesColumns = ["workspace_id", "name", "folder_path", "harnesses_json", "herdr_workspace", "panes_json", "last_opened_at"] as const;
+
+export const migrationV66: MigrationStep = { version: 66, statements: [workspacesTable] };
