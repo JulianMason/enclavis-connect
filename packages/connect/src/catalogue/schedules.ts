@@ -76,7 +76,7 @@ const ownerDenied = "the owner denied this invocation";
 export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogue, "invoke">): (() => void) => {
   const requestId = (scheduleId: string, runId: number): string => `schedule-${scheduleId}-${runId}`;
   const fail = (scheduleId: string, runId: number, reason: string, at: string): void => {
-    updateScheduleRun(database, runId, { result: "failed", reason }, at);
+    if (!updateScheduleRun(database, runId, { result: "failed", reason }, at)) return;
     const schedule = findSchedule(database, scheduleId);
     if (schedule === undefined) return;
     const failures = schedule.failures + 1;

@@ -752,6 +752,6 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     },
     result: async (invocationId, continuationId, attachmentId): Promise<InvocationOutcomeV1> => replayInvocationForAttachment(database, invocationId, continuationId, attachmentId) ?? failed(invocationId, "invalid_request", "this invocation result is not available to this attachment"),
   };
-  runHeldAfterRestart(database, (invocationId, request) => { afterHold.add(invocationId); return owner.invoke(request); });
+  runHeldAfterRestart(database, (invocationId, request, pastHold) => { if (pastHold) afterHold.add(invocationId); return owner.invoke(request); });
   return owner;
 };

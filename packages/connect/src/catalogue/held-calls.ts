@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { InvocationOutcomeV1, InvocationRequestV1, ResourceAddressV1 } from "../contracts/types.js";
 import { callHeld, holdCall, listHeldCalls, releaseHeldCall } from "../internal/persistence/held-call-store.js";
-import { frozenInvocation, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { frozenInvocation, invocationMoved, replayInvocation, settleInvocation, stillRunning, whenRestartSwept } from "../internal/persistence/invocation-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
-import { takeResumableStepRuns } from "../internal/persistence/built-tool-step-store.js";
+import { dropFinishedStepRows } from "../internal/persistence/built-tool-step-store.js";
 
 /** How long a held send waits for the owner's Undo, unless the Trust page says otherwise. */
 export const SEND_HOLD_MS = 8_000;
@@ -30,9 +30,9 @@ export const holdThenRun = async (database: DatabaseSync, invocationId: string, 
  * that won runs it.
  */
 export const heldCallOutcome = async (database: DatabaseSync, invocationId: string): Promise<InvocationOutcomeV1> => {
-  const state = (): unknown => (database.prepare("SELECT lifecycle_state FROM invocations WHERE invocation_id = ?").get(invocationId) as { lifecycle_state?: unknown } | undefined)?.lifecycle_state;
-  // ponytail: polls every 250 ms for at most 10 minutes; a settle event would replace it if many callers wait.
-  for (let waited = 0; (state() === "accepted" || state() === "dispatching") && waited < 600_000; waited += 250) await new Promise((resolve) => setTimeout(resolve, 250));
+  // ponytail: the settle notice lives in this process; the 5 s check is the fallback, and the wait ends after 10 minutes.
+  const deadline = Date.now() + 600_000;
+  while (stillRunning(database, invocationId) && Date.now() < deadline) await invocationMoved(invocationId, Math.min(5_000, deadline - Date.now()));
   return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
 };
 
@@ -46,24 +46,27 @@ const frozenRequest = (database: DatabaseSync, invocationId: string): Invocation
   return undefined;
 };
 
-const runAgain = (database: DatabaseSync, invocationId: string, run: (invocationId: string, request: InvocationRequestV1) => Promise<unknown>, what: string): void => {
+type RunAgain = (invocationId: string, request: InvocationRequestV1, pastHold: boolean) => Promise<unknown>;
+const runAgain = (database: DatabaseSync, invocationId: string, run: RunAgain, what: string, pastHold: boolean): void => {
   const request = frozenRequest(database, invocationId);
   if (request === undefined) { settleInvocation(database, { schema: "InvocationResultV1", status: "failed", invocationId, reason: "dispatch_failed", message: `Connect could not read this ${what} again after a restart, so it did not run.` }, new Date().toISOString()); return; }
-  void run(invocationId, request).catch((error: unknown) => console.error(JSON.stringify({ event: "held_call_failed", message: error instanceof Error ? error.message : String(error) })));
+  void run(invocationId, request, pastHold).catch((error: unknown) => console.error(JSON.stringify({ event: "held_call_failed", message: error instanceof Error ? error.message : String(error) })));
 };
 
 /**
- * A call held when Connect stopped runs when its window ends, and never
- * sooner than a moment after start, so every owner is up first. Undo and
- * pause still end it until then. Its harness reads the outcome with result.
- * A built tool run stopped between saved steps goes on the same way.
+ * Once the restart sweep has settled what cannot go on, a call held when
+ * Connect stopped runs when its window ends, and never sooner than a moment
+ * after start, so every owner is up first. Undo and pause still end it until
+ * then. Its harness reads the outcome with result. A call the sweep left
+ * accepted, and a built tool run stopped between saved steps, go on the same way.
  */
-export const runHeldAfterRestart = (database: DatabaseSync, run: (invocationId: string, request: InvocationRequestV1) => Promise<unknown>): void => {
+export const runHeldAfterRestart = (database: DatabaseSync, run: RunAgain): void => whenRestartSwept(database, (runs) => {
   const start = (invocationId: string): void => {
     if (!releaseHeldCall(database, invocationId)) return;
     projectionChanged(database);
-    runAgain(database, invocationId, run, "held call");
+    runAgain(database, invocationId, run, "held call", true);
   };
+  dropFinishedStepRows(database);
   for (const held of listHeldCalls(database)) setTimeout(() => start(held.invocationId), Math.max(3_000, Date.parse(held.runAt) - Date.now())).unref();
-  for (const invocationId of takeResumableStepRuns(database)) setTimeout(() => runAgain(database, invocationId, run, "run"), 3_000).unref();
-};
+  for (const { invocationId, pastHold } of runs) setTimeout(() => runAgain(database, invocationId, run, pastHold ? "run" : "call", pastHold), 3_000).unref();
+});

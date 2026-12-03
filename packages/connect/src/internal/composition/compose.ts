@@ -48,7 +48,7 @@ import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
-import { refusePendingApprovals, rejectPendingForReleasedAttachments, settleInterruptedDispatches, settleStrandedLegacyPrograms } from "../persistence/invocation-store.js";
+import { recoverInvocationsAfterRestart } from "../persistence/invocation-store.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
 import type { Packages } from "../../packages/index.js";
 import { createLocalPackages } from "../../packages/local-owner.js";
@@ -330,13 +330,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
     await channels.recover();
-    const strandedPrograms = settleStrandedLegacyPrograms(database.database, new Date().toISOString());
+    const { programs: strandedPrograms, interrupted } = recoverInvocationsAfterRestart(database.database, daemonStartedAt, new Date().toISOString());
     if (strandedPrograms > 0) console.error(`Connect stopped ${strandedPrograms === 1 ? "one program" : `${strandedPrograms} programs`} left waiting by an older version. Run ${strandedPrograms === 1 ? "it" : "them"} again if still needed.`);
-    const interrupted = settleInterruptedDispatches(database.database, daemonStartedAt, new Date().toISOString());
     if (interrupted > 0) console.error(`Connect stopped while ${interrupted === 1 ? "one call was" : `${interrupted} calls were`} running. Check whether ${interrupted === 1 ? "it" : "they"} finished before running ${interrupted === 1 ? "it" : "them"} again.`);
-    rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
-    // A waiting approval belongs to the call that waited for it, and no call outlives the daemon.
-    refusePendingApprovals(database.database, "Connect restarted before anyone answered this approval, so the call did not run.", new Date().toISOString());
     // Schedules start after the restart settled, so a run never meets a call the restart is still closing.
     relabelBuiltTools(database.database, new Date().toISOString());
     startScheduleRunner(database.database, localCatalogue);
