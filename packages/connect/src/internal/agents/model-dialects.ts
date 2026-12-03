@@ -312,7 +312,7 @@ export const translateRequest = (
   plan: DialectPlanV1,
   outbound: WireObject,
   call: Pick<DialectCallV1, "usageKey" | "streaming">,
-): { readonly request: WireObject | undefined; readonly oneCall: boolean } => {
+) => {
   const asChat = plan.askedIn.toChat(outbound, plan.upstream);
   return { request: plan.upstream.fromChat(asChat, call), oneCall: asChat.parallel_tool_calls === false };
 };

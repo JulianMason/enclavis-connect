@@ -124,7 +124,14 @@ const codexFailureStatus = (failure: ModelConversionFailure | undefined): number
 
 const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConversionFailure | undefined): ProviderNoEffectEvidenceV1 | undefined => {
   const code = failure?.code;
-  if (connection.subscriptionProfile !== "codex_subscription" || connection.endpoint !== "https://chatgpt.com/backend-api/codex" || code === undefined || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
+  if (
+    connection.subscriptionProfile !== "codex_subscription"
+    || connection.endpoint !== "https://chatgpt.com/backend-api/codex"
+    || code === undefined
+    || code.length === 0
+    || code.length > 64
+    || !/^[\x21-\x7e]+$/.test(code)
+  ) return undefined;
   return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
 };
 

@@ -10,7 +10,21 @@ import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js"
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
 import { providerLimitsFrom } from "./provider-limits.js";
-import { EndpointRefusal, affinityPattern, beforeDeadline, credentialReadMs, grantWatchMs, maximumAnswerBytes, maximumStreamBytes, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import {
+  EndpointRefusal,
+  affinityPattern,
+  beforeDeadline,
+  credentialReadMs,
+  grantWatchMs,
+  maximumAnswerBytes,
+  maximumStreamBytes,
+  streamIdleMs,
+  upstreamTimeoutMs,
+  type AuthenticatedPrincipal,
+  type ModelEndpointOptions,
+  type Relay,
+  type UpstreamCallV1,
+} from "./model-endpoint-primitives.js";
 import { providerRequestId } from "./model-usage.js";
 
 /**
@@ -99,7 +113,10 @@ const supportsConnectionDialect = (connection: ModelConnectionRow, path: string)
 
 type SubscriptionKind = "codex" | "claude";
 
-const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
+const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined =>
+  connection.subscriptionProfile === "codex_subscription"
+    ? "codex"
+    : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 
 /** The one door every model call goes out by: the owner's key is read, carried and guarded here and nowhere else. */
 export const createUpstreamForward = ({ database, credentials, oauth, grants }: Pick<ModelEndpointOptions, "database" | "credentials" | "oauth" | "grants">) => {
@@ -110,7 +127,15 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
   };
 
   /** The settled connection that serves this model, and the model's own name. */
-  const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, wholeTerminal?: (body: string) => boolean, assertDispatchable?: () => void): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
+  const forward = async (
+    call: UpstreamCallV1,
+    token: string | undefined,
+    principal: AuthenticatedPrincipal,
+    stop: AbortController,
+    relay?: Relay,
+    wholeTerminal?: (body: string) => boolean,
+    assertDispatchable?: () => void,
+  ): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
     const connection = call.connection;
     if (!supportsConnectionDialect(connection, call.requestPath)) {
       throw new EndpointRefusal(400, `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
@@ -130,7 +155,11 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     const subscriptionUnavailable = new EndpointRefusal(503, "Connect could not refresh this model subscription in time.", "subscription_unavailable", "not_sent");
     if (isOAuthAccountLabel(connection.accountLabel) && connection.credentialLocator !== undefined) {
       if (oauth === undefined) throw new EndpointRefusal(502, "This model subscription cannot be maintained in this Connect runtime, so Connect did not call it.", "subscription_unavailable", "not_sent");
-      const maintained = await beforeDeadline(oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }), Math.min(credentialReadMs, lease), subscriptionUnavailable);
+      const maintained = await beforeDeadline(
+        oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }),
+        Math.min(credentialReadMs, lease),
+        subscriptionUnavailable,
+      );
       if (maintained.status === "unavailable") throw maintained.reason === "refresh_failed" || maintained.reason === "effect_unknown" || maintained.reason === "refresh_in_progress"
         ? new EndpointRefusal(503, "The provider did not renew this sign in just now. Connect kept it; try again in a moment.", "subscription_unavailable", "not_sent")
         : new EndpointRefusal(401, "This model subscription needs you to sign in again before Connect can call it.", "subscription_unavailable", "not_sent");
@@ -173,8 +202,29 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
           // The agent's own named headers go first, so nothing it sends can
           // stand in place of the credential Connect adds.
           ...call.carried,
-          ...(secret === undefined ? {} : connection.wireProfile === "gemini_api" ? { "x-goog-api-key": secret, "x-goog-api-client": "enclavis-connect/0.1" } : call.anthropic || connection.wireProfile === "anthropic_api" ? subscriptionKind(connection) === "claude" ? { authorization: `Bearer ${secret}`, "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20,extended-cache-ttl-2025-04-11", ...claudeOAuthIdentity, "x-claude-code-session-id": randomBytes(16).toString("hex"), "x-client-request-id": randomBytes(16).toString("hex") } : { "x-api-key": secret, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${secret}` }),
-          ...(subscriptionKind(connection) === "codex" ? { ...(credential.accountId === undefined ? {} : { "chatgpt-account-id": credential.accountId }), originator: "codex-tui", "user-agent": codexUserAgent() } : {}),
+          ...(secret === undefined
+            ? {}
+            : connection.wireProfile === "gemini_api"
+              ? { "x-goog-api-key": secret, "x-goog-api-client": "enclavis-connect/0.1" }
+              : call.anthropic || connection.wireProfile === "anthropic_api"
+                ? subscriptionKind(connection) === "claude"
+                  ? {
+                    authorization: `Bearer ${secret}`,
+                    "anthropic-version": "2023-06-01",
+                    "anthropic-beta": "oauth-2025-04-20,extended-cache-ttl-2025-04-11",
+                    ...claudeOAuthIdentity,
+                    "x-claude-code-session-id": randomBytes(16).toString("hex"),
+                    "x-client-request-id": randomBytes(16).toString("hex"),
+                  }
+                  : { "x-api-key": secret, "anthropic-version": "2023-06-01" }
+                : { authorization: `Bearer ${secret}` }),
+          ...(subscriptionKind(connection) === "codex"
+            ? {
+              ...(credential.accountId === undefined ? {} : { "chatgpt-account-id": credential.accountId }),
+              originator: "codex-tui",
+              "user-agent": codexUserAgent(),
+            }
+            : {}),
         },
         body: call.body,
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
