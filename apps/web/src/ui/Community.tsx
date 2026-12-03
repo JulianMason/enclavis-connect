@@ -10,6 +10,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Sheet } from "./Sheet";
 import { said } from "./ToolParts";
 
+/* Enclavis lists every shared version, newest first. Each tool shows once per author, at its highest version; paging still counts every version. */
+const latest = (rows: readonly CommunityPackageV1[]): CommunityPackageV1[] => [...rows.reduce((kept, pkg) => {
+  const key = `${pkg.publisherName}\n${pkg.name}`;
+  if ((kept.get(key)?.version ?? 0) < pkg.version) kept.set(key, pkg);
+  return kept;
+}, new Map<string, CommunityPackageV1>()).values()];
+
 const REASONS: Readonly<Record<CommunityReportReasonV1, string>> = { malware: "It does harm", secret: "It holds a secret", broken: "It does not work", spam: "It is spam", other: "Something else" };
 
 /* Tools people share through Enclavis. Anyone can look and install. Installing checks the package against its listed fingerprint and brings it in as a proposal that waits for you. */
@@ -117,7 +124,7 @@ export function Community({ harnesses, control, onDone, onClose }: { harnesses: 
           {lost ? <WarnNote role="status">{lost}</WarnNote> : null}
           {found === null ? lost ? null : <p className="a-none" role="status">Reading the community tools.</p>
             : found.length === 0 ? <p className="a-none" role="status">{q ? "No shared tool matches those words." : "Nobody has shared a tool yet."}</p> : (
-              <div className="keys"><ul>{found.map((pkg) => (
+              <div className="keys"><ul>{latest(found).map((pkg) => (
                 <li key={pkg.id}><div className="k sign-in">
                   <span className="k-face"><span className="k-said">{toolWords(pkg.name)}</span><span className="k-tail">{pkg.description}</span><span className="k-word">Version {pkg.version} · {pkg.mine ? "Shared by you" : `By ${pkg.publisherName}`} · {pkg.class === "read" ? "Reads only" : "Changes things"}</span></span>
                   <button type="button" className="field-act" disabled={busy} onClick={() => { setRefused(null); setPicked({ pkg, act: "install" }); }}>Install</button>
