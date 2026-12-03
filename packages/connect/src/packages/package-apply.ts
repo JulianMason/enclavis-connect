@@ -4,7 +4,7 @@ import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackageProjectionTargetV1, PackageResultV1 } from "../contracts/types.js";
 import type { PackageInstallationRowV1, PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
-import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, forgetRefusedInstall, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
+import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, forgetRefusedInstall, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, movePackageInstallation, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, restorePackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
@@ -142,22 +142,22 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         const uninstallingGeneration = uninstalling(installation, intents);
         const lifecycleState = choice === "rollback_original_generation" ? settleRolledBackGeneration(installation, intents) : installation.desiredState;
         if (choice === "complete_original_generation" && uninstallingGeneration) {
-          setPackageInstallationState(options.database, installation.installationId, "disabled", installation.revision, clock());
           try {
             options.database.exec("BEGIN IMMEDIATE");
+            movePackageInstallation(options.database, "recover", installation.installationId, "disabled", installation.revision, clock());
             if (listPackageProjectionReceipts(options.database, installation.installationId).some((receipt) => receipt.installationGeneration === installation.generation && receipt.status !== "removed") || intents.some((intent) => intent.desiredState !== "absent") || !deleteDisabledPackage(options.database, installation.installationId, installation.packageId)) throw new Error("Package uninstall recovery generation changed");
             options.database.exec("COMMIT");
           } catch (error) {
             try { options.database.exec("ROLLBACK"); } catch { /* preserve durable recovery state */ }
             throw error;
           }
-        } else if (choice === "complete_original_generation") setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+        } else if (choice === "complete_original_generation") movePackageInstallation(options.database, "recover", installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         // The host stopped this tool when the change began, so it loads whatever the owner chose.
         try { await options.executionHost?.sync(); } catch { /* start loads the settled row */ }
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState, ...settledCopies(intents, (intent) => choice === "rollback_original_generation" ? intent.preimageState === "present" : intent.desiredState === "present") };
       } catch (error) {
-        try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock()); } catch { /* preserve durable recovery state */ }
+        try { movePackageInstallation(options.database, "hold", installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock()); } catch { /* preserve durable recovery state */ }
         return applyFailed(planId, error instanceof PackageProjectionRefusal ? `${error.message} It still waits for your choice.` : "Connect could not finish recovering this Skill, so it still waits for your choice. Restart Connect, then open the Skill and recover it again.");
       }
     }
@@ -273,7 +273,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         if (reboundTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, reboundTrust, clock())) throw new Error("Package executable trust rebind was rejected");
       }
       if (isUpdatingTransition) markPackageInstallationUpdating(options.database, installationId, clock());
-      else setPackageInstallationState(options.database, installationId, lifecycleCommand === undefined && desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
+      else if (lifecycleCommand === undefined && desiredState === "disabled") movePackageInstallation(options.database, "stage", installationId, "disabled", undefined, clock());
       options.database.exec("COMMIT");
     } catch {
       options.database.exec("ROLLBACK");
@@ -289,7 +289,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           const predecessorState = existing.desiredState === "enabled" ? "enabled" : "disabled";
           settlePackageInstallationRollback(options.database, installationId, predecessorState, clock(), generation, existing.desiredState);
         } else if (existing === undefined) {
-          if (!forgetRefusedInstall(options.database, installationId, manifest.packageId, clock())) setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
+          if (!forgetRefusedInstall(options.database, installationId, manifest.packageId, clock())) movePackageInstallation(options.database, "undo", installationId, "failed", undefined, clock());
         } else {
           restorePredecessor();
         }
@@ -298,11 +298,11 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     };
     /** Puts the row back as it was before this change: its state, its wish and its trust. A first install has nothing before it. */
     const restorePredecessor = (): void => {
-      if (existing === undefined) { if (!forgetRefusedInstall(options.database, installationId, manifest.packageId, clock())) setPackageInstallationState(options.database, installationId, "failed", revision, clock()); return; }
+      if (existing === undefined) { if (!forgetRefusedInstall(options.database, installationId, manifest.packageId, clock())) movePackageInstallation(options.database, "undo", installationId, "failed", revision, clock()); return; }
       if (isUpdatingTransition) { settlePackageInstallationRollback(options.database, installationId, existing.desiredState === "enabled" ? "enabled" : "disabled", clock(), generation, existing.desiredState, restoredChoice()); return; }
       options.database.exec("BEGIN IMMEDIATE");
       try {
-        setPackageInstallationState(options.database, installationId, existing.lifecycleState, existing.currentRevision, clock(), existing.desiredState);
+        movePackageInstallation(options.database, "undo", installationId, existing.lifecycleState, existing.currentRevision, clock(), existing.desiredState);
         restorePackageTargetChoice(options.database, installationId, restoredChoice().agentIds, clock());
         if (existingTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, existingTrust, clock())) throw new Error("Package predecessor trust could not be bound again");
         options.database.exec("COMMIT");
@@ -318,7 +318,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     // A disabled install is a durable immutable revision only. It must not
     // probe, remove or otherwise touch a native target until enablement.
     if ((plan.command.kind === "install" || plan.command.kind === "update") && desiredState === "disabled") {
-      if (plan.command.kind === "update") setPackageInstallationState(options.database, installationId, "disabled", revision, clock());
+      if (plan.command.kind === "update") movePackageInstallation(options.database, "finish", installationId, "disabled", revision, clock());
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "disabled" };
     }
     if (!hasProjection) {
@@ -331,14 +331,14 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       if (plan.command.kind === "uninstall") {
         try {
           options.database.exec("BEGIN IMMEDIATE");
-          setPackageInstallationState(options.database, installationId, "disabled", revision, clock());
+          movePackageInstallation(options.database, "finish", installationId, "disabled", revision, clock());
           if (!deleteDisabledPackage(options.database, installationId, manifest.packageId)) throw new Error("Package uninstall generation changed");
           options.database.exec("COMMIT");
         } catch { try { options.database.exec("ROLLBACK"); } catch {} await compensateFinalStateFailure(); return applyFailed(planId, `Connect could not save the result of this change to ${manifest.label}. Restart Connect, then try again.`); }
         return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled" };
       }
       const lifecycleState = desiredState === "enabled" ? "enabled" : "disabled";
-      try { setPackageInstallationState(options.database, installationId, lifecycleState, revision, clock()); }
+      try { movePackageInstallation(options.database, "finish", installationId, lifecycleState, revision, clock()); }
       catch { await compensateFinalStateFailure(); return applyFailed(planId, `Connect could not save the result of this change to ${manifest.label}. Restart Connect, then try again.`); }
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState };
     }
@@ -397,7 +397,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         await syncExecutionHost();
         options.database.exec("BEGIN IMMEDIATE");
         try {
-          setPackageInstallationState(options.database, installationId, lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, revision, clock());
+          movePackageInstallation(options.database, "finish", installationId, lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, revision, clock());
           options.database.exec("COMMIT");
         } catch {
           options.database.exec("ROLLBACK");
@@ -455,8 +455,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           stagePackageProjectionReceipt(options.database, oldRemovalPlan.receipt, clock());
           upsertPackageProjectionIntent(options.database, { installationId, packageId: oldRemovalPlan.receipt.packageId, packageRevision: oldRemovalPlan.receipt.packageRevision, installationGeneration: oldRemovalPlan.receipt.installationGeneration, targetId: oldRemovalPlan.receipt.attachmentId, contributionId: oldRemovalPlan.receipt.contributionId, ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: "absent", expectedDigest: oldRemovalPlan.receipt.afterDigest, inspectionState: "not_applied", ...oldRemovalPlan.intent }, clock());
         }
-        if (isUpdatingTransition) markPackageInstallationUpdating(options.database, installationId, clock());
-        else setPackageInstallationState(options.database, installationId, "applying", undefined, clock());
+        if (!isUpdatingTransition) movePackageInstallation(options.database, "apply", installationId, "applying", undefined, clock());
         options.database.exec("COMMIT");
         staged = true;
       } catch (error) {
@@ -526,7 +525,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         return failed();
       }
       const needsRecovery = (): PackageResultV1 => {
-        try { setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock()); } catch { /* preserve the staged ledger for startup reconciliation */ }
+        try { movePackageInstallation(options.database, "hold", installationId, "recovery_required", existing?.revision, clock()); } catch { /* preserve the staged ledger for startup reconciliation */ }
         return failed(`${cause} Some copies may have changed already, so Connect needs you to choose how to finish. Open the Skill in Connect to recover it.`);
       };
       // Only a copy that answered rolled back is known to hold what it held before.

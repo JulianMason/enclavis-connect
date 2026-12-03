@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { PackageDesiredStateV1, PackageManifestV1, PackageSummaryV1 } from "../../contracts/types.js";
 import { projectionChanged } from "./projection-changes.js";
+import { durableLifecycle, type Transitions } from "./durable-lifecycle.js";
 import type { CanonicalProjectionTargetV1, PackageProjectionReceiptV1, ProjectionRollbackArtifactV1 } from "../agents/package-projection.js";
 import { decodePackageTrustGrant as decodePublicPackageTrustGrant, encodePackageTrustGrant, type PackageTrustGrantV1 as PublicPackageTrustGrantV1 } from "@enclavis/connect-sdk/contracts";
 
@@ -458,16 +459,35 @@ export const listPackageInstallations = (db: DatabaseSync): readonly PackageInst
   return rows.map((row) => installationFrom(installationRow(row)));
 };
 
+const across = (from: readonly PackageInstallationStateV1[], to: readonly PackageInstallationStateV1[]): readonly (readonly [PackageInstallationStateV1, PackageInstallationStateV1])[] => from.flatMap((was) => to.map((next) => [was, next] as const));
+/**
+ * Every way an installation's state may change, by who may cause it. A row is created staged by
+ * `stagePackageInstallation` and leaves only as a disabled row through `deleteDisabledPackage`.
+ */
+const transitions = {
+  stage: [...across(["enabled", "disabled", "failed"], ["staged"]), ["staged", "updating"], ["staged", "disabled"]],
+  apply: [["staged", "applying"]],
+  finish: across(["staged", "applying", "updating"], ["enabled", "disabled", "uninstalled"]),
+  undo: across(["staged", "applying", "updating", "recovery_required"], ["enabled", "disabled", "failed"]),
+  rollback: across(["updating", "recovery_required"], ["enabled", "disabled"]),
+  recover: across(["recovery_required"], ["enabled", "disabled"]),
+  hold: across(["staged", "applying", "updating", "enabled", "disabled", "failed", "recovery_required"], ["recovery_required"]),
+  restart: [...across(["staged", "applying", "updating"], ["enabled", "disabled", "failed"]), ...across(["staged", "applying", "updating", "recovery_required", "failed"], ["enabled", "disabled", "uninstalled"])],
+} satisfies Transitions<PackageInstallationStateV1, string>;
+export type PackageInstallationCause = keyof typeof transitions;
+const lifecycle = durableLifecycle<PackageInstallationStateV1, PackageInstallationCause>({ table: "package_installations", key: "installation_id", state: "lifecycle_state", noun: "a Package installation", transitions });
+/** Moves one installation to `to` from any state `cause` may move it from there, or throws. */
+const moveOne = (db: DatabaseSync, cause: PackageInstallationCause, to: PackageInstallationStateV1, set: string, where: string, ...params: (string | number | null)[]): void => {
+  const from = transitions[cause].filter(([, next]) => next === to).map(([was]) => was);
+  if (lifecycle.move(db, cause, from, to, set, where, ...params).length !== 1) throw new Error(`connectd found no Package installation that ${cause} may move to ${to}`);
+};
+const clearTrust = "trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL";
+
 /** A rollback names the state it returned to as the desired one too, in the same write; other callers keep the stored desire. */
-export const setPackageInstallationState = (db: DatabaseSync, installationId: string, state: PackageInstallationStateV1, currentRevision: number | undefined, at: string, desiredState?: PackageDesiredStateV1): void => {
+export const movePackageInstallation = (db: DatabaseSync, cause: PackageInstallationCause, installationId: string, state: PackageInstallationStateV1, currentRevision: number | undefined, at: string, desiredState?: PackageDesiredStateV1): void => {
   projectionChanged(db);
-  if (state !== "disabled") {
-    db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, desired_state = COALESCE(?, desired_state), updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, desiredState ?? null, at, installationId);
-    if (state === "enabled" || state === "uninstalled") db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = (SELECT generation FROM package_installations WHERE installation_id = ?)").run(installationId, installationId);
-    return;
-  }
-  db.prepare("UPDATE package_installations SET lifecycle_state = 'disabled', current_revision = ?, desired_state = COALESCE(?, desired_state), trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?").run(currentRevision ?? null, desiredState ?? null, at, installationId);
-  db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = (SELECT generation FROM package_installations WHERE installation_id = ?)").run(installationId, installationId);
+  moveOne(db, cause, state, `current_revision = ?, desired_state = COALESCE(?, desired_state), ${state === "disabled" ? `${clearTrust}, ` : ""}updated_at = ?`, "installation_id = ?", currentRevision ?? null, desiredState ?? null, at, installationId);
+  if (state === "enabled" || state === "uninstalled" || state === "disabled") db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = (SELECT generation FROM package_installations WHERE installation_id = ?)").run(installationId, installationId);
 };
 
 /**
@@ -502,7 +522,7 @@ export const forgetRefusedInstall = (db: DatabaseSync, installationId: string, p
   if (listPackageProjectionInPlace(db, installationId).length > 0) return false;
   db.exec("BEGIN IMMEDIATE");
   try {
-    setPackageInstallationState(db, installationId, "disabled", undefined, at);
+    movePackageInstallation(db, "undo", installationId, "disabled", undefined, at);
     if (!deleteDisabledPackage(db, installationId, packageId)) throw new Error("Package refused install could not be removed");
     db.exec("COMMIT");
     return true;
@@ -511,7 +531,7 @@ export const forgetRefusedInstall = (db: DatabaseSync, installationId: string, p
 
 /** Keep the old revision while native targets switch to a staged new revision. */
 export const markPackageInstallationUpdating = (db: DatabaseSync, installationId: string, at: string): void => {
-  db.prepare("UPDATE package_installations SET lifecycle_state = 'updating', updated_at = ? WHERE installation_id = ?").run(at, installationId);
+  moveOne(db, "stage", "updating", "updated_at = ?", "installation_id = ?", at, installationId);
   projectionChanged(db);
 };
 
@@ -525,10 +545,7 @@ export const settlePackageInstallationRollback = (db: DatabaseSync, installation
     if (installation?.package_id === undefined || installation.current_revision === undefined) throw new Error("Package predecessor generation is no longer recoverable");
     const predecessor = findPackageInstallationPredecessorTrust(db, installationId, updateGeneration);
     if (predecessor !== undefined && (predecessor.grant.packageId !== installation.package_id || predecessor.grant.packageRevision !== installation.current_revision)) throw new Error("Package predecessor trust identity is stale");
-    const changed = state === "disabled"
-      ? db.prepare("UPDATE package_installations SET revision = current_revision, current_revision = NULL, desired_state = ?, lifecycle_state = 'disabled', trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ? AND generation = ? AND current_revision IS NOT NULL").run(desiredState, at, installationId, updateGeneration).changes
-      : db.prepare("UPDATE package_installations SET revision = current_revision, current_revision = NULL, desired_state = ?, lifecycle_state = 'enabled', trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ? AND generation = ? AND current_revision IS NOT NULL").run(desiredState, at, installationId, updateGeneration).changes;
-    if (changed !== 1) throw new Error("Package predecessor installation changed during rollback");
+    moveOne(db, "rollback", state, `revision = current_revision, current_revision = NULL, desired_state = ?, ${clearTrust}, updated_at = ?`, "installation_id = ? AND generation = ? AND current_revision IS NOT NULL", desiredState, at, installationId, updateGeneration);
     if (state === "enabled" && predecessor !== undefined) {
       const rebound = db.prepare("UPDATE package_installations SET trust_document_json = ?, trust_digest = ?, trust_package_revision = ?, trust_root_artifact_id = ?, trust_content_sha256 = ?, trust_created_at = ?, updated_at = ? WHERE installation_id = ? AND generation = ? AND revision = ? AND current_revision IS NULL AND trust_digest IS NULL").run(predecessor.documentJson, predecessor.digest, predecessor.grant.packageRevision, predecessor.grant.rootArtifactId, predecessor.grant.contentSha256, predecessor.createdAt, at, installationId, updateGeneration, predecessor.grant.packageRevision).changes;
       if (rebound !== 1) throw new Error("Package predecessor trust could not be rebound");
@@ -541,26 +558,6 @@ export const settlePackageInstallationRollback = (db: DatabaseSync, installation
     db.exec("ROLLBACK");
     throw error;
   }
-};
-
-/**
- * Restore an executable predecessor after a host replacement failed before
- * any native projection was involved. Trust is cleared before the immutable
- * revision is restored, then rebound through the same identity checks as a
- * first approval. Child/filesystem effects remain outside this transaction.
- */
-export const restorePackageInstallationTransition = (db: DatabaseSync, input: {
-  readonly installationId: string;
-  readonly packageId: string;
-  readonly revision: number;
-  readonly desiredState: PackageDesiredStateV1;
-  readonly lifecycleState: "enabled" | "disabled";
-  readonly updateGeneration: number;
-}, at: string): void => {
-  const installation = findPackageInstallation(db, input.installationId);
-  if (installation?.packageId !== input.packageId || installation.currentRevision !== input.revision || installation.generation !== input.updateGeneration) throw new Error("Package predecessor installation was not found");
-  if (input.lifecycleState === "enabled" && findPackageInstallationPredecessorTrust(db, input.installationId, input.updateGeneration) === undefined) throw new Error("Package predecessor trust is unavailable");
-  settlePackageInstallationRollback(db, input.installationId, input.lifecycleState, at, input.updateGeneration, input.desiredState);
 };
 
 /** SQLite reads the row as it was before the update on the right of each assignment, so this keeps the state the staged change found. */
@@ -583,7 +580,7 @@ export const restorePackageInstallationPredecessor = (db: DatabaseSync, installa
       return undefined;
     }
     const trust = state === "disabled" ? undefined : findPackageInstallationPredecessorTrust(db, installationId, generation);
-    setPackageInstallationState(db, installationId, state, row.revision, at, desired);
+    movePackageInstallation(db, "undo", installationId, state, row.revision, at, desired);
     if (trust !== undefined && findPackageInstallationTrust(db, installationId) === undefined && !bindPackageInstallationTrust(db, installationId, trust, at)) throw new Error("Package predecessor trust could not be bound again");
     db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = ?").run(installationId, generation);
     db.exec("COMMIT");
@@ -625,13 +622,12 @@ export const stagePackageInstallationTransition = (db: DatabaseSync, installatio
     // it can become eligible again. This clear and the following bind happen
     // in the caller's transaction, so no committed retry can expose a null or
     // substituted trust document.
-    db.prepare(`UPDATE package_installations SET ${keepPredecessorState} generation = ?, staged_operation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?`).run(generation, operation, desiredState, at, installationId);
+    moveOne(db, "stage", "staged", `${keepPredecessorState} generation = ?, staged_operation = ?, desired_state = ?, current_revision = NULL, ${clearTrust}, updated_at = ?`, "installation_id = ?", generation, operation, desiredState, at, installationId);
     return;
   }
   // Capture the old current revision before replacing the selected revision;
   // this is the durable old-to-new anchor for an updating generation.
-  const changed = db.prepare(`UPDATE package_installations SET ${keepPredecessorState} current_revision = revision, revision = ?, generation = ?, staged_operation = ?, desired_state = ?, lifecycle_state = 'staged', trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ? AND generation < ?`).run(nextRevision, generation, operation, desiredState, at, installationId, generation).changes;
-  if (changed !== 1) throw new Error("Package update predecessor changed during staging");
+  moveOne(db, "stage", "staged", `${keepPredecessorState} current_revision = revision, revision = ?, generation = ?, staged_operation = ?, desired_state = ?, ${clearTrust}, updated_at = ?`, "installation_id = ? AND generation < ?", nextRevision, generation, operation, desiredState, at, installationId, generation);
 };
 
 /** The folder key of a record whose effect named no folder, as the v71 migration stores it. */
