@@ -1,8 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import WebSocket from "ws";
+import { isIP } from "node:net";
+import { connect as connectTls, type ConnectionOptions, type TLSSocket } from "node:tls";
+import WebSocket, { type ClientOptions } from "ws";
 import { catalogueServeCapabilityV1, catalogueServeKindsV1, decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, invocationInputCapabilityV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, webhookDeliveryCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, roomWakeWorksCapabilityV1, type CatalogueServeKindV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityInvocationInputLimitsV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
+import { openAttemptMs, stepClock } from "../../upstream/http-request.js";
 
 export type RemoteChannelStateV1 = "idle" | "connecting" | "handshaking" | "replaying" | "ready" | "refreshing_auth" | "reauth_required" | "reconnecting" | "draining" | "closed";
 export interface RemoteChannelSnapshotV1 { readonly schema: "RemoteChannelSnapshotV1"; readonly poolId: string; readonly state: RemoteChannelStateV1; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly registrationReplayCycles: number; readonly acknowledgedRegistrations: number; readonly refusal?: RemoteRegistrationRefusalV1; readonly queue: { readonly ordinaryDepth: number; readonly priorityDepth: number; readonly inflight: number; readonly ordinaryHighWaterMark: number; readonly priorityHighWaterMark: number; readonly inflightHighWaterMark: number; readonly completedRequests: number }; readonly stream: { readonly replayCycles: number; readonly replayedFrames: number; readonly deliveredSequenceTotal: number; readonly deliveredEvents: number; readonly deliveredTerminals: number; readonly contiguousFrames: number; readonly observedSequenceGaps: number; readonly digestChain: string }; readonly roundTripMs?: number }
@@ -79,6 +82,23 @@ const errorMessage = (payload: JsonV1): string => object(payload) && typeof payl
 const registrationKey = (value: RemoteAuthorityRegistrationV1): string => [value.attachmentId, value.attachmentGeneration, value.toolkitId, value.toolkitGeneration].join("\u0000");
 const deploymentSocketUrl = (deployment: string): string => {
   const url = new URL(deployment); url.protocol = url.protocol === "https:" ? "wss:" : "ws:"; url.pathname = `${url.pathname.replace(/\/$/, "")}/v1/connect/remote-authority`; url.search = ""; url.hash = ""; return url.toString();
+};
+
+/**
+ * Opens the socket as ws does, server name from the host, and logs a slow
+ * lookup, connect or TLS step. Measured: ws's own clock let a silent TLS
+ * handshake hold the channel for 60 s, so opening gets the outbound open clock
+ * and the channel's reconnect makes the next try.
+ */
+const timedTlsConnect = (options: ConnectionOptions): TLSSocket => {
+  const host = options.host ?? "";
+  const socket = connectTls({ ...options, path: undefined, servername: options.servername ?? (isIP(host) === 0 ? host : "") });
+  const steps = stepClock(host);
+  steps.watch(socket);
+  setTimeout(() => { if (steps.phase !== "request_written") socket.destroy(Object.assign(new Error("Enclavis did not open a connection in time"), { code: "open_timeout" })); }, openAttemptMs).unref();
+  socket.once("secureConnect", () => steps.noteSlow("opened"));
+  socket.once("close", () => { if (steps.phase !== "request_written") steps.noteSlow("failed"); });
+  return socket;
 };
 
 export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: string): RemoteChannel => {
@@ -351,7 +371,8 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     generation += 1; const actorGeneration = generation; state = "connecting"; negotiated = new Set(); early = []; limits = { maximumFrameBytes: defaultFrameBytes };
     if (capabilityTier > 0 && Date.now() >= capabilityRetryAt) capabilityTier = 0;
     // A forwarded webhook call carries up to 1 MiB of body as base64, about 1.4 MiB, so a frame from Enclavis may be up to 2 MiB.
-    const ws = new WebSocket(deploymentSocketUrl(accountSnapshot.deployment!), { headers: { authorization: `Bearer ${token}` }, maxPayload: 2 * 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs }); socket = ws;
+    const address = deploymentSocketUrl(accountSnapshot.deployment!);
+    const ws = new WebSocket(address, { headers: { authorization: `Bearer ${token}` }, maxPayload: 2 * 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs, ...(address.startsWith("wss:") ? { createConnection: timedTlsConnect as unknown as ClientOptions["createConnection"] } : {}) }); socket = ws;
     try {
       await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
       if (actorGeneration !== generation || closed) { ws.close(); throw new Error("stale Enclavis socket generation"); }

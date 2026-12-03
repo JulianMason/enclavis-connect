@@ -2,7 +2,7 @@ import { request as insecureRequest } from "node:http";
 import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
-import { isIP } from "node:net";
+import { isIP, type Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 import { TLSSocket } from "node:tls";
 import { upstreamMark } from "./call-trace.js";
@@ -27,6 +27,44 @@ export class OutboundTransportError extends Error {
 
 /** A step slower than this is logged with every step's time, so a stall names its step. */
 const slowPhaseMs = 2_000;
+/** How long a whole answer's last bytes may take to arrive before its socket is cut rather than kept. */
+const drainGraceMs = 1_000;
+/**
+ * The longest the lookup, connect and TLS steps together may take on one try.
+ * A path that has not opened by then is taken as dead for that try, and the
+ * call is tried once more on a fresh socket, because no request byte has left.
+ */
+export const openAttemptMs = 5_000;
+/** Failures before the request is written that a fresh socket may get past. */
+const retriedCodes = new Set(["open_timeout", "quiet_timeout", "socket_timeout", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"]);
+/**
+ * Times each step of opening a call, so a slow call names its step. The loop's
+ * busy share over the call tells a blocked daemon from a slow network.
+ */
+export const stepClock = (host: string, silent = false) => {
+  const started = Date.now();
+  const loopAtStart = performance.eventLoopUtilization();
+  const spent: Partial<Record<OutboundPhase, number>> = {};
+  let phaseStarted = started;
+  const clock = {
+    phase: (isIP(host) === 0 ? "lookup" : "connect") as OutboundPhase,
+    enter: (next: OutboundPhase): void => { const now = Date.now(); spent[clock.phase] = now - phaseStarted; clock.phase = next; phaseStarted = now; },
+    /** One line, only when a step took longer than slowPhaseMs. */
+    noteSlow: (outcome: "answered" | "opened" | "failed"): void => {
+      if (clock.phase !== "response_head") spent[clock.phase] = Date.now() - phaseStarted;
+      if (silent || !Object.values(spent).some((ms) => ms > slowPhaseMs)) return;
+      console.error(JSON.stringify({ event: "outbound_slow_phase", host, outcome, phaseMs: spent, loopBusy: Number(performance.eventLoopUtilization(loopAtStart).utilization.toFixed(2)) }));
+    },
+    /** Follows a socket through lookup, connect and TLS. A kept socket is already open and secure. */
+    watch: (socket: Socket): void => {
+      if (!socket.connecting) { clock.enter("request_written"); return; }
+      socket.once("lookup", (error: Error | null) => { if (error === null) clock.enter("connect"); });
+      socket.once("connect", () => { clock.enter(socket instanceof TLSSocket ? "secure_connect" : "request_written"); });
+      socket.once("secureConnect", () => { clock.enter("request_written"); });
+    },
+  };
+  return clock;
+};
 const coded = (message: string, code: string): Error => Object.assign(new Error(message), { code });
 
 /**
@@ -132,7 +170,22 @@ export const checkedAddressRefusal = (url: URL, mode: true | "when_direct"): Pro
   return new Promise((resolve) => publicLookup(url.hostname, undefined, (error) => resolve(error?.code === "ENOTPUBLIC" ? "address_not_public" : undefined)));
 };
 
-export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress, quiet }: OutboundRequest): Promise<OutboundResponse> =>
+/**
+ * One call, tried once more when the first try failed before any byte of the
+ * request left Connect. A second try then cannot repeat an effect, so it is
+ * safe for any method. The whole-call clock covers both tries.
+ */
+export const sendOutbound = (request: OutboundRequest): Promise<OutboundResponse> => {
+  const started = Date.now();
+  return sendOnce(request).catch((error: unknown) => {
+    const left = request.overallTimeoutMs === undefined ? undefined : request.overallTimeoutMs - (Date.now() - started);
+    const retried = error instanceof OutboundTransportError && error.dispatch === "not_sent" && error.phase !== undefined && retriedCodes.has(error.code ?? "");
+    if (!retried || request.stop?.aborted === true || (left !== undefined && left <= 0)) throw error;
+    return sendOnce({ ...request, overallTimeoutMs: left });
+  });
+};
+
+const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress, quiet }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
@@ -146,18 +199,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     let settled = false;
     const started = Date.now();
     const host = target.hostname.replace(/^\[|\]$/g, "");
-    let phase: OutboundPhase = isIP(host) === 0 ? "lookup" : "connect";
-    // How long each step took, kept to name the step of a slow call. The
-    // loop's busy share over the call tells a blocked daemon from a slow network.
-    const spent: Partial<Record<OutboundPhase, number>> = {};
-    let phaseStarted = started;
-    const loopAtStart = performance.eventLoopUtilization();
-    const enter = (next: OutboundPhase): void => { const now = Date.now(); spent[phase] = now - phaseStarted; phase = next; phaseStarted = now; };
-    const noteSlow = (outcome: "answered" | "failed"): void => {
-      if (phase !== "response_head") spent[phase] = Date.now() - phaseStarted;
-      if (quiet || !Object.values(spent).some((ms) => ms > slowPhaseMs)) return;
-      console.error(JSON.stringify({ event: "outbound_slow_phase", host, outcome, phaseMs: spent, loopBusy: Number(performance.eventLoopUtilization(loopAtStart).utilization.toFixed(2)) }));
-    };
+    const steps = stepClock(host, quiet === true);
     const traced = quiet ? undefined : upstreamMark();
     const send = target.protocol === "https:" ? secureRequest : insecureRequest;
     // Several standards-compliant public APIs (notably GitHub's published
@@ -192,7 +234,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         ...(requireCheckedAddress !== undefined ? { agent: agent ?? false, lookup: publicLookup } : { agent }),
       },
       (response) => {
-        enter("response_head");
+        steps.enter("response_head");
         const received: Record<string, string> = {};
         for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
         // The bytes are kept as they arrived and read as text once, at the end.
@@ -216,9 +258,19 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
           settled = true;
           clearTimeout(deadline);
           clearTimeout(ceiling);
-          noteSlow("answered");
+          steps.noteSlow("answered");
           traced?.({ status: response.statusCode ?? 0 });
           resolve({ status: response.statusCode ?? 0, headers: received, body: value, ...(media === undefined ? {} : { media }) });
+        };
+        // A whole answer is given now, and the rest of the body drains so the
+        // agent keeps the socket for the next call instead of a new handshake.
+        // A body that does not end soon is cut, as is any failed answer.
+        const answerEarly = (): void => {
+          answer();
+          const cut = setTimeout(() => { response.destroy(); request.destroy(); }, drainGraceMs);
+          cut.unref();
+          response.once("close", () => clearTimeout(cut));
+          response.resume();
         };
         // Nothing may be delivered to the caller before the head, because the
         // caller cannot send a status after it has sent a byte.
@@ -244,7 +296,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
               room = incremental.chunk(chunk);
               // The answer is whole. Nothing more is waited for, and the read is
               // ended here rather than by a clock.
-              if (incremental.done?.() === true) { response.destroy(); request.destroy(); answer(); return; }
+              if (incremental.done?.() === true) { answerEarly(); return; }
             } catch (error) {
               response.destroy();
               request.destroy();
@@ -262,11 +314,12 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
           chunks.push(chunk);
           if (decoder !== undefined) {
             text += decoder.write(chunk);
-            try { if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); } }
+            try { if (complete?.(text) === true) answerEarly(); }
             catch (error) { response.destroy(); request.destroy(); fail(error instanceof Error ? error : new Error("the response completion callback failed")); }
           }
         });
         response.on("end", () => {
+          if (settled) return;
           try { incremental?.end?.(); answer(); }
           catch (error) { fail(error instanceof Error ? error : new Error("the incremental response callback failed")); }
         });
@@ -281,11 +334,12 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     function rejectTransport(error: Error): void {
       // Until the connection is open, and secure where it must be, no byte of
       // the request can have left Connect, so the call is proved not sent.
+      const { phase } = steps;
       const sent = phase === "request_written" || phase === "response_head";
       const notPublic = (error as NodeJS.ErrnoException).code === "ENOTPUBLIC";
       const failed = new OutboundTransportError(error.message, sent ? "possibly_sent" : "not_sent", error, notPublic ? "address_not_public" : undefined, phase);
       traced?.({ code: failed.code ?? "none", phase });
-      noteSlow("failed");
+      steps.noteSlow("failed");
       if (!quiet) console.error(JSON.stringify({ event: "outbound_transport_failed", host, phase, code: failed.code ?? "none", dispatch: failed.dispatch, elapsedMs: Date.now() - started }));
       reject(failed);
     }
@@ -295,26 +349,26 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
       settled = true;
       clearTimeout(deadline);
       clearTimeout(ceiling);
+      // A failed call never leaves its socket for another call to reuse.
+      request.destroy();
       rejectTransport(error);
     }
 
-    // Three clocks: one for a socket that goes quiet, one for the whole call,
-    // and the socket's own. The middle one is never reset, so an upstream that
-    // answers one slow byte at a time still ends. Each failure names its clock.
+    // Four clocks: one for a socket that goes quiet, one for the whole call,
+    // the socket's own, and one for opening the connection. The whole-call
+    // clock is never reset, so an upstream that answers one slow byte at a
+    // time still ends. Each failure names its clock.
     // The socket's own clock is the agent's while the socket connects: five
     // seconds for Node's shared agent.
     const expire = (): void => { request.destroy(coded("the address did not answer in time", "quiet_timeout")); };
     let deadline = setTimeout(expire, timeoutMs);
     const ceiling = overallTimeoutMs === undefined ? undefined : setTimeout(() => { request.destroy(coded("the call reached the longest time allowed", "call_timeout")); }, overallTimeoutMs);
     request.setTimeout(timeoutMs, () => { request.destroy(coded("the address did not answer in time", "socket_timeout")); });
+    // The quiet clock alone would let one dead TLS handshake hold the call for
+    // all of it, which may be a minute; opening gets its own shorter clock.
+    setTimeout(() => { if (steps.phase !== "request_written" && steps.phase !== "response_head") request.destroy(coded("the address did not open a connection in time", "open_timeout")); }, Math.min(timeoutMs, openAttemptMs)).unref();
     request.on("error", fail);
-    request.once("socket", (socket) => {
-      // A kept socket is already open and secure.
-      if (!socket.connecting) { enter("request_written"); return; }
-      socket.once("lookup", (error: Error | null) => { if (error === null) enter("connect"); });
-      socket.once("connect", () => { enter(socket instanceof TLSSocket ? "secure_connect" : "request_written"); });
-      socket.once("secureConnect", () => { enter("request_written"); });
-    });
+    request.once("socket", steps.watch);
     stop?.addEventListener("abort", () => { request.destroy(coded("the call was stopped", "stopped")); }, { once: true });
 
     try { request.end(body ?? undefined); } catch (error) { fail(error instanceof Error ? error : new Error("the outbound call failed")); }
