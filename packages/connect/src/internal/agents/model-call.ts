@@ -60,7 +60,6 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const model = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code" && principal.kind === "attachment"
       ? attachment?.credentialModelKey ?? requestedModel
       : routedModel;
-    if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
     if (model.startsWith("enclavis/")) {
       if (counted) { send(response, 400, failure("Hosted token counting is not available through this contract.", "unsupported_model_dialect")); return; }
       if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
@@ -210,9 +209,9 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               let rewrite = through.rewriter();
               // Only the harness's own request decides this, so a retry or a connection known to refuse the field still hides usage the provider sends unasked; Catalogue still counts it.
               const hideUsage = through.asksStreamUsage && !harnessAsksUsage;
-              let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable, hideUsage);
+              let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, output, assertDispatchable, hideUsage);
               const retry = relayed.outputStarted ? undefined : withoutStreamUsage(relayed.status, relayed.body);
-              if (retry !== undefined) { rewrite = through.rewriter(); relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, false, output, assertDispatchable, hideUsage); usageRetried = true; }
+              if (retry !== undefined) { rewrite = through.rewriter(); relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, output, assertDispatchable, hideUsage); usageRetried = true; }
               if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
               if (relayed.completed && relayed.outputStarted && (rewrite === undefined || rewrite.succeeded())) { witness?.saw(token, "model", model); rememberRefusal(); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
               return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };

@@ -92,11 +92,11 @@ const refusedBeforeOutput = (c: TranslatedCallV1, failure: ModelConversionFailur
 const answerStreaming = async (c: TranslatedCallV1): Promise<ModelPhysicalResultV1> => {
   const { forward, response, call, token, principal, stop, output, assertDispatchable } = c;
   let rewrite = rewriterFor(c);
-  let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
+  let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, output, assertDispatchable);
   const retry = relayed.outputStarted ? undefined : c.withoutStreamUsage(relayed.status, relayed.body);
   if (retry !== undefined) {
     rewrite = rewriterFor(c);
-    relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, false, output, assertDispatchable);
+    relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, output, assertDispatchable);
     c.usageRetried();
   }
   const facts: AnswerFactsV1 = { providerRequestId: relayed.providerRequestId, usage: relayed.usage, retryAfterMs: relayed.retryAfterMs };

@@ -268,9 +268,5 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
 export {
   carriedFrom,
   openCodeSessionHeaders,
-  upstreamUrl,
   anthropicDialect,
-  supportsConnectionDialect,
-  subscriptionKind,
 };
-export type { SubscriptionKind };

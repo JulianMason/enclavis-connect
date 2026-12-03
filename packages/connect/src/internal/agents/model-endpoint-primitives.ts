@@ -284,7 +284,6 @@ interface RelayAnswer {
   outputStarted: boolean;
   completed: boolean;
   body?: Buffer;
-  contentType?: string;
   providerRequestId?: string;
   usage?: ModelUsageV1;
   retryAfterMs?: number;
@@ -323,7 +322,6 @@ export {
   sendRaw,
   sendArtifact,
   failure,
-  passShape,
   bearer,
   readBody,
   beforeDeadline,
