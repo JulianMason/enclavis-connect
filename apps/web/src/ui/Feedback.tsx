@@ -12,7 +12,7 @@ import { Switch } from "./Switch";
 
 const KINDS: Readonly<Record<FeedbackCategoryV1, string>> = { problem: "Something is wrong", idea: "An idea", question: "A question", other: "Something else" };
 
-/* A note to Enclavis. The diagnostics it may carry show here exactly as they are sent, after Connect takes out keys, addresses, names and paths. */
+/* A note to Enclavis. The note and the diagnostics it may carry show here exactly as they are sent, after Connect takes out keys, addresses, names and paths. */
 function FeedbackSheet({ onClose }: { onClose: () => void }) {
   const holds = useHolds();
   const [text, setText] = useState("");
@@ -21,7 +21,10 @@ function FeedbackSheet({ onClose }: { onClose: () => void }) {
   const [preview, setPreview] = useState<FeedbackPreviewV1 | string>();
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string>();
-  useEffect(() => { void holds?.feedbackPreview().then(setPreview, () => setPreview("Connect could not gather its diagnostics. You can still send your note.")); }, [holds !== null]);
+  useEffect(() => {
+    const wait = setTimeout(() => void holds?.feedbackPreview(text.trim()).then(setPreview, () => setPreview("Connect could not gather its diagnostics. You can still send your note.")), text ? 300 : 0);
+    return () => clearTimeout(wait);
+  }, [holds !== null, text]);
   if (!holds) return null;
   const shown = typeof preview === "object" ? preview : undefined;
   const send = async () => {
@@ -56,10 +59,11 @@ function FeedbackSheet({ onClose }: { onClose: () => void }) {
               <Switch aria-labelledby="feedback-include" checked={include} disabled={!shown} onCheckedChange={setInclude} />
             </div>
             {typeof preview === "string" ? <p className="k-said">{preview}</p> : null}
-            {include && shown ? (
-              <section className="acct-diff wraps" aria-label="Diagnostics to send">
+            {shown && (shown.text || include) ? (
+              <section className="acct-diff wraps" aria-label="What is sent">
                 <h4>This is sent as it shows here</h4>
-                <pre>{JSON.stringify(shown.diagnostics, null, 2)}</pre>
+                {shown.text ? <pre>{shown.text}</pre> : null}
+                {include ? <pre>{JSON.stringify(shown.diagnostics, null, 2)}</pre> : null}
               </section>
             ) : null}
             <p className="k-said">{shown?.signedIn === false ? "You are not signed in, so Enclavis cannot reply." : "Enclavis sees your account with the note, so it can reply."} Do not put keys or passwords in your note.</p>

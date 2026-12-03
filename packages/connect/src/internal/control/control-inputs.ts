@@ -34,6 +34,7 @@ export type ControlInputTypesV1 = {
   "enclavis.room_wake commit": RoomWakeChangeV1;
   "community.read query": Fields<"community_read">;
   "community.change commit": CommunityChangeV1;
+  "feedback.preview query": Fields<"feedback_preview">;
   "feedback.send commit": FeedbackNoteV1;
   "channels.configure prepare": ChannelBindingCommandV1;
   "product_state.patch commit": Fields<"product_state_patch">;

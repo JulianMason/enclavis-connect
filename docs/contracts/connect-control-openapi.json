@@ -1155,6 +1155,15 @@
         ],
         "title": "CommunityChangeV1"
       },
+      "FeedbackPreviewQueryV1": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "title": "FeedbackPreviewQueryV1"
+      },
       "FeedbackNoteV1": {
         "type": "object",
         "required": [
@@ -4780,12 +4789,8 @@
             "const": "feedback.preview"
           },
           "input": {
-            "type": "object",
-            "title": "FeedbackPreviewQueryV1",
-            "description": "An empty object is a complete input.",
-            "examples": [
-              {}
-            ]
+            "$ref": "#/components/schemas/FeedbackPreviewQueryV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
           }
         },
         "x-connect-effect": "owner.query",

@@ -201,12 +201,12 @@ const community = async (parts: Parts, enclavis: EnclavisAuthorityAdapter, base:
   return answer?.status === 200 || answer?.status === 201 ? ok({ schema: "CommunityChangedV1", op: "report" }) : refusedBy(answer);
 };
 
-/** A note to Enclavis, tied to the account when signed in. The identity layer's 401 gets one refresh, then the note goes without a bearer. */
+/** A note to Enclavis, tied to the account when signed in. The note is redacted as its preview was. The identity layer's 401 gets one refresh, then the note goes without a bearer. */
 const sendFeedback = async (enclavis: EnclavisAuthorityAdapter, base: string, note: FeedbackNoteV1): Promise<CommandResponse> => {
   if (note.text.trim() === "" || note.text.length > 8000) return plain("Write a note of at most 8,000 characters.");
   const diagnostics = note.diagnostics === undefined ? undefined : scrub(note.diagnostics);
   if (diagnostics !== undefined && Buffer.byteLength(JSON.stringify(diagnostics)) > 32_768) return plain("The diagnostics are too large to send. Turn them off and send the note.");
-  const body = JSON.stringify({ text: note.text, ...(note.category === undefined ? {} : { category: note.category }), ...(diagnostics === undefined ? {} : { diagnostics }), appVersion: appVersion() });
+  const body = JSON.stringify({ text: redact(note.text), ...(note.category === undefined ? {} : { category: note.category }), ...(diagnostics === undefined ? {} : { diagnostics }), appVersion: appVersion() });
   const url = `${base}/v1/connect/feedback`;
   let token = enclavis.accountSnapshot().state === "ready" ? await enclavis.accessToken() : undefined;
   let answer = await send(url, "POST", body, token);
@@ -225,7 +225,7 @@ export const handleHosted = async (path: string, raw: string, parts: Parts): Pro
   if (enclavis === undefined || base === undefined) return plain("Enclavis is not set up on this Mac.", 503);
   const signedIn = enclavis.accountSnapshot().state === "ready";
   try {
-    if (path === "/hosted/feedback/preview") return ok({ schema: "FeedbackPreviewV1", diagnostics: await diagnostics(parts), signedIn });
+    if (path === "/hosted/feedback/preview") { const { text } = JSON.parse(raw) as { readonly text?: string }; return ok({ schema: "FeedbackPreviewV1", diagnostics: await diagnostics(parts), signedIn, ...(text === undefined || text.trim() === "" ? {} : { text: redact(text.trim()) }) }); }
     if (path === "/hosted/feedback/send") return await sendFeedback(enclavis, base, JSON.parse(raw) as FeedbackNoteV1);
     if (path === "/hosted/community/change") return await community(parts, enclavis, base, JSON.parse(raw) as CommunityChangeV1);
     const asked = JSON.parse(raw) as { readonly q?: string; readonly offset?: number };

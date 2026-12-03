@@ -57,8 +57,8 @@ export interface Holds {
   setTelemetry(setting: { readonly endpoint: string; readonly headers?: string } | null): Promise<string | undefined>;
   /** Sends one empty batch and answers what the collector said. */
   testTelemetry(): Promise<{ readonly sent: boolean; readonly message: string }>;
-  /** The diagnostics a note to Enclavis would carry, with secrets and paths taken out. */
-  feedbackPreview(): Promise<FeedbackPreviewV1>;
+  /** The diagnostics a note to Enclavis would carry, and the note itself when given, with secrets and paths taken out. */
+  feedbackPreview(text?: string): Promise<FeedbackPreviewV1>;
   /** Sends the note; answers Connect's reason when it did not. */
   sendFeedback(note: FeedbackNoteV1): Promise<string | undefined>;
 }
@@ -192,7 +192,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       try { return await transport.action({ schema: "connect.control.v1", actionId: "product.telemetry", operation: "commit", input: { test: true } }); }
       catch (error) { return { sent: false, message: said(error) }; }
     },
-    feedbackPreview: async () => transport.action<FeedbackPreviewV1>({ schema: "connect.control.v1", actionId: "feedback.preview", operation: "query", input: {} }),
+    feedbackPreview: async (text) => transport.action<FeedbackPreviewV1>({ schema: "connect.control.v1", actionId: "feedback.preview", operation: "query", input: text ? { text } : {} }),
     sendFeedback: async (note) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "feedback.send", operation: "commit", input: { ...note } }); return undefined; }
       catch (error) { return said(error); }

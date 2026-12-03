@@ -22,4 +22,5 @@ export type CommunityChangeV1 =
 export type FeedbackCategoryV1 = "problem" | "idea" | "question" | "other";
 /** A note to Enclavis. diagnostics is the object the preview showed, sent as shown. */
 export interface FeedbackNoteV1 { readonly text: string; readonly category?: FeedbackCategoryV1; readonly diagnostics?: Readonly<Record<string, unknown>> }
-export interface FeedbackPreviewV1 { readonly schema: "FeedbackPreviewV1"; readonly diagnostics: Readonly<Record<string, unknown>>; readonly signedIn: boolean }
+/** text is the note as it is sent, redacted, when the preview was asked with one. */
+export interface FeedbackPreviewV1 { readonly schema: "FeedbackPreviewV1"; readonly diagnostics: Readonly<Record<string, unknown>>; readonly signedIn: boolean; readonly text?: string }
