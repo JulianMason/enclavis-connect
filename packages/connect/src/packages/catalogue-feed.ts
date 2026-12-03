@@ -120,7 +120,7 @@ export const catalogueFeed = (now = Date.now()): { readonly sequence: number; re
 };
 
 /** Fetches the feed now and then every 5 minutes. A refusal, 404, 503 or a lost network keeps the last good document. */
-export const startCatalogueFeed = (deployment: string): void => {
+export const startCatalogueFeed = (deployment: string): (() => void) => {
   const fetchOnce = async (): Promise<void> => {
     const etag = heldFeed()?.etag;
     let outcome: string;
@@ -131,5 +131,6 @@ export const startCatalogueFeed = (deployment: string): void => {
     console.error(JSON.stringify({ event: "catalogue_feed", outcome, sequence: heldFeed()?.feed.sequence ?? 0 }));
   };
   void fetchOnce();
-  setInterval(() => void fetchOnce(), 5 * 60_000).unref();
+  const timer = setInterval(() => void fetchOnce(), 5 * 60_000).unref();
+  return () => clearInterval(timer);
 };

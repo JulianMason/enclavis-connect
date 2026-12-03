@@ -195,8 +195,9 @@ describe("lifecycle data-directory ownership", () => {
 
   it("keeps the writer output inventory inside the shared ownership policy", () => {
     const lifecycleSource = readFileSync(join(root, "apps/daemon/src/lifecycle.ts"), "utf8");
+    const runtimeFilesSource = readFileSync(join(root, "apps/daemon/src/runtime-files.ts"), "utf8");
     const policySource = readFileSync(join(root, "packages/connect/src", "internal", "lifecycle", "data-directory.ts"), "utf8");
-    expect(lifecycleSource).toContain("`${destination}.tmp-${process.pid}`");
+    expect(runtimeFilesSource).toContain("`${destination}.tmp-${process.pid}`");
     expect(lifecycleSource).toContain("const writeValidatedPlist = (path: string, content: string): Promise<void> => replaceFile(path,");
     expect(policySource).toContain('value === "runtime" || value.startsWith(`runtime${sep}`)');
     expect(policySource).toContain('value === "artifacts" || value.startsWith(`artifacts${sep}`)');

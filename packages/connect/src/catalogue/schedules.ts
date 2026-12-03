@@ -73,7 +73,8 @@ const ownerDenied = "the owner denied this invocation";
  * to: scope, Toolkit, approval, Always allow and Hold all apply unchanged.
  * Run state is read back from the invocation ledger, so a restart loses none.
  */
-export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogue, "invoke">): (() => void) => {
+export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogue, "invoke">): (() => Promise<void>) => {
+  const runs = new Set<Promise<void>>();
   const requestId = (scheduleId: string, runId: number): string => `schedule-${scheduleId}-${runId}`;
   const fail = (scheduleId: string, runId: number, reason: string, at: string): void => {
     if (!updateScheduleRun(database, runId, { result: "failed", reason }, at)) return;
@@ -148,7 +149,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     if (connection === undefined) return fail(schedule.scheduleId, runId, "Built tools is not connected, so this run did not start.", at);
     if (attachment === undefined) return fail(schedule.scheduleId, runId, "The harness this schedule belongs to is not attached. Attach it again in Enclavis Connect.", at);
     scheduledCalls.set(requestId(schedule.scheduleId, runId), schedule.scheduleId);
-    void owner.invoke({
+    const run = owner.invoke({
       schema: "InvocationRequestV1", clientRequestId: requestId(schedule.scheduleId, runId), attachmentId: attachment.attachment_id, catalogueRevision: currentAuthorityRevision(database), input: (call === undefined ? schedule.input : { ...schedule.input, ...call.input }) as never,
       address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: called.key },
     }).then((outcome) => {
@@ -157,6 +158,8 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
       refused(schedule.scheduleId, runId, outcome.reason, outcome.message, new Date().toISOString());
       projectionChanged(database);
     }, (error: unknown) => console.error(JSON.stringify({ event: "schedule_run_failed", message: error instanceof Error ? error.message : String(error) })));
+    runs.add(run);
+    void run.finally(() => runs.delete(run));
   };
   const openState = (): string => openScheduleRuns(database).map((run) => `${run.runId}:${run.result}`).join(",");
   const tick = (): void => {
@@ -193,7 +196,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
   };
   const timer = setInterval(tick, 1_000);
   timer.unref();
-  return () => clearInterval(timer);
+  return async () => { clearInterval(timer); await Promise.allSettled(runs); };
 };
 
 /**

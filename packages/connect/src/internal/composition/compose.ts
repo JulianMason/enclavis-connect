@@ -23,7 +23,7 @@ import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
 import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
-import { compactOwnerDatabaseAfterStart } from "../persistence/owner-database-compaction.js";
+import { compactOwnerDatabase } from "../persistence/owner-database-compaction.js";
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -90,6 +90,7 @@ import { queryUsage } from "../projection/usage-query.js";
 import { recoverAttachSkills } from "../control/attach-skills.js";
 import { projectToolCallLog } from "../projection/tool-call-log.js";
 import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
+import { createHostLifetime } from "./host-lifetime.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -160,33 +161,24 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
-  boundServiceLogs(); setInterval(boundServiceLogs, 60 * 60_000).unref();
-  const lock = acquireOwnerLock(dataDirectory());
-  let database: OwnerDatabase;
-  try {
-    removeStaleControlSocket(controlSocketPath());
-    database = openOwnerDatabase();
-  } catch (error) {
-    lock.release();
-    throw error;
-  }
-  const credentials = holdCredentials(watchCredentialStore(createOsCredentialStore()));
-  const onePassword = createOnePasswordCredentialProvider(credentials);
-  const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
-  let oauthCallback: OAuthCallbackServer;
-  try {
-    oauthCallback = await startOAuthCallbackServer(oauth, oauth.pendingSubscriptionProfiles());
-  } catch (error) {
-    try { database.close(); } finally { lock.release(); }
-    throw error;
-  }
-  let packageHost: PackageExecutionHostV1 | undefined;
+  const lifetime = createHostLifetime();
+  boundServiceLogs();
+  const serviceLogs = setInterval(boundServiceLogs, 60 * 60_000).unref();
+  lifetime.own("service logs", () => clearInterval(serviceLogs));
   let agent: ModelEndpoint | undefined;
-  let browser: BrowserServer | undefined;
-  let control: ControlServer | undefined;
   let enclavis: EnclavisAuthorityAdapter | undefined;
-  let closed = false;
   try {
+    const lock = acquireOwnerLock(dataDirectory());
+    lifetime.own("owner lock", () => lock.release());
+    removeStaleControlSocket(controlSocketPath());
+    const database = openOwnerDatabase();
+    lifetime.own("owner database", () => database.close());
+    await compactOwnerDatabase(database);
+    const credentials = holdCredentials(watchCredentialStore(createOsCredentialStore()));
+    const onePassword = createOnePasswordCredentialProvider(credentials);
+    const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
+    const oauthCallback = await startOAuthCallbackServer(oauth, oauth.pendingSubscriptionProfiles());
+    lifetime.own("OAuth callback", () => oauthCallback.close());
     const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
     artifacts.reconcile();
     const executableIntegrations = new Map<string, ExecutableIntegrationRegistration>();
@@ -198,7 +190,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       source: { listEnabledExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database), listDesiredExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database, true) },
       onChildRetired: (binding, _reason) => markExecutableIntegrationsUnavailable(database.database, binding, new Date().toISOString()),
     });
-    packageHost = createdPackageHost;
+    // Keep the owner lock and database until every owned child has actually
+    // terminated. A failed Package-host close is retryable and must not
+    // release the serving identity while an executable child remains.
+    lifetime.own("Package host", () => createdPackageHost.close(), true);
     const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter(), executable: createExecutableIntegrationProtocolAdapter(executableIntegrations) });
     // Production is the shipped default; only an invalid override leaves hosted access unavailable.
     let hosted: { readonly deployment: string; readonly signInOrigin: string } | undefined;
@@ -230,7 +225,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);
-      enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName, () => projectionChanged(database.database));
+      const adapter = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName, () => projectionChanged(database.database));
+      enclavis = adapter;
+      lifetime.own("Enclavis account", () => adapter.close());
     }
     const remoteConnections: Connections = enclavis?.connections ?? { snapshot: async () => ({ schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", models: [], toolSources: [], generation: 0 }), prepare: async () => ({ schema: "ConnectionPlanV1", planId: "enclavis-unavailable", status: "rejected", reason: "not_authorized" }), apply: async () => ({ schema: "ConnectionResultV1", status: "rejected", planId: "enclavis-unavailable", reason: "unsupported_in_c0" }) };
     const connections = createFederatedConnections(localAuthority.connections, remoteConnections);
@@ -267,6 +264,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
         return connection === undefined ? undefined : readConnectionSecret(credentials, connection);
       },
     });
+    lifetime.own("channels", () => channels.close());
     const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
@@ -321,6 +319,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       addressFile: connectAgentAddressFile(),
     });
     agent = startedAgent;
+    lifetime.own("harness endpoint", () => startedAgent.close());
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.
@@ -335,12 +334,12 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     if (interrupted > 0) console.error(`Connect stopped while ${interrupted === 1 ? "one call was" : `${interrupted} calls were`} running. Check whether ${interrupted === 1 ? "it" : "they"} finished before running ${interrupted === 1 ? "it" : "them"} again.`);
     // Schedules start after the restart settled, so a run never meets a call the restart is still closing.
     relabelBuiltTools(database.database, new Date().toISOString());
-    startScheduleRunner(database.database, localCatalogue);
-    if (hosted !== undefined) startCatalogueFeed(hosted.deployment);
-    startEventSender(database.database, credentials);
-    await startTelemetryExport(database.database, credentials);
+    lifetime.own("schedules", startScheduleRunner(database.database, localCatalogue));
+    if (hosted !== undefined) lifetime.own("catalogue feed", startCatalogueFeed(hosted.deployment));
+    lifetime.own("event sender", startEventSender(database.database, credentials));
+    lifetime.own("telemetry export", await startTelemetryExport(database.database, credentials));
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.
-    startFollowingHarnessSettings(database.database);
+    lifetime.own("harness settings", startFollowingHarnessSettings(database.database));
     await packages.reconcile?.();
     // An attach approved before the stop still owes its harness the Skills it named.
     await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
@@ -349,13 +348,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections) };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue);
+    lifetime.own("browser server", () => startedBrowser.close());
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     enclavis?.startCatalogueServe({ database: database.database, catalogue: localCatalogue, artifacts });
     enclavis?.startWebhooks({ database: database.database, credentials });
-    browser = startedBrowser;
     const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
-    control = startedControl;
-    compactOwnerDatabaseAfterStart(database);
+    lifetime.own("control server", () => startedControl.close());
+    lifetime.own("grants", () => grants.revokeAll());
+    lifetime.started();
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
     void herdr.settleOpenCode().catch(() => undefined);
 
@@ -377,34 +377,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       oauthCallback,
       ...(enclavis === undefined ? {} : { enclavis }),
       lock,
-      close: async () => {
-        if (closed) return;
-        // Keep the owner lock and database until every owned child has actually
-        // terminated. A failed Package-host close is retryable and must not
-        // release the serving identity while an executable child remains.
-        grants.revokeAll();
-        const closings = await Promise.allSettled([channels.close(), startedControl.close(), startedBrowser.close(), startedAgent.close(), oauthCallback.close(), enclavis?.close() ?? Promise.resolve(), createdPackageHost.close()]);
-        const refused = closings.find((closing) => closing.status === "rejected");
-        if (refused !== undefined) throw refused.reason;
-        closed = true;
-        database.close();
-        lock.release();
-      },
+      close: () => lifetime.stop(),
     };
   } catch (error) {
     const startupError = error instanceof Error ? error : new Error("Connect startup failed");
-    if (control) await control.close().catch(() => undefined);
-    if (browser) await browser.close().catch(() => undefined);
-    if (agent) await agent.close().catch(() => undefined);
-    if (enclavis) await enclavis.close().catch(() => undefined);
-    await oauthCallback.close().catch(() => undefined);
-    if (packageHost) {
-      try { await packageHost.close(); }
-      catch (shutdownError) {
-        throw new ProductionStartupCleanupError(startupError, shutdownError instanceof Error ? shutdownError : new Error("Package host shutdown failed"), () => packageHost!.close().then(() => { database.close(); lock.release(); }));
-      }
+    try { await lifetime.stop(); }
+    catch (shutdownError) {
+      throw new ProductionStartupCleanupError(startupError, shutdownError instanceof Error ? shutdownError : new Error("Package host shutdown failed"), () => lifetime.stop());
     }
-    try { database.close(); } finally { lock.release(); }
     throw error;
   }
 };
