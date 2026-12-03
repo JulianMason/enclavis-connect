@@ -174,11 +174,11 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   useEffect(() => {
     if (!wantsShop || stocked.current === held) return;
     let live = true;
-    stocked.current = held;
     setNoShop(false);
+    /* Each read gives a new world, so the list counts as stocked only once an answer lands. */
     void shopFor(world).then(
-      (got) => { if (live) setShop(got); },
-      () => { if (live) setNoShop(true); },
+      (got) => { if (live) { stocked.current = held; setShop(got); } },
+      () => { if (live) { stocked.current = held; setNoShop(true); } },
     );
     return () => { live = false; };
   }, [wantsShop, held, world]);

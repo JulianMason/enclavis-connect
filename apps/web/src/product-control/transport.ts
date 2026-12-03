@@ -258,7 +258,7 @@ const tauriTransport = (): ControlTransport => {
     exportUsage: async (name, body, mediaType) => {
       try {
         const result = await invoke("connect_usage_export", { name, body, mediaType });
-        if (result === "saved" || result === "cancelled") return result;
+        if (result === "saved") return result;
         throw new Error("invalid usage export result");
       }
       catch (error) {

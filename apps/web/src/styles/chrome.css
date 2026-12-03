@@ -137,3 +137,5 @@ button.well:hover { border-color: var(--ink3); }
 .unavailable-acts { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
 .unavailable-note { color: var(--warn); }
 .unavailable-code { margin-top: 4px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; letter-spacing: 0.02em; color: var(--ink3); opacity: 0.8; }
+/* Sheets drawn outside the window's tree hide with it while the service cannot be reached. */
+body[data-outage] > :not(#root) { display: none; }

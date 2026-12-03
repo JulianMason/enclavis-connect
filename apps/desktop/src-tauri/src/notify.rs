@@ -23,7 +23,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, Runtime};
 
 const ID_LIMIT: usize = 200;
@@ -33,6 +33,10 @@ const LOG_LIMIT: u64 = 256 * 1024;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 /// The notice that says a pressed approval was already answered.
 const ANSWERED_ALREADY: &str = "approval-answered-already";
+/// How long that notice stays before Connect takes it away; no item waits under it to clear it.
+const ANSWERED_SHOWN: Duration = Duration::from_secs(30);
+/// When that notice went up.
+static ANSWERED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 /// Items whose notice did not reach the person, such as a failed post or an answer that did not land, to post again while they wait.
 static LOST: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -99,7 +103,9 @@ fn waiting_approval(invocation: &str) -> Option<Option<serde_json::Value>> {
 fn answered_already(id: &str) {
     log(&format!("not answered {id}: it was already answered, nothing changed"));
     mac::remove(id);
-    mac::post(ANSWERED_ALREADY, "That approval was already answered", "Nothing changed.", &[]);
+    if mac::post(ANSWERED_ALREADY, "That approval was already answered", "Nothing changed.", &[]) {
+        if let Ok(mut at) = ANSWERED_AT.lock() { *at = Some(Instant::now()); }
+    }
 }
 
 /// The answer did not land: the notice comes again while the approval waits.
@@ -188,6 +194,7 @@ fn watch<R: Runtime>(app: &AppHandle<R>) {
     loop {
         mac::check_allowed();
         if let Ok(mut lost) = LOST.lock() { for id in lost.drain(..) { posted.remove(&id); } }
+        if let Ok(mut at) = ANSWERED_AT.lock() { if at.is_some_and(|posted| posted.elapsed() >= ANSWERED_SHOWN) { *at = None; mac::remove(ANSWERED_ALREADY); } }
         let count = posted.len();
         if let Some(now) = waiting() {
             let said = |notice: &Notice| format!("{}\n{}\n{}", notice.title, notice.body, notice.actions.join(" "));

@@ -207,12 +207,6 @@ fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
     invoke_sidecar_process(sidecar, args, data_dir()?, socket_path()?, Some(conductor_runtime_directory(app)?))
 }
 
-#[tauri::command]
-fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
-    let args = lifecycle_args(&action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?;
-    invoke_sidecar(&app, args)
-}
-
 /// Runs one piece of window work on the macOS main thread and waits for it,
 /// from a command that runs off that thread.
 fn on_main_thread<T: Send + 'static>(app: &AppHandle, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
@@ -305,24 +299,7 @@ fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Va
     }
     if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
         let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;
-        if connect_lifecycle(app, action.to_string()).is_err() {
-            let status_body = serde_json::json!({ "schema": "connect.control.v1", "actionId": "product.status", "operation": "query", "input": {} }).to_string();
-            let running = control_post_request("/v1/control/action", &status_body)
-                .and_then(|request| control_request_within(&request, Duration::from_secs(2)))
-                .is_ok();
-            let terminal = if running { "ready" } else { "stopped" };
-            let reason = if action == "restart" { "restart_failed" } else if action == "start" { "start_failed" } else if action == "rollback" { "rollback_failed" } else { "stop_failed" };
-            return Ok(serde_json::json!({
-                "schema": "LifecycleAcceptedV1",
-                "action": action,
-                "terminal": terminal,
-                "status": "failed",
-                "reason": reason,
-                "recovery": if running { "retry" } else { "start" }
-            }));
-        }
-        let terminal = if action == "stop" { "stopped" } else if action == "start" || action == "restart" || action == "rollback" { "ready" } else { "settling" };
-        return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal }));
+        return service_state::lifecycle_reply(&app, action);
     }
     let body = serde_json::to_string(&envelope).map_err(|_| "invalid Product Control envelope".to_string())?;
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
@@ -443,19 +420,21 @@ pub fn run() {
             control_client::hold_seat();
             input_gate::watch(&window);
             if let Err(error) = tray::install(app.handle()) { eprintln!("Connect could not add its menu bar item: {error}"); }
-            if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
-                if let Err(error) = invoke_sidecar(&app.handle(), &["start"]) {
-                    eprintln!("Connect startup failed; showing the diagnostic window: {error}");
-                }
-            }
-            if let Some(action) = C0_LIFECYCLE_ACTION.get() {
-                let args = lifecycle_args(action).ok_or_else(|| std::io::Error::other("unsupported C0 lifecycle action"))?;
-                if let Err(error) = invoke_sidecar(&app.handle(), args) {
-                    eprintln!("Connect lifecycle failed; showing the diagnostic window: {error}");
-                }
-            }
+            let c0_action = C0_LIFECYCLE_ACTION.get();
+            if c0_action.is_some_and(|action| lifecycle_args(action).is_none()) { return Err(std::io::Error::other("unsupported C0 lifecycle action").into()); }
             window.show().map_err(std::io::Error::other)?;
             window.set_focus().map_err(std::io::Error::other)?;
+            // The service starts behind the window, which says it is starting until it answers.
+            let handle = app.handle().clone();
+            let starts = sidecar_path(&handle).map(|path| path.exists()).unwrap_or(false);
+            std::thread::spawn(move || {
+                if starts {
+                    if let Err(error) = service_state::run_lifecycle(&handle, "start") { eprintln!("Connect startup failed; showing the diagnostic window: {error}"); }
+                }
+                if let Some(action) = c0_action {
+                    if let Err(error) = service_state::run_lifecycle(&handle, action) { eprintln!("Connect lifecycle failed; showing the diagnostic window: {error}"); }
+                }
+            });
             Ok(())
         })
         // The web view does not always say when its window is looked at again,
@@ -467,7 +446,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, presence::connect_touch_id, presence::connect_set_touch_id, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_reset, service_state::connect_open_log, service_state::connect_relaunch, service_state::connect_quit, terminal_window::connect_show_terminal, screen_window::connect_open_screen, deep_link::connect_take_link, notify::connect_take_notification, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![service_state::connect_lifecycle, connect_control, presence::connect_touch_id, presence::connect_set_touch_id, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_reset, service_state::connect_open_log, service_state::connect_relaunch, service_state::connect_quit, terminal_window::connect_show_terminal, screen_window::connect_open_screen, deep_link::connect_take_link, notify::connect_take_notification, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

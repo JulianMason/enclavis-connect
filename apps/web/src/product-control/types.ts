@@ -22,6 +22,19 @@ export interface ControlSession {
   readonly generation: number;
 }
 
+/** Where a lifecycle change left the service. The Mac app sends stopped, ready or settling; the browser page sends settling. */
+export type LifecycleTerminal = "stopped" | "ready" | "settling";
+/** The answer to product.lifecycle. A failed change says where the service is now and why. */
+export interface LifecycleAcceptedV1 {
+  readonly schema: "LifecycleAcceptedV1";
+  readonly action: string;
+  readonly terminal: LifecycleTerminal;
+  readonly status?: "failed";
+  readonly reason?: string;
+}
+/** What the Mac app says, as a connect-lifecycle event, while it starts or stops the service. */
+export interface LifecyclePhaseV1 { readonly action: string; readonly phase: "begun" | "settled" }
+
 export type ProductStatus = ControlStatusV1;
 export type ProductProjection = ProductProjectionV1;
 
@@ -34,7 +47,7 @@ export interface ControlTransport {
   prepareSkillImport(): Promise<unknown>;
   /** Saves a bounded usage export through the active host. Desktop owns the
    * native destination picker; the browser uses its ordinary download path. */
-  exportUsage(name: string, body: string, mediaType: "text/csv" | "application/json"): Promise<"saved" | "cancelled">;
+  exportUsage(name: string, body: string, mediaType: "text/csv" | "application/json"): Promise<"saved">;
   openAuthorization(url: string): Promise<boolean>;
   /** Desktop only: why the service does not answer, and the ways to bring it back. */
   readonly service?: {
