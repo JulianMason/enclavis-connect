@@ -247,12 +247,11 @@ function Timetable({ initial, schema: toolSchema, actions, harnesses, only, even
 }
 
 /** A webhook trigger's address and secret, shown once. Connect keeps the secret in the Keychain and never shows it again. */
-function WebhookKey({ changed, reachable, onClose }: { changed: ScheduleChangedV1; reachable?: string; onClose: () => void }) {
+function WebhookKey({ changed, onClose }: { changed: ScheduleChangedV1; onClose: () => void }) {
   return (
     <div className="sched-form" role="status">
       <p className="k-said">Send a POST with a JSON body to this address, signed with this secret the Standard Webhooks way. The secret shows only now.</p>
       <div className="sched-line"><span className="k-name">Address</span><CopyName name={changed.address!} label="Copy address" /></div>
-      {reachable ? <div className="sched-line"><span className="k-name">Public address</span><CopyName name={reachable} label="Copy public address" /></div> : null}
       <div className="sched-line"><span className="k-name">Signing secret</span><CopyName name={changed.secret!} label="Copy secret" /></div>
       <div className="note-acts"><button type="button" className="pill" onClick={onClose}>Done</button></div>
     </div>
@@ -304,7 +303,7 @@ function Row({ schedule, schema, actions, events, unavailable, setup, onChange, 
           {schedule.runs.length > 0 ? <button type="button" className="a-more" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
         </div>
       )}
-      {key ? <WebhookKey changed={key} {...(schedule.public ? { reachable: schedule.public.address } : {})} onClose={() => setKey(null)} /> : null}
+      {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}
       {past ? <ul className="sched-runs">{schedule.runs.map((run, at) => <RunLine key={at} run={run} />)}</ul> : null}
     </li>
   );
