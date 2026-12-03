@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { listBuiltTools } from "../internal/persistence/built-tool-store.js";
+import { addDelivery, addEventHook, removeEventHook, renewSubscription } from "../internal/persistence/event-hook-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { durationWords, TRUST, trustAmount } from "../internal/trust/trust-settings.js";
 import { eventAddress } from "./event-hooks.js";
@@ -94,8 +95,8 @@ export const harnessEvents = async (database: DatabaseSync, credentials: Credent
   if (existing === undefined) {
     const mine = (database.prepare("SELECT COUNT(*) AS count FROM event_hooks WHERE agent_id = ? AND status = 'on' AND (expires_at IS NULL OR expires_at > ?)").get(agentId, at) as { count: number }).count;
     if (mine >= MOST) return no(`This harness already has ${MOST} subscriptions. Unsubscribe from one first.`);
-    database.prepare("INSERT INTO event_hooks (hook_id, address, events_json, status, created_at, updated_at, agent_id, expires_at) VALUES (?, ?, ?, 'on', ?, ?, ?, ?)").run(hookId, address, key!, at, at, agentId, expires);
-  } else database.prepare("UPDATE event_hooks SET expires_at = ?, updated_at = ? WHERE hook_id = ?").run(expires, at, hookId);
+    addEventHook(database, hookId, address, key!, at, agentId, expires);
+  } else renewSubscription(database, hookId, expires, at);
   let made: string | undefined;
   if (typeof secret === "string") await keepWebhookSecret(credentials, hookId, secret);
   else if (existing === undefined) made = await issueWebhookSecret(credentials, hookId);
@@ -104,9 +105,7 @@ export const harnessEvents = async (database: DatabaseSync, credentials: Credent
 };
 
 const endHook = async (database: DatabaseSync, credentials: CredentialStore, hookId: string, why: string, at: string): Promise<void> => {
-  database.prepare("UPDATE event_hooks SET status = 'removed', updated_at = ? WHERE hook_id = ?").run(at, hookId);
-  database.prepare("UPDATE event_deliveries SET status = 'failed', error = ?, next_try_at = NULL, updated_at = ? WHERE hook_id = ? AND status = 'waiting'").run(why, at, hookId);
-  await forgetWebhookSecret(credentials, hookId);
+  if (removeEventHook(database, hookId, why, at)) await forgetWebhookSecret(credentials, hookId);
 };
 
 /** Ends each harness subscription whose time ran out, and what still waited to go to it. */
@@ -119,7 +118,6 @@ export const endExpiredSubscriptions = async (database: DatabaseSync, credential
 /** Queues one event for each harness subscription that selects it and whose harness may hear it. */
 export const queueForHarnesses = (database: DatabaseSync, row: ToolEventRow, at: string): boolean => {
   const hooks = database.prepare("SELECT hook_id, agent_id, events_json, created_at FROM event_hooks WHERE agent_id IS NOT NULL AND status = 'on' AND (expires_at IS NULL OR expires_at > ?)").all(at) as Array<{ hook_id: string; agent_id: string; events_json: string; created_at: string }>;
-  const add = database.prepare("INSERT INTO event_deliveries (hook_id, event_id, name, body, status, attempts, next_try_at, response_status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'waiting', 0, ?, NULL, NULL, ?, ?) ON CONFLICT DO NOTHING");
   let added = false;
   for (const hook of hooks) {
     const [name, selector] = JSON.parse(hook.events_json) as [string, string];
@@ -128,7 +126,7 @@ export const queueForHarnesses = (database: DatabaseSync, row: ToolEventRow, at:
     const tool = row.tool_name;
     const body = JSON.stringify({ eventId: row.event_id, name, timestamp: row.occurred_at, data: name === ANY_EVENT ? { tool, event: tool === "connect" ? row.name : row.name.slice(tool.length + 1), data } : data, cursor: null });
     if (body.length > 300_000) continue;
-    added = add.run(hook.hook_id, row.event_id, row.name, body, at, at, at).changes === 1 || added;
+    added = addDelivery(database, hook.hook_id, row.event_id, row.name, body, at) || added;
   }
   return added;
 };

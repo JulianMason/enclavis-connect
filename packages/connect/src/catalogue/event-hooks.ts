@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { EventDeliveryV1, EventHookChangeV1, EventHookNameV1, EventHooksReadV1 } from "../contracts/built-tool-types.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { addDelivery, addEventHook, dueDeliveries, moveEventHook, removeEventHook, settleDelivery, waitingFloor, type DueDelivery } from "../internal/persistence/event-hook-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { sendOutbound } from "../internal/upstream/http-request.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
@@ -52,16 +53,15 @@ export const changeEventHook = async (database: DatabaseSync, credentials: Crede
     if ((database.prepare("SELECT COUNT(*) AS count FROM event_hooks WHERE status <> 'removed' AND agent_id IS NULL").get() as { count: number }).count >= 20) return "Twenty addresses already receive events. Remove one first.";
     const hookId = randomUUID();
     const secret = await issueWebhookSecret(credentials, hookId);
-    database.prepare("INSERT INTO event_hooks (hook_id, address, events_json, status, created_at, updated_at) VALUES (?, ?, ?, 'on', ?, ?)").run(hookId, address, JSON.stringify(events), at, at);
+    addEventHook(database, hookId, address, JSON.stringify(events), at);
     return { hookId, secret };
   }
   const hook = database.prepare("SELECT hook_id, status FROM event_hooks WHERE hook_id = ? AND status <> 'removed' AND agent_id IS NULL").get(change.hookId ?? "") as { hook_id: string; status: string } | undefined;
   if (hook === undefined) return "This address changed. Look again.";
   if (change.op === "new_secret") return { hookId: hook.hook_id, secret: await issueWebhookSecret(credentials, hook.hook_id) };
-  const status = change.op === "pause" ? "paused" : change.op === "resume" ? "on" : "removed";
-  database.prepare("UPDATE event_hooks SET status = ?, updated_at = ? WHERE hook_id = ?").run(status, at, hook.hook_id);
+  if (change.op === "pause" || change.op === "resume") moveEventHook(database, hook.hook_id, change.op, at);
   // Removing an address ends what still waits to go there, and its secret.
-  if (status === "removed") { database.prepare("UPDATE event_deliveries SET status = 'failed', error = 'You removed this address.', next_try_at = NULL, updated_at = ? WHERE hook_id = ? AND status = 'waiting'").run(at, hook.hook_id); await forgetWebhookSecret(credentials, hook.hook_id); }
+  else if (removeEventHook(database, hook.hook_id, "You removed this address.", at)) await forgetWebhookSecret(credentials, hook.hook_id);
   return { hookId: hook.hook_id };
 };
 
@@ -76,6 +76,7 @@ export const changeEventHook = async (database: DatabaseSync, credentials: Crede
 export const startEventSender = (database: DatabaseSync, credentials: CredentialStore): (() => Promise<void>) => {
   let since = new Date(Date.now() - 300_000).toISOString();
   const sending = new Map<number, Promise<void>>();
+  let floor = 0;
   const router = eventRouter(database, (row) => { if (queueForHarnesses(database, row, new Date().toISOString())) projectionChanged(database); });
   let ending: Promise<void> | undefined;
   const queue = (now: number): void => {
@@ -83,19 +84,17 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
     // Read back a little before the last look, since a row may land with a time just before it; the unique key tells each one once.
     const events = hooks.length === 0 ? [] : personEventsSince(database, new Date(Date.parse(since) - 120_000).toISOString());
     since = new Date(now).toISOString();
-    const add = database.prepare("INSERT INTO event_deliveries (hook_id, event_id, name, body, status, attempts, next_try_at, response_status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'waiting', 0, ?, NULL, NULL, ?, ?) ON CONFLICT DO NOTHING");
     let added = false;
     for (const hook of hooks) {
       const wanted = JSON.parse(hook.events_json) as string[];
       for (const event of events.filter((item) => item.at > hook.created_at && wanted.includes(item.name))) {
         const body = JSON.stringify({ type: event.name, timestamp: event.at, data: { title: event.title, ...event.data } });
-        added = add.run(hook.hook_id, event.key, event.name, body, since, since, since).changes === 1 || added;
+        added = addDelivery(database, hook.hook_id, event.key, event.name, body, since) || added;
       }
     }
     if (added) projectionChanged(database);
   };
-  type Due = { delivery_id: number; hook_id: string; event_id: string; body: string; attempts: number; address: string; agent_id: string | null };
-  const send = async (row: Due): Promise<void> => {
+  const send = async (row: DueDelivery): Promise<void> => {
     const at = (): string => new Date().toISOString();
     let status: number | undefined;
     let error: string | undefined;
@@ -115,9 +114,8 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
     // 410 Gone and 413 Too large end this delivery at once, as they do in Executor.
     const gaveUp = error !== undefined && (status === 410 || status === 413 || attempts >= MOST_TRIES);
     const next = error === undefined || gaveUp ? null : new Date(Date.now() + Math.min(FIRST_RETRY_MS * 2 ** (attempts - 1), LAST_RETRY_MS)).toISOString();
-    database.prepare("UPDATE event_deliveries SET status = ?, attempts = ?, response_status = ?, error = ?, next_try_at = ?, updated_at = ? WHERE delivery_id = ?")
-      .run(error === undefined ? "delivered" : gaveUp ? "failed" : "waiting", attempts, status ?? null, error ?? null, next, at(), row.delivery_id);
-    projectionChanged(database);
+    // A try that lost to a removal keeps the removal's ending.
+    if (settleDelivery(database, row, error === undefined ? "delivered" : gaveUp ? "failed" : "waiting", status ?? null, error ?? null, next, at())) projectionChanged(database);
   };
   const tick = (): void => {
     try {
@@ -126,7 +124,8 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
       router.tick(now);
       ending ??= endExpiredSubscriptions(database, credentials, now).catch((cause: unknown) => console.error(JSON.stringify({ event: "subscription_end_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => { ending = undefined; });
       const iso = new Date(now).toISOString();
-      const due = database.prepare("SELECT d.delivery_id, d.hook_id, d.event_id, d.body, d.attempts, h.address, h.agent_id FROM event_deliveries d JOIN event_hooks h ON h.hook_id = d.hook_id WHERE d.status = 'waiting' AND h.status = 'on' AND (h.expires_at IS NULL OR h.expires_at > ?) AND d.next_try_at <= ? ORDER BY d.delivery_id LIMIT 20").all(iso, iso) as Due[];
+      floor = waitingFloor(database, floor);
+      const due = dueDeliveries(database, floor, iso);
       for (const row of due.filter((item) => !sending.has(item.delivery_id))) {
         sending.set(row.delivery_id, send(row).catch((cause: unknown) => console.error(JSON.stringify({ event: "event_delivery_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => sending.delete(row.delivery_id)));
       }
