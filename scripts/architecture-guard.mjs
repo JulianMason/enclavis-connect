@@ -69,6 +69,31 @@ for (const file of sourceFiles) {
   if (file.rel.startsWith("tests/") && !seamTests.includes(file.rel) && !c2SeamTests.has(file.rel) && (/\/src\/internal\//.test(file.content) || /empty-owner/.test(file.content) || /packages\/connect\/src\/(connections|catalogue|agent-access|packages)\//.test(file.content))) failures.push(`${file.rel}: ordinary conformance test enters a source/private seam`);
   if (file.rel.includes("/src/") && /@enclavis\/connect\/daemon|from ["'][^"']*\/daemon["']/.test(file.content) && file.rel !== "apps/daemon/src/main.ts") failures.push(`${file.rel}: daemon is a forbidden public/import surface`);
 }
+// Only the owner database module writes the owner database. Every other writing SQLite opener names what it opens.
+const writingOpeners = new Map([
+  ["packages/connect/src/internal/persistence/owner-database.ts", "the owner database"],
+  ["packages/connect/src/internal/persistence/owner-database-compaction.ts", "the owner database for VACUUM, which changes no rows"],
+  ["packages/connect/src/internal/persistence/built-tool-data.ts", "built tool data files"],
+  ["packages/connect/src/internal/persistence/migrations.ts", "the in-memory canonical schema"],
+  ["packages/connect/src/internal/lifecycle/owner-lock.ts", "the owner lock file"],
+  ["apps/daemon/src/lifecycle.ts", "the lifecycle lock file"],
+  ["scripts/sqlite-owner-probe.mjs", "the owner lock file"],
+]);
+const openerArguments = (content, from) => {
+  let depth = 0;
+  for (let index = from; index < content.length; index++) {
+    if (content[index] === "(") depth++;
+    else if (content[index] === ")" && --depth === 0) return content.slice(from, index + 1);
+  }
+  return content.slice(from);
+};
+for (const file of sourceFiles) {
+  if (file.rel.startsWith("tests/") || file.rel === "scripts/architecture-guard.mjs" || writingOpeners.has(file.rel)) continue;
+  for (const opener of file.content.matchAll(/new\s+(?:[\w$]+\.)?DatabaseSync\s*(?=\()/g)) {
+    if (!/readOnly:\s*true\s*[,}]/.test(openerArguments(file.content, opener.index + opener[0].length).replace(/\?\s*\{\s*readOnly:\s*true\s*\}/g, ""))) failures.push(`${file.rel}: opens a writing SQLite connection; only the owner database module may write the owner database`);
+  }
+  if (/\bopenOwnerDatabase\s*\(/.test(file.content) && file.rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`${file.rel}: opens the owner database outside the composition root`);
+}
 const compositionEntrants = sourceFiles.filter(({ rel: path, content }) => path !== "scripts/architecture-guard.mjs" && path !== "tests/conformance/guards.test.ts" && /from ["'][^"']*internal\/composition\//.test(content)).map((file) => file.rel).filter((path) => path !== "packages/connect/src/internal/composition/compose.ts");
 for (const entrant of compositionEntrants) if (!["apps/daemon/src/main.ts", "tests/conformance/composition.test.ts", "tests/conformance/composition-executable-candidates.test.ts"].includes(entrant)) failures.push(`${entrant}: only the daemon and dedicated composition test may enter composition`);
 const packageJson = JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8"));
