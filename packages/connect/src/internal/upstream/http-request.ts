@@ -3,6 +3,7 @@ import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
 import { isIP } from "node:net";
+import { performance } from "node:perf_hooks";
 import { TLSSocket } from "node:tls";
 import { upstreamMark } from "./call-trace.js";
 import { outboundAgent } from "./outbound-proxy.js";
@@ -24,6 +25,8 @@ export class OutboundTransportError extends Error {
   get code(): string | undefined { return (this.cause as NodeJS.ErrnoException | undefined)?.code; }
 }
 
+/** A step slower than this is logged with every step's time, so a stall names its step. */
+const slowPhaseMs = 2_000;
 const coded = (message: string, code: string): Error => Object.assign(new Error(message), { code });
 
 /**
@@ -144,6 +147,17 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     const started = Date.now();
     const host = target.hostname.replace(/^\[|\]$/g, "");
     let phase: OutboundPhase = isIP(host) === 0 ? "lookup" : "connect";
+    // How long each step took, kept to name the step of a slow call. The
+    // loop's busy share over the call tells a blocked daemon from a slow network.
+    const spent: Partial<Record<OutboundPhase, number>> = {};
+    let phaseStarted = started;
+    const loopAtStart = performance.eventLoopUtilization();
+    const enter = (next: OutboundPhase): void => { const now = Date.now(); spent[phase] = now - phaseStarted; phase = next; phaseStarted = now; };
+    const noteSlow = (outcome: "answered" | "failed"): void => {
+      if (phase !== "response_head") spent[phase] = Date.now() - phaseStarted;
+      if (quiet || !Object.values(spent).some((ms) => ms > slowPhaseMs)) return;
+      console.error(JSON.stringify({ event: "outbound_slow_phase", host, outcome, phaseMs: spent, loopBusy: Number(performance.eventLoopUtilization(loopAtStart).utilization.toFixed(2)) }));
+    };
     const traced = quiet ? undefined : upstreamMark();
     const send = target.protocol === "https:" ? secureRequest : insecureRequest;
     // Several standards-compliant public APIs (notably GitHub's published
@@ -178,7 +192,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         ...(requireCheckedAddress !== undefined ? { agent: agent ?? false, lookup: publicLookup } : { agent }),
       },
       (response) => {
-        phase = "response_head";
+        enter("response_head");
         const received: Record<string, string> = {};
         for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
         // The bytes are kept as they arrived and read as text once, at the end.
@@ -202,6 +216,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
           settled = true;
           clearTimeout(deadline);
           clearTimeout(ceiling);
+          noteSlow("answered");
           traced?.({ status: response.statusCode ?? 0 });
           resolve({ status: response.statusCode ?? 0, headers: received, body: value, ...(media === undefined ? {} : { media }) });
         };
@@ -270,6 +285,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
       const notPublic = (error as NodeJS.ErrnoException).code === "ENOTPUBLIC";
       const failed = new OutboundTransportError(error.message, sent ? "possibly_sent" : "not_sent", error, notPublic ? "address_not_public" : undefined, phase);
       traced?.({ code: failed.code ?? "none", phase });
+      noteSlow("failed");
       if (!quiet) console.error(JSON.stringify({ event: "outbound_transport_failed", host, phase, code: failed.code ?? "none", dispatch: failed.dispatch, elapsedMs: Date.now() - started }));
       reject(failed);
     }
@@ -294,10 +310,10 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     request.on("error", fail);
     request.once("socket", (socket) => {
       // A kept socket is already open and secure.
-      if (!socket.connecting) { phase = "request_written"; return; }
-      socket.once("lookup", (error: Error | null) => { if (error === null) phase = "connect"; });
-      socket.once("connect", () => { phase = socket instanceof TLSSocket ? "secure_connect" : "request_written"; });
-      socket.once("secureConnect", () => { phase = "request_written"; });
+      if (!socket.connecting) { enter("request_written"); return; }
+      socket.once("lookup", (error: Error | null) => { if (error === null) enter("connect"); });
+      socket.once("connect", () => { enter(socket instanceof TLSSocket ? "secure_connect" : "request_written"); });
+      socket.once("secureConnect", () => { enter("request_written"); });
     });
     stop?.addEventListener("abort", () => { request.destroy(coded("the call was stopped", "stopped")); }, { once: true });
 
