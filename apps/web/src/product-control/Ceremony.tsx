@@ -171,7 +171,7 @@ const intentTitle = (intent: ProductIntent): string => {
 
 /* The button says the thing it does. A plan sign in is named for the service
    people know, not the provider record behind it. */
-const BRAND: Record<keyof typeof OAUTH_SUBSCRIPTIONS, string> = { claude_subscription: "Claude", codex_subscription: "ChatGPT", xai_grok: "Grok" };
+const BRAND: Record<keyof typeof OAUTH_SUBSCRIPTIONS, string> = { claude_subscription: "Claude", codex_subscription: "ChatGPT", xai_grok: "Grok", kimi_code: "Kimi Code" };
 const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS | undefined): string => {
   switch (intent.kind) {
     case "add_model": return plan ? `Sign in with ${BRAND[plan]}` : "Connect";

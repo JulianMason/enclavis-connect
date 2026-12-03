@@ -22,7 +22,7 @@ export interface Place {
   /** How Connect talks to it when that is not the OpenAI shape. */
   wire?: "anthropic_api" | "gemini_api";
   /** The plan sign in Connect can run for it. */
-  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok";
+  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok" | "kimi_code";
   /** Why Connect cannot add it from here, in the owner's words. */
   unavailable?: string;
   /** The shelf it stands on. Written by SHELVES, never by hand. */
@@ -69,7 +69,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
       kit: [["grok-4", "256k"], ["grok-4-fast", "2M"], ["grok-code-fast-1", "256k"]] },
     { name: "DeepSeek", logo: "deepseek.svg", note: "Needs a key", address: "https://api.deepseek.com/v1", cost: "$1.68 per million output tokens",
       kit: [["deepseek-chat", "128k"], ["deepseek-reasoner", "128k"]] },
-    { name: "Moonshot AI", logo: "moonshot.svg", note: "Needs a key", address: "https://api.moonshot.ai/v1", also: "kimi", cost: "$2.50 per million output tokens",
+    { name: "Moonshot AI", logo: "moonshot.svg", note: "Key or plan", address: "https://api.moonshot.ai/v1", signIn: "kimi_code", also: "kimi code", plan: "Kimi Code", cost: "$2.50 per million output tokens",
       kit: [["kimi-k2", "256k"], ["kimi-k2-turbo", "256k"], ["moonshot-v1-128k", "128k"]] },
     { name: "Z.AI", logo: "zhipu.svg", note: "Needs a key", address: "https://api.z.ai/api/paas/v4", also: "glm zhipu", cost: "$1.90 per million output tokens",
       kit: [["glm-4.6", "200k"], ["glm-4.5-air", "128k"], ["glm-4.5v", "64k"]] },
