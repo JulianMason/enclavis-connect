@@ -47,14 +47,17 @@ const daemonDiagnostics = (runtime: ProductProjectionRuntime, store: Awaited<Ret
   };
 };
 
+// An empty page carries revision 0 by contract, which says nothing about the catalogue, so only two pages that both carry a revision can disagree.
+const revisionsDisagree = (models: ProductControlCatalogueSearchPageV1, tools: ProductControlCatalogueSearchPageV1): boolean => models.status !== "empty" && tools.status !== "empty" && models.authorityRevision !== tools.authorityRevision;
+
 const catalogueSnapshot = (models: ProductControlCatalogueSearchPageV1, tools: ProductControlCatalogueSearchPageV1): CatalogueSnapshotV1 => {
   if (models.status === "empty" && tools.status === "empty") return { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [], modelCount: 0, toolCount: 0 };
   if (models.status === "degraded" || tools.status === "degraded") return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: Math.max(models.authorityRevision, tools.authorityRevision), models: models.items, tools: tools.items, modelCount: models.total, toolCount: tools.total, degradation: models.status === "degraded" ? models.degradation : tools.status === "degraded" ? tools.degradation : "stale_projection" };
-  if (models.status === "catalogue_changed" || tools.status === "catalogue_changed" || models.authorityRevision !== tools.authorityRevision) return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: Math.max(models.authorityRevision, tools.authorityRevision), models: [], tools: [], modelCount: 0, toolCount: 0, degradation: "stale_projection" };
+  if (models.status === "catalogue_changed" || tools.status === "catalogue_changed" || revisionsDisagree(models, tools)) return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: Math.max(models.authorityRevision, tools.authorityRevision), models: [], tools: [], modelCount: 0, toolCount: 0, degradation: "stale_projection" };
   return {
     schema: "CatalogueSnapshotV1",
     status: "ready",
-    authorityRevision: models.authorityRevision,
+    authorityRevision: Math.max(models.authorityRevision, tools.authorityRevision),
     models: models.items,
     tools: tools.items,
     modelCount: models.total,
@@ -113,7 +116,7 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
       : { schema: "SearchPageV1", status: "ready", items: page.items, nextCursor: page.nextCursor, total: page.total, authorityRevision: page.authorityRevision };
     const modelPage = settle(modelResult);
     const toolPage = settle(toolResult);
-    const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded" || channels.status === "degraded";
+    const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || revisionsDisagree(modelPage, toolPage) || agentSnapshot.status === "degraded" || channels.status === "degraded";
     const accountProjection = { ...enclavisAccount, hostedImpact: hostedImpact(enclavisConnections) };
     // An agent that is only installed is a fact about this machine, not
     // something the owner set up. Connect finds Codex on a laptop that has
