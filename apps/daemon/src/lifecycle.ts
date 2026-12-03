@@ -107,8 +107,10 @@ const c0HandoffResultPath = (): string | undefined => {
   if (candidate !== join(dataDirectory(), "c0-lifecycle-handoff.json")) throw new Error("C0 lifecycle handoff result must stay at the owned diagnostic path");
   return candidate;
 };
-/** The owner's pick of a kept version, made with `lifecycle upgrade`. */
+/** The owner's pick of a kept version, made with `lifecycle upgrade`. Every other store follows it. */
 const chosenPath = () => join(dataDirectory(), "runtime", "chosen.json");
+/** A switch that has started and not yet finished: written before any store moves, cleared after all have. */
+const switchIntentPath = () => join(dataDirectory(), "runtime", "switching.json");
 /**
  * The version the service runs: the owner's pick while it is kept and this build
  * is one of the two it was picked between, else this build. A build outside that
@@ -140,7 +142,6 @@ const conductorSourceManifestPath = () => join(conductorSourceDirectory(), "cond
 // lifetime BEGIN EXCLUSIVE lease in connectd-owner.sqlite.
 const markerPath = () => connectDataMarkerPath(dataDirectory());
 const lifecycleLockPath = () => connectDataLifecycleLockPath(dataDirectory());
-export const launchAgentTemporaryPath = (path: string): string => `${path}.tmp-${process.pid}`;
 const launchAgentTemporaryPattern = (): RegExp => new RegExp(`^${launchAgentPath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.tmp-\\d+$`);
 export const isConnectOwnedLaunchAgentPath = (path: string): boolean => path === launchAgentPath() || launchAgentTemporaryPattern().test(path);
 
@@ -210,6 +211,21 @@ const validateConductorSource = (): void => {
   if (manifest.schema !== "ConductorRuntimeManifestV1" || manifest.fileName !== "conductor-runtime.cjs" || typeof manifest.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.sha256)) throw new Error("Conductor runtime source manifest is invalid");
   if (!existsSync(conductorSourcePath()) || !lstatSync(conductorSourcePath()).isFile() || fileSha(conductorSourcePath()) !== manifest.sha256) throw new Error("Conductor runtime source does not match its manifest");
 };
+/**
+ * Replaces `destination` whole: `write` fills a temporary beside it and a rename puts it in place,
+ * so a reader sees the old file or the new one, never part of one. A failed write leaves nothing behind.
+ */
+const replaceFile = async (destination: string, write: (temporary: string) => unknown): Promise<void> => {
+  const temporary = `${destination}.tmp-${process.pid}`;
+  removePath(temporary);
+  try {
+    await write(temporary);
+    renameSync(temporary, destination);
+  } catch (error) {
+    removePath(temporary);
+    throw error;
+  }
+};
 const installStableConductor = async (): Promise<boolean> => {
   mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
   validateConductorSource();
@@ -217,9 +233,7 @@ const installStableConductor = async (): Promise<boolean> => {
   const manifest = installedConductorManifestPath();
   if (existsSync(runtime) && lstatSync(runtime).isFile() && existsSync(manifest) && lstatSync(manifest).isFile() && fileSha(runtime) === fileSha(conductorSourcePath()) && fileSha(manifest) === fileSha(conductorSourceManifestPath())) return false;
   for (const [source, destination] of [[conductorSourcePath(), runtime], [conductorSourceManifestPath(), manifest]] as const) {
-    const temporary = `${destination}.tmp-${process.pid}`;
-    await runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle conductor asset copy", stdio: "ignore" });
-    renameSync(temporary, destination);
+    await replaceFile(destination, (temporary) => runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle conductor asset copy", stdio: "ignore" }));
   }
   return true;
 };
@@ -233,21 +247,19 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
   if (existsSync(destination) && lstatSync(destination).isFile() && destinationExecutable && fileSha(destination) === fileSha(source)) {
     return false;
   }
-  const temporary = `${destination}.tmp-${process.pid}`;
   // Preserve the signed source mode byte-for-byte; never chmod a signed
   // resource during lifecycle installation. The source is the app's own
   // running helper, so Gatekeeper has already passed it. A web download marks
   // every file in the app with com.apple.quarantine, and `cp -p` (even with -X)
   // carries that mark onto the copy, where launchd would meet it as a new,
   // unapproved download. `ditto --noextattr --noqtn` copies the bytes and mode only.
-  await runOwnedCommand("ditto", ["--noextattr", "--noqtn", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" });
-  renameSync(temporary, destination);
+  await replaceFile(destination, (temporary) => runOwnedCommand("ditto", ["--noextattr", "--noqtn", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" }));
   return true;
 };
 /** Records what this build is, including the newest data schema it can read. */
-const writeRuntimeManifest = (): void => {
+const writeRuntimeManifest = async (): Promise<void> => {
   const manifest = `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(installedSidecarPath()), conductor_sha256: fileSha(installedConductorRuntimePath()), schema_version: latestSchemaVersion })}\n`;
-  if (!existsSync(runtimeManifestPath()) || readFileSync(runtimeManifestPath(), "utf8") !== manifest) writeFileSync(runtimeManifestPath(), manifest, { mode: 0o600 });
+  if (!existsSync(runtimeManifestPath()) || readFileSync(runtimeManifestPath(), "utf8") !== manifest) await replaceFile(runtimeManifestPath(), (temporary) => writeFileSync(temporary, manifest, { mode: 0o600 }));
 };
 
 /**
@@ -256,42 +268,30 @@ const writeRuntimeManifest = (): void => {
  * An agent's file names this path, so an upgrade only moves the link and every
  * attached agent keeps asking the daemon that is running now.
  */
-const linkStableHelper = (): boolean => {
+const linkStableHelper = async (): Promise<boolean> => {
   const target = join(serviceVersion(), installedSidecarName);
   try { if (readlinkSync(stableHelperPath()) === target) return false; } catch {}
   const previous = linkedRuntime(dataDirectory());
-  const temporary = `${stableHelperPath()}.tmp-${process.pid}`;
-  try { unlinkSync(temporary); } catch {}
-  symlinkSync(target, temporary);
-  renameSync(temporary, stableHelperPath());
+  await replaceFile(stableHelperPath(), (temporary) => symlinkSync(target, temporary));
   // Connect keeps the version it moved away from, for one-step going back, and lets older ones go.
   for (const kept of keptRuntimes(dataDirectory())) if (kept.version !== serviceVersion() && kept.version !== previous) rmSync(join(dataDirectory(), "runtime", kept.version), { recursive: true, force: true });
   return true;
 };
 
 /** The Pi bridge is a signed SEA asset, materialized beside its matching sidecar. */
-const installPiExtension = (): boolean => {
+const installPiExtension = async (): Promise<boolean> => {
   const source = isSea() ? getAsset("pi-connect-extension.mjs", "utf8") : undefined;
   if (source === undefined) return false;
   const destination = installedPiExtensionPath();
   if (existsSync(destination) && lstatSync(destination).isFile() && readFileSync(destination, "utf8") === source) return false;
-  const temporary = `${destination}.tmp-${process.pid}`;
-  writeFileSync(temporary, source, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, destination);
+  await replaceFile(destination, (temporary) => writeFileSync(temporary, source, { mode: 0o600, flag: "wx" }));
   return true;
 };
 
-const writeValidatedPlist = async (path: string, content: string): Promise<void> => {
-  const temporary = launchAgentTemporaryPath(path);
+const writeValidatedPlist = (path: string, content: string): Promise<void> => replaceFile(path, async (temporary) => {
   writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
-  try {
-    await runOwnedCommand("plutil", ["-lint", temporary], { timeoutMs: 5_000, label: "daemon lifecycle plist validation", stdio: "ignore" });
-    renameSync(temporary, path);
-  } catch (error) {
-    try { unlinkSync(temporary); } catch {}
-    throw error;
-  }
-};
+  await runOwnedCommand("plutil", ["-lint", temporary], { timeoutMs: 5_000, label: "daemon lifecycle plist validation", stdio: "ignore" });
+});
 
 const waitForSettlement = async (timeout = 5_000, requireUnloaded = true, allowDataCleanup = true): Promise<void> => {
   if (!allowDataCleanup) return;
@@ -342,7 +342,11 @@ const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => 
   try { return await operation(); } finally { try { database.exec("ROLLBACK"); } finally { database.close(); } }
 };
 
-const install = async (socketTimeout = 30_000): Promise<void> => {
+/**
+ * Puts the chosen version's files in place and points the stable helper at it. Running it again
+ * changes nothing. Returns whether a file the service runs changed. Callers hold the lifecycle lock.
+ */
+const placeRuntime = async (): Promise<boolean> => {
   ensureOwnedDataDirectory();
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
@@ -352,13 +356,25 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
   if (own) removePath(chosenPath());
   const conductorChanged = own && await installStableConductor();
   const sidecarChanged = own && await installStableSidecar(sidecar);
-  if (own) writeRuntimeManifest();
-  const piExtensionChanged = own && installPiExtension();
-  const helperLinkChanged = linkStableHelper();
+  if (own) await writeRuntimeManifest();
+  const piExtensionChanged = own && await installPiExtension();
+  const helperLinkChanged = await linkStableHelper();
+  // A killed run can leave its temporary behind. The lock means no live run owns one now.
+  for (const directory of [join(dataDirectory(), "runtime"), runtimeDirectory(), registrationDirectoryForHome(homedir())]) {
+    for (const entry of existsSync(directory) ? readdirSync(directory) : []) {
+      const path = join(directory, entry);
+      if (/\.tmp-\d+$/.test(entry) && (directory !== registrationDirectoryForHome(homedir()) || isConnectOwnedLaunchAgentPath(path))) removePath(path);
+    }
+  }
+  return conductorChanged || sidecarChanged || piExtensionChanged || helperLinkChanged;
+};
+
+const install = async (socketTimeout = 30_000): Promise<void> => {
+  const filesChanged = await placeRuntime();
   mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
-  const changed = sidecarChanged || conductorChanged || piExtensionChanged || helperLinkChanged || current !== desired;
+  const changed = filesChanged || current !== desired;
   if (!changed) {
     if (!(await loaded())) {
       await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
@@ -376,11 +392,18 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
   if (changed && await loaded()) {
     // Remove KeepAlive's desired registration before unloading the old
     // sidecar. Otherwise launchd can re-adopt the old executable between
-    // bootout and bootstrap of the replacement plist.
-    if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
-    await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
-    await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
-    await waitForSettlement(15_000);
+    // bootout and bootstrap of the replacement plist. If the old job does not
+    // let go, its registration goes back, so login still finds a service and
+    // the next install still sees the change it has to make.
+    if (current !== undefined) unlinkSync(launchAgentPath());
+    try {
+      await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
+      await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
+      await waitForSettlement(15_000);
+    } catch (error) {
+      if (current !== undefined) await writeValidatedPlist(launchAgentPath(), current);
+      throw error;
+    }
   }
   await writeValidatedPlist(launchAgentPath(), desired);
   if (!(await loaded())) {
@@ -595,7 +618,8 @@ const finishOwnedStateRemoval = (): void => {
 const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>): Promise<void> => {
   if (action === "stop") {
     const owned = inspectConnectDataDirectory() === "owned";
-    if (owned) await withLifecycleLock(() => stop(true)); else await stop(false);
+    // A pending switch finishes once the service is down, so it never starts the service it stops.
+    if (owned) await withLifecycleLock(async () => { await stop(true); await settlePendingSwitch(); }); else await stop(false);
     return;
   }
   const remove = action === "uninstall-remove";
@@ -604,6 +628,8 @@ const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>
     await withLifecycleLock(async () => {
       await stop(true);
       removeLaunchAgentRegistration();
+      // A removed service has no switch left to finish; a later stop must not register it again.
+      removePath(switchIntentPath());
       // A corrupt database must remain untouched for recovery. Service
       // registration cleanup is still safe because ownership is established by
       // the data-directory marker and this branch removes no data-local bytes.
@@ -615,6 +641,7 @@ const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>
     // foreign; no data-local lock, socket cleanup, or directory mutation occurs
     // on that path.
     removeLaunchAgentRegistration();
+    if (owned) removePath(switchIntentPath());
   }
   if (!remove) return;
   if (!owned) {
@@ -660,13 +687,43 @@ const switchRuntime = async (args: readonly string[]): Promise<void> => {
   const refused = target === undefined ? rollback ? "No earlier version of Connect is kept on this Mac." : `Version ${requested ?? "(none)"} is not on this Mac. Use Check for updates in Settings to get it.` : target.version === current ? undefined : switchRefusal(data, target);
   // A refusal is an answer for the person, so it prints as one line, not as a failure trace.
   if (refused !== undefined || target === undefined) { process.stderr.write(`${refused}\n`); process.exitCode = 1; return; }
-  if (target.version !== current) {
-    writeFileSync(chosenPath(), `${JSON.stringify({ version: target.version, over: current ?? runtimeVersion() })}\n`, { mode: 0o600 });
-    // A running service moves now; a stopped one starts on the new version next time.
-    if (await loaded()) await install(); else linkStableHelper();
-  }
+  if (target.version !== current) await runSwitch({ from: current ?? runtimeVersion(), to: target.version, registered: existsSync(launchAgentPath()) });
   process.stdout.write(`${JSON.stringify({ schema: "ConnectRuntimeSwitchV1", from: current ?? null, to: target.version })}\n`);
 };
+
+type SwitchIntent = { readonly from: string; readonly to: string; readonly registered: boolean };
+const writeJson = (path: string, value: unknown): Promise<void> => replaceFile(path, (temporary) => writeFileSync(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600 }));
+/**
+ * Brings every store in line with the owner's pick. A running service moves now. A stopped one
+ * gets its files and registration, so launchd starts the picked version next time.
+ */
+const applyChosen = async (registered: boolean): Promise<void> => {
+  if (await loaded()) return install();
+  await placeRuntime();
+  if (registered) await writeValidatedPlist(launchAgentPath(), launchAgentPlist());
+};
+/** Records the switch, moves every store, then clears the record. A failure goes back to `from`. */
+const runSwitch = async (intent: SwitchIntent): Promise<void> => {
+  await writeJson(switchIntentPath(), intent);
+  try {
+    await writeJson(chosenPath(), { version: intent.to, over: intent.from });
+    await applyChosen(intent.registered);
+  } catch (error) {
+    await writeJson(chosenPath(), { version: intent.from, over: intent.to });
+    await applyChosen(intent.registered);
+    removePath(switchIntentPath());
+    throw new Error(`Connect could not move to version ${intent.to} and went back to version ${intent.from}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
+  removePath(switchIntentPath());
+};
+/** Finishes a switch a killed run left half done, before any lifecycle command acts. */
+const settlePendingSwitch = async (): Promise<void> => {
+  let intent: Partial<SwitchIntent>;
+  try { intent = JSON.parse(readFileSync(switchIntentPath(), "utf8")); } catch { removePath(switchIntentPath()); return; }
+  if (typeof intent.from === "string" && typeof intent.to === "string" && typeof intent.registered === "boolean") await runSwitch({ from: intent.from, to: intent.to, registered: intent.registered });
+  else removePath(switchIntentPath());
+};
+const settled = <T>(operation: () => Promise<T>): Promise<T> => withLifecycleLock(async () => { await settlePendingSwitch(); return operation(); });
 
 /** The only host lifecycle interface. */
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
@@ -674,15 +731,15 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   const command = args[1] ?? "status";
   if (command === "schedule") await scheduleLifecycleAction(lifecycleAction(args[2] ?? ""));
   else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");
-  else if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
-  else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
+  else if (command === "install") { ensureOwnedDataDirectory(); await settled(install); }
+  else if (command === "start") { ensureOwnedDataDirectory(); await settled(start); }
   else if (command === "restart") {
     ensureOwnedDataDirectory();
-    await withLifecycleLock(restartRegistered);
+    await settled(restartRegistered);
   }
-  else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
+  else if (command === "open") { ensureOwnedDataDirectory(); await settled(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
-  else if (command === "upgrade") { ensureOwnedDataDirectory(); await withLifecycleLock(() => switchRuntime(args.slice(2))); }
+  else if (command === "upgrade") { ensureOwnedDataDirectory(); await settled(() => switchRuntime(args.slice(2))); }
   else if (command === "versions") process.stdout.write(`${JSON.stringify({ schema: "ConnectRuntimeVersionsV1", current: linkedRuntime(dataDirectory()) ?? null, available: releasedVersions() ?? keptRuntimes(dataDirectory()).map((kept) => kept.version), kept: keptRuntimes(dataDirectory()), other: otherRuntime(dataDirectory()) ?? null })}\n`);
   else if (command === "version") process.stdout.write(`${runtimeVersion()}\n`);
   else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), printService: () => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: serviceVersion(), installedIsPackaged }))}\n`);
