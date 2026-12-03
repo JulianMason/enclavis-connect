@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { GeminiDialectRefusal } from "./gemini-native.js";
-import { normalizeSseEvents } from "./model-contract.js";
+import { normalizeSseEvents, type IncrementalModelEventV1 } from "./model-contract.js";
+import { eventRewriter, rewriteWhole, type ModelStreamRewriter, type RewriterState } from "./opencode-responses-compat.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 // A native Gemini call to a model no Gemini connection serves. Connect asks it as Chat Completions,
@@ -84,23 +85,51 @@ export const geminiToChatRequest = (asked: WireObject): WireObject => {
 
 const finishReasons: Readonly<Record<string, string>> = { stop: "STOP", tool_calls: "STOP", function_call: "STOP", length: "MAX_TOKENS", content_filter: "SAFETY" };
 
-/** A whole Chat Completions stream as one Gemini GenerateContentResponse, or undefined when it did not end well. */
-export const chatSseToGemini = (body: string, model: string): WireObject | undefined => {
-  const events = normalizeSseEvents(body);
-  if (!events.some((event) => event.kind === "terminal") || events.some((event) => event.kind === "malformed" || event.kind === "data" && (event.event === "error" || event.payload.error !== undefined))) return undefined;
-  let text = ""; let thought = ""; let finish = "stop"; let id: string | undefined; let usage: WireObject | undefined;
+/**
+ * Turns Chat chunk events into Gemini streamGenerateContent chunks as they
+ * arrive. Gemini sends a function call's arguments as one object, so each
+ * call waits for its last fragment and goes in the final chunk.
+ */
+export const createChatToGeminiStreamRewriter = (model: string): ModelStreamRewriter => {
+  const state: RewriterState = { finished: false, succeeded: false };
   const calls = new Map<number, { id?: string; name: string; arguments: string }>();
-  for (const event of events) {
-    if (event.kind !== "data") continue;
-    if (isWireText(event.payload.id)) id ??= event.payload.id;
-    if (isWireObject(event.payload.usage)) usage = event.payload.usage;
-    for (const choice of isWireArray(event.payload.choices) ? event.payload.choices : []) {
+  let id: string | undefined;
+  let finish = "stop";
+  let usage: WireObject | undefined;
+  const chunk = (value: WireObject): string => `data: ${JSON.stringify({ ...value, modelVersion: model, responseId: id ??= randomBytes(12).toString("hex") })}\r\n\r\n`;
+  const fail = (): string => { state.finished = true; return `data: ${JSON.stringify({ error: { code: 502, message: "The model did not answer.", status: "UNAVAILABLE" } })}\r\n\r\n`; };
+  const complete = (): string => {
+    const parts: WireObject[] = [];
+    for (const call of [...calls.entries()].sort(([left], [right]) => left - right).map(([, held]) => held)) {
+      let args: WireObject | undefined;
+      try { args = parseWireObject(JSON.parse(call.arguments.length === 0 ? "{}" : call.arguments)); } catch { return fail(); }
+      if (args === undefined || call.name.length === 0) return fail();
+      parts.push({ functionCall: { ...(call.id === undefined ? {} : { id: call.id }), name: call.name, args } });
+    }
+    const count = (value: WireValue | undefined): number => isWireNumber(value) ? value : 0;
+    const reasoned = isWireObject(usage?.completion_tokens_details) ? count(usage.completion_tokens_details.reasoning_tokens) : 0;
+    const cached = isWireObject(usage?.prompt_tokens_details) ? count(usage.prompt_tokens_details.cached_tokens) : 0;
+    state.finished = true;
+    state.succeeded = true;
+    return chunk({
+      candidates: [{ content: { role: "model", parts: parts.length === 0 ? [{ text: "" }] : parts }, finishReason: finishReasons[finish] ?? "OTHER", index: 0 }],
+      ...(usage === undefined ? {} : { usageMetadata: { promptTokenCount: count(usage.prompt_tokens), candidatesTokenCount: Math.max(0, count(usage.completion_tokens) - reasoned), totalTokenCount: count(usage.total_tokens), ...(reasoned > 0 ? { thoughtsTokenCount: reasoned } : {}), ...(cached > 0 ? { cachedContentTokenCount: cached } : {}) } }),
+    });
+  };
+  const process = (source: IncrementalModelEventV1): string => {
+    if (state.finished || source.kind === "comment") return "";
+    if (source.kind === "malformed" || source.kind === "data" && (source.event === "error" || source.payload.error !== undefined)) return fail();
+    if (source.kind === "terminal") return complete();
+    if (isWireText(source.payload.id)) id ??= source.payload.id;
+    if (isWireObject(source.payload.usage)) usage = source.payload.usage;
+    const parts: WireObject[] = [];
+    for (const choice of isWireArray(source.payload.choices) ? source.payload.choices : []) {
       if (!isWireObject(choice)) continue;
       if (isWireText(choice.finish_reason)) finish = choice.finish_reason;
       const delta = isWireObject(choice.delta) ? choice.delta : {};
-      if (isWireText(delta.content)) text += delta.content;
       const reasoning = delta.reasoning_content ?? delta.reasoning;
-      if (isWireText(reasoning)) thought += reasoning;
+      if (isWireText(reasoning) && reasoning.length > 0) parts.push({ text: reasoning, thought: true });
+      if (isWireText(delta.content) && delta.content.length > 0) parts.push({ text: delta.content });
       for (const call of isWireArray(delta.tool_calls) ? delta.tool_calls : []) {
         if (!isWireObject(call)) continue;
         const index = isWireNumber(call.index) ? call.index : 0;
@@ -112,21 +141,33 @@ export const chatSseToGemini = (body: string, model: string): WireObject | undef
         calls.set(index, held);
       }
     }
+    return parts.length === 0 ? "" : chunk({ candidates: [{ content: { role: "model", parts }, index: 0 }] });
+  };
+  return eventRewriter(state, process, fail);
+};
+
+/** A whole Chat Completions stream as one Gemini GenerateContentResponse, or undefined when it did not end well. */
+export const chatSseToGemini = (body: string, model: string): WireObject | undefined => {
+  const rewriter = createChatToGeminiStreamRewriter(model);
+  const chunks = normalizeSseEvents(rewriteWhole(rewriter, body)).flatMap((event) => event.kind === "data" ? [event.payload] : []);
+  const last = chunks.at(-1);
+  if (!rewriter.succeeded() || last === undefined) return undefined;
+  // The chunks' parts join into one list, a run of text of one kind into one part.
+  const parts: WireObject[] = [];
+  for (const sent of chunks) {
+    const candidate = isWireArray(sent.candidates) && isWireObject(sent.candidates[0]) ? sent.candidates[0] : {};
+    for (const part of isWireObject(candidate.content) && isWireArray(candidate.content.parts) ? candidate.content.parts : []) {
+      if (!isWireObject(part) || part.text === "") continue;
+      const before = parts.at(-1);
+      if (before !== undefined && isWireText(before.text) && isWireText(part.text) && before.thought === part.thought) parts[parts.length - 1] = { ...before, text: before.text + part.text };
+      else parts.push(part);
+    }
   }
-  const parts: WireObject[] = [...(thought.length > 0 ? [{ text: thought, thought: true }] : []), ...(text.length > 0 ? [{ text }] : [])];
-  for (const call of [...calls.entries()].sort(([left], [right]) => left - right).map(([, held]) => held)) {
-    let args: WireObject | undefined;
-    try { args = parseWireObject(JSON.parse(call.arguments.length === 0 ? "{}" : call.arguments)); } catch { return undefined; }
-    if (args === undefined || call.name.length === 0) return undefined;
-    parts.push({ functionCall: { ...(call.id === undefined ? {} : { id: call.id }), name: call.name, args } });
-  }
-  const count = (value: WireValue | undefined): number => isWireNumber(value) ? value : 0;
-  const reasoned = isWireObject(usage?.completion_tokens_details) ? count(usage.completion_tokens_details.reasoning_tokens) : 0;
-  const cached = isWireObject(usage?.prompt_tokens_details) ? count(usage.prompt_tokens_details.cached_tokens) : 0;
+  const final = isWireArray(last.candidates) && isWireObject(last.candidates[0]) ? last.candidates[0] : {};
   return {
-    candidates: [{ content: { role: "model", parts: parts.length === 0 ? [{ text: "" }] : parts }, finishReason: finishReasons[finish] ?? "OTHER", index: 0 }],
-    ...(usage === undefined ? {} : { usageMetadata: { promptTokenCount: count(usage.prompt_tokens), candidatesTokenCount: Math.max(0, count(usage.completion_tokens) - reasoned), totalTokenCount: count(usage.total_tokens), ...(reasoned > 0 ? { thoughtsTokenCount: reasoned } : {}), ...(cached > 0 ? { cachedContentTokenCount: cached } : {}) } }),
+    candidates: [{ content: { role: "model", parts: parts.length === 0 ? [{ text: "" }] : parts }, finishReason: final.finishReason ?? "OTHER", index: 0 }],
+    ...(last.usageMetadata === undefined ? {} : { usageMetadata: last.usageMetadata }),
     modelVersion: model,
-    responseId: id ?? randomBytes(12).toString("hex"),
+    responseId: last.responseId ?? randomBytes(12).toString("hex"),
   };
 };

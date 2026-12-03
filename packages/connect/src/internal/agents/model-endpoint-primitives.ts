@@ -513,6 +513,8 @@ interface RelayAnswer {
   providerRequestId?: string;
   usage?: ModelUsageV1;
   retryAfterMs?: number;
+  /** The event that ended the stream as failed, when one did. */
+  failure?: WireObject;
 }
 
 /**

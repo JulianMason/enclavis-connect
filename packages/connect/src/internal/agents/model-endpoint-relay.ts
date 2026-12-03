@@ -58,6 +58,9 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
   let lastEventContractValid = false;
   let responseDoneObserved = false;
   let explicitFailure: StreamFailureClass | undefined;
+  let failurePayload: WireObject | undefined;
+  // A Responses stream relayed as Responses ends on its own terms; a translated one ends when its rewriter says.
+  const passesResponses = (call.path === "/responses" || call.path === "/responses/compact") && (rewrite === undefined || call.requestPath === "/v1/responses" || call.requestPath === "/v1/responses/compact");
   let completedValid = false;
   let completedForwarded = false;
   let savedProviderRequestId: string | undefined;
@@ -75,7 +78,8 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
       if (named === "response.done") responseDoneObserved = true;
       ({ eventClass: lastEventClass, contractValid: lastEventContractValid } = classifyStreamEvent(named, event.payload));
       const failed = streamFailureOf(named, event.payload);
-      if (failed !== undefined) { explicitFailure = failed; malformed = true; }
+      // A translated stream states an incomplete answer in its own dialect, as a length finish.
+      if (failed !== undefined && !(failed === "response_incomplete" && !passesResponses)) { explicitFailure = failed; failurePayload = event.payload; malformed = true; }
     }
     if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) usage = mergeUsage(usage, usageFromEventValue(event.payload));
     if (event.kind === "terminal" && event.event === "response.completed") { responseCompleted = true; completedValid = lastEventContractValid; }
@@ -136,7 +140,9 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
         const sse = contentType?.startsWith("text/event-stream") === true;
         if (sse) {
           incoming.push(bytes);
-          if (malformed) { stop.abort(); return true; }
+          // Thrown rather than aborted: the transport then closes the read without an error, which an
+          // abort raised after the upstream already ended would leave on a socket no one listens to.
+          if (malformed) throw new Error("the model stream failed");
           // The shared parser frames input; compatibility conversion owns its
           // own conversion state and receives only complete frames.
           outgoingParts.push(...converted.splice(0));
@@ -162,7 +168,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
         return accepted;
       },
       drain: () => waitForRoom(response),
-        done: () => call.path === "/responses" || call.path === "/responses/compact" ? responseCompleted && doneMarker : rewrite?.done() ?? doneMarker,
+      done: () => passesResponses ? responseCompleted && doneMarker : rewrite?.done() ?? doneMarker,
     }, buffer, assertDispatchable);
     if (rejected) {
       if (output === undefined) send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
@@ -171,7 +177,7 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     incoming.finish();
     if (malformed) {
       reportSettlement(explicitFailure ?? "malformed_frame");
-      return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
+      return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage, failure: failurePayload };
     }
     if (!eventStream && bodyChunks.length > 0) {
       const body = Buffer.concat(bodyChunks);
@@ -234,6 +240,6 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     if (started && !buffer) response.destroy();
     else if (output === undefined && error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
     else if (output === undefined) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
-    return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
+    return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage, failure: failurePayload };
   }
 };
