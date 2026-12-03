@@ -45,7 +45,7 @@ export type WorkspaceHarness = { readonly agentId: string; readonly label: strin
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
-  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
+  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api" | "gemini_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true; readonly clientCredentials?: true; readonly client?: SavedClient }
