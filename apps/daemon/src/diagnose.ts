@@ -103,7 +103,7 @@ export const diagnoseService = async (input: DiagnoseInput): Promise<ServiceDiag
       try {
         // The note keeps the log's time, so it never reads as a newer start failure.
         const before = existsSync(errorPath) ? statSync(errorPath) : undefined;
-        appendFileSync(errorPath, `${JSON.stringify({ event: "service_diagnosis", cause, detail, at: new Date().toISOString() })}\n`);
+        appendFileSync(errorPath, `${new Date().toISOString()} ${JSON.stringify({ event: "service_diagnosis", cause, detail })}\n`);
         if (before !== undefined) utimesSync(errorPath, before.atime, before.mtime);
       } catch { /* the window still gets the cause */ }
     }

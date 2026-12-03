@@ -13,6 +13,19 @@ if (process.argv[2] === "node-package") {
   process.argv.splice(1, 2);
   runMain(process.argv[1]);
 } else {
+  // The service's stderr is its error log, so each line there starts with the UTC time it was written.
+  if (process.argv[2] === undefined) {
+    const write = process.stderr.write.bind(process.stderr);
+    let lineStart = true;
+    process.stderr.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
+      const text = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString();
+      if (text === "") return write(chunk, ...rest);
+      const stamp = new Date().toISOString();
+      const stamped = `${lineStart ? `${stamp} ` : ""}${text.replace(/\n(?=[^])/g, `\n${stamp} `)}`;
+      lineStart = text.endsWith("\n");
+      return write(stamped, ...rest);
+    }) as typeof process.stderr.write;
+  }
   process.on("uncaughtException", fail);
   // A command whose reader stops early, as `enclavis-connect status | head` does, has nobody left to tell, so it ends quietly.
   if (process.argv[2] !== undefined) for (const stream of [process.stdout, process.stderr]) stream.on("error", (error: NodeJS.ErrnoException) => error.code === "EPIPE" ? process.exit(0) : fail(error));
