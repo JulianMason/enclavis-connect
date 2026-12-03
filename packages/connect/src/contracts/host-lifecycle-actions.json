@@ -4,6 +4,7 @@
     "stop": { "daemon": ["stop"], "terminal": "stopped" },
     "start": { "daemon": ["start"], "terminal": "ready" },
     "restart": { "daemon": ["restart"], "terminal": "ready" },
+    "rollback": { "daemon": ["upgrade", "--rollback"], "terminal": "ready" },
     "uninstall-preserve": { "daemon": ["uninstall", "--preserve"], "terminal": "preserved" },
     "uninstall-remove": { "daemon": ["uninstall", "--remove"], "terminal": "removed" }
   }

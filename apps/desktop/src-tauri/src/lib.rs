@@ -311,7 +311,7 @@ fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Va
                 .and_then(|request| control_request_within(&request, Duration::from_secs(2)))
                 .is_ok();
             let terminal = if running { "ready" } else { "stopped" };
-            let reason = if action == "restart" { "restart_failed" } else if action == "start" { "start_failed" } else { "stop_failed" };
+            let reason = if action == "restart" { "restart_failed" } else if action == "start" { "start_failed" } else if action == "rollback" { "rollback_failed" } else { "stop_failed" };
             return Ok(serde_json::json!({
                 "schema": "LifecycleAcceptedV1",
                 "action": action,
@@ -321,7 +321,7 @@ fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Va
                 "recovery": if running { "retry" } else { "start" }
             }));
         }
-        let terminal = if action == "stop" { "stopped" } else if action == "start" || action == "restart" { "ready" } else { "settling" };
+        let terminal = if action == "stop" { "stopped" } else if action == "start" || action == "restart" || action == "rollback" { "ready" } else { "settling" };
         return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal }));
     }
     let body = serde_json::to_string(&envelope).map_err(|_| "invalid Product Control envelope".to_string())?;
@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn webview_lifecycle_actions_are_exactly_the_generated_contract() {
-        for (action, expected) in [("stop", vec!["stop"]), ("start", vec!["start"]), ("restart", vec!["restart"]), ("uninstall-preserve", vec!["uninstall", "--preserve"]), ("uninstall-remove", vec!["uninstall", "--remove"])] {
+        for (action, expected) in [("stop", vec!["stop"]), ("start", vec!["start"]), ("restart", vec!["restart"]), ("uninstall-preserve", vec!["uninstall", "--preserve"]), ("uninstall-remove", vec!["uninstall", "--remove"]), ("rollback", vec!["upgrade", "--rollback"])] {
             assert_eq!(super::lifecycle_args(action).map(|args| args.to_vec()), Some(expected));
         }
         for action in ["install", "unknown"] {

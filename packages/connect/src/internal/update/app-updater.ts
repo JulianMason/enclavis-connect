@@ -11,6 +11,7 @@ import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1, type A
 import { bundleIdentity, codeDirectoryHash, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 import { createPlanSupersede } from "../plan-supersede.js";
 import { createPlanLifecycle } from "../plan-lifecycle.js";
+import { otherRuntime, type OtherRuntimeV1 } from "../lifecycle/runtime-versions.js";
 
 const run = promisify(execFile);
 const bundleIdentifier = "com.enclavis.connect";
@@ -32,7 +33,7 @@ export interface AppUpdater {
   /** The versions Connect keeps from before its updates, newest first, each with when it was set aside. Reads only this Mac. */
   kept(): Promise<AppUpdateKeptV1>;
 }
-export type AppUpdateKeptV1 = { readonly schema: "ConnectUpdateKeptV1"; readonly kept: readonly { readonly version: string; readonly at: string }[] };
+export type AppUpdateKeptV1 = { readonly schema: "ConnectUpdateKeptV1"; readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: OtherRuntimeV1 | null };
 
 class UpdateRefusal extends Error { constructor(message: string, readonly reasonCode?: AppUpdateReasonV1) { super(message); } }
 const refuse = (message: string, reasonCode?: AppUpdateReasonV1): never => { throw new UpdateRefusal(message, reasonCode); };
@@ -200,7 +201,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         const identity = app === undefined || isLink(join(dir, app)) ? undefined : await bundleIdentity(join(dir, app));
         return identity === undefined ? undefined : { version: identity.version, at: statSync(join(dir, "connect.sqlite")).mtime.toISOString() };
       }));
-      return { schema: "ConnectUpdateKeptV1", kept: found.filter((item) => item !== undefined).sort((a, b) => b.at.localeCompare(a.at)) };
+      return { schema: "ConnectUpdateKeptV1", kept: found.filter((item) => item !== undefined).sort((a, b) => b.at.localeCompare(a.at)), other: otherRuntime(dataDirectory) ?? null };
     },
     prepare: async (session) => {
       const holdNewest = supersede.claim();

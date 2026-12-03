@@ -42,8 +42,10 @@ export interface Holds {
   controlApi(): Promise<{ readonly on: boolean; readonly port?: number }>;
   /** Turns the API port on, replaces its key or turns it off. On and replace answer the new key, once. */
   changeControlApi(op: "on" | "replace" | "off"): Promise<{ readonly key?: string; readonly refused?: string }>;
-  /** The versions Connect keeps from before its updates, newest first, with when each was set aside. */
-  keptVersions(): Promise<readonly { readonly version: string; readonly at: string }[]>;
+  /** The versions Connect keeps from before its updates, newest first, with when each was set aside, and the other service version it can switch to in one step. */
+  updates(): Promise<{ readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: { readonly version: string; readonly newer: boolean; readonly refused?: string } | null }>;
+  /** Switches the service to that other version; answers the reason when it did not. */
+  switchVersion(): Promise<string | undefined>;
   /** Whether connect and enclavis-connect are linked in ~/.local/bin, and whether the shell looks there. */
   commandLine(): Promise<CommandLineV1>;
   /** Links or removes them; answers Connect's reason when it did not. */
@@ -166,7 +168,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       try { return await transport.action<{ key?: string }>({ schema: "connect.control.v1", actionId: "product.api", operation: "commit", input: { op } }); }
       catch (error) { return { refused: said(error) }; }
     },
-    keptVersions: async () => (await transport.action<{ kept: readonly { version: string; at: string }[] }>({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} })).kept,
+    updates: async () => transport.action({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} }),
+    switchVersion: async () => {
+      try { return (await transport.action<{ status?: string }>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "rollback" } })).status === "failed" ? "Connect could not switch versions." : undefined; }
+      catch (error) { return said(error); }
+    },
     commandLine: async () => transport.action<CommandLineV1>({ schema: "connect.control.v1", actionId: "product.command_line", operation: "query", input: {} }),
     changeCommandLine: async (op) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.command_line", operation: "commit", input: { op } }); return undefined; }

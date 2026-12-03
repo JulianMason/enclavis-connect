@@ -21,8 +21,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp", "reset"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|reset [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|service get port|service set port <number>|uninstall --preserve|--remove]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp", "reset"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|reset [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|service set port <number>|uninstall --preserve|--remove]");
     process.exitCode = 2;
   } else if (command === "log") {
     try { process.exitCode = await runLogCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
@@ -168,6 +168,18 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
       process.stdout.write("connectd restarted\n");
     } catch (error) {
       console.error(error instanceof Error ? error.message : "connectd restart failed");
+      process.exitCode = 1;
+    }
+  } else if (command === "upgrade" || command === "versions") {
+    try {
+      // SAFETY: the sidecar's lifecycle upgrade and versions commands each print one JSON object with these fields.
+      const answer = JSON.parse(await invokePackagedLifecycle([command, ...args.slice(1)])) as { from?: string | null; to?: string; current?: string | null; kept?: readonly { version: string }[] };
+      process.stdout.write(command === "upgrade"
+        ? `Connect ${answer.from === answer.to ? "already runs" : "now runs"} version ${answer.to}.\n`
+        : `${(answer.kept ?? []).map(({ version }) => `${version}${version === answer.current ? " (running)" : ""}`).join("\n") || "No versions are kept on this Mac."}\n`);
+    } catch (error) {
+      // A sidecar that exits on its own has already written its reason to this terminal.
+      if (!(error instanceof Error && "status" in error && error.status !== null)) console.error(error instanceof Error ? error.message : `connectd ${command} failed`);
       process.exitCode = 1;
     }
   } else if (command === "service") {

@@ -101,6 +101,13 @@ export const dataDirectory = (): string =>
 export const databasePath = (): string =>
   process.env.ENCLAVIS_CONNECT_DATABASE ?? join(dataDirectory(), "connect.sqlite");
 
+/** The schema the data at `path` is on, read without changing it; undefined when there is no data yet. */
+export const storedSchemaVersion = (path: string): number | undefined => {
+  if (!existsSync(path)) return undefined;
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { return sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version"); } finally { db.close(); }
+};
+
 /** Read-only ownership check used by the host lifecycle before destructive removal. */
 export const isConnectDatabase = (path: string): boolean => {
   if (!existsSync(path)) return false;

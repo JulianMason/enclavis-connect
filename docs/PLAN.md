@@ -107,6 +107,7 @@ The plugin sits behind a non-default feature, and the desktop crate refuses to c
 - Room wake and agent import are in progress.
 - Some agent area tests fail while the agent work continues. Three source files are over the 1,000 line guard limit.
 - Each executable package runs under its own macOS sandbox profile. It cannot read another package's folder, Connect's data or the keychain, and it opens no socket of its own.
+- Connect keeps the version it runs and the one before it. Go back in Settings or `enclavis-connect upgrade --rollback` switches in one step, and it is refused in plain words when the data has moved past what the older version reads. The version list comes from this Mac until a signed release list exists.
 
 ## The archive
 

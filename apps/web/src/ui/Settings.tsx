@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import type { CommandLineV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { dayName } from "../data/say";
@@ -136,6 +136,28 @@ function CommandLine({ off }: { off?: string }) {
 
 /** Everything the old corner menu held, as one page of settings. Each row runs
  *  the same action the menu row ran, so its guards and its flows are unchanged. */
+/** The Updates row: what Connect kept from before updates, and one step to the other service version it keeps. */
+function Updates({ off, hostOff, check }: { off?: string; hostOff?: string; check: ReactNode }) {
+  const holds = useHolds();
+  const [state, setState] = useState<Awaited<ReturnType<NonNullable<typeof holds>["updates"]>>>();
+  const [asking, setAsking] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const reread = () => { void holds?.updates().then(setState, () => undefined); };
+  useEffect(reread, [holds !== null]);
+  const other = state?.other ?? undefined;
+  const kept = state?.kept.length ? `Kept from before updates: ${state.kept.map((item) => `${item.version} from ${dayName(Date.parse(item.at))}`).join(", ")}` : undefined;
+  const line = off ?? refused ?? other?.refused ?? kept;
+  const go = other === undefined ? "" : `${other.newer ? "Move to" : "Go back to"} ${other.version}`;
+  const blocked = other?.refused ?? hostOff;
+  return (
+    <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{line ? <small>{line}</small> : null}</span>
+      {other ? <button type="button" className="btn" aria-disabled={blocked ? true : undefined} title={blocked} onClick={() => { if (!blocked) setAsking(true); }}>{go}</button> : null}
+      {check}
+      {asking && other ? <Confirm title={`${go}?`} say={`Connect restarts on version ${other.version}. Work in progress may stop. Your data stays as it is.`} act={go} onConfirm={async () => { setRefused(await holds?.switchVersion()); setAsking(false); reread(); }} onClose={() => setAsking(false)} /> : null}
+    </div>
+  );
+}
+
 export function Settings({ actions, health, onAction }: {
   actions: readonly Action[];
   health: Health;
@@ -152,9 +174,6 @@ export function Settings({ actions, health, onAction }: {
   const diagnostics = find((a) => a.go === "diagnostics");
   const remove = find((a) => a.run === "Remove Connect");
   const off = actions.find((a) => a.off)?.off;
-  const holds = useHolds();
-  const [kept, setKept] = useState<string>();
-  useEffect(() => { void holds?.keptVersions().then((list) => setKept(list.length === 0 ? undefined : `Kept from before updates: ${list.map((item) => `${item.version} from ${dayName(Date.parse(item.at))}`).join(", ")}`), () => undefined); }, [holds !== null]);
   const button = (action: Action | undefined, label: string, kind = "") => action ? (
     <button
       type="button" className={`btn${kind ? ` ${kind}` : ""}`}
@@ -205,7 +224,7 @@ export function Settings({ actions, health, onAction }: {
           <HarnessPort />
           <CommandLine off={off} />
           <ControlApi />
-          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{update?.off ?? kept ? <small>{update?.off ?? kept}</small> : null}</span>{button(update, "Check for updates")}</div>
+          <Updates off={update?.off} hostOff={restart?.off} check={button(update, "Check for updates")} />
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
       </section>

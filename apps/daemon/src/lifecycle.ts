@@ -1,11 +1,13 @@
 import { getAsset, isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
+import { keptRuntimes, linkedRuntime, otherRuntime, releasedVersions, runtimeSidecarName, switchRefusal } from "../../../packages/connect/src/internal/lifecycle/runtime-versions.js";
+import { latestSchemaVersion } from "../../../packages/connect/src/internal/persistence/migrations.js";
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
@@ -105,10 +107,25 @@ const c0HandoffResultPath = (): string | undefined => {
   if (candidate !== join(dataDirectory(), "c0-lifecycle-handoff.json")) throw new Error("C0 lifecycle handoff result must stay at the owned diagnostic path");
   return candidate;
 };
-const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
+/** The owner's pick of a kept version, made with `lifecycle upgrade`. */
+const chosenPath = () => join(dataDirectory(), "runtime", "chosen.json");
+/**
+ * The version the service runs: the owner's pick while it is kept and this build
+ * is one of the two it was picked between, else this build. A build outside that
+ * pair is a newer install, which replaces the pick.
+ */
+const serviceVersion = (): string => {
+  try {
+    const chosen: { version?: unknown; over?: unknown } = JSON.parse(readFileSync(chosenPath(), "utf8"));
+    const kept = keptRuntimes(dataDirectory()).find((runtime) => runtime.version === chosen.version);
+    if (kept !== undefined && (chosen.over === runtimeVersion() || kept.version === runtimeVersion())) return kept.version;
+  } catch {}
+  return runtimeVersion();
+};
+const runtimeDirectory = () => join(dataDirectory(), "runtime", serviceVersion());
 // macOS names a launch agent in Login Items by its program's file name unless it can tie the
 // agent to its app, so the installed copy carries the product's name.
-const installedSidecarName = "Enclavis Connect";
+const installedSidecarName = runtimeSidecarName;
 const installedSidecarPath = () => join(runtimeDirectory(), installedSidecarName);
 const installedConductorRuntimePath = () => join(runtimeDirectory(), "conductor-runtime.cjs");
 const installedConductorManifestPath = () => join(runtimeDirectory(), "conductor-runtime-manifest.json");
@@ -170,7 +187,7 @@ export const launchAgentPlist = (): string => {
 ${appIdentifier === undefined ? "" : `<!-- Login Items shows this service under the app that installed it where macOS can match their signers. -->
 <key>AssociatedBundleIdentifiers</key><array><string>${xml(appIdentifier)}</string></array>
 `}<key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_LAUNCH_LABEL</key><string>${xml(launchAgentLabel)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${runtimeInputs}${herdrInputs}${testHerdrInputs}${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}${kiloHome === undefined ? "" : `<key>KILO_HOME</key><string>${xml(kiloHome)}</string>`}${keychainService === undefined ? "" : `<key>ENCLAVIS_CONNECT_KEYCHAIN_SERVICE</key><string>${xml(keychainService)}</string>`}</dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_LAUNCH_LABEL</key><string>${xml(launchAgentLabel)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(serviceVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${runtimeInputs}${herdrInputs}${testHerdrInputs}${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}${kiloHome === undefined ? "" : `<key>KILO_HOME</key><string>${xml(kiloHome)}</string>`}${keychainService === undefined ? "" : `<key>ENCLAVIS_CONNECT_KEYCHAIN_SERVICE</key><string>${xml(keychainService)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>10</integer>
@@ -214,7 +231,6 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
   let destinationExecutable = false;
   try { accessSync(destination, fsConstants.X_OK); destinationExecutable = true; } catch {}
   if (existsSync(destination) && lstatSync(destination).isFile() && destinationExecutable && fileSha(destination) === fileSha(source)) {
-    if (!existsSync(runtimeManifestPath())) writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
     return false;
   }
   const temporary = `${destination}.tmp-${process.pid}`;
@@ -226,8 +242,12 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
   // unapproved download. `ditto --noextattr --noqtn` copies the bytes and mode only.
   await runOwnedCommand("ditto", ["--noextattr", "--noqtn", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" });
   renameSync(temporary, destination);
-  writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
   return true;
+};
+/** Records what this build is, including the newest data schema it can read. */
+const writeRuntimeManifest = (): void => {
+  const manifest = `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(installedSidecarPath()), conductor_sha256: fileSha(installedConductorRuntimePath()), schema_version: latestSchemaVersion })}\n`;
+  if (!existsSync(runtimeManifestPath()) || readFileSync(runtimeManifestPath(), "utf8") !== manifest) writeFileSync(runtimeManifestPath(), manifest, { mode: 0o600 });
 };
 
 /**
@@ -237,12 +257,15 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
  * attached agent keeps asking the daemon that is running now.
  */
 const linkStableHelper = (): boolean => {
-  const target = join(runtimeVersion(), installedSidecarName);
+  const target = join(serviceVersion(), installedSidecarName);
   try { if (readlinkSync(stableHelperPath()) === target) return false; } catch {}
+  const previous = linkedRuntime(dataDirectory());
   const temporary = `${stableHelperPath()}.tmp-${process.pid}`;
   try { unlinkSync(temporary); } catch {}
   symlinkSync(target, temporary);
   renameSync(temporary, stableHelperPath());
+  // Connect keeps the version it moved away from, for one-step going back, and lets older ones go.
+  for (const kept of keptRuntimes(dataDirectory())) if (kept.version !== serviceVersion() && kept.version !== previous) rmSync(join(dataDirectory(), "runtime", kept.version), { recursive: true, force: true });
   return true;
 };
 
@@ -324,12 +347,13 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
   if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
-  const conductorChanged = await installStableConductor();
-  const sidecarChanged = await installStableSidecar(sidecar);
-  if (conductorChanged && existsSync(installedSidecarPath())) {
-    writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(installedSidecarPath()), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
-  }
-  const piExtensionChanged = installPiExtension();
+  // A kept version the owner picked is already complete on disk; only this build's own files are copied.
+  const own = serviceVersion() === runtimeVersion();
+  if (own) removePath(chosenPath());
+  const conductorChanged = own && await installStableConductor();
+  const sidecarChanged = own && await installStableSidecar(sidecar);
+  if (own) writeRuntimeManifest();
+  const piExtensionChanged = own && installPiExtension();
   const helperLinkChanged = linkStableHelper();
   mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
@@ -621,6 +645,29 @@ const performScheduledLifecycleAction = async (rawAction: string): Promise<void>
   }
 };
 
+/**
+ * Switches the service to a version kept on this Mac: the newest, a named one, or with
+ * `--rollback` the one it ran before. A version not on this Mac comes through Check for updates.
+ */
+const switchRuntime = async (args: readonly string[]): Promise<void> => {
+  const rollback = args.includes("--rollback");
+  const requested = args.find((arg) => !arg.startsWith("--"));
+  if (rollback && requested !== undefined) throw new Error("usage: connectd lifecycle upgrade [version] | --rollback");
+  const data = dataDirectory();
+  const current = linkedRuntime(data);
+  const kept = keptRuntimes(data);
+  const target = rollback ? kept.find((runtime) => runtime.version === otherRuntime(data)?.version) : kept.find((runtime) => runtime.version === (requested ?? kept[0]?.version));
+  const refused = target === undefined ? rollback ? "No earlier version of Connect is kept on this Mac." : `Version ${requested ?? "(none)"} is not on this Mac. Use Check for updates in Settings to get it.` : target.version === current ? undefined : switchRefusal(data, target);
+  // A refusal is an answer for the person, so it prints as one line, not as a failure trace.
+  if (refused !== undefined || target === undefined) { process.stderr.write(`${refused}\n`); process.exitCode = 1; return; }
+  if (target.version !== current) {
+    writeFileSync(chosenPath(), `${JSON.stringify({ version: target.version, over: current ?? runtimeVersion() })}\n`, { mode: 0o600 });
+    // A running service moves now; a stopped one starts on the new version next time.
+    if (await loaded()) await install(); else linkStableHelper();
+  }
+  process.stdout.write(`${JSON.stringify({ schema: "ConnectRuntimeSwitchV1", from: current ?? null, to: target.version })}\n`);
+};
+
 /** The only host lifecycle interface. */
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
@@ -635,8 +682,10 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   }
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
+  else if (command === "upgrade") { ensureOwnedDataDirectory(); await withLifecycleLock(() => switchRuntime(args.slice(2))); }
+  else if (command === "versions") process.stdout.write(`${JSON.stringify({ schema: "ConnectRuntimeVersionsV1", current: linkedRuntime(dataDirectory()) ?? null, available: releasedVersions() ?? keptRuntimes(dataDirectory()).map((kept) => kept.version), kept: keptRuntimes(dataDirectory()), other: otherRuntime(dataDirectory()) ?? null })}\n`);
   else if (command === "version") process.stdout.write(`${runtimeVersion()}\n`);
-  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), printService: () => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: runtimeVersion(), installedIsPackaged }))}\n`);
+  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), printService: () => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: serviceVersion(), installedIsPackaged }))}\n`);
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
@@ -649,6 +698,6 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     const ownedEntries = entries.filter((entry) => isConnectOwnedDataEntry(entry, data));
     const foreignEntries = entries.filter((entry) => !isConnectOwnedDataEntry(entry, data));
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: data, connect_database_identity: existsSync(database) && isConnectDatabase(database), remaining_entries: { owned_count: ownedEntries.length, foreign_count: foreignEntries.length, classification: foreignEntries.length > 0 ? ownedEntries.length > 0 ? "mixed" : "foreign" : ownedEntries.length > 0 ? "owned" : "empty" } })}\n`);
-  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | uninstall --preserve|--remove | status | version | diagnose");
+  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | upgrade [version]|--rollback | versions | uninstall --preserve|--remove | status | version | diagnose");
   return true;
 };
