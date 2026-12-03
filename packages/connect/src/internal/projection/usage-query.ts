@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
 import type { UsageAmountV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageModelCallV1, UsageQueryV1, UsageReportV1, UsageTimingV1 } from "../../contracts/usage-types.js";
 import { routeOperationLabel } from "../../contracts/operation-label.js";
+import { writeCounter } from "../persistence/write-counter.js";
 import { agentLabelFor, agentLabelResolver } from "./agent-label.js";
 import { isToolCall } from "./tool-call-log.js";
 
@@ -177,6 +178,28 @@ const toolNamesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<
   connections.flatMap((snapshot) => snapshot.toolSources.flatMap((item) => (item.detail?.operations ?? []).map((operation) => [operation.operationKey, toolName(operation.operationKey, operation.label)] as const))),
 );
 
+/* Every write that can change what these reads return: the ledger, and the columns they join for names. */
+const usageWrites = [
+  "INSERT ON invocations", "UPDATE ON invocations", "DELETE ON invocations",
+  "INSERT ON attachments", "DELETE ON attachments", "UPDATE OF agent_id ON attachments",
+  "INSERT ON model_connections", "DELETE ON model_connections", "UPDATE OF label, provider ON model_connections",
+  "INSERT ON tool_connections", "DELETE ON tool_connections", "UPDATE OF label, package_id, package_revision ON tool_connections",
+  "INSERT ON package_revisions", "DELETE ON package_revisions", "UPDATE OF manifest_json ON package_revisions",
+];
+/* The rows of each usage read, held until one of those writes, so a status
+   with nothing new reads no ledger. A few reads at most are held at a time. */
+type Held = { readonly writes: () => number; seen: number; rows: Map<string, readonly unknown[]> };
+const held = new WeakMap<DatabaseSync, Held>();
+const ledgerRows = <Row>(database: DatabaseSync, sql: string, parameters: Record<string, SQLInputValue> = {}): readonly Row[] => {
+  let memo = held.get(database);
+  if (memo === undefined) { memo = { writes: writeCounter(database, usageWrites), seen: 0, rows: new Map() }; held.set(database, memo); }
+  if (memo.seen !== memo.writes() || memo.rows.size >= 16) { memo.seen = memo.writes(); memo.rows = new Map(); }
+  const key = `${sql}\u0000${JSON.stringify(parameters)}`;
+  const rows = memo.rows.get(key) ?? database.prepare(sql).all(parameters);
+  memo.rows.set(key, rows);
+  return rows as readonly Row[];
+};
+
 /**
  * Answers one usage query from the invocation ledger. SQLite does the
  * counting, summing and ranking; this function only names what it returns.
@@ -206,7 +229,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     cachedInputTokens: summed(row.cache_read_tokens, row.cache_read_reported), reasoningTokens: summed(row.reasoning_tokens, row.reasoning_reported), costUsd: summed(row.cost_usd, row.cost_reported),
     firstReplyMs: timing(row.first_reply_typical, row.first_reply_slowest), replyMs: timing(row.reply_typical, row.reply_slowest), toolMs: timing(row.tool_typical, row.tool_slowest),
   });
-  const rows = database.prepare(groupStatement(query.groupBy, filters, query.failed === true)).all({ ...parameters, groups: usageGroupsMaximum }) as GroupRow[];
+  const rows = ledgerRows<GroupRow>(database, groupStatement(query.groupBy, filters, query.failed === true), { ...parameters, groups: usageGroupsMaximum });
   const whole = rows.find((row) => row.whole === 1);
   const agentLabel = agentLabelResolver(database, context.agents);
   const call = (row: CallRow): UsageCallV1 => {
@@ -221,7 +244,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
       costUsd: reported(row.cost_usd), timeToFirstTokenMs: measured(row.first_reply_ms),
     };
   };
-  const callRows = database.prepare(callStatement(filters, query.failed === true)).all({ ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) }) as CallRow[];
+  const callRows = ledgerRows<CallRow>(database, callStatement(filters, query.failed === true), { ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) });
   const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
   return {
     schema: "UsageReportV1", from: window.from, to: window.to, groupBy: query.groupBy, filters,
@@ -231,12 +254,12 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
 };
 
 /** Whether any model attempt in the ledger cannot be read, so its totals may be low. */
-export const usageLedgerMalformed = (database: DatabaseSync): boolean => (database.prepare(`SELECT EXISTS (
+export const usageLedgerMalformed = (database: DatabaseSync): boolean => ledgerRows<{ malformed: number }>(database, `SELECT EXISTS (
   SELECT 1 FROM invocations AS invocation WHERE invocation.model_attempt_format = 'lease_v1' AND (NOT json_valid(invocation.model_attempts_json) OR json_type(invocation.model_attempts_json) <> 'array' OR EXISTS (
     SELECT 1 FROM json_each(CASE WHEN json_valid(invocation.model_attempts_json) AND json_type(invocation.model_attempts_json) = 'array' THEN invocation.model_attempts_json ELSE '[]' END) AS attempt
     WHERE NOT (json_type(attempt.value, '$.attempt') = 'integer' AND json_type(attempt.value, '$.connectionId') = 'text' AND json_type(attempt.value, '$.connectionGeneration') = 'integer' AND json_type(attempt.value, '$.upstreamModelId') = 'text' AND json_type(attempt.value, '$.admittedAt') = 'text'))))
-  AS malformed`).get() as { malformed: number }).malformed === 1;
+  AS malformed`)[0]?.malformed === 1;
 
 /** When the first model or tool call in the ledger began, or nothing when there is none. */
-export const usageAvailableFrom = (database: DatabaseSync): string | undefined => (database.prepare(`SELECT min(created_at) AS first FROM invocations
-  WHERE connection_check = 0 AND (model_attempt_format = 'lease_v1' OR (model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}))`).get() as { first: string | null }).first ?? undefined;
+export const usageAvailableFrom = (database: DatabaseSync): string | undefined => ledgerRows<{ first: string | null }>(database, `SELECT min(created_at) AS first FROM invocations
+  WHERE connection_check = 0 AND (model_attempt_format = 'lease_v1' OR (model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}))`)[0]?.first ?? undefined;
