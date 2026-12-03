@@ -1,9 +1,10 @@
 # Webhook ingress from providers
 
-Status: Connect side built; waits for the hosted side to go live. Connect takes forwarded calls
-over the remote authority socket, checks them for generic, GitHub, Linear, Stripe, Slack and
-Google, and sets up, removes and reconciles provider registrations. Slack and Google set up waits
-for first party sign in clients. Parity rows 76 and 77 stay `later` until the hosted side is live.
+Status: Live for generic Standard Webhooks since 2026-12-03. A signed call to the trigger's
+address at api.enclavis.io ran the built tool on the owner's Mac, and a call signed with a wrong key
+was refused on the Mac and ran nothing. Connect also checks GitHub, Linear, Stripe, Slack and Google
+calls and sets up, removes and reconciles provider registrations; those paths are not yet proven
+live. Slack and Google set up waits for first party sign in clients. Parity rows 76 and 77 are done.
 
 ## What Executor has
 

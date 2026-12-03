@@ -110,6 +110,9 @@ The plugin sits behind a non-default feature, and the desktop crate refuses to c
 - Connect keeps the version it runs and the one before it. Go back in Settings or `enclavis-connect upgrade --rollback` switches in one step, and it is refused in plain words when the data has moved past what the older version reads. The version list comes from this Mac until a signed release list exists.
 - When Enclavis is signed in but not answering, and this Mac has tools but no models of its own, Connect stays healthy and lists its own tools. Before, it said "catching up" and hid the tool list until Enclavis answered again.
 - Local text only models (qwen2.5, llama3.x, mistral, phi and the small gemma sizes) are no longer listed as taking images. Their vision builds (qwen2.5vl, llava, llama3.2-vision, the larger gemma3 sizes) still are.
+- A webhook trigger can be reachable from the internet. Enclavis gives it a public address and forwards each call to this Mac, which checks the signature before anything runs. This is proven live for Standard Webhooks; provider set up at GitHub, Linear and Stripe is built but not yet proven live.
+- A webhook trigger that waits for you shows the internet switch turned off, with the reason. The trigger block labels the signing secret on its own line.
+- A built tool may name no connection when it only works on its input. It then calls no host.
 - A tool call's exported trace no longer reports a failure status when the tool's MCP server answers 405 to the closing of its session. That close decides nothing, so it is no longer counted as one of the call's upstream requests.
 
 ## The archive
