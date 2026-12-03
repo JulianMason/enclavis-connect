@@ -8,6 +8,7 @@ import { dataChanges } from "../internal/persistence/built-tool-data.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
+import { writeCounter } from "../internal/persistence/write-counter.js";
 import { TRUST, trustAmount } from "../internal/trust/trust-settings.js";
 
 /*
@@ -66,11 +67,13 @@ const builtToolsConnection = (database: DatabaseSync) => listToolConnections(dat
 const keyOf = (...parts: string[]): string => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 40);
 const harness = (agentId: string | null): string => agentId === null ? "A harness" : agentDisplayName(agentId) ?? "A harness";
 
-/* Connect's own events, read back from the ledger, so no code path has to remember to announce them. */
+/* Connect's own events, read back from the ledger, so no code path has to remember to announce them.
+   A built tool's run is a tool call, so its row is in the legacy attempt format, whose index skips the
+   large model rows; reading their columns would walk each one's whole request. */
 const noteConnectEvents = (database: DatabaseSync, since: string): void => {
   const connection = builtToolsConnection(database);
   if (connection !== undefined) {
-    for (const row of database.prepare("SELECT i.invocation_id, i.updated_at, i.lifecycle_state, json_extract(i.resource_address, '$.operationKey') AS tool, a.agent_id FROM invocations i LEFT JOIN attachments a ON a.attachment_id = i.attachment_id WHERE i.lifecycle_state IN ('succeeded', 'failed') AND i.updated_at > ? AND json_extract(i.resource_address, '$.connectionId') = ? ORDER BY i.updated_at LIMIT 200").all(since, connection.connectionId) as Array<{ invocation_id: string; updated_at: string; lifecycle_state: string; tool: string | null; agent_id: string | null }>) {
+    for (const row of database.prepare("SELECT i.invocation_id, i.updated_at, i.lifecycle_state, json_extract(i.resource_address, '$.operationKey') AS tool, a.agent_id FROM invocations i LEFT JOIN attachments a ON a.attachment_id = i.attachment_id WHERE i.model_attempt_format = 'legacy' AND i.lifecycle_state IN ('succeeded', 'failed') AND i.updated_at > ? AND json_extract(i.resource_address, '$.connectionId') = ? ORDER BY i.updated_at LIMIT 200").all(since, connection.connectionId) as Array<{ invocation_id: string; updated_at: string; lifecycle_state: string; tool: string | null; agent_id: string | null }>) {
       if (row.tool === null) continue;
       const finished = row.lifecycle_state === "succeeded";
       insert(database, { event_id: `connect:${keyOf("run", row.invocation_id)}`, tool_name: "connect", name: finished ? "connect.run.finished" : "connect.run.failed", data_json: JSON.stringify({ tool: row.tool, title: `${row.tool.includes(".") ? actionWords(row.tool.slice(0, row.tool.indexOf(".")), row.tool.slice(row.tool.indexOf(".") + 1)) : toolWords(row.tool)} ${finished ? "finished" : "failed"}`, harness: harness(row.agent_id) }), agent_id: row.agent_id, occurred_at: row.updated_at });
@@ -118,10 +121,16 @@ export const eventRouter = (database: DatabaseSync, deliver: Delivery) => {
     try { insert(database, { event_id: `connect:${keyOf("data", tool, String(Math.floor(now / 1000)))}`, tool_name: "connect", name: "connect.data.changed", data_json: JSON.stringify({ tool, title: `${toolWords(tool)} data changed` }), agent_id: null, occurred_at: new Date(now).toISOString() }); } catch (error) { console.error(JSON.stringify({ event: "data_event_failed", message: error instanceof Error ? error.message : String(error) })); }
   };
   dataChanges.on("changed", noted);
+  // A call that ends or waits for approval, or a new event, is counted as it is written; with none, a tick reads nothing.
+  const writes = writeCounter(database, ["UPDATE OF lifecycle_state ON invocations", "INSERT ON tool_events"]);
+  let seen = -1;
   const tick = (now: number): void => {
+    if (seen === writes()) { since = new Date(now).toISOString(); return; }
     noteConnectEvents(database, new Date(Date.parse(since) - 120_000).toISOString());
     since = new Date(now).toISOString();
     const rows = database.prepare("SELECT seq, event_id, tool_name, name, data_json, agent_id, occurred_at FROM tool_events WHERE seq > ? ORDER BY seq LIMIT 500").all(after) as ToolEventRow[];
+    // The events this tick wrote itself are in these rows, unless more wait than one tick reads.
+    seen = rows.length === 500 ? -1 : writes();
     if (rows.length === 0) return;
     const schedules = database.prepare("SELECT schedule_id, tool_name, created_at, json_extract(timetable_json, '$.event') AS event FROM schedules WHERE status = 'live' AND json_extract(timetable_json, '$.kind') = 'event'").all() as Array<{ schedule_id: string; tool_name: string; created_at: string; event: string }>;
     const at = new Date(now).toISOString();
