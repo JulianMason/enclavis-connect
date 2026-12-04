@@ -53,10 +53,42 @@ const toolChoice = (value: WireValue | undefined): WireObject | null | undefined
   return undefined;
 };
 
+/** The cache marker a Chat client put on a message or on any of its parts. */
+const markerOf = (entry: WireObject): WireValue | undefined => {
+  let marker = entry.cache_control;
+  if (isWireArray(entry.content)) for (const part of entry.content) if (isWireObject(part) && part.cache_control !== undefined) marker = part.cache_control;
+  return marker;
+};
+
+/** Anthropic refuses a request with more cache breakpoints than this. */
+const cacheBreakpoints = 4;
+
+/**
+ * Marks where Anthropic may cache the prompt: the last tool, the last system block and the
+ * last message block, the prefix that every later turn of the conversation repeats. Markers
+ * the client placed stay, the earliest are dropped past the limit, and Connect adds its own
+ * only while the limit allows. The static part is kept an hour when the upstream takes that
+ * and the client placed no marker of its own.
+ */
+const keepCacheWarm = (tools: readonly WireObject[], system: readonly WireObject[], messages: readonly WireObject[], longCache: boolean): void => {
+  const blocks = [...tools, ...system, ...messages.flatMap((message) => isWireArray(message.content) ? message.content.filter(isWireObject) : [])];
+  const marked = blocks.filter((block) => block.cache_control !== undefined);
+  for (const block of marked.splice(0, Math.max(0, marked.length - cacheBreakpoints))) delete block.cache_control;
+  // A shorter-lived marker may not come before a longer-lived one, so a client that chose lifetimes places every marker itself.
+  if (marked.some((block) => isWireObject(block.cache_control) && block.cache_control.ttl !== undefined)) return;
+  const lasting = longCache && marked.length === 0 ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
+  const lastMessage = messages.at(-1)?.content;
+  for (const [block, marker] of [[tools.at(-1), lasting], [system.at(-1), lasting], [isWireArray(lastMessage) ? lastMessage.at(-1) : undefined, { type: "ephemeral" }]] as const) {
+    if (marked.length >= cacheBreakpoints || !isWireObject(block) || block.cache_control !== undefined) continue;
+    block.cache_control = marker;
+    marked.push(block);
+  }
+};
+
 /** Converts an OpenAI Chat Completions request into an Anthropic Messages request. */
-export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
+export const chatToAnthropic = (asked: WireObject, longCache = false): WireObject | undefined => {
   if (!isWireArray(asked.messages) || !isWireText(asked.model)) return undefined;
-  const system: string[] = [];
+  const system: WireObject[] = [];
   const messages: WireObject[] = [];
   const append = (role: "user" | "assistant", block: WireObject): void => {
     const last = messages.at(-1);
@@ -65,30 +97,35 @@ export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
   };
   for (const entry of asked.messages) {
     if (!isWireObject(entry) || !isWireText(entry.role)) return undefined;
+    const marker = markerOf(entry);
+    const mark = (block: WireObject): WireObject => marker === undefined ? block : { ...block, cache_control: marker };
     if (entry.role === "system" || entry.role === "developer" || entry.role === "tool") {
       const text = contentText(entry.content);
       if (text === undefined) return undefined;
-      if (entry.role !== "tool") { system.push(text); continue; }
+      if (entry.role !== "tool") { if (text.length > 0) system.push(mark({ type: "text", text })); continue; }
       if (!isWireText(entry.tool_call_id)) return undefined;
-      append("user", { type: "tool_result", tool_use_id: entry.tool_call_id, content: text });
+      append("user", mark({ type: "tool_result", tool_use_id: entry.tool_call_id, content: text }));
       continue;
     }
-    if (entry.role !== "user" && entry.role !== "assistant") return undefined;
+    const role = entry.role;
+    if (role !== "user" && role !== "assistant") return undefined;
     const blocks = contentBlocks(entry.content);
     if (blocks === undefined) return undefined;
-    for (const block of blocks) append(entry.role, block);
-    if (entry.role === "assistant" && entry.tool_calls !== undefined) {
+    const calls: WireObject[] = [];
+    if (role === "assistant" && entry.tool_calls !== undefined) {
       if (!isWireArray(entry.tool_calls)) return undefined;
       for (const call of entry.tool_calls) {
         const input = isWireObject(call) && isWireObject(call.function) ? toolInput(call.function.arguments) : undefined;
         if (!isWireObject(call) || !isWireText(call.id) || !isWireObject(call.function) || !isWireText(call.function.name) || input === undefined) return undefined;
-        append("assistant", { type: "tool_use", id: call.id, name: call.function.name, input });
+        calls.push({ type: "tool_use", id: call.id, name: call.function.name, input });
       }
     }
+    const own = [...blocks, ...calls];
+    own.forEach((block, index) => append(role, index === own.length - 1 ? mark(block) : block));
   }
   if (messages.length === 0) return undefined;
   const request: WireObject = { model: asked.model, messages, max_tokens: isWireNumber(asked.max_completion_tokens) ? asked.max_completion_tokens : isWireNumber(asked.max_tokens) ? asked.max_tokens : defaultMaxTokens };
-  if (system.length > 0) request.system = system.join("\n");
+  if (system.length > 0) request.system = system;
   if (isWireNumber(asked.temperature)) request.temperature = asked.temperature;
   if (isWireNumber(asked.top_p)) request.top_p = asked.top_p;
   if (isWireText(asked.stop)) request.stop_sequences = [asked.stop];
@@ -98,7 +135,7 @@ export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
     const tools: WireObject[] = [];
     for (const tool of asked.tools) {
       if (!isWireObject(tool) || tool.type !== "function" || !isWireObject(tool.function) || !isWireText(tool.function.name)) return undefined;
-      tools.push({ name: tool.function.name, ...(isWireText(tool.function.description) ? { description: tool.function.description } : {}), input_schema: isWireObject(tool.function.parameters) ? tool.function.parameters : { type: "object", properties: {} } });
+      tools.push({ name: tool.function.name, ...(isWireText(tool.function.description) ? { description: tool.function.description } : {}), input_schema: isWireObject(tool.function.parameters) ? tool.function.parameters : { type: "object", properties: {} }, ...(tool.cache_control === undefined ? {} : { cache_control: tool.cache_control }) });
     }
     if (tools.length > 0) request.tools = tools;
   }
@@ -113,6 +150,7 @@ export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
   if (asked.n !== undefined && asked.n !== null && asked.n !== 1 || asked.logprobs === true || isWireNumber(asked.top_logprobs) && asked.top_logprobs > 0) return undefined;
   if (isWireObject(asked.logit_bias) && Object.keys(asked.logit_bias).length > 0 || isWireObject(asked.audio) || isWireArray(asked.modalities) && asked.modalities.some((kind) => kind !== "text")) return undefined;
   if (isWireArray(asked.functions) && asked.functions.length > 0 || isWireObject(asked.web_search_options)) return undefined;
+  keepCacheWarm(isWireArray(request.tools) ? request.tools.filter(isWireObject) : [], system, messages, longCache);
   return request;
 };
 
@@ -121,15 +159,16 @@ const finishReason = (stop: WireValue | undefined): string =>
 
 /**
  * Anthropic counts cache reads and cache writes apart from input_tokens; Chat counts every
- * prompt token in prompt_tokens and names the cache reads in cached_tokens. Chat has no
- * field for cache writes, so they stay inside prompt_tokens.
+ * prompt token in prompt_tokens. The cache reads are named in cached_tokens and the cache
+ * writes in cache_write_tokens, as Chat gateways that cache name them.
  */
 const chatUsage = (usage: WireValue | undefined): WireObject | undefined => {
   if (!isWireObject(usage) || !isWireNumber(usage.input_tokens) || !isWireNumber(usage.output_tokens)) return undefined;
   const read = isWireNumber(usage.cache_read_input_tokens) ? usage.cache_read_input_tokens : undefined;
-  const written = isWireNumber(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : 0;
-  const prompt = usage.input_tokens + (read ?? 0) + written;
-  return { prompt_tokens: prompt, completion_tokens: usage.output_tokens, total_tokens: prompt + usage.output_tokens, ...(read === undefined ? {} : { prompt_tokens_details: { cached_tokens: read } }) };
+  const written = isWireNumber(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : undefined;
+  const prompt = usage.input_tokens + (read ?? 0) + (written ?? 0);
+  const details = { ...(read === undefined ? {} : { cached_tokens: read }), ...(written === undefined ? {} : { cache_write_tokens: written }) };
+  return { prompt_tokens: prompt, completion_tokens: usage.output_tokens, total_tokens: prompt + usage.output_tokens, ...(Object.keys(details).length === 0 ? {} : { prompt_tokens_details: details }) };
 };
 
 /** Converts a complete Anthropic Messages answer into a Chat Completion. */

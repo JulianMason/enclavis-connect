@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
@@ -9,10 +9,10 @@ import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js"
 import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
+import type { ModelSessionV1 } from "./model-session.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 import {
   EndpointRefusal,
-  affinityPattern,
   beforeDeadline,
   credentialReadMs,
   grantWatchMs,
@@ -35,7 +35,7 @@ import { providerRequestId } from "./model-usage.js";
  * agent sent is passed on: a header Connect does not know the meaning of is a
  * header it cannot say is safe to repeat to the upstream.
  */
-const carriedHeaders = ["anthropic-version", "anthropic-beta", "x-client-request-id"] as const;
+const carriedHeaders = ["anthropic-version", "anthropic-beta", "x-client-request-id", "x-claude-code-session-id"] as const;
 
 /** The named headers this request carried, and nothing besides. */
 const carriedFrom = (request: IncomingMessage): Readonly<Record<string, string>> => {
@@ -47,18 +47,13 @@ const carriedFrom = (request: IncomingMessage): Readonly<Record<string, string>>
   return named;
 };
 
-const requestHeader = (request: IncomingMessage, name: string): string | undefined => {
-  const value = request.headers[name];
-  return typeof value === "string" && affinityPattern.test(value) ? value : undefined;
-};
-
 /**
  * OpenCode uses generic session-affinity headers for custom providers such as
  * Connect. Its own Zen service requires the same identity under the native
- * x-opencode-session name, so translate it only for that exact approved
- * upstream. Other agents receive one delivery-local fallback.
+ * x-opencode-session name, so name the conversation's session only to that exact
+ * approved upstream.
  */
-const openCodeSessionHeaders = (connection: ModelConnectionRow, request: IncomingMessage, invocationId: string): Readonly<Record<string, string>> => {
+const openCodeSessionHeaders = (connection: ModelConnectionRow, session: ModelSessionV1): Readonly<Record<string, string>> => {
   let endpoint: URL;
   try { endpoint = new URL(connection.endpoint); } catch { return {}; }
   const provider = connection.provider.trim().toLowerCase();
@@ -66,11 +61,7 @@ const openCodeSessionHeaders = (connection: ModelConnectionRow, request: Incomin
     || endpoint.protocol !== "https:"
     || endpoint.hostname !== "opencode.ai"
     || !/^\/zen\/(?:go\/)?v1\/?$/.test(endpoint.pathname)) return {};
-  const session = requestHeader(request, "x-opencode-session")
-    ?? requestHeader(request, "x-session-id")
-    ?? requestHeader(request, "x-session-affinity")
-    ?? `enclavis-connect-${invocationId}`;
-  return { "x-opencode-session": session };
+  return { "x-opencode-session": session.key };
 };
 
 /**
@@ -112,6 +103,10 @@ const supportsConnectionDialect = (connection: ModelConnectionRow, path: string)
     : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
 
 type SubscriptionKind = "codex" | "claude";
+
+/** The betas a Claude subscription call needs, after any the agent asked for itself. */
+const claudeSubscriptionBetas = (asked: string | undefined): string =>
+  [...new Set([...(asked ?? "").split(",").map((beta) => beta.trim()).filter(Boolean), "oauth-2025-04-20", "extended-cache-ttl-2025-04-11"])].join(",");
 
 const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined =>
   connection.subscriptionProfile === "codex_subscription"
@@ -212,9 +207,9 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
                   ? {
                     authorization: `Bearer ${secret}`,
                     "anthropic-version": "2023-06-01",
-                    "anthropic-beta": "oauth-2025-04-20,extended-cache-ttl-2025-04-11",
+                    "anthropic-beta": claudeSubscriptionBetas(call.carried["anthropic-beta"]),
                     ...claudeOAuthIdentity,
-                    "x-claude-code-session-id": randomBytes(16).toString("hex"),
+                    "x-claude-code-session-id": call.session?.uuid ?? call.carried["x-claude-code-session-id"] ?? randomUUID(),
                     "x-client-request-id": randomBytes(16).toString("hex"),
                   }
                   : { "x-api-key": secret, "anthropic-version": "2023-06-01" }
@@ -224,6 +219,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
               ...(credential.accountId === undefined ? {} : { "chatgpt-account-id": credential.accountId }),
               originator: "codex-tui",
               "user-agent": codexUserAgent(),
+              ...(call.session === undefined ? {} : { "session-id": call.session.key }),
             }
             : {}),
         },

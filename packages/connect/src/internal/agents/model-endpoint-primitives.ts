@@ -5,6 +5,7 @@ import type { CredentialStore } from "../credentials/os-credential-store.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { type ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { geminiNativeCall } from "./gemini-native.js";
+import type { ModelSessionV1 } from "./model-session.js";
 import { type OutboundDispatchState } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
@@ -280,6 +281,8 @@ interface UpstreamCallV1 {
   readonly carried: Readonly<Record<string, string>>;
   /** True when the owner's key goes as `x-api-key` rather than `Authorization`. */
   readonly anthropic: boolean;
+  /** The conversation this call belongs to, named to subscription upstreams so their caches stay warm. */
+  readonly session?: ModelSessionV1;
 }
 
 /** Where an arriving answer is written as it arrives. */

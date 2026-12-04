@@ -69,6 +69,8 @@ const tokens = (value: number | undefined): string => value === undefined ? "Tok
 /** Tokens split the way the provider reported them; a part nobody reported is left out. */
 const split = (input?: number, cached?: number, output?: number, reasoning?: number): string => input === undefined && output === undefined ? tokens(undefined)
   : [input === undefined ? "" : `${number(input)} in`, cached ? `${number(cached)} cached` : "", output === undefined ? "" : `${number(output)} out`, reasoning ? `${number(reasoning)} reasoning` : ""].filter(Boolean).join(" · ");
+/** How much of the input the provider read from its cache. */
+const hitRate = (group: UsageGroupV1): string => group.cachedInputTokens.value === undefined || !group.inputTokens.value ? "Not reported" : `${number(group.cachedInputTokens.value / group.inputTokens.value * 100)}%`;
 const took = (amount: UsageAmountV1): string => amount.value === undefined ? "None yet" : secs(amount.value);
 const when = (iso: string): string => {
   const at = Date.parse(iso);
@@ -140,6 +142,8 @@ export const UsageTotals = ({ totals }: { readonly totals: UsageGroupV1 }) => {
     {totals.modelCalls ? <div className="reads">
       <Read label="Input" value={number(totals.inputTokens.value)} under={reportedBy(totals.inputTokens, totals.modelCalls)} />
       <Read label="Cached input" value={number(totals.cachedInputTokens.value)} under={reportedBy(totals.cachedInputTokens, totals.modelCalls)} />
+      <Read label="Cache hit rate" value={hitRate(totals)} under="Share of input read from cache" />
+      <Read label="Cache writes" value={number(totals.cacheWriteTokens.value)} under={reportedBy(totals.cacheWriteTokens, totals.modelCalls)} />
       <Read label="Output" value={number(totals.outputTokens.value)} under={reportedBy(totals.outputTokens, totals.modelCalls)} />
       <Read label="Reasoning" value={number(totals.reasoningTokens.value)} under={reportedBy(totals.reasoningTokens, totals.modelCalls)} />
     </div> : null}
