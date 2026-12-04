@@ -1746,6 +1746,12 @@
                     "properties": {
                       "kind": {
                         "const": "detect"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
                       }
                     }
                   }
@@ -2071,6 +2077,12 @@
                     "properties": {
                       "kind": {
                         "const": "detect"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
                       }
                     }
                   }
@@ -3308,6 +3320,12 @@
                 "properties": {
                   "kind": {
                     "const": "detect"
+                  },
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "clientSecret": {
+                    "type": "string"
                   }
                 }
               }
