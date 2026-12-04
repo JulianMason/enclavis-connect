@@ -15,7 +15,11 @@ export const memoryModeNamed = (value: unknown): MemorySessionMode | undefined =
 export const harnessNotes = /<(system-reminder|environment_context|user_instructions|command-message|local-command-stdout)>[\s\S]*?<\/\1>/g;
 /*
  * Where each harness states this session's folder. Codex sends a text part that is wholly an
- * <environment_context> block, and a new one when the folder changes, so the latest counts.
+ * <environment_context> block, and a new one when the folder changes, so the latest counts. Codex
+ * puts it in the message just before the person's prompt; a block the person typed as a prompt is
+ * the last message of its own call and is followed by the answer after it, so it never counts.
+ * ponytail: a typed block whose turn left no answer in the history, such as one that failed, is
+ * followed by the next prompt and still counts; closing that needs a harness signal Codex lacks.
  * OpenCode and Claude Code open an environment section in their system prompt ahead of any
  * project instructions, so the first counts. A path anywhere else is data.
  */
@@ -42,7 +46,7 @@ const promptOf = (asked: WireObject): { readonly humans: readonly string[]; read
   const contentOf = (turn: WireObject): WireValue | undefined => turn.content ?? turn.parts;
   const said = turns.filter((turn) => turn.role === "user").map((turn) => textOf(contentOf(turn)));
   const setting = [asked.system, asked.instructions, isWireObject(asked.systemInstruction) ? asked.systemInstruction.parts : undefined, ...turns.filter((turn) => turn.role === "system" || turn.role === "developer").map(contentOf)].map(textOf);
-  const folder = (turns.flatMap((turn) => textsOf(contentOf(turn))).map((text) => text.trim()).filter((text) => contextPart.test(text)).map((text) => contextFolder.exec(text)?.[1]).filter((found) => found !== undefined).at(-1)
+  const folder = (turns.flatMap((turn, index) => turns[index + 1]?.role === "user" ? textsOf(contentOf(turn)) : []).map((text) => text.trim()).filter((text) => contextPart.test(text)).map((text) => contextFolder.exec(text)?.[1]).filter((found) => found !== undefined).at(-1)
     ?? setting.map((text) => systemFolder.exec(text)?.[1]).find((found) => found !== undefined))?.replace(/\/+$/, "");
   return { humans: said.map((text) => text.replace(harnessNotes, "").trim()).filter((text) => text.length > 0), project: folder === undefined ? undefined : folder.length === 0 ? null : projectKeyOf(folder) };
 };
