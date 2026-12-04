@@ -285,7 +285,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       return { operationKey: operation.key, label: operation.label.slice(0, 128), description: `${operation.description.slice(0, 2048 - servers.length)}${servers}`.trim(), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) };
     }) };
   },
-  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This OpenAPI catalogue entry has no valid durable delivery recipe; reconnect the source." };
     let sourceOrigin: string;
@@ -341,7 +341,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       }
       if (cookies.length > 0) headers.cookie = cookies.join("; ");
       const media = operation.bodyMedia ?? "json";
-      const encoded = operation.acceptsBody && input.body !== undefined ? encodeBody(media, input.body, operation.files ?? []) : undefined;
+      const encoded = operation.acceptsBody && input.body !== undefined ? encodeBody(media, input.body, operation.files ?? [], context?.readArtifact) : undefined;
       if (operation.bodyRequired && encoded === undefined) return { outcome: "refused", message: `The OpenAPI operation requires ${media === "json" ? "a JSON body" : "a body of form fields"}.` };
       if (encoded !== undefined && "refused" in encoded) return { outcome: "refused", message: encoded.refused };
       const body = encoded?.body;
