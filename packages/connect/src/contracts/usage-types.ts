@@ -90,8 +90,9 @@ export interface UsageGroupV1 {
   readonly toolMs: UsageTimingV1;
 }
 export interface UsageFailuresV1 { readonly providerRefusal: number; readonly providerFailure: number; readonly localFailure: number; readonly partialStream: number; readonly effectUnknown: number }
-/** The figures of one bucket or of one split of it. Costs are kept as reported and as estimated, apart. */
-export interface UsageSeriesFiguresV1 { readonly calls: number; readonly failed: number; readonly inputTokens: number; readonly cachedInputTokens: number; readonly outputTokens: number; readonly costUsd: number; readonly estimatedCostUsd: number }
+/** The figures of one bucket or of one split of it. Costs are kept as reported and as estimated, apart.
+ *  Input counts every prompt token; cached input and cache writes are parts of it. */
+export interface UsageSeriesFiguresV1 { readonly calls: number; readonly failed: number; readonly inputTokens: number; readonly cachedInputTokens: number; readonly cacheWriteTokens: number; readonly outputTokens: number; readonly reasoningTokens: number; readonly costUsd: number; readonly estimatedCostUsd: number }
 /** A split's key is absent on the one that sums every model or harness past the window's five busiest. A split by model counts model calls only. */
 export interface UsageSeriesSplitV1 extends UsageSeriesFiguresV1 { readonly key?: string; readonly label: string }
 export interface UsageBucketV1 extends UsageSeriesFiguresV1 { readonly from: string; readonly to: string; readonly splits?: readonly UsageSeriesSplitV1[] }

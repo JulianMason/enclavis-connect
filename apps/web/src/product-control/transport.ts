@@ -138,8 +138,8 @@ const clearSession = (): void => {
   sessionStorage.removeItem(SURFACE_KEY);
 };
 
-const browserDownload = (name: string, body: string, mediaType: "text/csv" | "application/json"): "saved" => {
-  const href = URL.createObjectURL(new Blob([body], { type: mediaType }));
+const browserDownload = (name: string, body: Blob): "saved" => {
+  const href = URL.createObjectURL(body);
   const anchor = document.createElement("a");
   anchor.href = href;
   anchor.download = name;
@@ -190,10 +190,15 @@ const browserTransport = (): ControlTransport => {
     status,
     action: call,
     prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", "Only the Connect app can import a Skill folder. Open the Connect app on this Mac and import it there."); },
-    exportUsage: async (name, body, mediaType) => browserDownload(name, body, mediaType),
+    exportUsage: async (name, body, mediaType) => browserDownload(name, new Blob([body], { type: mediaType })),
     openAuthorization: async (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       return opened !== null;
+    },
+    shareUsage: async (share) => {
+      if (share.action === "save") browserDownload(share.name, share.png);
+      else if (share.action === "copy") await navigator.clipboard.write([new ClipboardItem({ "image/png": share.png })]);
+      else window.open(share.url, "_blank", "noopener,noreferrer");
     },
   };
 };
@@ -269,6 +274,12 @@ const tauriTransport = (): ControlTransport => {
     openAuthorization: async (url) => {
       try { await invoke("connect_open_authorization", { url }); return true; }
       catch { throw new ControlTransportFailure("browser_open_failed", "Connect could not open your browser. Check that a default browser is set in System Settings, then try again."); }
+    },
+    shareUsage: async (share) => {
+      try {
+        if (share.action === "open") await invoke("connect_open_share", { url: share.url });
+        else await invoke("connect_usage_image", { png: Array.from(new Uint8Array(await share.png.arrayBuffer())), name: share.action === "save" ? share.name : null });
+      } catch (error) { throw new ControlTransportFailure("usage_share_failed", typeof error === "string" && error.length > 0 ? error : "Connect could not share that card. Try again."); }
     },
     service: {
       diagnose: async () => {

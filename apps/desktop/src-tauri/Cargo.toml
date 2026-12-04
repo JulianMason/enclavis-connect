@@ -35,7 +35,7 @@ presence-stub = []
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 objc2 = "0.6.4"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["block2", "libc", "objc2-core-graphics", "NSApplication", "NSEvent", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSOpenPanel", "NSResponder", "NSRunningApplication", "NSSavePanel"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["block2", "libc", "objc2-core-graphics", "NSApplication", "NSEvent", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSOpenPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSDictionary", "NSError", "NSObject", "NSString", "NSURL"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKSnapshotConfiguration", "WKWebView", "block2"] }

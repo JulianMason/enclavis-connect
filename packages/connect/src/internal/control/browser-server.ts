@@ -34,7 +34,8 @@ const ticketTtlMs = 60_000;
 // A window link may be printed for the owner to open by hand, so it lasts five minutes. It still works once.
 const windowTicketTtlMs = 5 * 60_000;
 const sessionTtlMs = 15 * 60_000;
-const maxBodyBytes = 8 * 1024;
+// A year of local day boundaries for the usage heatmap is about 10 KiB.
+const maxBodyBytes = 16 * 1024;
 type Capability = { expiresAt: number };
 type AppCapability = Capability & { artifactId: string; sha256: string; mediaType: string; declaredArtifactIds: readonly string[]; documentServed: boolean; remoteBytes?: Buffer };
 type SessionCapability = Capability & { surfaceSessionId: string; generation: number };
@@ -116,7 +117,7 @@ const body = (request: IncomingMessage): Promise<string> => new Promise((resolve
   request.setEncoding("utf8");
   request.on("data", (chunk: string) => {
     value += chunk;
-    if (Buffer.byteLength(value) > maxBodyBytes) { request.destroy(); reject(new Error("request body exceeded 8 KiB")); }
+    if (Buffer.byteLength(value) > maxBodyBytes) { request.destroy(); reject(new Error("request body exceeded 16 KiB")); }
   });
   request.on("end", () => resolve(value));
   request.on("error", reject);

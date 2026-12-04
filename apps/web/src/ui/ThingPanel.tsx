@@ -37,7 +37,7 @@ import { openTrust } from "./Trust";
 import { KeptCopies } from "./KeptCopies";
 import type { ProductIntent } from "../product-control/Ceremony";
 import { repairSaid } from "../product-control/repair-said";
-import type { UsageQuery } from "./ProductionUsage";
+import type { UsageQuery } from "./usage/report";
 import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
 import { ConnectionCheck } from "./ConnectionCheck";

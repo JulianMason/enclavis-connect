@@ -17,8 +17,9 @@ mod service_state;
 mod sidecar_process;
 mod terminal_window;
 mod tray;
+mod usage_share;
 
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 use sidecar_process::{invoke_sidecar_process, lifecycle_result_value};
@@ -239,34 +240,6 @@ fn connect_workbench_open(app: &AppHandle, command: serde_json::Value) -> Result
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
 }
 
-#[tauri::command(rename_all = "camelCase")]
-fn connect_usage_export(name: String, body: String, media_type: String) -> Result<String, String> {
-    let valid_suffix = (media_type == "text/csv" && name.ends_with(".csv"))
-        || (media_type == "application/json" && name.ends_with(".json"));
-    let valid_name = name.starts_with("connect-usage-") && name.len() <= 128
-        && name.chars().all(|value| value.is_ascii_alphanumeric() || matches!(value, '-' | '_' | '.'));
-    if !valid_suffix || !valid_name || body.len() > 8 * 1024 * 1024 {
-        return Err("Connect refused an invalid usage export.".to_string());
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "Connect could not locate Downloads.".to_string())?;
-    let downloads = home.join("Downloads");
-    if !downloads.is_dir() { return Err("Connect could not locate Downloads.".to_string()); }
-    let dot = name.rfind('.').ok_or_else(|| "Connect refused an invalid usage export.".to_string())?;
-    let (stem, extension) = name.split_at(dot);
-    for attempt in 0..10_000_u32 {
-        let candidate = downloads.join(if attempt == 0 { name.clone() } else { format!("{stem}-{attempt}{extension}") });
-        match OpenOptions::new().write(true).create_new(true).open(candidate) {
-            Ok(mut file) => {
-                file.write_all(body.as_bytes()).and_then(|_| file.sync_all()).map_err(|_| "Connect could not write that usage export.".to_string())?;
-                return Ok("saved".to_string());
-            }
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err("Connect could not write that usage export.".to_string()),
-        }
-    }
-    Err("Connect could not choose a unique export name.".to_string())
-}
-
 /// How long the window waits on one command. It is what the daemon holds itself
 /// to, not a guess: the daemon gives each of the two agent checks three minutes
 /// of its own, and it gives up on a change that has waited more than half a
@@ -446,7 +419,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![service_state::connect_lifecycle, connect_control, presence::connect_touch_id, presence::connect_set_touch_id, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_reset, service_state::connect_open_log, service_state::connect_relaunch, service_state::connect_quit, terminal_window::connect_show_terminal, screen_window::connect_open_screen, deep_link::connect_take_link, notify::connect_take_notification, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![service_state::connect_lifecycle, connect_control, presence::connect_touch_id, presence::connect_set_touch_id, skill_import::connect_skill_import, usage_share::connect_usage_export, usage_share::connect_usage_image, usage_share::connect_open_share, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_reset, service_state::connect_open_log, service_state::connect_relaunch, service_state::connect_quit, terminal_window::connect_show_terminal, screen_window::connect_open_screen, deep_link::connect_take_link, notify::connect_take_notification, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

@@ -38,6 +38,8 @@ export interface LifecyclePhaseV1 { readonly action: string; readonly phase: "be
 export type ProductStatus = ControlStatusV1;
 export type ProductProjection = ProductProjectionV1;
 
+export type UsageShare = { readonly action: "copy"; readonly png: Blob } | { readonly action: "save"; readonly name: string; readonly png: Blob } | { readonly action: "open"; readonly url: string };
+
 export interface ControlTransport {
   readonly kind: "browser" | "tauri";
   status(): Promise<ProductStatus>;
@@ -49,6 +51,8 @@ export interface ControlTransport {
    * native destination picker; the browser uses its ordinary download path. */
   exportUsage(name: string, body: string, mediaType: "text/csv" | "application/json"): Promise<"saved">;
   openAuthorization(url: string): Promise<boolean>;
+  /** A usage card: copied as an image, saved to Downloads, or the one post or repository page opened. */
+  shareUsage(share: UsageShare): Promise<void>;
   /** Desktop only: why the service does not answer, and the ways to bring it back. */
   readonly service?: {
     diagnose(): Promise<string>;
