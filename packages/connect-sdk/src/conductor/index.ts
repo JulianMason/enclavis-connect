@@ -27,6 +27,8 @@ export type ConductorHost = {
   readonly data?: (input: unknown) => Promise<unknown>
   /** An event the tool sends: { name, data, id? }. The program sees catalogue.emit(name, data, { id }); Connect keeps it only if the run finishes. */
   readonly emit?: (input: unknown) => Promise<unknown>
+  /** Runs of the same built tool: { op: "start" | "get" | "list" | "stop", ... }. The program sees catalogue.runs.start, get, list and stop. */
+  readonly runs?: (input: unknown) => Promise<unknown>
 }
 
 export type ConductorRequest = {
@@ -52,9 +54,16 @@ export type ConductorContinuationV1 = {
   readonly prompt: string
 }
 
-const operations = ["search", "describe", "invoke", "propose", "proposeSchedule", "tool", "credentials", "fetch", "step", "attempt", "wait", "sleep", "data", "emit"] as const
-const stepOperations = new Set<string>(["step", "attempt", "wait", "sleep", "data", "emit"])
+const operations = ["search", "describe", "invoke", "propose", "proposeSchedule", "tool", "credentials", "fetch", "step", "attempt", "wait", "sleep", "data", "emit", "runs"] as const
+const stepOperations = new Set<string>(["step", "attempt", "wait", "sleep", "data", "emit", "runs"])
 const emitTool = `emit: async (name, data, options) => { await tools.catalogue.emit({ ...(options ?? {}), name, data: data === undefined ? null : data }); }, `
+/* catalogue.runs.start({ action?, input, key? }) starts a run of the same tool; a key starts it once. */
+const runTools = `runs: {
+    start: async (request) => tools.catalogue.runs({ ...(request ?? {}), op: "start" }),
+    get: async (runId) => tools.catalogue.runs({ op: "get", runId }),
+    list: async (request) => tools.catalogue.runs({ ...(request ?? {}), op: "list" }),
+    stop: async (runId) => tools.catalogue.runs({ op: "stop", runId }),
+  }, `
 /* catalogue.sql(query, values) gives { rows, changes, lastId }; catalogue.kv keeps JSON values by key. */
 const dataTools = `sql: async (query, values) => tools.catalogue.data({ op: "sql", query, params: values }),
   kv: {
@@ -138,8 +147,8 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
       limits: { timeoutMs: request.timeoutMs, maxOutputBytes: request.maxOutputBytes },
     })
     const plain = operations.filter((operation) => !stepOperations.has(operation) && host[operation] !== undefined).map((operation) => `${operation}: tools.catalogue.${operation}, `).join("")
-    const catalogue = host.step === undefined && host.data === undefined && host.emit === undefined ? "const catalogue = tools.catalogue;\n"
-      : `${host.step === undefined ? "" : stepPrefix}const catalogue = { ${plain}${host.data === undefined ? "" : dataTools}${host.emit === undefined ? "" : emitTool}${host.step === undefined ? "" : "...stepTools"} };\n`
+    const catalogue = host.step === undefined && host.data === undefined && host.emit === undefined && host.runs === undefined ? "const catalogue = tools.catalogue;\n"
+      : `${host.step === undefined ? "" : stepPrefix}const catalogue = { ${plain}${host.data === undefined ? "" : dataTools}${host.emit === undefined ? "" : emitTool}${host.runs === undefined ? "" : runTools}${host.step === undefined ? "" : "...stepTools"} };\n`
     const result = await Effect.runPromise(runtime.execute(`${catalogue}${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`))
     if (continuation !== undefined) return { status: "continuation", continuation }
     return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }
