@@ -23,6 +23,7 @@ import {
   headers,
   send,
   sendRaw,
+  retryLater,
   sendArtifact,
   failure,
   countsTokensOnly,
@@ -182,6 +183,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     if (!counted) {
       let observedCodexFailure: ModelConversionFailure | undefined;
       let refusedDialect: string | undefined;
+      let credentialLate = false;
       const idempotencyKeyHeader = request.headers["idempotency-key"];
       const attachmentId = principal.kind === "attachment"
         ? principal.attachmentId
@@ -391,6 +393,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             if (error instanceof ModelDispatchabilityError) return { outcome: "proved_not_dispatched", reason: error.reason };
             if (error instanceof EndpointRefusal && error.kind === "unsupported_model_dialect") refusedDialect = error.plain;
+            if (error instanceof EndpointRefusal && error.status === 503 && (error.kind === "credential_unavailable" || error.kind === "subscription_unavailable")) credentialLate = true;
             if (error instanceof EndpointRefusal && error.dispatch === "not_sent") {
               return {
                 outcome: "proved_not_dispatched",
@@ -421,7 +424,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } else if (outcome.status === "failed" && !response.headersSent) {
         const settled = currentModelAttempt(database, outcome.invocationId);
         const status = settled?.providerStatus ?? 503;
-        const retry = settled?.providerRetryAfterMs ?? (settled?.providerStatus === undefined ? soonestRestMs(route!.targets) : undefined);
+        const retry = settled?.providerRetryAfterMs ?? (settled?.providerStatus === undefined ? soonestRestMs(route!.targets) ?? (credentialLate ? 1000 : undefined) : undefined);
         const observed = observedCodexFailure;
         const body = JSON.stringify(observed === undefined ? failure(outcome.message, outcome.reason) : {
           error: {
@@ -484,7 +487,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           else sendRaw(response, answer.status, JSON.stringify({ input_tokens: total }));
         }
       } catch (error) {
-        if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
+        if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind), retryLater(error.status));
         else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
       }
     }
