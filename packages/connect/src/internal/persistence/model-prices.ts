@@ -107,6 +107,17 @@ const estimate = (provider: string, price: ModelPrice, usage: ModelUsageV1): { r
   };
 };
 
+const priceFound = (db: DatabaseSync, connectionId: string, model: string) => {
+  const endpoint = (db.prepare("SELECT endpoint FROM model_connections WHERE connection_id = ?").get(connectionId) as { endpoint: string } | undefined)?.endpoint;
+  const provider = endpoint === undefined ? undefined : priceProviderOf(endpoint);
+  if (provider === undefined) return undefined;
+  const stored = storedPrice(db, provider, model);
+  const fallback = stored === undefined ? builtInPrice(provider, model) : undefined;
+  return stored === undefined ? fallback === undefined ? undefined : { provider, source: "built_in" as const, revision: snapshot.revision, price: fallback } : { provider, source: "feed" as const, ...stored };
+};
+/** The price this connection's provider lists for the model, or nothing when none is known. */
+export const modelPriceOf = (db: DatabaseSync, connectionId: string, model: string): ModelPrice | undefined => priceFound(db, connectionId, model)?.price;
+
 /**
  * Prices one settled attempt from its connection's own provider: the last fetched prices first,
  * then the copy built in. A cost the provider reported is kept as reported and not estimated.
@@ -114,14 +125,9 @@ const estimate = (provider: string, price: ModelPrice, usage: ModelUsageV1): { r
  */
 export const priceAttempt = (db: DatabaseSync, connectionId: string, model: string, usage: ModelUsageV1 | undefined): AttemptPriceV1 | undefined => {
   if (usage === undefined) return undefined;
-  const endpoint = (db.prepare("SELECT endpoint FROM model_connections WHERE connection_id = ?").get(connectionId) as { endpoint: string } | undefined)?.endpoint;
-  const provider = endpoint === undefined ? undefined : priceProviderOf(endpoint);
-  if (provider === undefined) return undefined;
-  const stored = storedPrice(db, provider, model);
-  const fallback = stored === undefined ? builtInPrice(provider, model) : undefined;
-  const found = stored === undefined ? fallback === undefined ? undefined : { source: "built_in" as const, revision: snapshot.revision, price: fallback } : { source: "feed" as const, ...stored };
+  const found = priceFound(db, connectionId, model);
   if (found === undefined) return undefined;
-  const { cost, savings } = estimate(provider, found.price, usage);
+  const { cost, savings } = estimate(found.provider, found.price, usage);
   return { source: found.source, revision: found.revision, ...(usage.costUsd === undefined && cost !== undefined ? { estimatedCostUsd: cost } : {}), ...(savings === undefined ? {} : { cacheSavingsUsd: savings }) };
 };
 
