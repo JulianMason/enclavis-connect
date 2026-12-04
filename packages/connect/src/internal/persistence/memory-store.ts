@@ -34,6 +34,25 @@ export const touchMemorySession = (db: DatabaseSync, sessionHash: string, agentI
   db.prepare("INSERT INTO memory_sessions (session_hash, agent_id, project, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (session_hash) DO UPDATE SET seen_at = excluded.seen_at, project = coalesce(excluded.project, memory_sessions.project)").run(sessionHash, agentId, project, at);
 };
 
+/**
+ * One human message and the answer to it. Tool rounds that follow the same message add their
+ * answer text to that turn, so the turn ends with the final answer, not the first.
+ */
+export const keepMemoryTurn = (db: DatabaseSync, turn: { readonly sessionHash: string; readonly agentId: string; readonly project: string | null; readonly at: string; readonly humanDigest: string; readonly userText: string; readonly assistantText: string }): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const before = readMemorySession(db, turn.sessionHash);
+    touchMemorySession(db, turn.sessionHash, turn.agentId, turn.project, turn.at);
+    if (before?.lastHumanDigest === turn.humanDigest) {
+      if (turn.assistantText.length > 0) db.prepare("UPDATE memory_turns SET assistant_text = assistant_text || char(10) || ?, tokens = tokens + ? WHERE id = (SELECT max(id) FROM memory_turns WHERE session_hash = ?)").run(turn.assistantText, roughTokens(turn.assistantText), turn.sessionHash);
+    } else {
+      db.prepare("UPDATE memory_sessions SET last_human_digest = ? WHERE session_hash = ?").run(turn.humanDigest, turn.sessionHash);
+      db.prepare("INSERT INTO memory_turns (session_hash, agent_id, project, at, user_text, assistant_text, tokens) VALUES (?, ?, ?, ?, ?, ?, ?)").run(turn.sessionHash, turn.agentId, turn.project, turn.at, turn.userText, turn.assistantText, roughTokens(turn.userText) + roughTokens(turn.assistantText));
+    }
+    db.exec("COMMIT");
+  } catch (error) { try { db.exec("ROLLBACK"); } catch { /* the failed statement already ended it */ } throw error; }
+};
+
 /** A session marker only ever makes the session stricter. */
 export const setMemorySessionMode = (db: DatabaseSync, sessionHash: string, mode: MemorySessionMode): void => {
   db.prepare("UPDATE memory_sessions SET mode = ? WHERE session_hash = ? AND (mode IS NULL OR (mode = 'learn_only' AND ? = 'private'))").run(mode, sessionHash, mode);

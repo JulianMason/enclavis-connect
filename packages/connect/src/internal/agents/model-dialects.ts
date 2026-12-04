@@ -275,7 +275,7 @@ const gemini: ModelDialectV1 = {
 /** Every dialect Connect reads and writes, by name. */
 export const modelDialects = { chat, messages, responses, gemini } as const;
 
-const dialectOfPath = (path: string): ModelDialectV1 =>
+export const dialectOfPath = (path: string): ModelDialectV1 =>
   path === "/v1/chat/completions" ? chat : path === "/v1/messages" ? messages : responses;
 
 /** The dialects one call is carried between. */

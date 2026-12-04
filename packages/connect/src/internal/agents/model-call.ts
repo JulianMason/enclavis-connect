@@ -34,6 +34,8 @@ import {
 import { providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import { modelSessionFor } from "./model-session.js";
+import { captureMemoryTurn } from "./memory-capture.js";
+import { memoryAgentId } from "../persistence/memory-store.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
@@ -444,6 +446,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } else if (outcome.status === "effect_unknown" && !response.headersSent) {
         send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
       }
+      if (outcome.status === "completed" && principal.agentId !== memoryAgentId) captureMemoryTurn({ database, artifacts, path, askedGemini: geminiCall !== undefined, answeredGemini: geminiCall !== undefined || geminiAnswer !== undefined, asked, output: outcome.output, sessionKey: session.key, agentId: principal.agentId ?? "local" });
     } else if (connection !== undefined) {
       let call: UpstreamCallV1;
       if (geminiCall !== undefined) {
