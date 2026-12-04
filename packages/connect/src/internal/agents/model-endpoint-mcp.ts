@@ -77,6 +77,8 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
       send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect authority ended before its message arrived." } });
       return;
     }
+    // A grant speaks for its agent's live attachment; that attachment's Toolkit and scopes decide what it reaches.
+    const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
     // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link.
     if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect")) {
       const asked = toolNamed(message) === "ask_to_connect"
@@ -88,6 +90,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
           principal.agentId,
           (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId) ?? signedInAppName(database, principal.agentId))
             ?? externalMcpDisplayName,
+          new Set((await catalogue.reach?.(callerAttachment?.attachmentId ?? "local-agent", true) ?? []).map((item) => item.connectionId)),
         )
         : asked.ok ? { link: asked.link, next: asked.text } : undefined;
       send(response, 200, {
@@ -158,21 +161,19 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
       // apart is the attachment's job, and no part of a pass belongs in a
       // call's stored identity. What is left of that pass is the time the
       // call has: authority ends when the pass does.
-      const agentId = principal.agentId;
-      const currentAttachment = principal.kind === "attachment" ? attachment : (agentId === undefined ? undefined : findLiveAttachment(database, agentId));
-      if (principal.kind === "attachment" && currentAttachment?.credentialToolKey !== "invoke") {
+      if (principal.kind === "attachment" && callerAttachment?.credentialToolKey !== "invoke") {
         send(response, 403, { jsonrpc: "2.0", id: null, error: { code: -32003, message: "This attachment is not authorised for MCP tools." } });
         return;
       }
       // The grant owner is the endpoint's authenticated agent identity. Use
       // its current durable attachment for Toolkit policy resolution; the
       // old literal was only a pre-Toolkit compatibility fallback.
-      open.attachmentId = currentAttachment?.attachmentId ?? "local-agent";
+      open.attachmentId = callerAttachment?.attachmentId ?? "local-agent";
       if (requestKey !== undefined) openRequests.set(requestKey, open);
       answer = await answerMcpMessage(
         catalogue,
         sourceNames(),
-        currentAttachment?.attachmentId ?? "local-agent",
+        callerAttachment?.attachmentId ?? "local-agent",
         message,
         principal.budgetMs,
         (artifactId) => {
