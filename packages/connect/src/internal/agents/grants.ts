@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { MemorySessionMode } from "../persistence/memory-store.js";
 
 /**
  * The short lived credential an agent uses to reach this daemon.
@@ -54,7 +55,13 @@ export interface GrantRegister {
    * agent it started goes away. If the launcher is killed, the socket it held
    * closes, and the pass ends with it.
    */
-  issueHeld(agentId: string): HeldGrant;
+  issueHeld(agentId: string, memory?: MemorySessionMode): HeldGrant;
+  /**
+   * The strictest Brain mode a live launcher pass gives this agent. Claude Code,
+   * Codex and OpenCode call with their attachment credential, not the pass, so a
+   * launch mode covers every session of that harness while the launcher runs.
+   */
+  launchedMemoryMode(agentId: string): MemorySessionMode | undefined;
   /** True while this token is one this daemon issued and has not expired. */
   holds(token: string | undefined): boolean;
   /** The attached agent a live token was issued for, when it is still live. */
@@ -113,6 +120,8 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
   // Which agent each pass was issued for. A pass is here only while it is live,
   // in either of the two sets above, so this never grows past them.
   const owners = new Map<string, string>();
+  // The Brain mode a launcher asked for, by held pass. Gone with the pass.
+  const memoryModes = new Map<string, MemorySessionMode>();
   const sweep = (): void => {
     const at = elapsed();
     for (const [token, endsAt] of grants) if (endsAt <= at) { grants.delete(token); owners.delete(token); }
@@ -148,12 +157,21 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       owners.set(token, agentId);
       return { token, expires_at: new Date(stamp() + lasts).toISOString() };
     },
-    issueHeld: (agentId) => {
+    issueHeld: (agentId, memory) => {
       if (held.size >= maximumHeldGrants) throw new Error("connectd is holding as many launcher passes as it can");
       const token = randomBytes(32).toString("base64url");
       held.add(token);
       owners.set(token, agentId);
-      return { token, release: () => { held.delete(token); owners.delete(token); } };
+      if (memory !== undefined) memoryModes.set(token, memory);
+      return { token, release: () => { held.delete(token); owners.delete(token); memoryModes.delete(token); } };
+    },
+    launchedMemoryMode: (agentId) => {
+      let strictest: MemorySessionMode | undefined;
+      for (const [token, mode] of memoryModes) {
+        if (!held.has(token)) memoryModes.delete(token);
+        else if (owners.get(token) === agentId && strictest !== "private") strictest = mode;
+      }
+      return strictest;
     },
     holds: (token) => left(token) > 0,
     ownerOf: (token) => {

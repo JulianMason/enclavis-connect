@@ -8,6 +8,7 @@ import type { Connections } from "../../connections/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
+import { memoryModeNamed } from "../agents/memory-mode.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { Toolkits } from "../../toolkits/index.js";
@@ -306,6 +307,9 @@ export const startControlServer = async ({
       // the record is being read is still seen to have gone.
       let gone = false;
       res.once("close", () => { gone = true; });
+      const memoryAsked = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("memory");
+      const memory = memoryModeNamed(memoryAsked);
+      if (memoryAsked !== null && memory === undefined) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "invalid_memory_mode" })); return; }
       void passFor(req.url, true).then((asked) => {
         if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         if (asked.launch === undefined || detachedSince(asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "agent_not_attached" })); return; }
@@ -314,7 +318,7 @@ export const startControlServer = async ({
         // would hold a launcher's place for as long as this daemon runs.
         if (gone) return;
         let held;
-        try { held = grants.issueHeld(asked.agentId); }
+        try { held = grants.issueHeld(asked.agentId, memory); }
         catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         // No content-length and no end: the body is one line now, and the rest

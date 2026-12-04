@@ -195,14 +195,14 @@ const decodeLaunch = (value: unknown, token: string): AgentAttachmentLeafV1 | un
   return launchLeafIsSound(leaf, token) ? leaf : undefined;
 };
 
-export const holdGrant = (agentId: string, supplied: readonly string[] = [], socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+export const holdGrant = (agentId: string, supplied: readonly string[] = [], memory: string | undefined = undefined, socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
   // The response stream is the lifetime of the held grant. A dedicated
   // keep-alive agent prevents Node's default `Connection: close` behaviour
   // from closing that stream immediately after the first line is read.
   const agent = new Agent({ keepAlive: true });
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); agent.destroy(); reject(error); } };
-  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}`, method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}${memory === undefined ? "" : `&memory=${encodeURIComponent(memory)}`}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     // The answer is one line and the connection then stays open, so this reads

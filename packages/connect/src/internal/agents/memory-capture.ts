@@ -3,7 +3,7 @@ import type { InvocationOutputV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { keepMemoryTurn, sha256 } from "../persistence/memory-store.js";
 import { createIncrementalModelEventParser } from "./model-contract.js";
-import { dialectOfPath, modelDialects } from "./model-dialects.js";
+import type { MemoryCall } from "./memory-mode.js";
 import { redactSecrets } from "./memory-redact.js";
 import { isWireArray, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
@@ -11,32 +11,16 @@ import { isWireArray, isWireObject, isWireText, parseWireObject, type WireObject
 export interface MemoryTurnRef {
   readonly database: DatabaseSync;
   readonly artifacts: ArtifactStore | undefined;
-  /** The door the harness called and whether it spoke Gemini, asking and answering. */
+  /** The door the harness called and whether it was answered in Gemini's shape. */
   readonly path: string;
-  readonly askedGemini: boolean;
   readonly answeredGemini: boolean;
-  readonly asked: WireObject;
   readonly output: InvocationOutputV1;
-  readonly sessionKey: string;
-  readonly agentId: string;
+  readonly memory: MemoryCall;
 }
 
-/* Text a harness adds to the person's message for the model, not said by the person. */
-const harnessNotes = /<(system-reminder|environment_context|user_instructions|command-message|local-command-stdout)>[\s\S]*?<\/\1>/g;
-const project = /(?:working directory:\s*|<cwd>\s*)(\/[^\s<>"'`]+)/i;
-
 const textOf = (content: WireValue | undefined): string => isWireText(content) ? content
-  : isWireArray(content) ? content.flatMap((part) => isWireObject(part) && (part.type === "text" || part.type === "input_text" || part.type === "output_text") && isWireText(part.text) ? [part.text] : []).join("\n")
+  : isWireArray(content) ? content.flatMap((part) => isWireObject(part) && (part.type === "text" || part.type === "output_text") && isWireText(part.text) ? [part.text] : []).join("\n")
   : "";
-
-/** The person's latest words, the harness's own prompt text and the project folder it names. */
-const humanOf = (chat: WireObject): { readonly human: string; readonly project: string | null } => {
-  const messages = isWireArray(chat.messages) ? chat.messages.filter(isWireObject) : [];
-  const said = messages.filter((message) => message.role === "user").map((message) => textOf(message.content).replace(harnessNotes, "").trim()).filter((text) => text.length > 0);
-  const setting = messages.filter((message) => message.role === "system" || message.role === "developer").map((message) => textOf(message.content));
-  const folder = [...setting, ...messages.filter((message) => message.role === "user").map((message) => textOf(message.content))].map((text) => project.exec(text)?.[1]).find((found) => found !== undefined);
-  return { human: said.at(-1) ?? "", project: folder?.replace(/\/+$/, "") || null };
-};
 
 /** Answer text in one record of the harness's dialect. Reasoning, tool calls and images are left out. */
 const answerIn = (dialect: "chat" | "messages" | "responses" | "gemini", record: WireObject): string => {
@@ -62,10 +46,8 @@ const answerOf = (ref: MemoryTurnRef): string => {
 };
 
 const keep = (ref: MemoryTurnRef): void => {
-  const chat = ref.askedGemini ? modelDialects.gemini.toChat(ref.asked) : dialectOfPath(ref.path).toChat(ref.asked);
-  const { human, project } = humanOf(chat);
-  if (human.length === 0) return;
-  keepMemoryTurn(ref.database, { sessionHash: sha256(ref.sessionKey), agentId: ref.agentId, project, at: new Date().toISOString(), humanDigest: sha256(human), userText: redactSecrets(human), assistantText: redactSecrets(answerOf(ref).trim()) });
+  const { memory } = ref;
+  keepMemoryTurn(ref.database, { sessionHash: memory.sessionHash, agentId: memory.agentId, project: memory.project, at: new Date().toISOString(), humanDigest: sha256(memory.human), userText: redactSecrets(memory.human), assistantText: redactSecrets(answerOf(ref).trim()) });
 };
 
 const queue: MemoryTurnRef[] = [];
@@ -79,7 +61,7 @@ const drain = (): void => {
 /** Queues one settled call and returns at once. Nothing on the call path waits for it or sees it fail. */
 export const captureMemoryTurn = (ref: MemoryTurnRef): void => {
   try {
-    if (!Array.isArray(ref.asked.tools) || ref.asked.tools.length === 0) return;
+    if (!ref.memory.learns) return;
     queue.push(ref);
     if (queue.length === 1) setImmediate(drain);
   } catch { /* memory never fails a call */ }

@@ -35,7 +35,7 @@ import { providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } fro
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import { modelSessionFor } from "./model-session.js";
 import { captureMemoryTurn } from "./memory-capture.js";
-import { memoryAgentId } from "../persistence/memory-store.js";
+import { memoryCallFor } from "./memory-mode.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
@@ -198,6 +198,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`;
       const invocationId = createHash("sha256").update(invocationSeed).digest("hex");
       const session = modelSessionFor(request, asked, attachmentId);
+      const memory = memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
       const delivery: Parameters<ModelDeliveryOwnerV1["deliver"]>[0] = {
         identity: {
           invocationId,
@@ -446,7 +447,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } else if (outcome.status === "effect_unknown" && !response.headersSent) {
         send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
       }
-      if (outcome.status === "completed" && principal.agentId !== memoryAgentId) captureMemoryTurn({ database, artifacts, path, askedGemini: geminiCall !== undefined, answeredGemini: geminiCall !== undefined || geminiAnswer !== undefined, asked, output: outcome.output, sessionKey: session.key, agentId: principal.agentId ?? "local" });
+      if (outcome.status === "completed" && memory !== undefined) captureMemoryTurn({ database, artifacts, path, answeredGemini: geminiCall !== undefined || geminiAnswer !== undefined, output: outcome.output, memory });
     } else if (connection !== undefined) {
       let call: UpstreamCallV1;
       if (geminiCall !== undefined) {
