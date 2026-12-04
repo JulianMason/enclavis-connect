@@ -10,7 +10,7 @@ import type { WireObject } from "./wire-value.js";
 import { GeminiDialectRefusal, geminiNativeUpstream, geminiTokenCount, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
-import { currentModelAttempt, markConnectionCheck } from "../persistence/invocation-store.js";
+import { currentModelAttempt, markConnectionCheck, settleModelInvocation } from "../persistence/invocation-store.js";
 import { answerTranslated } from "./model-endpoint-translated.js";
 import { dialectCallFor, modelDialects, passthroughFor, translateRequest, translationFor } from "./model-dialects.js";
 import { askStreamUsage, refusesStreamUsage, relayModelAnswer } from "./model-endpoint-relay.js";
@@ -64,6 +64,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
   // A connection that refused stream_options and then answered without it is
   // not asked again. This is held in memory only, so a restart asks once more.
   const refusingStreamUsage = new Set<string>();
+  // The calls being answered now, so a clean stop can settle each one rather than leave it dispatching.
+  const inFlight = new Set<{ readonly invocationId: string }>();
 
   const connectedRow = (connectionId: string, generation: number) =>
     listModelConnections(database).find((row) =>
@@ -401,7 +403,9 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           } finally { slots.carrying -= 1; }
         },
       };
-      const outcome = await modelDelivery.deliver(delivery);
+      const held = { invocationId };
+      inFlight.add(held);
+      const outcome = await modelDelivery.deliver(delivery).finally(() => inFlight.delete(held));
       if (asked.stream === true && response.headersSent && !response.writableEnded) {
         if (outcome.status === "completed") response.end();
         else response.destroy();
@@ -485,5 +489,14 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     return;
   };
 
-  return { answer };
+  /** Settles every call still in flight as effect unknown after a process crash, as the restart sweep would. */
+  const settleInFlight = (): void => {
+    const at = new Date().toISOString();
+    for (const { invocationId } of inFlight) {
+      const attempt = currentModelAttempt(database, invocationId);
+      if (attempt?.status === "admitted") settleModelInvocation(database, invocationId, attempt.attemptId, { outputStarted: false, terminalClass: "effect_unknown", effectReason: "process_crash" }, at);
+    }
+  };
+
+  return { answer, settleInFlight };
 };
