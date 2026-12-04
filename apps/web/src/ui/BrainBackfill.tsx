@@ -36,17 +36,23 @@ const dateAt = (day: string, end: boolean): string | null => {
   return new Date(year, month - 1, date, end ? 23 : 0, end ? 59 : 0, end ? 59 : 0, end ? 999 : 0).toISOString();
 };
 
-interface Project { readonly key: string; readonly label: string; readonly gone: boolean; readonly agents: string[]; sessions: number; files: number; from: string; to: string; cents: number | null }
+/* What is left of all found: "6 of 22 sessions left" while partly read, else the whole count. */
+const leftSaid = (left: number, read: number, one: string): string => left && read ? `${left} of ${count(left + read, one)} left` : count(left + read, one);
+
+/* Sessions and files hold what is still waiting; read ones are counted apart and never priced again. */
+interface Project { readonly key: string; readonly label: string; readonly gone: boolean; readonly agents: string[]; sessions: number; files: number; readSessions: number; readFiles: number; from: string; to: string; cents: number | null }
 /* One row per project, newest first as Connect lists them; the null project is the notes that hold everywhere. */
 const projectsOf = (groups: readonly MemoryBackfillGroupV1[], off: ReadonlySet<string>): Project[] => {
   const rows = new Map<string, Project>();
   for (const group of groups) {
     if (off.has(group.agentId)) continue;
     const key = group.project ?? "";
-    const row = rows.get(key) ?? { key, label: group.projectLabel ?? "Everywhere", gone: group.folderGone, agents: [], sessions: 0, files: 0, from: group.from, to: group.to, cents: 0 };
+    const row = rows.get(key) ?? { key, label: group.projectLabel ?? "Everywhere", gone: group.folderGone, agents: [], sessions: 0, files: 0, readSessions: 0, readFiles: 0, from: group.from, to: group.to, cents: 0 };
     if (!row.agents.includes(group.agentLabel)) row.agents.push(group.agentLabel);
     row.sessions += group.sessions;
     row.files += group.files;
+    row.readSessions += group.readSessions;
+    row.readFiles += group.readFiles;
     if (group.from < row.from) row.from = group.from;
     if (group.to > row.to) row.to = group.to;
     row.cents = row.cents === null || group.estimatedCents === null ? null : row.cents + group.estimatedCents;
@@ -54,6 +60,7 @@ const projectsOf = (groups: readonly MemoryBackfillGroupV1[], off: ReadonlySet<s
   }
   return [...rows.values()];
 };
+const waiting = (row: Project): boolean => row.sessions + row.files > 0;
 
 /**
  * Learning from past work, in one sheet: Connect looks for old sessions on this Mac, then lists
@@ -91,8 +98,9 @@ export function BrainBackfill({ control, modelName, limitCents, onStarted, onClo
   const rows = useMemo(() => projectsOf(past?.groups ?? [], off), [past, off]);
   const range: { from: string | null; to: string | null } | undefined = when === "all" ? { from: null, to: null } : when === "month" ? { from: monthsBack(1), to: null } : when === "quarter" ? { from: monthsBack(3), to: null }
     : (() => { const start = from ? dateAt(from, false) : null, end = to ? dateAt(to, true) : null; return start !== null && end !== null && start > end ? undefined : { from: start, to: end }; })();
-  const choices: MemoryBackfillChoicesV1 | undefined = range && picked.size > 0 && rows.some((row) => picked.has(row.key))
-    ? { projects: rows.filter((row) => picked.has(row.key)).map((row) => row.key || null), agents: agents.map(([agentId]) => agentId).filter((agentId) => !off.has(agentId)), ...range } : undefined;
+  const chosen = rows.filter((row) => picked.has(row.key) && waiting(row));
+  const choices: MemoryBackfillChoicesV1 | undefined = range && chosen.length > 0
+    ? { projects: chosen.map((row) => row.key || null), agents: agents.map(([agentId]) => agentId).filter((agentId) => !off.has(agentId)), ...range } : undefined;
   const asked = choices === undefined ? "" : JSON.stringify(choices);
   const latest = useRef(choices);
   latest.current = choices;
@@ -157,23 +165,26 @@ export function BrainBackfill({ control, modelName, limitCents, onStarted, onClo
                   </div>
                   {when === "custom" ? <div className="hunt days"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><span className="days-to">to</span><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /></div> : null}
                   <ul className="list brain-projects">
-                    {rows.map((row) => (
-                      <li key={row.key}>
-                        <label>
-                          <Checkbox checked={picked.has(row.key)} onCheckedChange={(on) => toggle(row.key, on === true)} aria-label={row.label} />
-                          <span className="brain-project">{row.label}{row.gone ? <small className="brain-gone">folder no longer here</small> : null}<small>{listed(row.agents)}{row.sessions && row.files ? ` · ${count(row.files, "notes file")}` : ""}</small></span>
-                          <span className="num brain-n">{row.sessions ? count(row.sessions, "session") : count(row.files, "notes file")}</span>
-                          <span className="num brain-when">{spanOf(row.from, row.to)}</span>
-                          <span className="num brain-cost">{roughCost(row.cents)}</span>
-                        </label>
-                      </li>
-                    ))}
+                    {rows.map((row) => {
+                      const open = waiting(row), anySessions = row.sessions + row.readSessions > 0;
+                      return (
+                        <li key={row.key} className={open ? undefined : "learned"}>
+                          <label>
+                            <Checkbox checked={open && picked.has(row.key)} disabled={!open} onCheckedChange={(on) => toggle(row.key, on === true)} aria-label={row.label} />
+                            <span className="brain-project">{row.label}{row.gone ? <small className="brain-gone">folder no longer here</small> : null}<small>{listed(row.agents)}{anySessions && row.files + row.readFiles ? <> · <span>{leftSaid(row.files, row.readFiles, "notes file")}</span></> : null}</small></span>
+                            <span className="num brain-n">{anySessions ? leftSaid(row.sessions, row.readSessions, "session") : leftSaid(row.files, row.readFiles, "notes file")}</span>
+                            <span className="num brain-when">{spanOf(row.from, row.to)}</span>
+                            <span className="num brain-cost">{open ? roughCost(row.cents) : "already learned"}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </>}
         </div>
         <div className="acct-foot brain-past-foot">
           {!scanning && !busy && past.groups.length > 0 ? <>
-            <p className="brain-total num" role="status">{choices === undefined ? range === undefined ? "Choose a start day before the end day." : "Nothing chosen yet."
+            <p className="brain-total num" role="status">{choices === undefined ? range === undefined ? "Choose a start day before the end day." : rows.some(waiting) ? "Nothing chosen yet." : "Brain already learned from all of this."
               : totals === undefined ? "Counting." : [count(totals.sessions, "session"), totals.files ? count(totals.files, "notes file") : "", words(totals.tokens), totals.estimatedCents === null || totals.estimatedCents < 1 ? roughCost(totals.estimatedCents) : `about ${roughCost(totals.estimatedCents)}`].filter(Boolean).join(" · ")}</p>
             <p className="line">{sent}{marked ? ` ${count(marked, "session")} marked private ${marked === 1 ? "is" : "are"} left out.` : ""}</p>
           </> : null}

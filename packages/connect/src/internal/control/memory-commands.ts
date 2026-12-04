@@ -21,16 +21,20 @@ const counted = (keys: readonly string[]): { key: string; count: number }[] => {
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
   return [...counts].map(([key, count]) => ({ key, count }));
 };
-const problems: Readonly<Record<string, string>> = {
-  unreadable_notes: "Brain's model gave notes Connect could not read. Brain will try again.",
-  no_model: "No model with a known price passed Brain's check. Connect a model with a known price.",
-  unreachable: "Brain could not reach its model. Brain will try again.",
-  internal: "Brain hit a problem inside Connect. Brain will try again.",
-  status_401: "Brain's model needs you to sign in again.",
-  status_403: "Connect did not let Brain's call through. Check Pause and your limits.",
-  status_429: "Brain's model is busy or past its limit. Brain will try again later.",
+/* What went wrong, and that Brain tries again. While a pause is set the screen says when, so the cause stands alone. */
+const problems: Readonly<Record<string, readonly [cause: string, again: string]>> = {
+  unreadable_notes: ["Brain's model gave notes Connect could not read.", "Brain will try again."],
+  no_model: ["No model with a known price passed Brain's check. Connect a model with a known price.", ""],
+  unreachable: ["Brain could not reach its model.", "Brain will try again."],
+  internal: ["Brain hit a problem inside Connect.", "Brain will try again."],
+  status_401: ["Brain's model needs you to sign in again.", ""],
+  status_403: ["Connect did not let Brain's call through. Check Pause and your limits.", ""],
+  status_429: ["Brain's model is busy or past its limit.", "Brain will try again later."],
 };
-const problemOf = (kind: string): string => problems[kind] ?? (kind.startsWith("status_5") ? "Brain's model provider did not answer. Brain will try again later." : "Brain's model refused the call. Brain will try again later.");
+const problemOf = (kind: string, paused: boolean): string => {
+  const [cause, again] = problems[kind] ?? [kind.startsWith("status_5") ? "Brain's model provider did not answer." : "Brain's model refused the call.", "Brain will try again later."];
+  return paused || again === "" ? cause : `${cause} ${again}`;
+};
 
 const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined, backfill: MemoryBackfillChoicesV1 | undefined): Promise<MemoryReadV1> => {
   const snapshot = await agents.snapshot({});
@@ -46,6 +50,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   // SAFETY: the one row of memory_state.
   const state = database.prepare("SELECT observer_model, reflector_model, backoff_until, last_error_kind FROM memory_state WHERE singleton = 1").get() as { observer_model: string | null; reflector_model: string | null; backoff_until: string | null; last_error_kind: string | null };
   const now = new Date();
+  const pausedUntil = state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null;
   return {
     schema: "MemoryReadV1",
     items,
@@ -56,8 +61,8 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
     spend: { limitCents: trustAmount(database, "memory_spend") ?? null, spentTodayCents: memorySpentToday(database, now) },
     learning: {
       observer: state.observer_model, reflector: state.reflector_model,
-      pausedUntil: state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null,
-      problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind),
+      pausedUntil,
+      problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind, pausedUntil !== null),
     },
     backfill: readBackfill(database, (agentId) => agentLabelFor(snapshot, agentId), reflectTokens, backfill),
   };

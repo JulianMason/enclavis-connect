@@ -280,6 +280,7 @@ const v104Expectation: SchemaExpectation = { ...v103Expectation, version: 104, t
 const v105Expectation: SchemaExpectation = { ...v104Expectation, version: 105, tables: v104Expectation.tables.map((table) => table.name === "provider_limit_readings" ? { ...table, columns: [...table.columns, "source", "plan"] } : table) };
 const v106Expectation: SchemaExpectation = { ...v105Expectation, version: 106, tables: [...v105Expectation.tables, { name: "memory_turns", columns: [...memoryTurnsColumns] }, { name: "memory_items", columns: [...memoryItemsColumns] }, { name: "memory_sessions", columns: [...memorySessionsColumns] }, { name: "memory_state", columns: [...memoryStateColumns] }] };
 const v107Expectation: SchemaExpectation = { ...v106Expectation, version: 107, tables: [...v106Expectation.tables.map((table) => table.name === "memory_sessions" ? { ...table, columns: [...table.columns, "first_seen_at"] } : table), { name: "memory_backfill", columns: [...memoryBackfillColumns] }, { name: "memory_backfill_sources", columns: [...memoryBackfillSourcesColumns] }] };
+const v108Expectation: SchemaExpectation = { ...v107Expectation, version: 108, tables: v107Expectation.tables.map((table) => table.name === "memory_backfill_sources" ? { ...table, columns: [...table.columns, "in_run"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -583,6 +584,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v105Expectation,
   v106Expectation,
   v107Expectation,
+  v108Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
