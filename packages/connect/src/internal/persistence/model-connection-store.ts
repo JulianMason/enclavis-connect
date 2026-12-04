@@ -35,6 +35,8 @@ export interface ModelConnectionRow {
   readonly revision: number;
   /** When the owner added this connection. */
   readonly addedAt?: string;
+  /** The proxy this connection's calls, model reads and sign in renewals use instead of the owner's, or "direct". Never carries sign in details. */
+  readonly outboundProxy?: string;
 }
 
 export type ModelTargetEligibilityV1 =
@@ -68,6 +70,7 @@ interface RawRow {
   readonly eligibility_until: string | null;
   readonly revision: number;
   readonly created_at: string;
+  readonly outbound_proxy: string | null;
 }
 
 const toRow = (raw: RawRow): ModelConnectionRow => ({
@@ -90,9 +93,10 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
   eligibilityUntil: raw.eligibility_until ?? undefined,
   revision: Number(raw.revision),
   addedAt: raw.created_at,
+  ...(raw.outbound_proxy === null ? {} : { outboundProxy: raw.outbound_proxy }),
 });
 
-const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, eligibility_reason, eligibility_until, revision, created_at";
+const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, eligibility_reason, eligibility_until, revision, created_at, outbound_proxy";
 
 const eligibilityReason = (value: string | null): NonNullable<ModelConnectionRow["eligibilityReason"]> | undefined => value === "quota_exhausted" || value === "cooldown" || value === "provider_unavailable" ? value : undefined;
 const canonicalFuture = (value: string, at: string): boolean => {
@@ -233,6 +237,14 @@ export const disconnectModelConnection = (db: DatabaseSync, row: { readonly conn
   if (changes !== 1) throw new Error("connectd could not end the model connection");
 };
 
+/** Sets or clears the connection's own proxy as a new revision, only if the row is still the one the owner confirmed. */
+export const setModelConnectionProxy = (db: DatabaseSync, row: { readonly connectionId: string; readonly generation: number; readonly currentRevision: number; readonly revision: number; readonly proxy: string | undefined }, at: string): void => {
+  const changes = Number(db.prepare(
+    `UPDATE model_connections SET outbound_proxy = ?, revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND ${live}`,
+  ).run(row.proxy ?? null, row.revision, at, row.connectionId, row.generation, row.currentRevision).changes);
+  if (changes !== 1) throw new Error("connectd could not change the connection's proxy");
+};
+
 /** Selects one currently advertised model as the source's governed route. */
 export const selectModelConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly generation: number; readonly currentRevision: number; readonly revision: number; readonly modelKey: string; readonly planId: string; readonly planDigest: string }, at: string): void => {
   if (!Number.isSafeInteger(row.currentRevision) || row.currentRevision < 1 || !Number.isSafeInteger(row.revision) || row.revision <= row.currentRevision) throw new Error("connectd refused a model connection revision outside the safe integer range");
@@ -306,6 +318,7 @@ export const modelDetail = (row: ModelConnectionRow, catalogue: readonly Catalog
   models: catalogue.map((model) => ({ operationKey: model.operationKey, label: model.label, description: model.description, provenance: "canonical_catalogue" as const, enabled: model.enabled !== false })),
   ...(row.subscriptionProfile === "generic_oauth" ? {} : { subscriptionProfile: row.subscriptionProfile }),
   ...(row.addedAt === undefined ? {} : { addedAt: row.addedAt }),
+  ...(row.outboundProxy === undefined ? {} : { proxy: row.outboundProxy }),
 });
 
 export const modelSummary = (row: ModelConnectionRow, detail?: ConnectionModelDetailProjectionV1): ConnectionModelSummaryV1 => ({

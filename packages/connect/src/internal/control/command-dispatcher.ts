@@ -22,6 +22,7 @@ import type { ProductState } from "./product-state.js";
 import type { DatabaseSync } from "node:sqlite";
 import { awaitProjectionChange, projectionChanged, type ProductChangeAfterV1 } from "../persistence/projection-changes.js";
 import { switchModels, type ModelSwitchV1 } from "../persistence/model-switch-store.js";
+import { listModelConnections } from "../persistence/model-connection-store.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 import { parseUsageQuery } from "./usage-query-input.js";
@@ -53,7 +54,11 @@ import { handleTrust } from "./trust-commands.js";
 import { handleHosted } from "./hosted-commands.js";
 
 /** The proxy setting, and the port harnesses reach Connect at from the next start. */
-const networkStatus = () => { const record = rememberedPort(connectAgentAddressFile()); return { ...outboundProxyStatus(), ...(record.kind === "port" ? { harnessPort: record.port } : {}), controlSocket: controlSocketPath() }; };
+const networkStatus = (database: DatabaseSync | undefined) => {
+  const record = rememberedPort(connectAgentAddressFile());
+  const connections = database === undefined ? [] : listModelConnections(database).flatMap((row) => row.outboundProxy === undefined ? [] : [{ connectionId: row.connectionId, label: row.label, proxy: row.outboundProxy }]);
+  return { ...outboundProxyStatus(), ...(connections.length === 0 ? {} : { connections }), ...(record.kind === "port" ? { harnessPort: record.port } : {}), controlSocket: controlSocketPath() };
+};
 
 type CommandSource = "desktop-window" | "desktop-browser";
 /** Whose newer plan replaces an older one: each browser page, and the Connect window. A caller with no surface replaces none. */
@@ -194,12 +199,12 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     }
     if (path === "/tool-calls/query") return toolCalls === undefined ? unavailable("usage_unavailable") : { status: 200, body: JSON.stringify(await toolCalls(JSON.parse(raw) as ToolCallLogQueryV1)) };
     if (path === "/models/switch") return database === undefined ? unavailable("models_unavailable") : switchModels(database, JSON.parse(raw) as ModelSwitchV1, new Date().toISOString());
-    if (path === "/network/query") return { status: 200, body: JSON.stringify(networkStatus()) };
+    if (path === "/network/query") return { status: 200, body: JSON.stringify(networkStatus(database)) };
     if (path === "/network/apply") {
       const asked = JSON.parse(raw) as { setting?: OutboundProxySettingV1 | null; port?: number };
       // A port is written where the endpoint reads its address at start, so it takes effect at the next restart.
       if (asked.port !== undefined) rememberPort(connectAgentAddressFile(), asked.port); else setOutboundProxySetting(asked.setting ?? undefined);
-      return { status: 200, body: JSON.stringify(networkStatus()) };
+      return { status: 200, body: JSON.stringify(networkStatus(database)) };
     }
     if (path === "/api/query") return { status: 200, body: JSON.stringify(controlApiStatus()) };
     if (path === "/api/apply") return changeControlApi(JSON.parse(raw) as ControlApiChangeV1);

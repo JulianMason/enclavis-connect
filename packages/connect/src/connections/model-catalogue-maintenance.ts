@@ -19,11 +19,12 @@ type ModelCheckParts = { readonly database: DatabaseSync; readonly credentials: 
  * changed list as one revisioned write, and records when Connect asked. A
  * provider that does not answer keeps its last complete list.
  */
-export const checkModelConnection = async ({ database, credentials, oauth, probe, now }: ModelCheckParts, row: ModelConnectionRow): Promise<ConnectionCheckOutcome> => {
-  const checked = (outcome: ConnectionCheckOutcome): ConnectionCheckOutcome => { if (outcome !== "not_checked") recordConnectionCheck(database, row.connectionId, now().toISOString(), outcome); return outcome; };
+/** `record` is false for a trial of settings not saved yet, so a failed trial does not mark the saved connection. */
+export const checkModelConnection = async ({ database, credentials, oauth, probe, now }: ModelCheckParts, row: ModelConnectionRow, record = true): Promise<ConnectionCheckOutcome> => {
+  const checked = (outcome: ConnectionCheckOutcome): ConnectionCheckOutcome => { if (record && outcome !== "not_checked") recordConnectionCheck(database, row.connectionId, now().toISOString(), outcome); return outcome; };
   if (isOAuthAccountLabel(row.accountLabel) && row.credentialLocator !== undefined) {
     if (oauth === undefined) return "not_checked";
-    const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator } }).catch(() => undefined);
+    const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator }, ...(row.outboundProxy === undefined ? {} : { proxy: row.outboundProxy }) }).catch(() => undefined);
     // Only a refresh the provider refused says the sign in is gone. A refresh sent with no answer
     // is a provider that did not answer; a grant Connect could not read sent nothing.
     if (maintained === undefined) return "not_checked";
@@ -33,7 +34,7 @@ export const checkModelConnection = async ({ database, credentials, oauth, probe
   if (credential === undefined || row.credentialKind === "api_key" && credential.secret === undefined) return "not_checked";
   const { secret, accountId } = credential;
   // A probe that throws was still sent, so it counts as a provider that did not answer, the same for every caller.
-  const listed = await probe.listModels(row.endpoint, secret, { credentialKind: row.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile }).catch(() => undefined);
+  const listed = await probe.listModels(row.endpoint, secret, { credentialKind: row.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile, ...(row.outboundProxy === undefined ? {} : { proxy: row.outboundProxy }) }).catch(() => undefined);
   if (listed === "credential_rejected") return checked("credential_rejected");
   if (listed === undefined || listed.length === 0 || secret !== undefined && secret.length >= 8 && JSON.stringify(listed).includes(secret)) return checked("no_answer");
   if (row.modelKey !== undefined && !listed.includes(row.modelKey)) return checked("answered");

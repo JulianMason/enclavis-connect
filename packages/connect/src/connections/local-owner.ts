@@ -53,7 +53,7 @@ import { createCustomManifestProtocolAdapter } from "../internal/protocols/custo
 import { createGovernedWebsiteProtocolAdapter } from "../internal/protocols/website.js";
 import { recheckConnection, startConnectionMaintenance } from "./model-catalogue-maintenance.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import { editConnectionInPlace, withSavedClients } from "./connection-edit.js";
+import { changeConnectionProxy, editConnectionInPlace, withSavedClients } from "./connection-edit.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -779,6 +779,7 @@ export const createLocalConnections = ({
               throw error;
             }
           }
+          if (plan.change.kind === "proxy") return changeConnectionProxy(maintenanceParts, plan, plan.change, at);
           if (plan.change.kind === "edit") return editConnectionInPlace({ database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, recheck: (id) => recheckConnection(maintenanceParts, id) }, plan, plan.change, at);
           if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
           if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
