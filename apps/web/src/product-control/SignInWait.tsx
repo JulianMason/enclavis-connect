@@ -18,7 +18,8 @@ const REPLAN = ["plan_expired", "generation_conflict", "invalid_confirmation"];
 /* A new connection is finished when its row says the browser sign in worked. A
    sign in again has no row of its own, so it asks the plan itself on a beat;
    that answer only reads and opens nothing. */
-export function SignInWait({ title, waiting, connections, transport, refresh, onDone, onPlanAgain }: { title: string; waiting: SignInWaiting; connections: ConnectionSnapshotV1 | undefined; transport: ControlTransport; refresh: () => Promise<void>; onDone: () => void; onPlanAgain: () => unknown }) {
+/* A sign in through an app the owner typed leads back to its details when it fails or they stop it, so a mistyped one is changed, not kept. */
+export function SignInWait({ title, waiting, connections, transport, refresh, onDone, onPlanAgain, onBack }: { title: string; waiting: SignInWaiting; connections: ConnectionSnapshotV1 | undefined; transport: ControlTransport; refresh: () => Promise<void>; onDone: () => void; onPlanAgain: () => unknown; onBack?: () => void }) {
   const [stage, setStage] = useState<Stage>({ at: "waiting" });
   const { working: busy, once } = useOnce();
   const adding = waiting.actionId === "connections.add";
@@ -49,7 +50,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     } catch (error) { failed(error); }
   };
   const cancel = async () => {
-    try { await commit("deny"); await refresh(); onDone(); } catch (error) { failed(error, undefined, "deny"); }
+    try { await commit("deny"); await refresh(); (onBack ?? onDone)(); } catch (error) { failed(error, undefined, "deny"); }
   };
 
   useEffect(() => {
@@ -87,7 +88,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     if (stage.at === "failed") return <>
       <WarnNote role="alert">{stage.message}</WarnNote>
       <div className="note-acts">
-        {stage.resend === "deny" ? button("Try again", cancel, "cta") : adding || stage.resend ? button("Try again", finish, "cta") : stage.replan ? button("Plan again", onPlanAgain, "cta") : null}
+        {stage.resend === "deny" ? button("Try again", cancel, "cta") : adding || stage.resend ? button("Try again", finish, "cta") : stage.replan ? button("Plan again", onPlanAgain, "cta") : onBack ? button("Change the app details", cancel, "cta") : null}
         {adding && stage.resend !== "deny" ? button("Remove", cancel) : button("Close", onDone)}
       </div>
     </>;
