@@ -142,8 +142,11 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     return createHash("sha256").update(JSON.stringify([installation.installationId, installation.generation, installation.revision, copies])).digest("hex");
   };
   const ctx: PackageOwnerContext = { options, clock, plans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, uninstalling, stateOf };
-  const prepare = createPackagePrepare(ctx);
-  const apply = createPackageApply(ctx);
+  // A Package change made while written copies are still being looked at waits for that look.
+  let reconciled: Promise<void> = Promise.resolve();
+  const afterReconcile = <A extends unknown[], R>(work: (...input: A) => Promise<R>) => async (...input: A): Promise<R> => { await reconciled.catch(() => undefined); return work(...input); };
+  const prepare = afterReconcile(createPackagePrepare(ctx));
+  const apply = afterReconcile(createPackageApply(ctx));
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
@@ -197,20 +200,28 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       }
     } catch { /* preserve the durable staged row for a later recovery attempt */ }
   };
-  const reconcile = async (): Promise<void> => {
+  const recordedChange = (installation: PackageInstallationRowV1) => {
+    const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
+    // An uninstalled row is finished: it stays only as the record of its copies taken out.
+    if (revision === undefined || installation.lifecycleState === "uninstalled") return undefined;
+    const receipts = listPackageProjectionReceipts(options.database, installation.installationId).filter((receipt) => receipt.installationGeneration === installation.generation);
+    // An earlier generation's settled target is not part of the change this row records.
+    const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
+    const inFlight = installation.lifecycleState === "staged" || installation.lifecycleState === "applying" || installation.lifecycleState === "updating";
+    return { revision, receipts, intents, inFlight };
+  };
+  // A change can stop after it is recorded and before any copy is, for every kind of Package. No harness holds anything of it, so it goes back at once.
+  const goBackUnwritten = (): void => {
     for (const installation of listPackageInstallations(options.database)) {
-      const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
-      // An uninstalled row is finished: it stays only as the record of its copies taken out.
-      if (revision === undefined || installation.lifecycleState === "uninstalled") continue;
-      const receipts = listPackageProjectionReceipts(options.database, installation.installationId).filter((receipt) => receipt.installationGeneration === installation.generation);
-      // An earlier generation's settled target is not part of the change this row records.
-      const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
-      const inFlight = installation.lifecycleState === "staged" || installation.lifecycleState === "applying" || installation.lifecycleState === "updating";
-      // A change can stop after it is recorded and before any copy is, for every kind of Package.
-      if (intents.length === 0 && inFlight) {
-        goBack(installation, revision);
-        continue;
-      }
+      const change = recordedChange(installation);
+      if (change !== undefined && change.intents.length === 0 && change.inFlight) goBack(installation, change.revision);
+    }
+  };
+  const inspectWritten = async (): Promise<void> => {
+    for (const installation of listPackageInstallations(options.database)) {
+      const change = recordedChange(installation);
+      if (change === undefined || change.intents.length === 0) continue;
+      const { revision, receipts, intents, inFlight } = change;
       let inspectedAll = true;
       let settledAll = true;
       let rolledBackCount = 0;
@@ -232,7 +243,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
         const editedAfterWrite = receipt.status === "applied" && inspectionPlan.inspection.state === "conflict";
         settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack || editedAfterWrite);
       }
-      if (intents.length === 0 || !inspectedAll) continue;
+      if (!inspectedAll) continue;
       // Every target rolled back. A row already settled shows that; a change
       // still in flight goes back as if no copy was written, and a row
       // waiting for recovery goes back the way the owner's rollback would.
@@ -252,6 +263,12 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       else if (installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") movePackageInstallation(options.database, "restart", installation.installationId, uninstalling(installation, intents) ? "uninstalled" : intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };
+  // Looking at a written copy needs its harness's version answer, so it waits for `after`.
+  const reconcile = (after: Promise<unknown> = Promise.resolve()): Promise<void> => {
+    goBackUnwritten();
+    reconciled = after.then(inspectWritten, inspectWritten);
+    return reconciled;
+  };
   const lookOnce = async (): Promise<SkillCopiesInspectionV1> => {
     let looked = 0;
     let changed = 0;
@@ -265,6 +282,6 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   };
   // ponytail: one look at a time, its answer reused for two seconds after it ends, so a page that opens twice reads the folders once.
   let looking: Promise<SkillCopiesInspectionV1> | undefined;
-  const inspectCopies = (): Promise<SkillCopiesInspectionV1> => looking ??= lookOnce().finally(() => { setTimeout(() => { looking = undefined; }, 2_000).unref(); });
+  const inspectCopies = (): Promise<SkillCopiesInspectionV1> => looking ??= afterReconcile(lookOnce)().finally(() => { setTimeout(() => { looking = undefined; }, 2_000).unref(); });
   return { snapshot, searchSources: async (query) => query.source === "executor" ? searchPackageSourceCandidates(query) : searchPublishedIntegrationSources(query), prepare, apply, resolveRecipe, reconcile, inspectCopies };
 };

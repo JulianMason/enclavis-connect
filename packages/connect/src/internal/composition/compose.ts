@@ -343,7 +343,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await startTelemetryExport(clock, database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.
     startFollowingHarnessSettings(clock, database.database);
-    await packages.reconcile?.();
+    // A Package change stopped before any copy was written goes back now. Written copies are looked at after agent recovery has its harnesses' answers.
+    const packagesReconciled = packages.reconcile?.(agentsRecovered) ?? agentsRecovered;
     await createdPackageHost.rehydrate();
     const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections) };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
@@ -355,7 +356,11 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
     lifetime.own("control server", () => startedControl.close());
     lifetime.own("grants", () => grants.revokeAll());
-    const settledAfterStart = agentsRecovered
+    const settledAfterStart = packagesReconciled
+      .catch((error: unknown) => console.error(JSON.stringify({ event: "package_reconcile_failed", message: error instanceof Error ? error.message : String(error) })))
+      // A change the look settled can turn on a Package's tool.
+      .then(() => createdPackageHost.rehydrate())
+      .catch(() => undefined)
       // An attach approved before the stop still owes its harness the Skills it named.
       .then(() => recoverAttachSkills(ownerAgentAccess, packages, database.database))
       .catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })))
