@@ -28,7 +28,7 @@ import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runti
 import { controlSocketPath } from "./control-client.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
-import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
+import type { ProviderLimitV1, UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 
 const ticketTtlMs = 60_000;
 // A window link may be printed for the owner to open by hand, so it lasts five minutes. It still works once.
@@ -128,7 +128,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageQueryV1) => Promise<UsageReportV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>, workspaces?: Workspaces, credentials?: CredentialStore, localOwner?: Pick<Catalogue, "invoke" | "propose">): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageQueryV1) => Promise<UsageReportV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>, workspaces?: Workspaces, credentials?: CredentialStore, localOwner?: Pick<Catalogue, "invoke" | "propose">, planLimits?: () => Promise<readonly ProviderLimitV1[]>): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();
@@ -168,6 +168,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     database: database.database,
     status,
     usage,
+    ...(planLimits === undefined ? {} : { planLimits }),
     toolCalls,
     lifecycle,
     enclavis,

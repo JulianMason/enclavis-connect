@@ -273,6 +273,7 @@ const v100Expectation: SchemaExpectation = { ...v99Expectation, version: 100, in
 const v101Expectation: SchemaExpectation = { ...v100Expectation, version: 101, tables: v100Expectation.tables.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "outbound_proxy"] } : table) };
 const v102Expectation: SchemaExpectation = { ...v101Expectation, version: 102, tables: [...v101Expectation.tables, { name: "model_route_affinity", columns: [...modelRouteAffinityColumns] }], indexes: [...v101Expectation.indexes, { ...modelRouteAffinityIndexExpectation, columns: [...modelRouteAffinityIndexExpectation.columns] }] };
 const v103Expectation: SchemaExpectation = { ...v102Expectation, version: 103, tables: [...v102Expectation.tables.map((table) => table.name === "invocation_attempts" ? { ...table, columns: [...pricedAttemptsColumns] } : table), { name: "model_prices", columns: [...modelPricesColumns] }], triggers: [...(v102Expectation.triggers ?? []).filter((trigger) => trigger.name !== "invocation_attempts_insert" && trigger.name !== "invocation_attempts_update"), { name: "invocation_attempts_insert", table: "invocations", statement: pricedAttemptsInsertTrigger }, { name: "invocation_attempts_update", table: "invocations", statement: pricedAttemptsUpdateTrigger }] };
+const v104Expectation: SchemaExpectation = { ...v103Expectation, version: 104, tables: v103Expectation.tables.map((table) => table.name === "provider_limit_readings" ? { ...table, columns: [...table.columns, "source", "plan"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -572,6 +573,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v101Expectation,
   v102Expectation,
   v103Expectation,
+  v104Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

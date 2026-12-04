@@ -145,6 +145,9 @@
                     "$ref": "#/components/schemas/schedules.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/invocations.plan_limits.query"
+                  },
+                  {
                     "$ref": "#/components/schemas/invocations.tool_calls.query"
                   },
                   {
@@ -4584,6 +4587,38 @@
         "x-connect-owner": "BuiltTools",
         "x-connect-window-only": "For everything but pause, decline, remove and stop, unless the person lets schedules and events change outside the window."
       },
+      "invocations.plan_limits.query": {
+        "type": "object",
+        "title": "invocations.plan_limits query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "invocations.plan_limits"
+          },
+          "input": {
+            "type": "object",
+            "title": "PlanLimitsQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "InvocationLedger"
+      },
       "invocations.tool_calls.query": {
         "type": "object",
         "title": "invocations.tool_calls query",
@@ -8174,6 +8209,7 @@
               "tokens.read",
               "tokens.change",
               "schedules.change",
+              "invocations.plan_limits",
               "invocations.tool_calls",
               "enclavis.sign_in",
               "enclavis.cancel_sign_in",
