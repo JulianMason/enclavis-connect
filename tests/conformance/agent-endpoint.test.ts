@@ -130,8 +130,8 @@ const streamed = (status: number) => (response: ServerResponse) => {
   response.end("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
 };
 
-/** Reads a streamed answer to its end, saying whether the connection broke. */
-const drain = async (body: ReadableStream<Uint8Array>): Promise<{ text: string; broke: boolean }> => {
+/** Reads a streamed answer to its end, saying whether the connection broke. `afterFirst` runs once the first piece is in hand. */
+const drain = async (body: ReadableStream<Uint8Array>, afterFirst?: () => void): Promise<{ text: string; broke: boolean }> => {
   const reader = body.getReader();
   let text = "";
   try {
@@ -139,6 +139,8 @@ const drain = async (body: ReadableStream<Uint8Array>): Promise<{ text: string; 
       const piece = await reader.read();
       if (piece.done) return { text, broke: false };
       text += new TextDecoder().decode(piece.value);
+      afterFirst?.();
+      afterFirst = undefined;
     }
   } catch {
     return { text, broke: true };
@@ -150,10 +152,14 @@ const ask = { model: "small", messages: [{ role: "user", content: "hello" }] };
 
 describe("the endpoint an agent talks to", () => {
   it("passes a streamed answer on while it is still being written", async () => {
+    // The upstream writes the rest only once the agent holds the first piece. A timer
+    // here raced a busy machine, which could join both pieces into one read.
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => { release = resolve; });
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
-      setTimeout(() => { response.write('data: {"type":"response.output_text.delta","delta":"two"}\n\n'); response.end("data: [DONE]\n\n"); }, 60);
+      void released.then(() => { response.write('data: {"type":"response.output_text.delta","delta":"two"}\n\n'); response.end("data: [DONE]\n\n"); });
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
@@ -166,6 +172,7 @@ describe("the endpoint an agent talks to", () => {
     });
     const reader = (streamed.body as ReadableStream<Uint8Array>).getReader();
     const first = new TextDecoder().decode((await reader.read()).value);
+    release();
     let rest = "";
     for (;;) {
       const piece = await reader.read();
@@ -563,16 +570,18 @@ describe("the endpoint an agent talks to", () => {
 
   it("stops a stream the moment the pass that began it runs out", async () => {
     let clock = 1_000;
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => { release = resolve; });
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
       // The agent that asked for this is gone, or its five minutes are up,
-      // while the model is still writing.
-      setTimeout(() => {
+      // while the model is still writing. That happens once the agent holds the first piece.
+      void released.then(() => {
         clock += grantLifetimeMs + 1;
         response.write('data: {"type":"response.output_text.delta","delta":"two"}\n\n');
         response.end("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
-      }, 60);
+      });
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin, () => clock);
@@ -584,7 +593,7 @@ describe("the endpoint an agent talks to", () => {
       headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
       body: JSON.stringify({ ...ask, stream: true }),
     });
-    const read = await drain(opened.body as ReadableStream<Uint8Array>);
+    const read = await drain(opened.body as ReadableStream<Uint8Array>, release);
 
     // What was written before the pass ended is the agent's. Nothing after it
     // is, and the broken connection tells the agent so.

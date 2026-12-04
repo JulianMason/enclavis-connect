@@ -27,6 +27,8 @@ export interface UsageModelCallV1 extends UsageCallBaseV1 {
   readonly costUsd: UsageAmountV1;
   /** What the call would cost at the provider's published API price, when the provider reported no cost. */
   readonly estimatedCostUsd: UsageAmountV1;
+  /** How the call's connection was paid for: a plan, or per token. */
+  readonly billing: "plan" | "pay_per_token";
   readonly timeToFirstTokenMs: UsageAmountV1;
 }
 /** One tool call through a connection. Its arguments and result stay in the invocation ledger. */
@@ -89,7 +91,8 @@ export interface UsageGroupV1 {
   readonly replyMs: UsageTimingV1;
   readonly toolMs: UsageTimingV1;
 }
-export interface UsageFailuresV1 { readonly providerRefusal: number; readonly providerFailure: number; readonly localFailure: number; readonly partialStream: number; readonly effectUnknown: number }
+/** A provider failure is counted by its cause: rate limited (429), sign in expired (401), provider unavailable (5xx or not reached) or request refused (any other status). */
+export interface UsageFailuresV1 { readonly providerRefusal: number; readonly rateLimited: number; readonly signInExpired: number; readonly providerUnavailable: number; readonly requestRefused: number; readonly localFailure: number; readonly partialStream: number; readonly effectUnknown: number }
 /** The figures of one bucket or of one split of it. Costs are kept as reported and as estimated, apart.
  *  Input counts every prompt token; cached input and cache writes are parts of it. */
 export interface UsageSeriesFiguresV1 { readonly calls: number; readonly failed: number; readonly inputTokens: number; readonly cachedInputTokens: number; readonly cacheWriteTokens: number; readonly outputTokens: number; readonly reasoningTokens: number; readonly costUsd: number; readonly estimatedCostUsd: number }

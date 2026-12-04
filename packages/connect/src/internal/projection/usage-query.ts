@@ -74,7 +74,8 @@ model_use AS (
     ${attemptFailure("reason", "failure_reason", "effect_reason", "attempt.terminal_class")} AS failure_reason,
     ${attemptFailure("message", "failure_message", "'Connect does not know whether this call finished.'", "'The model did not answer.'")} AS failure_message,
     attempt.estimated_cost_usd, attempt.cache_savings_usd,
-    coalesce(attempt.billing, CASE WHEN attempt.connection_id IN (SELECT value FROM json_each(:plans)) THEN 'plan' ELSE 'pay_per_token' END) AS billing
+    coalesce(attempt.billing, CASE WHEN attempt.connection_id IN (SELECT value FROM json_each(:plans)) THEN 'plan' ELSE 'pay_per_token' END) AS billing,
+    CASE WHEN attempt.terminal_class = 'provider_failure' THEN model_row.model_attempts_json ->> ('$[' || attempt.position || '].providerStatus') END AS provider_status
   FROM model_row JOIN invocation_attempts AS attempt ON attempt.invocation_id = model_row.invocation_id
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = model_row.attachment_id
   LEFT JOIN model_connections AS model_connection ON model_connection.connection_id = attempt.connection_id
@@ -95,7 +96,7 @@ tool_use AS (
     NULL AS first_reply_ms,
     CASE WHEN tool_row.lifecycle_state = 'failed' THEN tool_row.failure_reason WHEN tool_row.lifecycle_state = 'effect_unknown' THEN tool_row.effect_reason END AS failure_reason,
     CASE WHEN tool_row.lifecycle_state = 'failed' THEN tool_row.failure_message WHEN tool_row.lifecycle_state = 'effect_unknown' THEN 'Connect does not know whether this call finished.' END AS failure_message,
-    NULL AS estimated_cost_usd, NULL AS cache_savings_usd, NULL AS billing
+    NULL AS estimated_cost_usd, NULL AS cache_savings_usd, NULL AS billing, NULL AS provider_status
   FROM tool_row
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = tool_row.attachment_id
   LEFT JOIN tool_connections AS tool_connection ON tool_connection.connection_id = tool_row.address ->> '$.connectionId'
@@ -122,8 +123,21 @@ const rankedTimes = (name: string): string => `CASE WHEN ${name}_counted > 0 THE
    Only the busiest groups are named; every other group is summed into one
    remainder row, so the groups still add up to the calls they cover. The
    middle and slowest times are ranked in the same pass as the totals. */
-const groupColumns = (dimension: UsageDimensionV1): string => [...new Set([dimension, "kind", "lifecycle", "connection", "connection_label", "skill_label", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "cost_usd", "reply_ms", "first_reply_ms", "terminal_class", "estimated_cost_usd", "cache_savings_usd", "billing"])].join(", ");
-const failureClasses = ["provider_refusal", "provider_failure", "local_failure", "partial_stream", "effect_unknown"] as const;
+const groupColumns = (dimension: UsageDimensionV1): string => [...new Set([dimension, "kind", "lifecycle", "connection", "connection_label", "skill_label", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "cost_usd", "reply_ms", "first_reply_ms", "terminal_class", "estimated_cost_usd", "cache_savings_usd", "billing", "provider_status"])].join(", ");
+/* How the failed model attempts ended. A provider failure is told apart by the status the provider
+   answered with. invocation_attempts keeps no column for it, so only these few rows read it from
+   the attempt JSON. A failure with no status is one the provider could not be reached for. */
+const providerFailed = "terminal_class = 'provider_failure' AND ";
+const endings = {
+  provider_refusal: "terminal_class = 'provider_refusal'",
+  rate_limited: `${providerFailed}provider_status = 429`,
+  sign_in_expired: `${providerFailed}provider_status = 401`,
+  provider_unavailable: `${providerFailed}coalesce(provider_status, 500) >= 500`,
+  request_refused: `${providerFailed}provider_status < 500 AND provider_status NOT IN (401, 429)`,
+  local_failure: "terminal_class = 'local_failure'",
+  partial_stream: "terminal_class = 'partial_stream'",
+  effect_unknown: "terminal_class = 'effect_unknown'",
+} as const;
 /* The figures of one group. The whole window is one group; a named group or the remainder is another. */
 const groupFigures = (dimension: UsageDimensionV1): string => `count(DISTINCT member) AS members, count(*) FILTER (WHERE kind = 'model') AS model_calls, count(*) FILTER (WHERE kind = 'tool') AS tool_calls,
     count(*) FILTER (WHERE lifecycle = 'succeeded') AS succeeded, count(*) FILTER (WHERE lifecycle = 'failed') AS failed, count(*) FILTER (WHERE lifecycle = 'effect_unknown') AS effect_unknown, count(*) FILTER (WHERE lifecycle = 'in_flight') AS running,
@@ -135,7 +149,7 @@ const groupFigures = (dimension: UsageDimensionV1): string => `count(DISTINCT me
     sum(estimated_cost_usd) FILTER (WHERE billing = 'plan') AS api_value_usd, count(estimated_cost_usd) FILTER (WHERE billing = 'plan') AS api_value_calls,
     count(*) FILTER (WHERE kind = 'model' AND cost_usd IS NULL AND estimated_cost_usd IS NULL AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL)) AS unpriced_calls,
     sum(cache_savings_usd) AS cache_savings_usd, count(cache_savings_usd) AS cache_savings_calls,
-    ${failureClasses.map((failure) => `count(*) FILTER (WHERE terminal_class = '${failure}') AS ended_${failure}`).join(", ")},
+    ${Object.entries(endings).map(([ending, when]) => `count(*) FILTER (WHERE ${when}) AS ended_${ending}`).join(", ")},
     max(connection_label) AS connection_label, max(skill_label) AS skill_label,
     CASE WHEN grouped IS NOT NULL AND (count(DISTINCT connection) = 1${dimension === "provider" ? " OR 1" : ""}) THEN max(connection) END AS a_connection,
     ${sortedTimes("first_reply", "first_reply_ms", "")}, ${sortedTimes("reply", "reply_ms", "kind = 'model' AND ")}, ${sortedTimes("tool", "reply_ms", "kind = 'tool' AND ")}`;
@@ -151,14 +165,14 @@ totals AS (
 )
 SELECT whole, other, grouped, members, model_calls, tool_calls, succeeded, failed, effect_unknown, running, input_tokens, input_reported, output_tokens, output_reported, total_tokens, total_reported,
   cache_read_tokens, cache_read_reported, cache_write_tokens, cache_write_reported, reasoning_tokens, reasoning_reported, cost_usd, cost_reported, estimated_usd, estimated_calls, api_value_usd, api_value_calls, unpriced_calls, cache_savings_usd, cache_savings_calls,
-  ${failureClasses.map((failure) => `ended_${failure}`).join(", ")}, connection_label, skill_label, a_connection,
+  ${Object.keys(endings).map((ending) => `ended_${ending}`).join(", ")}, connection_label, skill_label, a_connection,
   ${rankedTimes("first_reply")}, ${rankedTimes("reply")}, ${rankedTimes("tool")}
 FROM totals ORDER BY whole DESC, other, model_calls + tool_calls DESC, grouped`;
 
 /* Model and tool calls together, newest first: the calls still running and
    the latest calls, read from one pass over the window. */
 const callColumns = `kind, invocation_id, attachment_id, route_id, route_generation, attempt, occurred_at, lifecycle, terminal_class, connection, generation, model, tool, connection_label,
-  input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, estimated_cost_usd, reply_ms, first_reply_ms, failure_reason, failure_message`;
+  input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, estimated_cost_usd, billing, reply_ms, first_reply_ms, failure_reason, failure_message`;
 const newest = "ORDER BY occurred_at DESC, invocation_id, attempt DESC";
 const callStatement = (filters: UsageFiltersV1, failedOnly: boolean): string => `${picked(callColumns, filters, failedOnly)}
 SELECT * FROM (SELECT 1 AS running, ${callColumns} FROM picked WHERE lifecycle = 'in_flight' ${newest} LIMIT :running)
@@ -182,8 +196,8 @@ UNION ALL
 SELECT position, 0, CASE WHEN ${splitBy} IN (SELECT member FROM top) THEN ${splitBy} END AS member, ${seriesFigures} FROM placed WHERE 1${reaches[splitBy]} GROUP BY 1, 3`}`;
 
 type Figure = number | null;
-type GroupRow = { readonly whole: number; readonly other: number; readonly grouped: string | null; readonly members: number; readonly model_calls: number; readonly tool_calls: number; readonly succeeded: number; readonly failed: number; readonly effect_unknown: number; readonly running: number; readonly input_tokens: Figure; readonly input_reported: number; readonly output_tokens: Figure; readonly output_reported: number; readonly total_tokens: Figure; readonly total_reported: number; readonly cache_read_tokens: Figure; readonly cache_read_reported: number; readonly cache_write_tokens: Figure; readonly cache_write_reported: number; readonly reasoning_tokens: Figure; readonly reasoning_reported: number; readonly cost_usd: Figure; readonly cost_reported: number; readonly estimated_usd: Figure; readonly estimated_calls: number; readonly api_value_usd: Figure; readonly api_value_calls: number; readonly unpriced_calls: number; readonly cache_savings_usd: Figure; readonly cache_savings_calls: number; readonly ended_provider_refusal: number; readonly ended_provider_failure: number; readonly ended_local_failure: number; readonly ended_partial_stream: number; readonly ended_effect_unknown: number; readonly connection_label: string | null; readonly skill_label: string | null; readonly a_connection: string | null; readonly first_reply_typical: Figure; readonly first_reply_slowest: Figure; readonly reply_typical: Figure; readonly reply_slowest: Figure; readonly tool_typical: Figure; readonly tool_slowest: Figure };
-type CallRow = { readonly running: number; readonly kind: "model" | "tool"; readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageModelCallV1["terminalClass"] | null; readonly connection: string | null; readonly generation: number | null; readonly model: string | null; readonly tool: string | null; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly reasoning_tokens: Figure; readonly cost_usd: Figure; readonly estimated_cost_usd: Figure; readonly reply_ms: Figure; readonly first_reply_ms: Figure; readonly failure_reason: string | null; readonly failure_message: string | null };
+type GroupRow = { readonly whole: number; readonly other: number; readonly grouped: string | null; readonly members: number; readonly model_calls: number; readonly tool_calls: number; readonly succeeded: number; readonly failed: number; readonly effect_unknown: number; readonly running: number; readonly input_tokens: Figure; readonly input_reported: number; readonly output_tokens: Figure; readonly output_reported: number; readonly total_tokens: Figure; readonly total_reported: number; readonly cache_read_tokens: Figure; readonly cache_read_reported: number; readonly cache_write_tokens: Figure; readonly cache_write_reported: number; readonly reasoning_tokens: Figure; readonly reasoning_reported: number; readonly cost_usd: Figure; readonly cost_reported: number; readonly estimated_usd: Figure; readonly estimated_calls: number; readonly api_value_usd: Figure; readonly api_value_calls: number; readonly unpriced_calls: number; readonly cache_savings_usd: Figure; readonly cache_savings_calls: number; readonly ended_provider_refusal: number; readonly ended_rate_limited: number; readonly ended_sign_in_expired: number; readonly ended_provider_unavailable: number; readonly ended_request_refused: number; readonly ended_local_failure: number; readonly ended_partial_stream: number; readonly ended_effect_unknown: number; readonly connection_label: string | null; readonly skill_label: string | null; readonly a_connection: string | null; readonly first_reply_typical: Figure; readonly first_reply_slowest: Figure; readonly reply_typical: Figure; readonly reply_slowest: Figure; readonly tool_typical: Figure; readonly tool_slowest: Figure };
+type CallRow = { readonly running: number; readonly kind: "model" | "tool"; readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageModelCallV1["terminalClass"] | null; readonly connection: string | null; readonly generation: number | null; readonly model: string | null; readonly tool: string | null; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly reasoning_tokens: Figure; readonly cost_usd: Figure; readonly estimated_cost_usd: Figure; readonly billing: UsageModelCallV1["billing"] | null; readonly reply_ms: Figure; readonly first_reply_ms: Figure; readonly failure_reason: string | null; readonly failure_message: string | null };
 
 const estimated = (value: Figure, calls: number): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "estimate", reportedCalls: calls };
 type SeriesRow = { readonly position: number; readonly whole: number; readonly member: string | null; readonly calls: number; readonly failed: number; readonly input_tokens: number; readonly cache_read_tokens: number; readonly cache_write_tokens: number; readonly output_tokens: number; readonly reasoning_tokens: number; readonly cost_usd: number; readonly estimated_usd: number };
@@ -263,7 +277,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     inputTokens: summed(row.input_tokens, row.input_reported), outputTokens: summed(row.output_tokens, row.output_reported), totalTokens: summed(row.total_tokens, row.total_reported),
     cachedInputTokens: summed(row.cache_read_tokens, row.cache_read_reported), cacheWriteTokens: summed(row.cache_write_tokens, row.cache_write_reported), reasoningTokens: summed(row.reasoning_tokens, row.reasoning_reported), costUsd: summed(row.cost_usd, row.cost_reported),
     estimatedCostUsd: estimated(row.estimated_usd, row.estimated_calls), apiValueUsd: estimated(row.api_value_usd, row.api_value_calls), unpricedCalls: row.unpriced_calls, cacheSavingsUsd: estimated(row.cache_savings_usd, row.cache_savings_calls),
-    failures: { providerRefusal: row.ended_provider_refusal, providerFailure: row.ended_provider_failure, localFailure: row.ended_local_failure, partialStream: row.ended_partial_stream, effectUnknown: row.ended_effect_unknown },
+    failures: { providerRefusal: row.ended_provider_refusal, rateLimited: row.ended_rate_limited, signInExpired: row.ended_sign_in_expired, providerUnavailable: row.ended_provider_unavailable, requestRefused: row.ended_request_refused, localFailure: row.ended_local_failure, partialStream: row.ended_partial_stream, effectUnknown: row.ended_effect_unknown },
     firstReplyMs: timing(row.first_reply_typical, row.first_reply_slowest), replyMs: timing(row.reply_typical, row.reply_slowest), toolMs: timing(row.tool_typical, row.tool_slowest),
   });
   const rows = ledgerRows<GroupRow>(database, groupStatement(query.groupBy, filters, query.failed === true), { ...parameters, groups: usageGroupsMaximum });
@@ -278,11 +292,11 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
       model: { ...(row.route_id === null ? {} : { routeId: row.route_id }), ...(row.route_generation === null ? {} : { routeGeneration: row.route_generation }), upstreamModelId: row.model ?? "" },
       connection: connection ?? { connectionId: "", label: "Removed connection" }, ...(row.terminal_class === null ? {} : { terminalClass: row.terminal_class }),
       tokens: { input: reported(row.input_tokens), output: reported(row.output_tokens), total: reported(row.total_tokens), cacheRead: reported(row.cache_read_tokens), cacheWrite: reported(row.cache_write_tokens), reasoning: reported(row.reasoning_tokens) },
-      costUsd: reported(row.cost_usd), estimatedCostUsd: row.estimated_cost_usd === null ? { provenance: "unavailable" } : { value: row.estimated_cost_usd, provenance: "estimate" }, timeToFirstTokenMs: measured(row.first_reply_ms),
+      costUsd: reported(row.cost_usd), estimatedCostUsd: row.estimated_cost_usd === null ? { provenance: "unavailable" } : { value: row.estimated_cost_usd, provenance: "estimate" }, billing: row.billing ?? "pay_per_token", timeToFirstTokenMs: measured(row.first_reply_ms),
     };
   };
   const callRows = ledgerRows<CallRow>(database, callStatement(filters, query.failed === true), { ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) });
-  const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, cache_write_tokens: null, cache_write_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, estimated_usd: null, estimated_calls: 0, api_value_usd: null, api_value_calls: 0, unpriced_calls: 0, cache_savings_usd: null, cache_savings_calls: 0, ended_provider_refusal: 0, ended_provider_failure: 0, ended_local_failure: 0, ended_partial_stream: 0, ended_effect_unknown: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
+  const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, cache_write_tokens: null, cache_write_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, estimated_usd: null, estimated_calls: 0, api_value_usd: null, api_value_calls: 0, unpriced_calls: 0, cache_savings_usd: null, cache_savings_calls: 0, ended_provider_refusal: 0, ended_rate_limited: 0, ended_sign_in_expired: 0, ended_provider_unavailable: 0, ended_request_refused: 0, ended_local_failure: 0, ended_partial_stream: 0, ended_effect_unknown: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
   const series = query.series === undefined ? undefined : (() => {
     const boundaries = usageSeriesBoundaries(window, query.series);
     if (boundaries === undefined) throw new RangeError("A usage series cuts its window at ascending boundaries from its from to its to.");
