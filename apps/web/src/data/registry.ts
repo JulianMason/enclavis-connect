@@ -72,7 +72,8 @@ const plainLine = (counts: number[], door: string | undefined, dom: string): str
 
 /* The address the registry itself gives for a service, carried over by
    scripts/catalogue-addresses.mjs. It wins over a hand written entry, because
-   the registry is where the address was published. The catalogue rule runs
+   the registry is where the address was published, unless the entry is a
+   preset: a sign in Connect set up for that service. The catalogue rule runs
    again here, so a row whose address fails it carries none and is added by
    hand. An OpenAPI row names its exact version. */
 const DOOR_KIND = { mcp: "MCP over HTTP", "openapi-3.0": "OpenAPI 3.0", "openapi-3.1": "OpenAPI 3.1", graphql: "GraphQL" } satisfies Record<NonNullable<ServiceRow[6]>[0], string>;
@@ -92,7 +93,7 @@ const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row
     said: hint || plainLine(counts, opens?.kind, dom),
     also: `${dom} ${hint} ${(known && known.also) || ""}`,
     note: shelf,
-    ...opens,
+    ...(known?.preset ? {} : opens),
   };
 };
 

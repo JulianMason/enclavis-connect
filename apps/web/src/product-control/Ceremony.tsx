@@ -21,6 +21,7 @@ import { ProductUpdate } from "./ProductUpdate";
 import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { Box, ClientCredentialsFields, clientCredential, clientDraftOf, type ClientDraft, type SavedClient } from "./ClientCredentials";
+import { OwnClientStep, ownClientCredential, ownClientOf, type OwnClient } from "./OwnClientStep";
 import { EMPTY_SERVICE_ACCOUNT, ServiceAccountFields, serviceAccountInput } from "./ServiceAccount";
 import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
@@ -296,6 +297,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const savedClient = useMemo(() => intent.kind === "edit_connection" && intent.client ? clientDraftOf(intent.client) : undefined, [intent]);
   const [client, setClient] = useState<ClientDraft>(() => clientDraftOf(intent.kind === "edit_connection" ? intent.client : undefined));
   const [keyFile, setKeyFile] = useState(EMPTY_SERVICE_ACCOUNT);
+  const [own, setOwn] = useState<OwnClient | null>(null);
   const [more, setMore] = useState(false);
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
@@ -455,7 +457,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters, ...(signIn.grant === undefined ? {} : { grant: signIn.grant }) };
       return { actionId: "connections.add", label: signIn.provider, input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
     }
-    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: machine ?? (secret ? credential : { kind: "detect" }) } };
+    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: machine ?? (secret ? credential : ownClientCredential(own) ?? { kind: "detect" }) } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
     if (intent.kind === "edit_connection") return { actionId: "connections.edit", label: intent.label, input: { kind: "edit_connection", authorityId: intent.authorityId, connectionId: intent.connectionId, ...(source.trim() === intent.address ? {} : { address: source.trim() }), ...(machine ? { credential: machine } : secret ? { credential } : {}) } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId, ...(intent.newPass ? { newPass: true } : {}) } };
@@ -482,7 +484,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       return { actionId: "packages.install", label: intent.label, input };
     }
     return null;
-  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, machine, protocol, provider, secret, keyFile, signIn, source, way]);
+  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, machine, own, protocol, provider, secret, keyFile, signIn, source, way]);
   /* A harness change with no lines to show cannot be confirmed: the owner
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
@@ -500,7 +502,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [checking, setChecking] = useState(false);
   const checkKeychain = () => { setChecking(true); void refresh().finally(() => setChecking(false)); };
   useEffect(() => { if (blocked) checkKeychain(); }, [intent]);
-  const valid = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) !== undefined : intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret) || machine !== undefined) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || (way === "account" ? serviceAccountInput(keyFile) !== undefined : Boolean(provider.trim() && endpoint.trim()))) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) && (way !== "client" || !signsIn || machine !== undefined) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
+  const valid = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) !== undefined : intent.kind === "edit_connection" ? Boolean(source.trim()) && (source.trim() !== intent.address || Boolean(secret) || machine !== undefined) : intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || (way === "account" ? serviceAccountInput(keyFile) !== undefined : Boolean(provider.trim() && endpoint.trim()))) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) && (way !== "client" || !signsIn || machine !== undefined) && (own === null || ownClientCredential(own) !== undefined) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (newest: () => boolean = () => true): Promise<Pending | "expired" | undefined> => {
     if (!draft) return undefined;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -510,6 +512,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (value.status === "expired") return "expired";
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
       if (!newest()) return undefined;
+      setOwn((held) => held ?? ownClientOf(value));
       setMessage(typeof value.cause === "string" && typeof value.fix === "string" ? `${value.cause} ${value.fix}` : intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect.");
       return undefined;
     }
@@ -681,9 +684,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {(signIn || way === "account" ? more : unfolded) ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
         </> : intent.kind === "add_tool_source" ? <>
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
-            {keyFirst}
+            {own ? <OwnClientStep own={own} onOwn={setOwn} open={(address) => void transport.openAuthorization(address).catch((error: unknown) => setMessage(errorText(error)))} /> : keyFirst}
             {unfolded ? <>
-              <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => { setSource(event.target.value); if (!kindSet.current) setProtocol(kindOf(event.target.value)); }} placeholder="https://example.com/mcp" autoComplete="url" spellCheck={false} /></Box>
+              <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => { setSource(event.target.value); setOwn(null); if (!kindSet.current) setProtocol(kindOf(event.target.value)); }} placeholder="https://example.com/mcp" autoComplete="url" spellCheck={false} /></Box>
               {select("cer-kind", "Kind", protocol, (value) => { kindSet.current = true; setProtocol(value as ToolProtocolV1); }, [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Google Discovery"], ["website", "Website"], ["custom", "Custom"]])}
             </> : null}
             {elsewhere(source, intent.domain)}
@@ -741,7 +744,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           </>}
         {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
           {unfolded && account ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]]) : null}
-          {listed ? null : credentialBox}
+          {listed || own ? null : credentialBox}
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
