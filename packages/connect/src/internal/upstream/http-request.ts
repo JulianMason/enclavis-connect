@@ -237,6 +237,7 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
       },
       (response) => {
         steps.enter("response_head");
+        heard();
         const received: Record<string, string> = {};
         for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
         // The bytes are kept as they arrived and read as text once, at the end.
@@ -282,6 +283,7 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
         }
         response.on("data", (chunk: Buffer) => {
           if (settled) return;
+          heard();
           read += chunk.byteLength;
           // An upstream that never stops answering must not exhaust memory, so
           // the read stops at the cap and the call fails rather than truncating
@@ -289,10 +291,6 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
           if (read > maximumBytes) { response.destroy(); request.destroy(); fail(new Error("the answer was larger than this call accepts")); return; }
           if (incremental !== undefined) {
             if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) > 299) chunks.push(chunk);
-            // An answer still arriving is not a call that has hung, so the quiet
-            // clock starts again with every piece. The whole-call clock does not.
-            clearTimeout(deadline);
-            deadline = setTimeout(expire, timeoutMs);
             let room: boolean;
             try {
               room = incremental.chunk(chunk);
@@ -370,6 +368,9 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
     const abandon = (error: Error): void => { request.destroy(error); fail(error); };
     const expire = (): void => { abandon(coded("the address did not answer in time", "quiet_timeout")); };
     let deadline = setTimeout(expire, timeoutMs);
+    // An answer still arriving is not a call that has hung, so the quiet clock starts again
+    // with the head and with every piece, whoever reads them. The whole-call clock does not.
+    const heard = (): void => { clearTimeout(deadline); deadline = setTimeout(expire, timeoutMs); };
     const ceiling = overallTimeoutMs === undefined ? undefined : setTimeout(() => { abandon(coded("the call reached the longest time allowed", "call_timeout")); }, overallTimeoutMs);
     request.setTimeout(timeoutMs, () => { abandon(coded("the address did not answer in time", "socket_timeout")); });
     // The quiet clock alone would let one dead TLS handshake hold the call for
