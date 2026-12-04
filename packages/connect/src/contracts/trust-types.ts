@@ -15,6 +15,8 @@ export interface TrustSettingV1 {
   readonly max?: number;
   /** Never or no limit is not a choice for this key. */
   readonly required?: true;
+  /** One line under the label that says what the choice does. */
+  readonly help?: string;
 }
 /** A stored choice: the person's own, or what a harness's own setting says, at one level. */
 export interface TrustRowV1 { readonly scope: string; readonly key: string; readonly origin: "person" | "harness"; readonly value: TrustValueV1; readonly note?: string; readonly updatedAt: string }

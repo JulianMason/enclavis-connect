@@ -16,9 +16,15 @@ const kindOrder = Object.keys(kinds) as ReachV1["kind"][];
 /** Claude Code keeps 2048 characters of server instructions in its older releases, 4096 in newer ones. */
 const budget = 2048;
 
-const header = [
+/** How to work, as the surface this harness sees has it: `full` lists every Connect tool, `code` only search, describe, execute, whoami and ask_to_connect. */
+const howToWork = {
+  full: "How to work: search first, describe a tool to read its input, then invoke it, or call several side by side. For work with many steps or many tool calls, execute runs one program that makes as many calls as the work needs in one run.",
+  code: "How to work: search first, describe a tool to read its input, then do all tool work in one execute program: catalogue.invoke({ path, input }) calls a tool, and one program makes as many calls as the work needs, side by side with Promise.all. Connect's other tools run inside execute too, as catalogue.tool({ name, input }).",
+} as const;
+export type ToolSurface = keyof typeof howToWork;
+const header = (surface: ToolSurface): string => [
   "Enclavis Connect holds the tools of the connections the owner set up for you.",
-  "How to work: search first, describe a tool to read its input, then invoke it, or call several side by side. For work with many steps or many tool calls, execute runs one program that makes as many calls as the work needs in one run.",
+  howToWork[surface],
   "To see the tools of one connection, pass its name below, exactly as written, as sourceLabel to search. whoami shows each connection's health.",
 ].join("\n");
 const nothing = "Nothing is connected for you yet. If you need a service, ask_to_connect gives you a link to ask the owner.";
@@ -46,11 +52,11 @@ const grouped = (reach: readonly ReachV1[], room: number): string[] => {
  * instructions and the kinds named in the search tool. It holds only names and
  * kinds, in a fixed order, so it changes only when what this harness may use changes.
  */
-export const connectNotice = (reach: readonly ReachV1[]): { readonly instructions: string; readonly searchKinds: string } => {
+export const connectNotice = (reach: readonly ReachV1[], surface: ToolSurface = "full"): { readonly instructions: string; readonly searchKinds: string } => {
   const unique = [...new Map(reach.map((item) => [`${item.kind}\u0000${item.label}`, item])).values()]
     .sort((left, right) => byCodeUnit(left.label, right.label) || byCodeUnit(left.kind, right.kind));
-  if (unique.length === 0) return { instructions: `${header}\n${nothing}`, searchKinds: "Nothing is connected for you yet." };
-  const intro = `${header}\nConnections you can use:\n`;
+  if (unique.length === 0) return { instructions: `${header(surface)}\n${nothing}`, searchKinds: "Nothing is connected for you yet." };
+  const intro = `${header(surface)}\nConnections you can use:\n`;
   const lines = unique.map(line);
   const body = `${intro}${lines.join("\n")}`.length <= budget ? lines : grouped(unique, budget - intro.length - kindOrder.length);
   const nouns = kindOrder.filter((kind) => unique.some((item) => item.kind === kind)).map((kind) => kinds[kind].noun);

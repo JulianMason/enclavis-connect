@@ -23,7 +23,7 @@ import { catalogueToolSummary, listCatalogueTools, listToolConnections, type Cat
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
 import { heldCallOutcome, holdThenRun, runHeldAfterRestart, SEND_HOLD_MS } from "./held-calls.js";
-import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } from "./trust-gates.js";
+import { codeModeRefusal, codeSurfaceOn, counted, runningLimitRefusal, trustedSourcePolicy } from "./trust-gates.js";
 import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
@@ -84,6 +84,8 @@ export interface LocalCatalogueOptions {
   readonly egress?: CredentialEgress;
   /** Late-bound aggregate used only by Conductor callbacks after composition completes. */
   readonly authorityCatalogue?: () => Catalogue;
+  /** Behind code mode's `catalogue.tool({ name, input })`: one of Connect's own tools, answered as a direct call; absent means it is not offered. */
+  readonly connectTool?: (attachmentId: string, input: unknown, budgetMs: number) => Promise<unknown>;
 }
 
 /** The largest answer this build can hand back whole, as canonical JSON. */
@@ -95,7 +97,7 @@ const searchPageSize = 50;
 
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
 const loadConductor = (): Promise<ConductorRuntime> => loadConductorRuntime();
-export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue, connectTool }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
@@ -510,7 +512,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (outcome.status !== "completed" || outcome.output.kind !== "inline_json") return outcome;
         try { return JSON.parse(outcome.output.canonicalJson) as unknown; } catch { return outcome; }
       };
-      const readCallback = async (operation: "search" | "describe", input: unknown, callback: () => Promise<unknown>): Promise<unknown> => {
+      const readCallback = async (operation: "search" | "describe" | "tool", input: unknown, callback: () => Promise<unknown>): Promise<unknown> => {
         const childOrdinal = nextOrdinal();
         const canonicalInput = canonicalJson(input);
         if (canonicalInput === undefined) throw new Error(`${operation} input cannot be represented as JSON`);
@@ -542,7 +544,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           const canonical = canonicalJson(value);
           if (canonical === undefined || Buffer.byteLength(canonical) > maximumInlineBytes) throw new Error(`${operation} result cannot be represented inline`);
           const projection = hostedProjection(canonical);
-          if (projection !== undefined) {
+          if (projection !== undefined && operation !== "tool") {
             const persisted = persistHostedProjectionReceipt(childInvocationId, "callback", operation, inputDigest, projection);
             return persisted.status === "completed" ? returned(value) : returned(replayCallback(persisted));
           }
@@ -583,6 +585,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         ...http,
         propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
         proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),
+        // Connect's own tools, for a harness that sees only the code surface. Kept like a read, so a resumed program gets the first answer.
+        ...(connectTool === undefined || !codeSurfaceOn(database, trustPlaceFor(database, request.attachmentId)) ? {} : { tool: async (input: unknown) => readCallback("tool", { schema: "ConductorToolCallbackIdentityV1", call: input ?? null }, () => connectTool(request.attachmentId, input, Math.max(1, deadline - Date.now()))) }),
         search: async (input) => {
           const record = asRecord(input);
           const query = decodeConductorSearchQuery(record);

@@ -31,6 +31,16 @@ const fetchRegistry = async (): Promise<Registry> => {
   }
   return { version: Number(parsed.version), generatedAt: parsed.generatedAt, data };
 };
+/* The list the window searches comes from one kept copy: a window load does not fetch the whole
+   registry again, and a registry that cannot be reached leaves the last copy in use until the next try. */
+const keptForMs = 15 * 60_000;
+let kept: Readonly<{ registry: Registry; readAt: number }> | undefined;
+let reading: Promise<Registry> | undefined;
+const keptRegistry = async (): Promise<Registry> => {
+  if (kept !== undefined && Date.now() - kept.readAt < keptForMs) return kept.registry;
+  reading ??= fetchRegistry().then((registry) => { kept = { registry, readAt: Date.now() }; return registry; }).finally(() => { reading = undefined; });
+  try { return await reading; } catch (error) { if (kept === undefined) throw error; kept = { registry: kept.registry, readAt: Date.now() }; return kept.registry; }
+};
 const authStatus = (surface: RegistrySurface): "none" | "setup_required" | "unknown" => surface.auth?.kind === "none" ? "none" : surface.auth?.kind === undefined ? "unknown" : "setup_required";
 const sourceFor = (surface: RegistrySurface): string | undefined => {
   if (surface.kind === "cli" || surface.connectUrl === undefined) return undefined;
@@ -40,7 +50,7 @@ const surfaceDigest = (surface: RegistrySurface): string => hash(canonicalJson(s
 export class PublishedIntegrationSourceChangedError extends Error { constructor() { super("published source changed"); this.name = "PublishedIntegrationSourceChangedError"; } }
 
 export const searchPublishedIntegrationSources = async (query: PackageSourceSearchV1): Promise<PackageSourceSearchResultV1> => {
-  const registry = await fetchRegistry(); const needle = query.query.toLowerCase();
+  const registry = await keptRegistry(); const needle = query.query.toLowerCase();
   const matches = registry.data.filter((item) => needle.length === 0 || `${item.name} ${item.description} ${item.domain} ${item.slug}`.toLowerCase().includes(needle));
   const results = matches.slice(query.offset, query.offset + query.limit).map((item) => {
     const source = sourceFor(item); const unsupportedReason = item.kind === "cli" ? "cli_surface_not_reviewable" : source === undefined ? "missing_source_url" : undefined;

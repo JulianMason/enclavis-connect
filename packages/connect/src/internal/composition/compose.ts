@@ -42,6 +42,8 @@ import { startOAuthCallbackServer, type OAuthCallbackServer } from "../credentia
 import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startModelEndpoint } from "../agents/model-endpoint.js";
+import { answerInsideExecute } from "../agents/mcp-resource.js";
+import { waitForOwner } from "../agents/approval-wait.js";
 import type { ModelEndpoint } from "../agents/model-endpoint-primitives.js";
 import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
 import { createMcpProtocolAdapter, createProtocolRegistry } from "../protocols/registry.js";
@@ -224,7 +226,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       sourceRefresh: { clock, everyMs: 5 * 60 * 1000 },
     });
     let authorityCatalogue: Catalogue | undefined;
-    const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
+    const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue,
+      connectTool: async (attachmentId, input, budgetMs) => await answerInsideExecute(authorityCatalogue ?? localCatalogue, artifacts, attachmentId, input, budgetMs, async (outcome) => await waitForOwner(database.database, outcome, budgetMs, () => false)) });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);

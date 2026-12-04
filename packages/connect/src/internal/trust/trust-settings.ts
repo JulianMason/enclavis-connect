@@ -26,6 +26,8 @@ type Definition = {
   readonly max?: number;
   /** A duration or count that always has a value: Never or no limit is not offered. */
   readonly required?: true;
+  /** One line under the label that says what the choice does, when the label alone does not. */
+  readonly help?: string;
 };
 
 const minutes = 60_000;
@@ -45,6 +47,7 @@ export const TRUST = {
   enclavis_chat_reads: { label: "Enclavis chat can use this Mac's tools", kind: "switch", value: true, levels: ["home"], looser: "on" },
   ask_to_connect: { label: "Harnesses can ask you to connect a service", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
   code_mode_changes: { label: "Code mode may change things directly", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
+  code_surface: { label: "Harnesses reach tools through code", help: "They see a short tool list and run your other tools from a small program. Off lists every tool to them.", kind: "switch", value: true, levels: ["home", "harness"], looser: "none" },
   idle_access_end: { label: "Tool access ends after a time without use", kind: "duration", value: null, levels: ["home", "harness", "connection"], looser: "longer" },
   always_allow_lifetime: { label: "Always allow lasts", kind: "duration", value: null, levels: ["home", "harness"], looser: "longer" },
   approval_expiry: { label: "A waiting approval lasts", kind: "duration", value: 15 * minutes, levels: ["home"], looser: "longer" },

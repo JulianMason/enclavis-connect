@@ -20,6 +20,7 @@ import { writeDefaultModelRoute } from "../../packages/connect/src/internal/pers
 import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
 import type { ResourceSummaryV1 } from "../../packages/connect/src/contracts/types.js";
 import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
+import { setTrust } from "../../packages/connect/src/internal/trust/trust-settings.js";
 import type { OAuthOperations } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
 import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../packages/connect/src/contracts/types.js";
 
@@ -425,6 +426,8 @@ describe("endpoint admission and provider wire behavior", () => {
     const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
+    // The artifact tools are called by name, which the full surface allows; the person can still choose it.
+    setTrust(connect.database, "home", "code_surface", false, new Date().toISOString());
     let origin = connect.origin;
     let token = connect.grants.issue().token;
     const askMcp = async (id: number, name: string, arguments_: Record<string, unknown>) => {

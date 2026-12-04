@@ -103,7 +103,7 @@ export function App() {
   const refreshPackageSources = useCallback(async () => {
     const read = async (source: "executor" | "integrations") => {
       const found: PackageCatalogueItem[] = [];
-      // ponytail: integrations reads only its first page, because each read fetches the whole registry again. Page it once the owner keeps a copy.
+      // ponytail: integrations reads only its first page, because the list holds thousands of entries. Ask the owner per search when more are needed.
       for (let more = true; more;) {
         const page = await transport.action<PackageSourceSearchResultV1>({ schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input: { source, query: "", limit: 20, offset: found.length } });
         found.push(...page.results);

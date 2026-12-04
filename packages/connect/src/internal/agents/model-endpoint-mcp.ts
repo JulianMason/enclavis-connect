@@ -6,6 +6,7 @@ import { endHeldCall, heldCallsSince } from "../persistence/held-call-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { markConnectionCheck } from "../persistence/invocation-store.js";
 import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
+import { codeSurfaceOn } from "../../catalogue/trust-gates.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
@@ -179,6 +180,9 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
         stream.elicit,
         async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped),
         mcpSessionOf(request.headers["mcp-session-id"]),
+        // Code mode unless the person turned it off for this harness. An attach check keeps every tool, since it calls invoke
+        // with the staged credential or with the pass the canary watches.
+        attachment?.lifecycleState !== "staging" && !watchedStagingCredential && codeSurfaceOn(database, { agentId: principal.agentId }) ? "code" : "full",
       );
     } catch {
       // A malformed source result or a local implementation fault must not

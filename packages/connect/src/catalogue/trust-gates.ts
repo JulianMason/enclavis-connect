@@ -16,6 +16,14 @@ export const trustedSourcePolicy = (database: DatabaseSync, source: ToolPolicy, 
   return trustOn(database, isDestructiveToolRecipe(recipe) ? "ask_deletes" : "ask_changes", place) ? source : "allow";
 };
 
+/**
+ * Whether this harness works through code mode only: the person chose it, and
+ * code mode may make changes, since a harness whose programs may only read
+ * must still reach the changes it may make directly.
+ */
+export const codeSurfaceOn = (database: DatabaseSync, place: TrustPlace): boolean =>
+  trustOn(database, "code_surface", place) && trustOn(database, "code_mode_changes", place);
+
 /** Why a program may not make this change, when the person lets code mode only read. */
 export const codeModeRefusal = (database: DatabaseSync, place: TrustPlace, reads: boolean): string | undefined =>
   reads || trustOn(database, "code_mode_changes", place) ? undefined : "code_mode_reads_only: the person lets code mode only read. Call this tool directly instead.";
