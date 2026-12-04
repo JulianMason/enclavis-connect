@@ -25,6 +25,8 @@ export interface UsageModelCallV1 extends UsageCallBaseV1 {
   readonly terminalClass?: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown";
   readonly tokens: { readonly input: UsageAmountV1; readonly output: UsageAmountV1; readonly total: UsageAmountV1; readonly cacheRead: UsageAmountV1; readonly cacheWrite: UsageAmountV1; readonly reasoning: UsageAmountV1 };
   readonly costUsd: UsageAmountV1;
+  /** What the call would cost at the provider's published API price, when the provider reported no cost. */
+  readonly estimatedCostUsd: UsageAmountV1;
   readonly timeToFirstTokenMs: UsageAmountV1;
 }
 /** One tool call through a connection. Its arguments and result stay in the invocation ledger. */
@@ -34,13 +36,18 @@ export interface UsageToolCallV1 extends UsageCallBaseV1 {
   readonly connection?: { readonly connectionId: string; readonly generation?: number; readonly label: string };
 }
 export type UsageCallV1 = UsageModelCallV1 | UsageToolCallV1;
-/** What a usage query groups by. Model calls carry a provider and a model;
- *  tool calls carry a tool, and a skill when a skill brought their connection. */
-export type UsageDimensionV1 = "provider" | "model" | "harness" | "connection" | "skill" | "tool";
+/** What a usage query groups by. Model calls carry a provider, a model and a
+ *  billing, "plan" or "pay_per_token"; tool calls carry a tool, and a skill
+ *  when a skill brought their connection. */
+export type UsageDimensionV1 = "provider" | "model" | "harness" | "connection" | "skill" | "tool" | "billing";
 /** Each dimension keeps the calls whose key is one of the listed keys. */
 export type UsageFiltersV1 = Partial<Readonly<Record<UsageDimensionV1, readonly string[]>>>;
-/** `failed` keeps only the calls that carry a failure, in the totals, groups and calls alike. */
-export interface UsageQueryV1 { readonly from: string; readonly to: string; readonly groupBy: UsageDimensionV1; readonly filters?: UsageFiltersV1; readonly calls?: number; readonly failed?: boolean }
+/** Buckets the window over time. The boundaries ascend, the first is the window's
+ *  from and the last its to; each bucket runs from one boundary to the next. A
+ *  split names the five busiest models or harnesses of the whole window and sums the rest. */
+export interface UsageSeriesQueryV1 { readonly boundaries: readonly string[]; readonly splitBy?: "model" | "harness" }
+/** `failed` keeps only the calls that carry a failure, in the totals, groups, series and calls alike. */
+export interface UsageQueryV1 { readonly from: string; readonly to: string; readonly groupBy: UsageDimensionV1; readonly filters?: UsageFiltersV1; readonly calls?: number; readonly failed?: boolean; readonly series?: UsageSeriesQueryV1 }
 /** The middle call and the call slower than nineteen in twenty. */
 export interface UsageTimingV1 { readonly typical: UsageAmountV1; readonly slowest: UsageAmountV1 }
 /** One group of calls. A model or provider group counts model calls only, a
@@ -66,14 +73,32 @@ export interface UsageGroupV1 {
   readonly cachedInputTokens: UsageAmountV1;
   readonly cacheWriteTokens: UsageAmountV1;
   readonly reasoningTokens: UsageAmountV1;
+  /** The cost providers reported. */
   readonly costUsd: UsageAmountV1;
+  /** The estimated cost of pay per token calls that reported none, kept apart from what was reported. */
+  readonly estimatedCostUsd: UsageAmountV1;
+  /** What plan calls would have cost at the provider's API price. */
+  readonly apiValueUsd: UsageAmountV1;
+  /** Model calls with tokens but no reported cost and no known price. */
+  readonly unpricedCalls: number;
+  /** What cache reads saved, less what cache writes cost over plain input, at the API price. */
+  readonly cacheSavingsUsd: UsageAmountV1;
+  /** Model attempts that did not succeed, by how each ended. */
+  readonly failures: UsageFailuresV1;
   readonly firstReplyMs: UsageTimingV1;
   readonly replyMs: UsageTimingV1;
   readonly toolMs: UsageTimingV1;
 }
+export interface UsageFailuresV1 { readonly providerRefusal: number; readonly providerFailure: number; readonly localFailure: number; readonly partialStream: number; readonly effectUnknown: number }
+/** The figures of one bucket or of one split of it. Costs are kept as reported and as estimated, apart. */
+export interface UsageSeriesFiguresV1 { readonly calls: number; readonly failed: number; readonly inputTokens: number; readonly cachedInputTokens: number; readonly outputTokens: number; readonly costUsd: number; readonly estimatedCostUsd: number }
+/** A split's key is absent on the one that sums every model or harness past the window's five busiest. A split by model counts model calls only. */
+export interface UsageSeriesSplitV1 extends UsageSeriesFiguresV1 { readonly key?: string; readonly label: string }
+export interface UsageBucketV1 extends UsageSeriesFiguresV1 { readonly from: string; readonly to: string; readonly splits?: readonly UsageSeriesSplitV1[] }
+export interface UsageSeriesV1 { readonly splitBy?: "model" | "harness"; readonly buckets: readonly UsageBucketV1[] }
 /** The daemon's answer to one usage query: totals and groups aggregated from
  *  the invocation ledger, the model calls still running, and the latest calls. */
-export interface UsageReportV1 { readonly schema: "UsageReportV1"; readonly from: string; readonly to: string; readonly groupBy: UsageDimensionV1; readonly filters: UsageFiltersV1; readonly totals: UsageGroupV1; readonly groups: readonly UsageGroupV1[]; readonly running: readonly UsageCallV1[]; readonly calls: readonly UsageCallV1[] }
+export interface UsageReportV1 { readonly schema: "UsageReportV1"; readonly from: string; readonly to: string; readonly groupBy: UsageDimensionV1; readonly filters: UsageFiltersV1; readonly totals: UsageGroupV1; readonly groups: readonly UsageGroupV1[]; readonly series?: UsageSeriesV1; readonly running: readonly UsageCallV1[]; readonly calls: readonly UsageCallV1[] }
 export interface UsageSnapshotV1 { readonly schema: "UsageSnapshotV1"; readonly status: "ready" | "empty" | "degraded"; readonly availableFrom?: string; readonly windows: { readonly today: UsageReportV1; readonly days7: UsageReportV1; readonly days30: UsageReportV1 }; readonly providerLimits: readonly ProviderLimitV1[]; readonly toolCalls: readonly ToolCallLogEntryV1[]; readonly degradation?: "malformed_invocation_ledger" }
 /** One limit window as the provider reported it: a plan window such as five
  *  hours or seven days, or an API rate limit on requests or tokens. */

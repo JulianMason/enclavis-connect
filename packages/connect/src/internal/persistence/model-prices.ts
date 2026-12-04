@@ -1,0 +1,126 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { ModelUsageV1 } from "./invocation-store.js";
+import endpoints from "./model-price-endpoints.json" with { type: "json" };
+import snapshot from "./model-prices-snapshot.json" with { type: "json" };
+
+/** Dollars per million tokens. */
+interface Rates { readonly input: number; readonly output: number; readonly cacheRead?: number; readonly cacheWrite?: number; readonly reasoning?: number }
+/** A model's rates, and the rates that apply instead once the prompt is longer than a tier's size. */
+export interface ModelPrice extends Rates { readonly tiers: readonly (Rates & { readonly above: number })[] }
+export interface ModelPriceRow { readonly provider: string; readonly model: string; readonly price: ModelPrice }
+/** The price an attempt was estimated from, and the figures worked out from it then. */
+export interface AttemptPriceV1 { readonly source: "feed" | "built_in"; readonly revision: string; readonly estimatedCostUsd?: number; readonly cacheSavingsUsd?: number }
+
+type Loose = Readonly<Record<string, unknown>>;
+const isLoose = (value: unknown): value is Loose => typeof value === "object" && value !== null && !Array.isArray(value);
+const rate = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) && value >= 0 && value < 1_000_000 ? value : undefined;
+const ratesOf = (cost: unknown): Rates | undefined => {
+  if (!isLoose(cost)) return undefined;
+  const input = rate(cost.input), output = rate(cost.output), cacheRead = rate(cost.cache_read), cacheWrite = rate(cost.cache_write), reasoning = rate(cost.reasoning);
+  if (input === undefined || output === undefined) return undefined;
+  return { input, output, ...(cacheRead === undefined ? {} : { cacheRead }), ...(cacheWrite === undefined ? {} : { cacheWrite }), ...(reasoning === undefined ? {} : { reasoning }) };
+};
+
+/** A models.dev cost. Its older context_over_200k field is a tier past 200,000 prompt tokens. */
+const priceOf = (cost: unknown): ModelPrice | undefined => {
+  const base = ratesOf(cost);
+  if (base === undefined || !isLoose(cost)) return undefined;
+  const listed: readonly unknown[] = Array.isArray(cost.tiers) ? cost.tiers : isLoose(cost.context_over_200k) ? [{ ...cost.context_over_200k, tier: { type: "context", size: 200_000 } }] : [];
+  const tiers = listed.flatMap((tier) => {
+    const rates = ratesOf(tier), over = isLoose(tier) && isLoose(tier.tier) && tier.tier.type === "context" ? rate(tier.tier.size) : undefined;
+    return rates === undefined || over === undefined ? [] : [{ ...rates, above: over }];
+  }).sort((left, right) => left.above - right.above);
+  return { ...base, tiers };
+};
+
+/** The provider each model connection's address bills through, as models.dev names it. */
+const providerKeys: Readonly<Record<string, string>> = endpoints;
+export const routedPriceProviders: readonly string[] = [...new Set(Object.values(providerKeys))];
+const priceProviderOf = (endpoint: string): string | undefined => {
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== "https:") return undefined;
+    return providerKeys[`${url.host.replace(/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/, "bedrock-runtime.*.amazonaws.com")}${url.pathname.replace(/\/+$/, "")}`];
+  } catch { return undefined; }
+};
+
+/** The priced models of the providers Connect routes to, read from a models.dev document. */
+export const readPriceFeed = (feed: unknown): readonly ModelPriceRow[] => !isLoose(feed) ? [] : routedPriceProviders.flatMap((provider) => {
+  const held = feed[provider], models = isLoose(held) ? held.models : undefined;
+  if (!isLoose(models)) return [];
+  return Object.entries(models).flatMap(([model, value]) => {
+    const price = isLoose(value) && model.length > 0 && model.length <= 256 ? priceOf(value.cost) : undefined;
+    return price === undefined ? [] : [{ provider, model, price }];
+  });
+});
+
+let builtIn: ReadonlyMap<string, ModelPrice> | undefined;
+const builtInPrice = (provider: string, model: string): ModelPrice | undefined => {
+  builtIn ??= new Map(readPriceFeed(snapshot.providers).map((row) => [`${row.provider}\u0000${row.model}`, row.price] as const));
+  return builtIn.get(`${provider}\u0000${model}`);
+};
+
+type StoredRow = { readonly input: number; readonly output: number; readonly cache_read: number | null; readonly cache_write: number | null; readonly reasoning: number | null; readonly tiers_json: string; readonly revision: string };
+const storedPrice = (db: DatabaseSync, provider: string, model: string): { readonly price: ModelPrice; readonly revision: string } | undefined => {
+  // SAFETY: one primary key row with the named columns of model_prices.
+  const row = db.prepare("SELECT input_per_million AS input, output_per_million AS output, cache_read_per_million AS cache_read, cache_write_per_million AS cache_write, reasoning_per_million AS reasoning, tiers_json, revision FROM model_prices WHERE provider_key = ? AND model_id = ?").get(provider, model) as StoredRow | undefined;
+  if (row === undefined) return undefined;
+  const tiers = priceOf({ input: 0, output: 0, tiers: JSON.parse(row.tiers_json) as unknown })?.tiers ?? [];
+  const price = ratesOf({ input: row.input, output: row.output, cache_read: row.cache_read ?? undefined, cache_write: row.cache_write ?? undefined, reasoning: row.reasoning ?? undefined });
+  return price === undefined ? undefined : { price: { ...price, tiers }, revision: row.revision };
+};
+
+/** The revision of the prices last fetched, or nothing before the first good fetch. */
+export const storedPriceRevision = (db: DatabaseSync): string | undefined => (db.prepare("SELECT revision FROM model_prices LIMIT 1").get() as { revision: string } | undefined)?.revision;
+
+/** Replaces every stored price with one fetched document's, in one transaction. */
+export const storeModelPrices = (db: DatabaseSync, rows: readonly ModelPriceRow[], revision: string, fetchedAt: string): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM model_prices").run();
+    const insert = db.prepare("INSERT INTO model_prices (provider_key, model_id, input_per_million, output_per_million, cache_read_per_million, cache_write_per_million, reasoning_per_million, tiers_json, fetched_at, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const { provider, model, price } of rows) insert.run(provider, model, price.input, price.output, price.cacheRead ?? null, price.cacheWrite ?? null, price.reasoning ?? null, JSON.stringify(price.tiers.map(({ above, ...rates }) => ({ input: rates.input, output: rates.output, cache_read: rates.cacheRead, cache_write: rates.cacheWrite, reasoning: rates.reasoning, tier: { type: "context", size: above } }))), fetchedAt, revision);
+    db.exec("COMMIT");
+  } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
+};
+
+/* What one attempt would cost at these rates, and what its cache saved against paying full input.
+   Input counts every prompt token, so fresh input is what the cache neither read nor wrote. Only
+   Anthropic's 1 hour and OpenAI's 12 hour writes have an official rate, 2 and 2.5 times input; any
+   other long write is charged at the short write rate. Thinking is charged once: apart from the
+   answer when the total counts it on top, as Gemini does, else as the part of the output it is. */
+const estimate = (provider: string, price: ModelPrice, usage: ModelUsageV1): { readonly cost?: number; readonly savings?: number } => {
+  const prompt = usage.inputTokens ?? 0;
+  const rates = price.tiers.filter((tier) => prompt > tier.above).at(-1) ?? price;
+  const read = usage.cacheReadTokens ?? 0, writes = usage.cacheWriteTokens ?? 0, long = Math.min(usage.cacheWriteLongTokens ?? 0, writes);
+  const readRate = rates.cacheRead ?? rates.input, writeRate = rates.cacheWrite ?? rates.input;
+  const longRate = provider === "anthropic" ? 2 * rates.input : provider === "openai" && rates.cacheWrite !== undefined ? 2.5 * rates.input : writeRate;
+  const output = usage.outputTokens ?? 0, reasoning = usage.reasoningTokens ?? 0;
+  const apart = reasoning > 0 && usage.totalTokens !== undefined && usage.totalTokens >= prompt + output + reasoning;
+  const thinking = apart ? reasoning : Math.min(reasoning, output);
+  const cost = Math.max(0, prompt - read - writes) * rates.input + read * readRate + (writes - long) * writeRate + long * longRate
+    + (apart ? output : output - thinking) * rates.output + thinking * (rates.reasoning ?? rates.output);
+  const savings = read * (rates.input - readRate) - (writes - long) * (writeRate - rates.input) - long * (longRate - rates.input);
+  return {
+    ...(usage.inputTokens === undefined && usage.outputTokens === undefined ? {} : { cost: cost / 1_000_000 }),
+    ...(usage.cacheReadTokens === undefined && usage.cacheWriteTokens === undefined ? {} : { savings: savings / 1_000_000 }),
+  };
+};
+
+/**
+ * Prices one settled attempt from its connection's own provider: the last fetched prices first,
+ * then the copy built in. A cost the provider reported is kept as reported and not estimated.
+ * Nothing when the provider or model has no known price.
+ */
+export const priceAttempt = (db: DatabaseSync, connectionId: string, model: string, usage: ModelUsageV1 | undefined): AttemptPriceV1 | undefined => {
+  if (usage === undefined) return undefined;
+  const endpoint = (db.prepare("SELECT endpoint FROM model_connections WHERE connection_id = ?").get(connectionId) as { endpoint: string } | undefined)?.endpoint;
+  const provider = endpoint === undefined ? undefined : priceProviderOf(endpoint);
+  if (provider === undefined) return undefined;
+  const stored = storedPrice(db, provider, model);
+  const fallback = stored === undefined ? builtInPrice(provider, model) : undefined;
+  const found = stored === undefined ? fallback === undefined ? undefined : { source: "built_in" as const, revision: snapshot.revision, price: fallback } : { source: "feed" as const, ...stored };
+  if (found === undefined) return undefined;
+  const { cost, savings } = estimate(provider, found.price, usage);
+  return { source: found.source, revision: found.revision, ...(usage.costUsd === undefined && cost !== undefined ? { estimatedCostUsd: cost } : {}), ...(savings === undefined ? {} : { cacheSavingsUsd: savings }) };
+};

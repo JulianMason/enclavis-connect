@@ -147,6 +147,23 @@
           "costUsd": {
             "provenance": "unavailable"
           },
+          "estimatedCostUsd": {
+            "provenance": "unavailable"
+          },
+          "apiValueUsd": {
+            "provenance": "unavailable"
+          },
+          "unpricedCalls": 0,
+          "cacheSavingsUsd": {
+            "provenance": "unavailable"
+          },
+          "failures": {
+            "providerRefusal": 0,
+            "providerFailure": 0,
+            "localFailure": 0,
+            "partialStream": 0,
+            "effectUnknown": 0
+          },
           "firstReplyMs": {
             "typical": {
               "provenance": "unavailable"
@@ -210,6 +227,23 @@
           "costUsd": {
             "provenance": "unavailable"
           },
+          "estimatedCostUsd": {
+            "provenance": "unavailable"
+          },
+          "apiValueUsd": {
+            "provenance": "unavailable"
+          },
+          "unpricedCalls": 0,
+          "cacheSavingsUsd": {
+            "provenance": "unavailable"
+          },
+          "failures": {
+            "providerRefusal": 0,
+            "providerFailure": 0,
+            "localFailure": 0,
+            "partialStream": 0,
+            "effectUnknown": 0
+          },
           "firstReplyMs": {
             "typical": {
               "provenance": "unavailable"
@@ -272,6 +306,23 @@
           },
           "costUsd": {
             "provenance": "unavailable"
+          },
+          "estimatedCostUsd": {
+            "provenance": "unavailable"
+          },
+          "apiValueUsd": {
+            "provenance": "unavailable"
+          },
+          "unpricedCalls": 0,
+          "cacheSavingsUsd": {
+            "provenance": "unavailable"
+          },
+          "failures": {
+            "providerRefusal": 0,
+            "providerFailure": 0,
+            "localFailure": 0,
+            "partialStream": 0,
+            "effectUnknown": 0
           },
           "firstReplyMs": {
             "typical": {

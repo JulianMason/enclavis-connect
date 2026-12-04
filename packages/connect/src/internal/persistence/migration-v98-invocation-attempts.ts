@@ -8,32 +8,35 @@
    always left it out. An invocation whose attempts are not all kept is named
    in invocation_attempts_unreadable, so usage can say its totals may be low. */
 import type { MigrationStep } from "./migrations.js";
-const attemptNumber = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') IN ('integer', 'real') AND attempt.value ->> '${path}' >= 0 THEN attempt.value ->> '${path}' END`;
+export const attemptNumber = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') IN ('integer', 'real') AND attempt.value ->> '${path}' >= 0 THEN attempt.value ->> '${path}' END`;
 const attemptMillis = (from: string, to: string): string => `CASE WHEN json_type(attempt.value, '${to}') = 'text' THEN nullif(max(-1, CAST(round((julianday(attempt.value ->> '${to}') - julianday(attempt.value ->> '${from}')) * 86400000) AS INTEGER)), -1) END`;
 const ownFailure = (part: "reason" | "message"): string => `CASE WHEN json_type(attempt.value, '$.failure.${part}') = 'text' THEN attempt.value ->> '$.failure.${part}' END`;
 const attemptsOf = (row: string): string => `json_each(CASE WHEN json_valid(${row}.model_attempts_json) AND json_type(${row}.model_attempts_json) = 'array' THEN ${row}.model_attempts_json ELSE '[]' END) AS attempt`;
 const readable = `CASE WHEN attempt.type = 'object' THEN json_type(attempt.value, '$.attempt') = 'integer' AND json_type(attempt.value, '$.connectionId') = 'text' AND json_type(attempt.value, '$.connectionGeneration') = 'integer'
     AND json_type(attempt.value, '$.upstreamModelId') = 'text' AND json_type(attempt.value, '$.admittedAt') = 'text' ELSE 0 END`;
-const attemptRows = (row: string, from: string): string => `SELECT ${row}.invocation_id, CAST(attempt.key AS INTEGER), CAST(attempt.key AS INTEGER) = json_array_length(${row}.model_attempts_json) - 1,
+const attemptRows = (row: string, from: string, extra = ""): string => `SELECT ${row}.invocation_id, CAST(attempt.key AS INTEGER), CAST(attempt.key AS INTEGER) = json_array_length(${row}.model_attempts_json) - 1,
     attempt.value ->> '$.attempt', attempt.value ->> '$.connectionId', attempt.value ->> '$.connectionGeneration', attempt.value ->> '$.upstreamModelId', attempt.value ->> '$.admittedAt',
     attempt.value ->> '$.status', attempt.value ->> '$.terminalClass',
     ${attemptNumber("$.usage.inputTokens")}, ${attemptNumber("$.usage.outputTokens")},
     coalesce(${attemptNumber("$.usage.totalTokens")}, CASE WHEN ${attemptNumber("$.usage.inputTokens")} IS NOT NULL OR ${attemptNumber("$.usage.outputTokens")} IS NOT NULL THEN coalesce(${attemptNumber("$.usage.inputTokens")}, 0) + coalesce(${attemptNumber("$.usage.outputTokens")}, 0) END),
     ${attemptNumber("$.usage.cacheReadTokens")}, ${attemptNumber("$.usage.cacheWriteTokens")}, ${attemptNumber("$.usage.reasoningTokens")}, ${attemptNumber("$.usage.costUsd")},
-    ${attemptMillis("$.admittedAt", "$.settledAt")}, ${attemptMillis("$.admittedAt", "$.outputStartedAt")}, ${ownFailure("reason")}, ${ownFailure("message")}
+    ${attemptMillis("$.admittedAt", "$.settledAt")}, ${attemptMillis("$.admittedAt", "$.outputStartedAt")}, ${ownFailure("reason")}, ${ownFailure("message")}${extra}
   FROM ${from}${attemptsOf(row)} WHERE ${readable}`;
 const unreadable = (row: string): string => `NOT json_valid(${row}.model_attempts_json) OR json_type(${row}.model_attempts_json) <> 'array' OR EXISTS (SELECT 1 FROM ${attemptsOf(row)} WHERE NOT coalesce(${readable}, 0))`;
 
-export const invocationAttemptsInsertTrigger = `CREATE TRIGGER invocation_attempts_insert AFTER INSERT ON invocations FOR EACH ROW BEGIN
-  INSERT INTO invocation_attempts ${attemptRows("NEW", "")};
+/** The triggers that write each attempt's row; a later schema appends its own figures to the row as extra. */
+export const attemptsInsertTrigger = (extra: string): string => `CREATE TRIGGER invocation_attempts_insert AFTER INSERT ON invocations FOR EACH ROW BEGIN
+  INSERT INTO invocation_attempts ${attemptRows("NEW", "", extra)};
   INSERT INTO invocation_attempts_unreadable SELECT NEW.invocation_id WHERE ${unreadable("NEW")};
 END`;
-export const invocationAttemptsUpdateTrigger = `CREATE TRIGGER invocation_attempts_update AFTER UPDATE OF model_attempts_json ON invocations FOR EACH ROW BEGIN
+export const attemptsUpdateTrigger = (extra: string): string => `CREATE TRIGGER invocation_attempts_update AFTER UPDATE OF model_attempts_json ON invocations FOR EACH ROW BEGIN
   DELETE FROM invocation_attempts WHERE invocation_id = NEW.invocation_id;
   DELETE FROM invocation_attempts_unreadable WHERE invocation_id = NEW.invocation_id;
-  INSERT INTO invocation_attempts ${attemptRows("NEW", "")};
+  INSERT INTO invocation_attempts ${attemptRows("NEW", "", extra)};
   INSERT INTO invocation_attempts_unreadable SELECT NEW.invocation_id WHERE ${unreadable("NEW")};
 END`;
+export const invocationAttemptsInsertTrigger = attemptsInsertTrigger("");
+export const invocationAttemptsUpdateTrigger = attemptsUpdateTrigger("");
 
 /* Numbers and the status keep the JSON's own type (ANY), so a sum or a comparison reads exactly as it did from the JSON. */
 export const invocationAttemptsV98 = [

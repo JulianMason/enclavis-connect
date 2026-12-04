@@ -28,6 +28,7 @@ import { migrationV99 } from "./migration-v99-schedule-runs-from.js";
 import { migrationV100 } from "./migration-v100-event-deliveries-due.js";
 import { migrationV101 } from "./migration-v101-connection-proxy.js";
 import { migrationV102 } from "./migration-v102-model-route-affinity.js";
+import { migrationV103 } from "./migration-v103-model-prices.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -67,6 +68,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV100,
   migrationV101,
   migrationV102,
+  migrationV103,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

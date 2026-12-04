@@ -610,7 +610,8 @@
               "harness",
               "connection",
               "skill",
-              "tool"
+              "tool",
+              "billing"
             ]
           },
           "filters": {
@@ -651,6 +652,12 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "billing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -659,6 +666,26 @@
           },
           "failed": {
             "type": "boolean"
+          },
+          "series": {
+            "type": "object",
+            "required": [
+              "boundaries"
+            ],
+            "properties": {
+              "boundaries": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "splitBy": {
+                "enum": [
+                  "model",
+                  "harness"
+                ]
+              }
+            }
           }
         },
         "title": "UsageQueryV1"
