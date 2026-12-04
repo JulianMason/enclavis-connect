@@ -36,6 +36,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { withCall } from "../internal/upstream/call-trace.js";
+import { isBrowseSource } from "../internal/upstream/browse-pin.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { locateTool, missingText, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, storedInlineOutput, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
@@ -130,7 +131,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   };
   const sourcePolicyFor = (address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): ToolPolicy => policies?.get(toolIdentity(address)) ?? toolPolicy(undefined);
   const requiredCapabilityFor = (address: ResourceAddressV1, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): ToolkitCapabilityV1 | undefined => capabilities?.get(toolIdentity(address));
-  const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): boolean => address.resourceKind !== "tool" || (policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block" && toolScopeRefusal(database, attachmentId, address, sourcePolicyFor(address, policies) === "allow") === undefined);
+  const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>, standing = false): boolean => address.resourceKind !== "tool" || (policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block" && toolScopeRefusal(database, attachmentId, address, sourcePolicyFor(address, policies) === "allow", undefined, standing) === undefined);
 
   /** Private lineage cannot be forged by a request arriving through MCP. */
   /* Calls whose hold ended in an earlier run of Connect; they run now without a second hold. */
@@ -179,6 +180,13 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: revision };
     },
 
+    reach: async (attachmentId, standing = false) => {
+      const availableTools = listCatalogueTools(database, true, standing);
+      const policies = policiesFor(availableTools);
+      const capabilities = capabilitiesFor(availableTools);
+      const visible = new Set(allItems("tool", availableTools).filter((item) => visibleToAttachment(attachmentId, item.address, policies, capabilities, standing)).map((item) => item.address.connectionId));
+      return listToolConnections(database).filter((source) => visible.has(source.connectionId)).map((source) => ({ connectionId: source.connectionId, label: source.label, kind: isBrowseSource(source.source) ? "browser" : source.protocol }));
+    },
     requests: async (attachmentId) => { expireApprovals(database, new Date().toISOString()); return openApprovalRequests(database, attachmentId); },
     locate: async (target, attachmentId) => {
       if (typeof target !== "string" && target.authorityId !== "local") return { status: "missing", message: "Pass the catalogueRevision from search with this address.", matches: [] };

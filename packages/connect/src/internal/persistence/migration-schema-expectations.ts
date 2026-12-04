@@ -13,6 +13,7 @@ import { scheduleIndexExpectations } from "./migration-v99-schedule-runs-from.js
 import { eventDeliveryIndexExpectation } from "./migration-v100-event-deliveries-due.js";
 import { modelRouteAffinityColumns, modelRouteAffinityIndexExpectation } from "./migration-v102-model-route-affinity.js";
 import { modelPricesColumns, pricedAttemptsColumns, pricedAttemptsInsertTrigger, pricedAttemptsUpdateTrigger } from "./migration-v103-model-prices.js";
+import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
 import { webhookDeliveriesColumns, webhookRoutesColumns } from "./migration-v95-webhook-routes.js";
@@ -273,7 +274,8 @@ const v100Expectation: SchemaExpectation = { ...v99Expectation, version: 100, in
 const v101Expectation: SchemaExpectation = { ...v100Expectation, version: 101, tables: v100Expectation.tables.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "outbound_proxy"] } : table) };
 const v102Expectation: SchemaExpectation = { ...v101Expectation, version: 102, tables: [...v101Expectation.tables, { name: "model_route_affinity", columns: [...modelRouteAffinityColumns] }], indexes: [...v101Expectation.indexes, { ...modelRouteAffinityIndexExpectation, columns: [...modelRouteAffinityIndexExpectation.columns] }] };
 const v103Expectation: SchemaExpectation = { ...v102Expectation, version: 103, tables: [...v102Expectation.tables.map((table) => table.name === "invocation_attempts" ? { ...table, columns: [...pricedAttemptsColumns] } : table), { name: "model_prices", columns: [...modelPricesColumns] }], triggers: [...(v102Expectation.triggers ?? []).filter((trigger) => trigger.name !== "invocation_attempts_insert" && trigger.name !== "invocation_attempts_update"), { name: "invocation_attempts_insert", table: "invocations", statement: pricedAttemptsInsertTrigger }, { name: "invocation_attempts_update", table: "invocations", statement: pricedAttemptsUpdateTrigger }] };
-const v104Expectation: SchemaExpectation = { ...v103Expectation, version: 104, tables: v103Expectation.tables.map((table) => table.name === "provider_limit_readings" ? { ...table, columns: [...table.columns, "source", "plan"] } : table) };
+const v104Expectation: SchemaExpectation = { ...v103Expectation, version: 104, tables: v103Expectation.tables.map((table) => table.name === "invocation_attempts" ? { ...table, columns: [...billedAttemptsColumns] } : table), triggers: [...(v103Expectation.triggers ?? []).filter((trigger) => trigger.name !== "invocation_attempts_insert" && trigger.name !== "invocation_attempts_update"), { name: "invocation_attempts_insert", table: "invocations", statement: billedAttemptsInsertTrigger }, { name: "invocation_attempts_update", table: "invocations", statement: billedAttemptsUpdateTrigger }] };
+const v105Expectation: SchemaExpectation = { ...v104Expectation, version: 105, tables: v104Expectation.tables.map((table) => table.name === "provider_limit_readings" ? { ...table, columns: [...table.columns, "source", "plan"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -574,6 +576,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v102Expectation,
   v103Expectation,
   v104Expectation,
+  v105Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

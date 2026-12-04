@@ -14,6 +14,7 @@ import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { parseStoredHostedProviderEffect, type HostedProviderEffectV1 } from "../../connections/hosted-provider-effect.js";
 import type { ModelDialectV1 } from "../agents/model-contract.js";
 import { priceAttempt, type AttemptPriceV1 } from "./model-prices.js";
+import { isPlanSignIn } from "../credentials/oauth-profile.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
@@ -56,6 +57,8 @@ export interface ModelAttemptFactV1 {
   readonly usage?: ModelUsageV1;
   /** The price the attempt's cost was estimated from when it settled; it never changes after. */
   readonly price?: AttemptPriceV1;
+  /** How the connection was paid for when the attempt was admitted, so a later edit to it does not rewrite history. */
+  readonly billing?: "plan" | "pay_per_token";
   readonly providerStatus?: number;
   readonly providerRetryAfterMs?: number;
   readonly providerNoEffect?: ProviderNoEffectFactV1;
@@ -272,6 +275,7 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       if (value.providerNoEffect !== undefined && providerNoEffect === undefined) throw new Error("invalid provider no-effect fact");
       const failure = value.failure === undefined ? undefined : parseAttemptFailure(value.failure);
       if (value.failure !== undefined && (failure === undefined || status !== "settled")) throw new Error("invalid model attempt failure");
+      if (value.billing !== undefined && value.billing !== "plan" && value.billing !== "pay_per_token") throw new Error("invalid model attempt billing");
       const providerStatus = value.providerStatus;
       if (providerStatus !== undefined && (!isWireNumber(providerStatus) || !Number.isSafeInteger(providerStatus) || providerStatus < 100 || providerStatus > 599)) throw new Error("invalid provider status");
       const providerRetryAfterMs = value.providerRetryAfterMs;
@@ -296,6 +300,7 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       if (providerRequestId !== undefined) result.providerRequestId = providerRequestId;
       if (usage !== undefined) result.usage = usage;
       if (price !== undefined) result.price = price;
+      if (value.billing !== undefined) result.billing = value.billing;
       if (isWireNumber(providerStatus)) result.providerStatus = providerStatus;
       if (isWireNumber(providerRetryAfterMs)) result.providerRetryAfterMs = providerRetryAfterMs;
       if (providerNoEffect !== undefined) result.providerNoEffect = providerNoEffect;
@@ -324,6 +329,11 @@ const requireLeaseAttempts = (value: Pick<InvocationRow, "invocation_id" | "mode
   const attempts = leaseAttempts(value);
   if (attempts === undefined) throw new Error("connectd found invalid lease model attempt history");
   return attempts;
+};
+/* How an attempt's connection is paid for, read from its profile when the attempt is admitted. */
+const attemptBilling = (db: DatabaseSync, connectionId: string): "plan" | "pay_per_token" => {
+  const row = db.prepare("SELECT subscription_profile, endpoint, account_label FROM model_connections WHERE connection_id = ?").get(connectionId) as { subscription_profile: string; endpoint: string; account_label: string | null } | undefined;
+  return row !== undefined && isPlanSignIn({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined }) ? "plan" : "pay_per_token";
 };
 const settleAttemptFact = (db: DatabaseSync, attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure">): ModelAttemptFactV1 => {
   const settled: MutableModelAttemptFact = { ...attempt, status: "settled", settledAt: at, terminalClass, outputStarted: attempt.outputStarted || settlement?.outputStarted === true };
@@ -361,7 +371,7 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
     const catalogueMatches = db.prepare("SELECT 1 AS present FROM model_catalogue WHERE connection_id = ? AND connection_generation = ? AND operation_key = ?").get(target.connectionId, target.connectionGeneration, target.upstreamModelId) !== undefined;
     if (selected === undefined || (!modelKeyMatches && !catalogueMatches)) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const affinity = digest === undefined || seconds === undefined ? {} : { affinityDigest: digest, affinityExpiresAt: bindAffinity(db, digest, target, at, seconds) };
-    const initial: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: 0, attemptId: attemptId(input.identity.invocationId, 0), status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false, ...affinity };
+    const initial: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: 0, attemptId: attemptId(input.identity.invocationId, 0), status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false, billing: attemptBilling(db, target.connectionId), ...affinity };
     const changed = move(db, "claim", ["accepted"], "dispatching", "model_attempt_format = 'lease_v1', route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy' AND model_attempts_json = '[]'", route.routeId, route.generation, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([initial]), at, input.identity.invocationId).length;
     if (changed !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
     db.exec("COMMIT");
@@ -405,7 +415,7 @@ export const retryModelInvocation = (db: DatabaseSync, invocationId: string, exp
     const selected = selectModelRouteTarget(db, route, true, at, excluded, isEligible);
     if (selected === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const settled = settleAttemptFact(db, last, at, settlement?.terminalClass ?? "provider_failure", settlement);
-    const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false };
+    const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false, billing: attemptBilling(db, selected.connectionId) };
     const updated = [...attempts.slice(0, -1), settled, next];
     const digest = attempts[0]?.affinityDigest, seconds = affinitySeconds(route);
     if (digest !== undefined && seconds !== undefined) bindAffinity(db, digest, selected, at, seconds);

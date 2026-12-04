@@ -3,6 +3,7 @@ import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/type
 import type { UsageAmountV1, UsageBucketV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageModelCallV1, UsageQueryV1, UsageReportV1, UsageSeriesFiguresV1, UsageSeriesQueryV1, UsageSeriesSplitV1, UsageTimingV1 } from "../../contracts/usage-types.js";
 import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { writeCounter } from "../persistence/write-counter.js";
+import { isPlanSignIn } from "../credentials/oauth-profile.js";
 import { agentLabelFor, agentLabelResolver } from "./agent-label.js";
 import { isToolCall } from "./tool-call-log.js";
 
@@ -73,7 +74,7 @@ model_use AS (
     ${attemptFailure("reason", "failure_reason", "effect_reason", "attempt.terminal_class")} AS failure_reason,
     ${attemptFailure("message", "failure_message", "'Connect does not know whether this call finished.'", "'The model did not answer.'")} AS failure_message,
     attempt.estimated_cost_usd, attempt.cache_savings_usd,
-    CASE WHEN model_connection.subscription_profile IN ('codex_subscription', 'claude_subscription') THEN 'plan' ELSE 'pay_per_token' END AS billing
+    coalesce(attempt.billing, CASE WHEN attempt.connection_id IN (SELECT value FROM json_each(:plans)) THEN 'plan' ELSE 'pay_per_token' END) AS billing
   FROM model_row JOIN invocation_attempts AS attempt ON attempt.invocation_id = model_row.invocation_id
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = model_row.attachment_id
   LEFT JOIN model_connections AS model_connection ON model_connection.connection_id = attempt.connection_id
@@ -211,7 +212,7 @@ const toolNamesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<
 const usageWrites = [
   "INSERT ON invocations", "UPDATE ON invocations", "DELETE ON invocations",
   "INSERT ON attachments", "DELETE ON attachments", "UPDATE OF agent_id ON attachments",
-  "INSERT ON model_connections", "DELETE ON model_connections", "UPDATE OF label, provider, subscription_profile ON model_connections",
+  "INSERT ON model_connections", "DELETE ON model_connections", "UPDATE OF label, provider, subscription_profile, endpoint, account_label ON model_connections",
   "INSERT ON tool_connections", "DELETE ON tool_connections", "UPDATE OF label, package_id, package_revision ON tool_connections",
   "INSERT ON package_revisions", "DELETE ON package_revisions", "UPDATE OF manifest_json ON package_revisions",
 ];
@@ -229,6 +230,11 @@ const ledgerRows = <Row>(database: DatabaseSync, sql: string, parameters: Record
   return rows as readonly Row[];
 };
 
+/* The connections paid for by plan now, read for an attempt that was admitted before attempts recorded it. */
+const plansOf = (database: DatabaseSync): readonly string[] =>
+  (database.prepare("SELECT connection_id, subscription_profile, endpoint, account_label FROM model_connections").all() as Array<{ connection_id: string; subscription_profile: string; endpoint: string; account_label: string | null }>)
+    .filter((row) => isPlanSignIn({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined })).map((row) => row.connection_id);
+
 /**
  * Answers one usage query from the invocation ledger. SQLite does the
  * counting, summing and ranking; this function only names what it returns.
@@ -240,7 +246,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
   const names = namesOf(context.connections);
   const toolNames = toolNamesOf(context.connections);
   const connectionLabel = (connectionId: string | null, stored: string | null): string => (connectionId === null ? undefined : names.get(connectionId)?.label) ?? stored ?? "Removed connection";
-  const parameters: Record<string, SQLInputValue> = { from: window.from, to: window.to, earliest: new Date(Date.parse(window.from) - invocationSpanMs).toISOString(), names: JSON.stringify(Object.fromEntries(names)) };
+  const parameters: Record<string, SQLInputValue> = { from: window.from, to: window.to, earliest: new Date(Date.parse(window.from) - invocationSpanMs).toISOString(), names: JSON.stringify(Object.fromEntries(names)), plans: JSON.stringify(plansOf(database)) };
   for (const dimension of usageDimensions) { const keys = filters[dimension]; if (keys !== undefined) parameters[`filter_${dimension}`] = JSON.stringify(keys); }
   const label = (row: GroupRow): string | undefined => {
     if (row.grouped === null) return undefined;
