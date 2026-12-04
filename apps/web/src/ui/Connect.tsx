@@ -437,9 +437,10 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
       /* Escape goes up, never back through history: from a thing to its list,
          from a list to Home. History could hold the thing a list was reached
          from, so Escape on a list opened the thing again. An open dialog or
-         menu takes the key for itself. */
+         menu takes the key for itself, and a Radix one that closed on it has
+         already marked it handled. */
       if (event.key === "Escape") {
-        if (document.querySelector("[aria-modal=true], [role=menu], [role=listbox]")) return;
+        if (event.defaultPrevented || document.querySelector("[aria-modal=true], [role=menu], [role=listbox]")) return;
         if (flow) { outFlow(); return; }
         if (spot) { setSpot(null); return; }
         if (open !== null) go({ open: detail ? open : open === "account" || open === "diagnostics" ? "settings" : open === "packages" ? "skills" : adding, detail: null, spot: null });

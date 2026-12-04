@@ -1,31 +1,58 @@
-import { count, listed, money } from "../../data/say";
-import { Read } from "../charts";
-import type { UsageGroupV1 } from "../../../../../packages/connect/src/contracts/usage-types";
-import { Count, TokenReads } from "./rows";
+import * as Dialog from "@radix-ui/react-dialog";
+
+import { count, money, tokens } from "../../data/say";
+import { ICONS } from "../icons";
+import type { UsageAmountV1, UsageGroupV1 } from "../../../../../packages/connect/src/contracts/usage-types";
+import { partsOf, partsWords } from "./parts";
 import { ESTIMATED, number } from "./words";
 
-/** The period in figures: what was spent, what plan use was worth, the calls and what the cache saved, then the tokens
- *  part by part as each is priced, with their sum only as a quiet line under them.
- *  A reported figure and an estimated one are never added together; an estimate always says it is one. */
+/** How many calls carried a part of the tokens, said only when some did not. */
+const coverage = (name: string, amount: UsageAmountV1, calls: number): string => amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${name} reported for ${number(amount.reportedCalls)} of ${count(calls, "call")}` : "";
+
+/**
+ * The period in three figures: what it was worth, its tokens and its calls. What each figure
+ * holds and how much of it the providers reported waits behind one info control, so the page
+ * carries no sentence of its own. A figure made only of reported prices is called Spend.
+ */
 export function Headline({ totals }: { readonly totals: UsageGroupV1 }) {
   const reported = totals.costUsd.value;
   const estimated = totals.estimatedCostUsd.value;
-  const value = totals.apiValueUsd.value;
+  const plan = totals.apiValueUsd.value;
+  const priced = [reported, estimated, plan].filter((value) => value !== undefined);
+  const spend = reported !== undefined && estimated === undefined && plan === undefined;
   const calls = totals.modelCalls + totals.toolCalls;
-  const parts = [estimated ? `${money(estimated)} of the spend` : "", value !== undefined ? "the API value" : "", totals.cacheSavingsUsd.value !== undefined ? "the cache savings" : ""].filter(Boolean);
-  return <>
-    <div className="reads">
-      <Read label="Spend" value={reported !== undefined ? money(reported) : estimated !== undefined ? money(estimated) : "None reported"}
-        under={reported !== undefined ? estimated ? `Reported, plus ${money(estimated)} estimated` : "Reported by providers" : estimated !== undefined ? ESTIMATED : "No provider sent a price"} />
-      <Read label="API value" value={value === undefined ? "No plan use" : money(value)} under={value === undefined ? "Calls on a plan show here" : "Plan use at API prices"} />
-      <Read label="Calls" value={calls.toLocaleString("en-GB")} under={totals.failed ? `${number(totals.failed)} failed` : "None failed"} />
-      <Read label="Cache savings" value={totals.cacheSavingsUsd.value === undefined ? "None" : money(totals.cacheSavingsUsd.value)} under={totals.cachedInputTokens.value ? "Cached input at its lower price" : "Nothing read from cache"} />
+  const all = totals.totalTokens.value;
+  const parts = partsOf(totals.inputTokens.value, totals.cachedInputTokens.value, totals.cacheWriteTokens.value, totals.outputTokens.value);
+  const sums: readonly (readonly [string, number | undefined])[] = [["Reported by providers", reported], [ESTIMATED, estimated], ["Plan use at API prices", plan], ["Saved by the cache", totals.cacheSavingsUsd.value]];
+  const notes = [
+    totals.unpricedCalls ? `${count(totals.unpricedCalls, "call has", "calls have")} no known price and ${totals.unpricedCalls === 1 ? "is" : "are"} left out.` : "",
+    ...([["Input", totals.inputTokens], ["Cached input", totals.cachedInputTokens], ["Cache writes", totals.cacheWriteTokens], ["Output", totals.outputTokens]] as const).map(([name, amount]) => coverage(name, amount, totals.modelCalls)),
+    totals.reasoningTokens.value ? "Reasoning is part of output for most providers." : "",
+    "Only calls through Connect are counted.",
+  ].filter(Boolean);
+  return <div className="reads three">
+    <div className="read">
+      <span className="k">{spend ? "Spend" : "Value"}
+        <Dialog.Root modal={false}>
+          <span className="about">
+            <Dialog.Trigger className="about-btn" aria-label="What these figures hold">{ICONS.info}</Dialog.Trigger>
+            <Dialog.Content className="about-card" aria-describedby={undefined}>
+              <Dialog.Title className="about-title">What these figures hold</Dialog.Title>
+              {priced.length || totals.cacheSavingsUsd.value !== undefined ? <dl>{sums.filter(([, value]) => value !== undefined).map(([name, value]) => <div key={name}><dt>{name}</dt><dd className="num">{money(value!)}</dd></div>)}</dl> : null}
+              <ul>{notes.map((note) => <li key={note}>{note}</li>)}</ul>
+            </Dialog.Content>
+          </span>
+        </Dialog.Root>
+      </span>
+      <b className="v num">{priced.length ? money(priced.reduce<number>((sum, value) => sum + value!, 0)) : calls ? "No price" : money(0)}</b>
     </div>
-    <TokenReads totals={totals} />
-    {totals.totalTokens.value ? <p className="a-note token-sum"><Count value={totals.totalTokens.value} /> tokens in all</p> : null}
-    {parts.length || totals.unpricedCalls ? <p className="a-note estimate-note">
-      {parts.length ? <><em className="said estimate">{ESTIMATED}</em> {`Covers ${listed(parts)}.`} </> : null}
-      {totals.unpricedCalls ? `${count(totals.unpricedCalls, "call has", "calls have")} no known price. ${totals.unpricedCalls === 1 ? "It is" : "They are"} not in these figures.` : null}
-    </p> : null}
-  </>;
+    <div className="read">
+      <span className="k">Tokens</span>
+      <b className="v num" title={all === undefined ? undefined : `${number(all)} tokens: ${partsWords(parts)}${totals.reasoningTokens.value ? `, ${tokens(totals.reasoningTokens.value)} reasoning` : ""}`}>{all === undefined ? "None" : tokens(all)}</b>
+    </div>
+    <div className="read">
+      <span className="k">Calls</span>
+      <b className="v num">{number(calls)}{totals.failed ? <span className="read-flag" title={`${count(totals.failed, "call")} failed. Details lists them.`}>{ICONS.warn}{number(totals.failed)} failed</span> : null}</b>
+    </div>
+  </div>;
 }

@@ -56,6 +56,10 @@ export const ICONS: Record<string, ReactNode> = {
   bin: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 6.8 H19.4" /><path d="M9.6 6.8 V4.6 H14.4 V6.8" /><path d="M6.6 6.8 L7.6 19.6 H16.4 L17.4 6.8" /></svg>,
   down: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.8 9.4 L12 15.6 L18.2 9.4" /></svg>,
   /* Something quietly waiting to be taken, not something wrong. */
+  /* Usage: a card sent out of its box, a list narrowed line by line, and a column cut into layers. */
+  share: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8 V14.2" /><path d="M8.2 7.6 L12 3.8 L15.8 7.6" /><path d="M8 10.6 H6.4 A2 2 0 0 0 4.4 12.6 V18.4 A2 2 0 0 0 6.4 20.4 H17.6 A2 2 0 0 0 19.6 18.4 V12.6 A2 2 0 0 0 17.6 10.6 H16" /></svg>,
+  filter: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 7 H19.4" /><path d="M7.4 12 H16.6" /><path d="M10.2 17 H13.8" /></svg>,
+  layers: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2 L19.8 8.4 L12 12.6 L4.2 8.4 Z" strokeLinejoin="round" /><path d="M4.2 12.2 L12 16.4 L19.8 12.2" /><path d="M4.2 16 L12 20.2 L19.8 16" /></svg>,
   fresh: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 V14.6" /><path d="M7.6 10.2 L12 14.6 L16.4 10.2" /><path d="M4.6 19.4 H19.4" /></svg>,
   clock: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2" /><path d="M12 7.6 V12 L15 14" /></svg>,
   offline: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4 L20 20" /><path d="M3.2 9.4 A14 14 0 0 1 8.4 6.3" /><path d="M20.8 9.4 A14 14 0 0 0 13.6 5.9" /><path d="M7 13.4 A9 9 0 0 1 9.9 11.6" /><path d="M17 13.4 A9 9 0 0 0 15.2 12.2" /><path d="M12 18.6 V18.8" /></svg>,

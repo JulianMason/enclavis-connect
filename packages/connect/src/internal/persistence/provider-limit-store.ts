@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ProviderLimitV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
 import { longestLimitWindowMinutes, planReportOf } from "../agents/provider-limits.js";
+import { planOf } from "../credentials/oauth-profile.js";
 
 const measures: readonly ProviderLimitWindowV1["measure"][] = ["plan", "requests", "tokens", "input_tokens", "output_tokens"];
 type ReadingSource = NonNullable<ProviderLimitV1["reading"]>["source"];
@@ -35,6 +36,8 @@ export const readProviderLimits = (db: DatabaseSync): readonly ProviderLimitV1[]
   WHERE connection.lifecycle_state = 'connected' ORDER BY connection.label, connection.connection_id`).all() as Array<{ connection_id: string; label: string; provider: string; endpoint: string; account_label: string | null; subscription_profile: string | null; read_at: string | null; windows_json: string | null; source: ReadingSource | null; plan: string | null }>).map((row) => {
   const stored = row.windows_json === null ? undefined : parseWireValue(JSON.parse(row.windows_json));
   const windows = isWireArray(stored) ? stored.flatMap((item) => parseWindow(item) ?? []) : [];
-  const planReport = planReportOf({ endpoint: row.endpoint, accountLabel: row.account_label ?? undefined, subscriptionProfile: row.subscription_profile ?? "" });
-  return { connectionId: row.connection_id, label: row.label, provider: row.provider, ...(planReport === undefined ? {} : { planReport }), ...(row.read_at === null || windows.length === 0 ? {} : { reading: { readAt: row.read_at, source: row.source === "read" ? "read" : "answer", ...(row.plan === null ? {} : { plan: row.plan }), windows } }) };
+  const connection = { endpoint: row.endpoint, accountLabel: row.account_label ?? undefined, subscriptionProfile: row.subscription_profile ?? "" };
+  const planReport = planReportOf(connection);
+  const product = planOf(connection)?.product;
+  return { connectionId: row.connection_id, label: row.label, provider: row.provider, ...(planReport === undefined ? {} : { planReport }), ...(product === undefined ? {} : { product }), ...(row.read_at === null || windows.length === 0 ? {} : { reading: { readAt: row.read_at, source: row.source === "read" ? "read" : "answer", ...(row.plan === null ? {} : { plan: row.plan }), windows } }) };
 });

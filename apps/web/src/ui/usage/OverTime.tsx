@@ -1,6 +1,8 @@
 import { count, dayName, money, tokens } from "../../data/say";
 import type { Bucket } from "../../data/types";
 import { Ridge } from "../charts";
+import { ICONS } from "../icons";
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../Menu";
 import type { UsageBucketV1, UsageSeriesV1 } from "../../../../../packages/connect/src/contracts/usage-types";
 import { PARTS, partsOf, partsSum, type Parts } from "./parts";
 import type { Step } from "./report";
@@ -38,6 +40,7 @@ export function OverTime({ series, step, split, onSplit, shadow, onPick }: {
   const tone = new Map(order.map(([key], index) => [key, key === OTHER_KEY ? OTHER : TONES[Math.min(index, TONES.length - 1)]!]));
   const peak = Math.max(...days.map((day) => day.tokens), 0);
   const layered = split !== "none" && series.splitBy !== undefined;
+  const chosen = SPLIT_TABS.find(([key]) => key === split)?.[1] ?? "All";
   const name = step === "day" ? dayName : monthName;
   const kinds = PARTS.map((kind) => ({ ...kind, tokens: series.buckets.reduce((sum, bucket) => sum + kindsOf(bucket)[kind.key], 0) }));
   const reasoning = series.buckets.reduce((sum, bucket) => sum + bucket.reasoningTokens, 0);
@@ -64,16 +67,22 @@ export function OverTime({ series, step, split, onSplit, shadow, onPick }: {
       .sort((left, right) => order.findIndex(([key]) => key === left.key) - order.findIndex(([key]) => key === right.key));
   };
   return <section className="over-time" aria-label="Tokens over time">
-    <div className="a-head row"><span>Tokens over time</span>
-      <div className="seg small" role="tablist" aria-label="Split the columns">{SPLIT_TABS.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={split === key} onClick={() => onSplit(key)}>{label}</button>)}</div>
-    </div>
     <Ridge days={days} name={name} shadow={shadow} fill="var(--accent)" apart {...(peak ? { peak: `${tokens(peak)} tokens` } : {})} onPick={(day) => { const bucket = byStart.get(day.at); if (bucket) onPick(bucket); }} say={say} strata={strata} />
-    {layered ? order.length ? <ul className="legend" aria-label={split === "model" ? "Models" : "Harnesses"}>
-      {order.map(([key, sum]) => <li key={key}><i style={{ background: tone.get(key) }} />{sum.label}<span className="num">{tokens(sum.tokens)}</span></li>)}
-    </ul> : null : peak ? <ul className="legend" aria-label="Kinds of token">
-      {kinds.filter((kind) => kind.tokens).map((kind) => <li key={kind.key}><i style={{ background: kind.tone }} />{kind.label}<span className="num">{tokens(kind.tokens)}</span></li>)}
-      {reasoning ? <li>Reasoning<span className="num">{tokens(reasoning)}, inside output for most providers</span></li> : null}
-    </ul> : null}
-    <p className="a-note">{step === "day" ? "A column a day, in your time zone." : "A column a month, in your time zone."} Pick a column to read just that {step}.</p>
+    {peak ? <div className="chart-foot">
+      {layered ? <ul className="legend" aria-label={split === "model" ? "Models" : "Harnesses"}>
+        {order.map(([key, sum]) => <li key={key}><i style={{ background: tone.get(key) }} />{sum.label}<span className="num">{tokens(sum.tokens)}</span></li>)}
+      </ul> : <ul className="legend" aria-label="Kinds of token">
+        {kinds.filter((kind) => kind.tokens).map((kind) => <li key={kind.key}><i style={{ background: kind.tone }} />{kind.label}<span className="num">{tokens(kind.tokens)}</span></li>)}
+        {reasoning ? <li title="Part of output for most providers">Reasoning<span className="num">{tokens(reasoning)}</span></li> : null}
+      </ul>}
+      <Menu>
+        <MenuTrigger asChild><button type="button" className="dot" aria-label={`Split the columns: ${chosen}`} title={`Split: ${chosen}`}>{ICONS.layers}</button></MenuTrigger>
+        <MenuContent align="end">
+          <MenuRadioGroup value={split} onValueChange={(value) => { const picked = SPLIT_TABS.find(([key]) => key === value); if (picked) onSplit(picked[0]); }}>
+            {SPLIT_TABS.map(([key, label]) => <MenuRadioItem key={key} value={key}>{label}</MenuRadioItem>)}
+          </MenuRadioGroup>
+        </MenuContent>
+      </Menu>
+    </div> : null}
   </section>;
 }

@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { toast } from "sonner";
 
 import { Read } from "./charts";
+import { ICONS } from "./icons";
+import { Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./Menu";
 import { WarnNote } from "./Note";
 import { RateLimits } from "./ProviderLimits";
 import type { UsageFaces } from "./usage-faces";
@@ -12,12 +15,14 @@ import { Failures } from "./usage/Failures";
 import { Headline } from "./usage/Headline";
 import { OverTime, type SplitBy } from "./usage/OverTime";
 import { readPlanFees, type PlanFee } from "./usage/plans";
-import { feeFor, Plans, usePlanLimits } from "./usage/PlansSection";
+import { feeFor, Plans, PlanValue, usePlanLimits } from "./usage/PlansSection";
 import { daysIn, filtersOf, ledgerStamp, localDay, midnight, presetSpan, RANGES, spanOf, useUsageReport, yearSpan, type Filter, type RangeKey, type Span, type UsageQuery } from "./usage/report";
 import { UsageCallRow } from "./usage/rows";
 import { ShareSheet } from "./usage/ShareSheet";
 import { DIMENSIONS, SPLITS, took } from "./usage/words";
 import { Year } from "./usage/Year";
+
+const PERIODS: readonly RangeKey[] = [...RANGES.map(([item]) => item), "custom"];
 
 /** Production usage is aggregated by the daemon from the canonical invocation
  * ledger. The page only asks: which days, grouped how, narrowed to what. */
@@ -44,7 +49,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
   const [fees, setFees] = useState<Record<string, PlanFee>>(readPlanFees);
   const [sharing, setSharing] = useState(false);
   const [details, setDetails] = useState(false);
-  const [exportState, setExportState] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const span = key === "custom" ? custom : presetSpan(key);
   const narrowing = filtersOf(filters);
   const narrowed = filters.length === 0 ? {} : { filters: narrowing };
@@ -57,7 +62,6 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
   const yearReport = useUsageReport(onQuery, { from: year.from, to: year.to, groupBy: "billing", calls: 1, series: { boundaries: year.boundaries } }, stamp).report;
   const report = asked.report;
   const limits = usePlanLimits(usage.providerLimits, onPlanLimits);
-  useEffect(() => setExportState(null), [report?.from, report?.to, groupBy, filters]);
   const narrow = (group: UsageGroupV1) => {
     if (group.key === undefined) return;
     const next = [...filters, { dimension: groupBy, key: group.key, label: group.label ?? group.key }];
@@ -75,12 +79,13 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
   };
   const exportReport = async (format: "csv" | "json") => {
     if (!onExport || !onQuery || span === null) return;
-    setExportState("Saving…");
+    setSaving(true);
     try {
       const file = exportFile(await onQuery({ from: span.from, to: span.to, groupBy, ...narrowed, calls: exportLimit }), format);
       await onExport(file.name, file.body, file.mediaType);
-      setExportState(file.said);
-    } catch (error) { setExportState(error instanceof Error ? error.message : "Connect could not save the export. Try again. If it happens again, restart Connect."); }
+      toast(file.said);
+    } catch (error) { toast(error instanceof Error ? error.message : "Connect could not save the export. Try again. If it happens again, restart Connect."); }
+    finally { setSaving(false); }
   };
 
   if (usage.status === "empty") return <div className="panel" key="usage"><div className="body-top"><h3>Usage</h3></div><div className="scroll"><p className="a-none">No model or tool calls yet.</p><p className="a-note">{!has?.models ? "Add a model, then attach a harness to it. " : !has.agents ? "Attach a harness to one of your models. " : ""}Every call a harness makes through Connect shows here, with its tokens, time and any price the provider sends.</p></div></div>;
@@ -94,31 +99,44 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
     fee: plan && valued.length && planFees.every((fee) => fee !== undefined) ? planFees.reduce<number>((sum, fee) => sum + feeFor(fee!, plan.from, plan.to), 0) : undefined,
   };
   return <div className="panel" key="usage">
-    <div className="body-top"><h3>Usage</h3><span className="usage-acts">
-      {onShare && onQuery && report && yearReport ? <button className="add" type="button" onClick={() => setSharing(true)}>Share</button> : null}
-      {span !== null && onExport && onQuery ? <><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportReport("csv")}>Export CSV</button><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportReport("json")}>Export JSON</button></> : null}
-    </span></div>
-    <div className="tabs window" role="tablist" aria-label="Usage window">
-      {RANGES.map(([item, label]) => <button key={item} type="button" role="tab" aria-selected={key === item} className={`tab${key === item ? " on" : ""}`} onClick={() => setKey(item)}>{label}</button>)}
-      <button type="button" role="tab" aria-selected={key === "custom"} className={`tab${key === "custom" ? " on" : ""}`} onClick={() => setKey("custom")}>Custom</button>
+    <div className="body-top"><h3>Usage</h3></div>
+    <div className="usage-bar">
+      <Menu>
+        <MenuTrigger asChild><button className="add" type="button" title="Period">{ICONS.calendar}{key === "custom" ? "Custom" : RANGES.find(([item]) => item === key)?.[1]}</button></MenuTrigger>
+        <MenuContent align="start">
+          <MenuRadioGroup value={key} onValueChange={(value) => { const picked = PERIODS.find((item) => item === value); if (picked) setKey(picked); }}>
+            {RANGES.map(([item, label]) => <MenuRadioItem key={item} value={item}>{label}</MenuRadioItem>)}
+            <MenuRadioItem value="custom">Custom</MenuRadioItem>
+          </MenuRadioGroup>
+        </MenuContent>
+      </Menu>
+      <span className="usage-acts">
+        {onShare && onQuery && report && yearReport ? <button className="dot" type="button" aria-label="Share usage" title="Share" onClick={() => setSharing(true)}>{ICONS.share}</button> : null}
+        {span !== null && onExport && onQuery ? <Menu>
+          <MenuTrigger asChild><button className="dot" type="button" aria-label="Export" title="Export" disabled={saving}>{ICONS.fresh}</button></MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem onSelect={() => void exportReport("csv")}>CSV file</MenuItem>
+            <MenuItem onSelect={() => void exportReport("json")}>JSON file</MenuItem>
+          </MenuContent>
+        </Menu> : null}
+      </span>
     </div>
     {key === "custom" ? <div className="hunt days"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><span className="days-to">to</span><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /><button className="add" type="button" disabled={!onQuery} onClick={loadCustom}>Show these days</button></div> : null}
     {rangeError ? <WarnNote role="status">{rangeError}</WarnNote> : null}
     {asked.error ? <WarnNote role="status">{asked.error}</WarnNote> : null}
-    {exportState ? <p className="a-note" role="status">{exportState}</p> : null}
     <div className="scroll">
       {stopped ? <p className="a-note">Connect is stopped. These are the last recorded calls.</p> : offline ? <p className="a-note">This Mac is offline. Provider limits cannot be checked.</p> : usage.status === "degraded" ? <p className="a-note">Connect could not read some calls, so these totals may be low.</p> : null}
       {filters.length ? <div className="whom" aria-label="Narrowed to">{filters.map((item, index) => <button key={`${item.dimension}:${item.key}`} type="button" className="chip on" aria-label={`Stop narrowing to ${item.label}`} onClick={() => setFilters(filters.filter((_, at) => at !== index))}>{item.label}</button>)}<button type="button" className="pill" onClick={() => { setFilters([]); setGroupBy("model"); }}>Show all</button></div> : null}
+      <Plans limits={limits} faces={faces} />
       {span === null ? <p className="a-none">Choose the first and last day, then show them.</p> : report === undefined || totals === undefined ? <p className="a-none">{asked.error ? "Usage is not available for this choice." : onQuery ? "Reading usage…" : "Usage is not available here."}</p> : <>
         <Headline totals={totals} />
-        <Plans limits={limits} report={plan} fees={fees} onFees={setFees} faces={faces} />
         {report.series ? <OverTime series={report.series} step={span.step} split={split} onSplit={setSplit} shadow={shadow} onPick={pickColumn} /> : null}
-        {yearReport?.series ? <Year days={yearReport.series.buckets} /> : null}
         <Breakdown report={report} groupBy={groupBy} onGroupBy={setGroupBy} faces={faces} onPick={narrow} />
-        {totals.failed + totals.effectUnknown ? <Failures totals={totals} calls={failed?.calls ?? []} faces={faces} /> : null}
-        {report.running.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{report.running.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul></> : null}
         <button type="button" className="a-more usage-more" aria-expanded={details} aria-controls="usage-details" onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
         {details ? <div id="usage-details">
+          {totals.failed + totals.effectUnknown ? <Failures totals={totals} calls={failed?.calls ?? []} faces={faces} /> : null}
+          {plan ? <PlanValue limits={limits} report={plan} fees={fees} onFees={setFees} /> : null}
+          {yearReport?.series ? <Year days={yearReport.series.buckets} /> : null}
           {totals.modelCalls + totals.toolCalls ? <><p className="a-head">Speed</p>
           <div className="reads">
             {totals.modelCalls ? <>
@@ -129,11 +147,11 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
             {totals.toolCalls ? <Read label="Tool call, typical" value={took(totals.toolMs.typical)} under="Half the tool calls are faster" /> : null}
           </div></> : null}
           <RateLimits limits={limits} faces={faces} />
+          {report.running.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{report.running.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul></> : null}
           <p className="a-sub">Latest calls</p>
           {report.calls.length === 0 ? <p className="a-none">No calls in this window.</p> : <ul className="rows activity">{report.calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul>}
+          <p className="a-note foot">Connect counts only calls that go through Connect. Exports hold counts, times and costs. They never hold prompts or keys.</p>
         </div> : null}
-        <p className="a-note">Connect counts only calls that go through Connect.</p>
-        <p className="a-note foot">Exports hold counts, times and costs. They never hold prompts or keys.</p>
       </>}
     </div>
     {sharing && onShare && onQuery && report && yearReport ? <ShareSheet range={report} year={yearReport} plan={planCard} onQuery={onQuery} onShare={onShare} onClose={() => setSharing(false)} /> : null}
