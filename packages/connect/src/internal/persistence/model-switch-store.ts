@@ -63,9 +63,10 @@ const catalogueRoute = (db: DatabaseSync, modelId: string): ModelRouteGeneration
     .sort((a, b) => Number(b.connection_id === preferred) - Number(a.connection_id === preferred));
   // Only connections that can answer now are listed before the cut to 64, so
   // ones waiting on the owner never push a usable one off the end. The first
-  // takes the call; one attempt, as a direct route makes.
+  // takes the call; one the provider limited or refused passes it to the next,
+  // up to the most attempts a route may hold.
   const targets = rows.slice(0, 64).map((row, priority) => ({ schema: "ModelRouteTargetV1" as const, connectionId: row.connection_id, connectionGeneration: Number(row.connection_generation), upstreamModelId: modelId, label: modelId.slice(0, 128), priority }));
-  const policy = { schema: "ModelRoutePolicyV1" as const, strategy: "fill_first" as const, maxPhysicalAttempts: 1, substitution: "exact_model" as const };
+  const policy = { schema: "ModelRoutePolicyV1" as const, strategy: "fill_first" as const, maxPhysicalAttempts: Math.max(1, Math.min(targets.length, 16)), substitution: "exact_model" as const };
   if (targets.length === 0 || !validateModelRouteDefinition(modelId, targets, policy)) return undefined;
   return { schema: "ModelRouteV1", routeId: catalogueRouteId, generation: 1, revision: Math.max(1, ...rows.map((row) => Number(row.revision))), label: modelId.slice(0, 128), modelId, targets, policy, lifecycleState: "active", planId: catalogueRouteId, planDigest: "0".repeat(64) };
 };

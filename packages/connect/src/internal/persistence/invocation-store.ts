@@ -310,7 +310,7 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       return result;
     });
     for (const [index, attempt] of attempts.entries()) {
-      if (index < attempts.length - 1 && (attempt.status !== "settled" || attempt.outputStarted || attempt.outputStartedAt !== undefined || (attempt.terminalClass !== "provider_failure" && attempt.terminalClass !== "local_failure"))) throw new Error("invalid non-final model attempt");
+      if (index < attempts.length - 1 && (attempt.status !== "settled" || attempt.outputStarted || attempt.outputStartedAt !== undefined || (attempt.terminalClass !== "provider_failure" && attempt.terminalClass !== "provider_refusal" && attempt.terminalClass !== "local_failure"))) throw new Error("invalid non-final model attempt");
     }
     return attempts;
   } catch { return undefined; }

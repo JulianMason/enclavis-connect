@@ -10,7 +10,7 @@ import { takesCacheMarks, type ModelConversionFailure } from "./opencode-respons
 import type { WireObject } from "./wire-value.js";
 import { GeminiDialectRefusal, geminiNativeUpstream, geminiTokenCount, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { canonicalJson } from "../canonical-json.js";
-import { ModelDispatchabilityError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
+import { ModelDispatchabilityError, plainWait, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt, markConnectionCheck, settleModelInvocation } from "../persistence/invocation-store.js";
 import { answerTranslated } from "./model-endpoint-translated.js";
 import { dialectCallFor, modelDialects, passthroughFor, translateRequest, translationFor } from "./model-dialects.js";
@@ -67,16 +67,16 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
   // The calls being answered now, so a clean stop can settle each one rather than leave it dispatching.
   const inFlight = new Set<{ readonly invocationId: string }>();
 
-  /** How long until the first resting target may be asked again; undefined while any target can be asked now. */
-  const soonestRestMs = (targets: readonly ModelRouteTargetV1[]): number | undefined => {
+  /** How long until the first resting target may be asked again, and why it rests; undefined while any target can be asked now. */
+  const soonestRest = (targets: readonly ModelRouteTargetV1[]): { readonly ms: number; readonly reason: string } | undefined => {
     const at = new Date().toISOString();
-    let soonest: string | undefined;
+    let soonest: { readonly until: string; readonly reason: string } | undefined;
     for (const target of targets) {
       const state = readModelTargetEligibility(database, target.connectionId, target.connectionGeneration, at);
       if (state.status === "eligible" || state.status === "expired_fence") return undefined;
-      if (state.status === "active_fence" && (soonest === undefined || state.until < soonest)) soonest = state.until;
+      if (state.status === "active_fence" && (soonest === undefined || state.until < soonest.until)) soonest = state;
     }
-    return soonest === undefined ? undefined : Math.max(1, Date.parse(soonest) - Date.parse(at));
+    return soonest === undefined ? undefined : { ms: Math.max(1, Date.parse(soonest.until) - Date.parse(at)), reason: soonest.reason };
   };
 
   const connectedRow = (connectionId: string, generation: number) =>
@@ -368,7 +368,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             const answer = await forward(call, token, principal, stop, undefined, undefined, assertDispatchable);
             const answered = { providerRequestId: providerRequestId(answer.headers), usage: usageFromBody(answer.body) };
-            const answerRetryAfterMs = retryAfterMs(answer.headers);
+            const answerRetryAfterMs = retryAfterMs(answer.headers, targetConnection, answer.status);
             if (answer.status < 200 || answer.status > 299) {
               return {
                 outcome: "provider_rejected",
@@ -432,10 +432,15 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         send(response, 400, failure(refusedDialect, "unsupported_model_dialect"));
       } else if (outcome.status === "failed" && !response.headersSent) {
         const settled = currentModelAttempt(database, outcome.invocationId);
-        const status = settled?.providerStatus ?? 503;
-        const retry = settled?.providerRetryAfterMs ?? (settled?.providerStatus === undefined ? soonestRestMs(route!.targets) ?? (credentialLate ? 1000 : undefined) : undefined);
+        const rest = settled?.providerStatus === undefined || settled.providerStatus === 429 ? soonestRest(route!.targets) : undefined;
+        // Every connection for the model is held, from before this call or by it: one answer says why and the earliest time to try again.
+        const held = settled === undefined || settled.providerStatus === 429 ? rest : undefined;
+        const status = settled?.providerStatus ?? (held !== undefined && held.reason !== "provider_unavailable" ? 429 : 503);
+        const retry = rest?.ms ?? settled?.providerRetryAfterMs ?? (settled?.providerStatus === undefined && credentialLate ? 1000 : undefined);
+        const message = held === undefined ? outcome.message
+          : `Every connection for ${model} is ${held.reason === "provider_unavailable" ? "resting because its provider could not be reached" : "held because its provider is limiting calls"}. Try again in ${plainWait(held.ms)}.`;
         const observed = observedCodexFailure;
-        const body = JSON.stringify(observed === undefined ? failure(outcome.message, outcome.reason) : {
+        const body = JSON.stringify(observed === undefined ? failure(message, outcome.reason) : {
           error: {
             message: observed.message,
             type: observed.type,

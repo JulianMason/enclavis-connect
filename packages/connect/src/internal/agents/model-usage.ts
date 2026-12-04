@@ -5,6 +5,7 @@ import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import type { ModelConversionFailure } from "./opencode-responses-compat.js";
 import { isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { refuses } from "./model-endpoint-primitives.js";
+import { providerLimitsFrom } from "./provider-limits.js";
 
 /**
  * Whether an answer that arrived whole says the model refused.
@@ -56,11 +57,20 @@ const providerRequestId = (headers: Readonly<Record<string, string>>): string | 
   return value !== undefined && value.length > 0 && value.length <= 256 && /^[\x21-\x7e]+$/.test(value) ? value : undefined;
 };
 
-const retryAfterMs = (headers: Readonly<Record<string, string>>): number | undefined => {
-  const value = headers["retry-after"];
-  if (value === undefined || !/^\d{1,4}$/.test(value)) return undefined;
-  const seconds = Number(value);
-  return Number.isSafeInteger(seconds) && seconds <= 3600 ? seconds * 1000 : undefined;
+/**
+ * How long the provider asked Connect to wait: Retry-After in seconds or as a date, else, on a
+ * rate limit, the latest reset of a limit its headers say is used up. Held at most an hour, so a
+ * longer limit is asked again hourly.
+ */
+const retryAfterMs = (headers: Readonly<Record<string, string>>, connection?: ModelConnectionRow, status?: number): number | undefined => {
+  const value = headers["retry-after"]?.trim();
+  const readAt = Date.now();
+  let waitMs = value === undefined || value.length === 0 ? undefined : /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - readAt;
+  if ((waitMs === undefined || Number.isNaN(waitMs)) && status === 429 && connection !== undefined) {
+    const resets = providerLimitsFrom(connection, headers, readAt).filter((window) => window.usedShare >= 1 && window.resetAt !== undefined).map((window) => Date.parse(window.resetAt!) - readAt);
+    waitMs = resets.length === 0 ? undefined : Math.max(...resets);
+  }
+  return waitMs === undefined || !Number.isFinite(waitMs) || waitMs <= 0 ? undefined : Math.min(Math.ceil(waitMs), 3_600_000);
 };
 
 /** The figures each dialect reports. Input counts every prompt token, cached or

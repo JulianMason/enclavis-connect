@@ -92,20 +92,29 @@ const notSentReasons: Record<Extract<ModelPhysicalResultV1, { readonly outcome: 
   cancelled_before_send: "cancelled", authority_changed_before_send: "authority_changed", target_stale_before_send: "target_stale", credential_unavailable_before_send: "credential_unavailable",
   unsafe_endpoint_before_send: "unsafe_endpoint", unsupported_dialect_before_send: "unsupported_model_dialect", transport_not_sent: "not_sent",
 };
-const attemptFailure = (value: ModelPhysicalResultV1): ModelAttemptSettlement["failure"] => {
+/** A wait said as a person reads it: seconds under a minute and a half, minutes after. */
+export const plainWait = (ms: number): string => {
+  const [count, unit] = ms < 90_000 ? [Math.max(1, Math.ceil(ms / 1000)), "second"] : [Math.ceil(ms / 60_000), "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+};
+/** The provider will not serve this account as asked, for billing, permission or legal reasons; trying again soon does not change that. */
+const refusedByProvider = (value: ModelPhysicalResultV1): boolean => value.outcome === "provider_rejected"
+  && (value.status === 402 || value.status === 403 || value.status === 451 || value.status === 429 && value.noEffectEvidence?.code === "insufficient_quota");
+const attemptFailure = (value: ModelPhysicalResultV1, heldMs?: number): ModelAttemptSettlement["failure"] => {
   if (value.outcome === "proved_not_dispatched") return { reason: notSentReasons[value.reason], message: value.message?.slice(0, 2048) || "Connect did not send this call." };
+  if (value.outcome === "provider_rejected" && value.status === 429) return { reason: "provider_rejected", message: `The provider is limiting calls on this connection.${heldMs === undefined ? "" : ` Connect holds calls to it for ${plainWait(heldMs)}.`}` };
   if (value.outcome === "provider_rejected") return { reason: "provider_rejected", message: value.message?.slice(0, 2048) || `The provider refused this call with status ${value.status}.` };
   if (value.outcome === "effect_unknown") return { reason: value.reason, message: "Connect does not know whether this call finished." };
   return undefined;
 };
 
-const resultFor = (value: ModelPhysicalResultV1, observedOutputStarted = false): ModelAttemptSettlement => {
+const resultFor = (value: ModelPhysicalResultV1, observedOutputStarted = false, heldMs?: number): ModelAttemptSettlement => {
   const result: PhysicalSettlementDraft = {
     outputStarted: observedOutputStarted || (value.outcome === "effect_unknown" && value.outputStarted),
-    terminalClass: value.outcome === "completed" ? "success" : value.outcome === "provider_rejected" ? "provider_failure" : value.outcome === "effect_unknown" ? "effect_unknown" : "local_failure",
+    terminalClass: value.outcome === "completed" ? "success" : refusedByProvider(value) ? "provider_refusal" : value.outcome === "provider_rejected" ? "provider_failure" : value.outcome === "effect_unknown" ? "effect_unknown" : "local_failure",
   };
   if (value.outcome === "effect_unknown") result.effectReason = value.reason;
-  const failure = attemptFailure(value);
+  const failure = attemptFailure(value, heldMs);
   // The stored message and the attempt's failure are one text, so the row and the usage view tell the same cause.
   if (failure !== undefined) { result.failure = failure; result.failureMessage = failure.message; }
   if ("providerRequestId" in value && value.providerRequestId !== undefined) result.providerRequestId = value.providerRequestId;
@@ -214,11 +223,17 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
         const failover = admission.route.policy.failover;
         // A route with somewhere else to go also leaves an account the provider refused, and rests it.
         const spread = admission.route.targets.length > 1;
-        if (physical.outcome === "provider_rejected" && !currentModelAttempt(database, admission.invocationId)?.outputStarted && (retryableCode(physical.noEffectEvidence, physical.status) || failover?.statuses.includes(physical.status) === true || spread && (physical.status === 401 || physical.status === 403))) {
+        // A rate limited target is held for the time the provider stated, or a short growing wait, whatever the route.
+        const limited = physical.outcome === "provider_rejected" && physical.status === 429;
+        let heldMs: number | undefined;
+        if (physical.outcome === "provider_rejected" && !currentModelAttempt(database, admission.invocationId)?.outputStarted && (limited || retryableCode(physical.noEffectEvidence, physical.status) || failover?.statuses.includes(physical.status) === true || spread && (physical.status === 401 || physical.status === 403))) {
           const retryAt = new Date().toISOString();
-          const restMs = physical.retryAfterMs !== undefined && Number.isSafeInteger(physical.retryAfterMs) && physical.retryAfterMs > 0 && physical.retryAfterMs <= 3_600_000 ? physical.retryAfterMs : failover?.cooldownSeconds !== undefined ? failover.cooldownSeconds * 1_000 : spread ? backoffMs(current, retryAt) : undefined;
+          const restMs = physical.retryAfterMs !== undefined && Number.isSafeInteger(physical.retryAfterMs) && physical.retryAfterMs > 0 && physical.retryAfterMs <= 3_600_000 ? physical.retryAfterMs : failover?.cooldownSeconds !== undefined ? failover.cooldownSeconds * 1_000 : spread || limited ? backoffMs(current, retryAt) : undefined;
           if (!rest(current, "cooldown", restMs, retryAt)) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts);
-          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { providerStatus: physical.status, providerRetryAfterMs: physical.retryAfterMs, providerNoEffect: physical.noEffectEvidence, providerRequestId: physical.providerRequestId, usage: physical.usage, failure: attemptFailure(physical) }, isEligible);
+          // The hold the agent hears is the fence now in force, which a call that limited it first may have set.
+          const fence = eligibility.read(current.connectionId, current.connectionGeneration, retryAt);
+          if (limited && fence.status === "active_fence") heldMs = Date.parse(fence.until) - Date.parse(retryAt);
+          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { terminalClass: resultFor(physical).terminalClass, providerStatus: physical.status, providerRetryAfterMs: physical.retryAfterMs, providerNoEffect: physical.noEffectEvidence, providerRequestId: physical.providerRequestId, usage: physical.usage, failure: attemptFailure(physical, heldMs) }, isEligible);
           if (next.status === "accepted") { current = next.target; continue; }
         }
         if (physical.outcome === "proved_not_dispatched" && physical.reason === "transport_not_sent" && !currentModelAttempt(database, admission.invocationId)?.outputStarted) {
@@ -228,7 +243,7 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
           if (next.status === "accepted") { current = next.target; continue; }
         }
         const observedOutputStarted = currentModelAttempt(database, admission.invocationId)?.outputStarted === true;
-        return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical, observedOutputStarted), new Date().toISOString(), artifacts);
+        return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical, observedOutputStarted, heldMs), new Date().toISOString(), artifacts);
       } finally {
         emitted.staged?.discard();
       }

@@ -180,7 +180,7 @@ export const relayModelAnswer = async (
       done: () => passesResponses ? responseCompleted && doneMarker : rewrite?.done() ?? doneMarker,
     }, undefined, assertDispatchable);
     if (rejected) {
-      return { status: given, outputStarted: started, completed: false, body: Buffer.from(answer.body), providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage: mergeUsage(usage, usageFromBody(answer.body)), retryAfterMs: retryAfterMs(answer.headers) };
+      return { status: given, outputStarted: started, completed: false, body: Buffer.from(answer.body), providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage: mergeUsage(usage, usageFromBody(answer.body)), retryAfterMs: retryAfterMs(answer.headers, call.connection, given) };
     }
     incoming.finish();
     if (malformed) {
@@ -218,7 +218,7 @@ export const relayModelAnswer = async (
       completed: true,
       providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers),
       usage,
-      retryAfterMs: retryAfterMs(answer.headers),
+      retryAfterMs: retryAfterMs(answer.headers, call.connection, given),
     };
   } catch (error) {
     // Preserve failures proven before dispatch for Catalogue's bounded
