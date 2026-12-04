@@ -332,7 +332,15 @@ const restartRegistered = async (): Promise<void> => {
   await runOwnedCommand("plutil", ["-lint", registration], { timeoutMs: 5_000, label: "daemon lifecycle registered plist validation", stdio: "ignore" });
   if (!(await loaded())) throw new Error("Connect restart requires a loaded LaunchAgent registration");
   const prior = await readHealth(socketPath());
-  if (prior === undefined) throw new Error("connectd is not answering. Start it, then try again.");
+  if (prior === undefined) {
+    // A daemon that does not answer is starting, stopping or stopped, and restart then needs only one that answers.
+    // kickstart without -k starts a stopped job and leaves a running one, so asking again until one answers covers all three.
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+      await launchctl(["kickstart", `${launchDomain()}/${launchAgentLabel}`], true);
+      if (await waitForIdentity(1_000).then(() => true, () => false)) return;
+    }
+    throw new Error("timed out waiting for connectd control socket");
+  }
 
   // Keep the fixed registration loaded. A graceful successful daemon exit is
   // not relaunched by its crash-only KeepAlive policy, so the socket and owner
