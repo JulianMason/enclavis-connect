@@ -103,9 +103,10 @@ export interface UsageReportV1 { readonly schema: "UsageReportV1"; readonly from
 export interface UsageSnapshotV1 { readonly schema: "UsageSnapshotV1"; readonly status: "ready" | "empty" | "degraded"; readonly availableFrom?: string; readonly windows: { readonly today: UsageReportV1; readonly days7: UsageReportV1; readonly days30: UsageReportV1 }; readonly providerLimits: readonly ProviderLimitV1[]; readonly toolCalls: readonly ToolCallLogEntryV1[]; readonly degradation?: "malformed_invocation_ledger" }
 /** One limit window as the provider reported it: a plan window such as five
  *  hours or seven days, or an API rate limit on requests or tokens. `name` is
- *  the provider's own name for a window beyond its usual ones, such as a limit
- *  on one model. */
-export interface ProviderLimitWindowV1 { readonly measure: "plan" | "requests" | "tokens" | "input_tokens" | "output_tokens"; readonly usedShare: number; readonly windowMinutes?: number; readonly resetAt?: string; readonly name?: string }
+ *  the name the provider's own client shows for a limit beyond its usual ones,
+ *  such as a limit on one model, and `limitId` the provider's id for that limit
+ *  when the two differ. */
+export interface ProviderLimitWindowV1 { readonly measure: "plan" | "requests" | "tokens" | "input_tokens" | "output_tokens"; readonly usedShare: number; readonly windowMinutes?: number; readonly resetAt?: string; readonly name?: string; readonly limitId?: string }
 /** How a plan's provider reports its use: a read Connect asks for, the headers of each answer, or not at all. */
 export type PlanReportV1 = "read" | "answers" | "none";
 /** A connected model connection and the latest limits its provider reported,

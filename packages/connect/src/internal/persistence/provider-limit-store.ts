@@ -1,20 +1,22 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ProviderLimitV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
-import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
-import { longestLimitWindowMinutes, planReportOf } from "../agents/provider-limits.js";
-import { planOf } from "../credentials/oauth-profile.js";
+import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue, type WireValue } from "../agents/wire-value.js";
+import { longestLimitWindowMinutes, planProductOf, planReadGapMs, planReportOf } from "../agents/provider-limits.js";
 
 const measures: readonly ProviderLimitWindowV1["measure"][] = ["plan", "requests", "tokens", "input_tokens", "output_tokens"];
 type ReadingSource = NonNullable<ProviderLimitV1["reading"]>["source"];
 
 /**
  * Keeps the newest reading a connection's provider sent, from an answer or from a plan use read.
- * A reading of nothing leaves the last one in place.
+ * An answer's reading of nothing leaves the last one in place; a read that answered with no limit
+ * is kept, so the screen can say the provider reports none. An answer does not replace a read
+ * from the last read gap, since a read says more than an answer's headers.
  */
 export const recordProviderLimits = (db: DatabaseSync, connectionId: string, generation: number, readAt: string, windows: readonly ProviderLimitWindowV1[], source: ReadingSource = "answer", plan?: string): void => {
-  if (windows.length === 0) return;
+  if (windows.length === 0 && source === "answer") return;
   db.prepare(`INSERT INTO provider_limit_readings (connection_id, generation, read_at, windows_json, source, plan) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT (connection_id) DO UPDATE SET generation = excluded.generation, read_at = excluded.read_at, windows_json = excluded.windows_json, source = excluded.source, plan = excluded.plan`).run(connectionId, generation, readAt, JSON.stringify(windows.slice(0, 12)), source, plan === undefined || plan.length === 0 ? null : plan.slice(0, 128));
+    ON CONFLICT (connection_id) DO UPDATE SET generation = excluded.generation, read_at = excluded.read_at, windows_json = excluded.windows_json, source = excluded.source, plan = excluded.plan
+    WHERE excluded.source = 'read' OR provider_limit_readings.source <> 'read' OR provider_limit_readings.generation <> excluded.generation OR provider_limit_readings.read_at < ?`).run(connectionId, generation, readAt, JSON.stringify(windows), source, plan === undefined || plan.length === 0 ? null : plan.slice(0, 128), new Date(Date.parse(readAt) - planReadGapMs).toISOString());
 };
 
 const parseWindow = (value: unknown): ProviderLimitWindowV1 | undefined => {
@@ -22,8 +24,9 @@ const parseWindow = (value: unknown): ProviderLimitWindowV1 | undefined => {
   if (!isWireObject(item) || !isWireText(item.measure) || !(measures as readonly string[]).includes(item.measure) || !isWireNumber(item.usedShare) || item.usedShare < 0 || item.usedShare > 1) return undefined;
   if (item.windowMinutes !== undefined && !(isWireNumber(item.windowMinutes) && Number.isSafeInteger(item.windowMinutes) && item.windowMinutes > 0 && item.windowMinutes <= longestLimitWindowMinutes)) return undefined;
   if (item.resetAt !== undefined && !(isWireText(item.resetAt) && Number.isFinite(Date.parse(item.resetAt)))) return undefined;
-  if (item.name !== undefined && !(isWireText(item.name) && item.name.length > 0 && item.name.length <= 128)) return undefined;
-  return { measure: item.measure as ProviderLimitWindowV1["measure"], usedShare: item.usedShare, ...(item.windowMinutes === undefined ? {} : { windowMinutes: item.windowMinutes as number }), ...(item.resetAt === undefined ? {} : { resetAt: item.resetAt as string }), ...(item.name === undefined ? {} : { name: item.name as string }) };
+  const named = (value: WireValue | undefined): value is string | undefined => value === undefined || (isWireText(value) && value.length > 0 && value.length <= 128);
+  if (!named(item.name) || !named(item.limitId)) return undefined;
+  return { measure: item.measure as ProviderLimitWindowV1["measure"], usedShare: item.usedShare, ...(item.windowMinutes === undefined ? {} : { windowMinutes: item.windowMinutes as number }), ...(item.resetAt === undefined ? {} : { resetAt: item.resetAt as string }), ...(item.name === undefined ? {} : { name: item.name }), ...(item.limitId === undefined ? {} : { limitId: item.limitId }) };
 };
 
 /**
@@ -38,6 +41,6 @@ export const readProviderLimits = (db: DatabaseSync): readonly ProviderLimitV1[]
   const windows = isWireArray(stored) ? stored.flatMap((item) => parseWindow(item) ?? []) : [];
   const connection = { endpoint: row.endpoint, accountLabel: row.account_label ?? undefined, subscriptionProfile: row.subscription_profile ?? "" };
   const planReport = planReportOf(connection);
-  const product = planOf(connection)?.product;
-  return { connectionId: row.connection_id, label: row.label, provider: row.provider, ...(planReport === undefined ? {} : { planReport }), ...(product === undefined ? {} : { product }), ...(row.read_at === null || windows.length === 0 ? {} : { reading: { readAt: row.read_at, source: row.source === "read" ? "read" : "answer", ...(row.plan === null ? {} : { plan: row.plan }), windows } }) };
+  const product = planProductOf(connection);
+  return { connectionId: row.connection_id, label: row.label, provider: row.provider, ...(planReport === undefined ? {} : { planReport }), ...(product === undefined ? {} : { product }), ...(row.read_at === null || (windows.length === 0 && row.source !== "read") ? {} : { reading: { readAt: row.read_at, source: row.source === "read" ? "read" : "answer", ...(row.plan === null ? {} : { plan: row.plan }), windows } }) };
 });
