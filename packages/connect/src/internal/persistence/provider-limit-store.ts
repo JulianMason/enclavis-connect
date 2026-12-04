@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ProviderLimitV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue, type WireValue } from "../agents/wire-value.js";
-import { longestLimitWindowMinutes, planProductOf, planReadGapMs, planReportOf } from "../agents/provider-limits.js";
+import { longestLimitWindowMinutes, planReadGapMs, planReportOf } from "../agents/provider-limits.js";
+import { planProductOf } from "../credentials/oauth-profile.js";
 
 const measures: readonly ProviderLimitWindowV1["measure"][] = ["plan", "requests", "tokens", "input_tokens", "output_tokens"];
 type ReadingSource = NonNullable<ProviderLimitV1["reading"]>["source"];

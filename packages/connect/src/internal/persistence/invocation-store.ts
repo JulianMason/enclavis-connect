@@ -14,7 +14,7 @@ import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { parseStoredHostedProviderEffect, type HostedProviderEffectV1 } from "../../connections/hosted-provider-effect.js";
 import type { ModelDialectV1 } from "../agents/model-contract.js";
 import { priceAttempt, type AttemptPriceV1 } from "./model-prices.js";
-import { isPlanSignIn } from "../credentials/oauth-profile.js";
+import { isGoKey, isPlan } from "../credentials/oauth-profile.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
@@ -333,7 +333,21 @@ const requireLeaseAttempts = (value: Pick<InvocationRow, "invocation_id" | "mode
 /* How an attempt's connection is paid for, read from its profile when the attempt is admitted. */
 const attemptBilling = (db: DatabaseSync, connectionId: string): "plan" | "pay_per_token" => {
   const row = db.prepare("SELECT subscription_profile, endpoint, account_label FROM model_connections WHERE connection_id = ?").get(connectionId) as { subscription_profile: string; endpoint: string; account_label: string | null } | undefined;
-  return row !== undefined && isPlanSignIn({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined }) ? "plan" : "pay_per_token";
+  return row !== undefined && isPlan({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined }) ? "plan" : "pay_per_token";
+};
+
+/**
+ * Marks as plan calls the attempts admitted as paid per token before Connect knew an OpenCode Go
+ * key is a plan. Only an attempt whose own connection is a Go key is touched; a connection's
+ * address and sign in are written once and never change, so the row proves how the call was paid.
+ * Like the price backfill it writes the attempt rows once at start and can run again.
+ */
+export const billEarlierGoAttemptsAsPlan = (db: DatabaseSync): number => {
+  // SAFETY: the named columns of model_connections.
+  const rows = db.prepare("SELECT connection_id, subscription_profile, endpoint, account_label FROM model_connections").all() as Array<{ connection_id: string; subscription_profile: string; endpoint: string; account_label: string | null }>;
+  const goKeys = rows.filter((row) => isGoKey({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined })).map((row) => row.connection_id);
+  if (goKeys.length === 0) return 0;
+  return Number(db.prepare("UPDATE invocation_attempts SET billing = 'plan' WHERE billing = 'pay_per_token' AND connection_id IN (SELECT value FROM json_each(?))").run(JSON.stringify(goKeys)).changes);
 };
 const settleAttemptFact = (db: DatabaseSync, attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure">): ModelAttemptFactV1 => {
   const settled: MutableModelAttemptFact = { ...attempt, status: "settled", settledAt: at, terminalClass, outputStarted: attempt.outputStarted || settlement?.outputStarted === true };
