@@ -213,10 +213,23 @@ const throttledKickstartMs = 15_000;
  * stopped job and leaves a running one alone, so a daemon that is starting, stopping or stopped all end the same way.
  */
 const kickstartUntilAnswering = async (timeout = 30_000): Promise<ConnectHealth> => {
-  for (const deadline = Date.now() + timeout; Date.now() < deadline;) {
-    await launchctl(["kickstart", `${launchDomain()}/${launchAgentLabel}`], true, true, throttledKickstartMs);
-    const health = await waitForIdentity(1_000).catch(() => undefined);
-    if (health !== undefined) return health;
+  const job = `${launchDomain()}/${launchAgentLabel}`;
+  const answer = async (): Promise<ConnectHealth | undefined> => {
+    for (const deadline = Date.now() + timeout; Date.now() < deadline;) {
+      await launchctl(["kickstart", job], true, true, throttledKickstartMs);
+      const health = await waitForIdentity(1_000).catch(() => undefined);
+      if (health !== undefined) return health;
+    }
+    return undefined;
+  };
+  const first = await answer();
+  if (first !== undefined) return first;
+  // A daemon still running after the whole window without an answer is hung, not starting. It is killed once,
+  // and KeepAlive or the next kickstart starts a new one.
+  if (/^\s*pid = \d+\s*$/m.test(await launchctl(["print", job], true))) {
+    await launchctl(["kill", "SIGKILL", job], true);
+    const second = await answer();
+    if (second !== undefined) return second;
   }
   throw new Error("timed out waiting for connectd control socket");
 };
