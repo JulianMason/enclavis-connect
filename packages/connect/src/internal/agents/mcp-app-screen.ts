@@ -1,0 +1,74 @@
+import { CONNECT_CSS, firstInHead } from "../control/built-tool-screen-kit.js";
+
+/*
+ * A built tool's screen as an MCP App (io.modelcontextprotocol/ui, stable
+ * 2026-01-26): one self-contained HTML document at ui://built-tools/<tool>
+ * that a host which shows apps renders in its own sandbox. Its scripts and
+ * styles from ui/ are inlined, since the host gives it no origin to load
+ * them from. It carries no session, address or key: connect.call becomes a
+ * tools/call through the host, which reaches the tool by the same path as
+ * any listed call, approval and ledger included. The content security
+ * policy names no domain, so the host's default keeps it off every network.
+ */
+export const appMimeType = "text/html;profile=mcp-app";
+export const appUri = (name: string): string => `ui://built-tools/${name}`;
+export const appNameOf = (uri: string): string | undefined => /^ui:\/\/built-tools\/([a-z][a-z0-9_]{0,62})$/.exec(uri)?.[1];
+export const appMeta = { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] }, prefersBorder: true } };
+
+/** Whether a client said it shows apps: in initialize capabilities, or per request as revision 2026-07-28 sends them. */
+export const showsApps = (params: Record<string, unknown>): boolean => {
+  const meta = params._meta as Record<string, { extensions?: Record<string, { mimeTypes?: unknown }> }> | undefined;
+  const ui = ((params.capabilities as { extensions?: Record<string, { mimeTypes?: unknown }> } | undefined) ?? meta?.["io.modelcontextprotocol/clientCapabilities"])?.extensions?.["io.modelcontextprotocol/ui"];
+  return Array.isArray(ui?.mimeTypes) && ui.mimeTypes.includes(appMimeType);
+};
+
+/* connect.js for a host: the same window.connect, spoken as MCP App messages to the host. */
+const shim = (name: string, path: string): string => `(() => {
+  if (window.connect !== undefined) return;
+  const theme = (value) => { if (value === "light" || value === "dark") document.documentElement.dataset.theme = value; };
+  const waiting = new Map(); const heard = new Set(); let next = 1;
+  const send = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const ask = (method, params) => new Promise((resolve, reject) => { const id = next++; waiting.set(id, { resolve, reject }); send({ id, method, params }); });
+  addEventListener("message", (event) => {
+    const message = event.data;
+    if (event.source !== parent || message === null || typeof message !== "object" || message.jsonrpc !== "2.0") return;
+    if (message.method === undefined) { const asked = waiting.get(message.id); if (asked === undefined) return; waiting.delete(message.id); if (message.error) asked.reject(new Error(message.error.message || "The host refused this.")); else asked.resolve(message.result); return; }
+    if (message.method === "ui/resource-teardown" || message.method === "ping") send({ id: message.id, result: {} });
+    if (message.method === "ui/notifications/host-context-changed") theme(message.params?.theme);
+    if (message.method === "ui/notifications/tool-result") for (const fn of heard) fn();
+  });
+  const ready = ask("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: ${JSON.stringify(name)}, version: "1" }, appCapabilities: {} })
+    .then((result) => { theme(result?.hostContext?.theme); send({ method: "ui/notifications/initialized", params: {} }); });
+  const onlyInConnect = async () => { throw new Error("Reading the tool's data works only when the screen opens in Enclavis Connect."); };
+  window.connect = {
+    call: async (input = {}, step) => {
+      await ready;
+      const ran = await ask("tools/call", { name: step === undefined ? ${JSON.stringify(path)} : ${JSON.stringify(path)} + "." + step, arguments: input });
+      if (ran?.isError) throw new Error(ran.structuredContent?.message || ran.content?.[0]?.text || "The run did not finish.");
+      return ran?.structuredContent?.output;
+    },
+    query: onlyInConnect,
+    kv: onlyInConnect,
+    live: (fn) => { heard.add(fn); return () => heard.delete(fn); },
+  };
+})();`;
+
+const fileAt = (files: Readonly<Record<string, string>>, reference: string): string | undefined => {
+  const path = reference.split(/[?#]/)[0]!.replace(/^(\.\/|\/)+/, "");
+  return path.split("/").includes("..") ? undefined : files[`ui/${path}`];
+};
+
+/** ui/index.html with its own scripts and styles inlined and Connect's kit first in its head. */
+export const appDocument = (name: string, path: string, files: Readonly<Record<string, string>>): string => {
+  const inlined = (files["ui/index.html"] ?? "")
+    .replace(/<script\b([^>]*?)\s+src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (tag, before: string, src: string, after: string) => {
+      const text = fileAt(files, src);
+      return text === undefined ? tag : `<script${before}${after}>${text.replace(/<\/script/gi, "<\\/script")}</script>`;
+    })
+    .replace(/<link\b[^>]*\brel=["']stylesheet["'][^>]*>/gi, (tag) => {
+      const href = /\bhref=["']([^"']+)["']/i.exec(tag)?.[1];
+      const text = href === undefined ? undefined : fileAt(files, href);
+      return text === undefined ? tag : `<style>${text.replace(/<\/style/gi, "<\\/style")}</style>`;
+    });
+  return firstInHead(inlined, `<style>${CONNECT_CSS}</style><script>${shim(name, path)}</script>`);
+};

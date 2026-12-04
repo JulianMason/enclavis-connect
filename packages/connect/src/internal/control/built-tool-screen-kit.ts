@@ -79,10 +79,12 @@ export const CONNECT_JS = `(() => {
 })();
 `;
 
-/** An HTML file of the screen with connect.css and connect.js first in its head, so the tool's own CSS comes after. */
-export const withKit = (html: string, session: string): string => {
-  const kit = `<link rel="stylesheet" href="/${session}/_connect/connect.css"><script src="/${session}/_connect/connect.js"></script>`;
+/** An HTML file with `kit` first in its head, so the tool's own CSS comes after. */
+export const firstInHead = (html: string, kit: string): string => {
   const at = /<head(?=[\s>])[^>]*>/i.exec(html) ?? /<html(?=[\s>])[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
   const index = at === null ? 0 : at.index + at[0].length;
   return `${html.slice(0, index)}${kit}${html.slice(index)}`;
 };
+/** An HTML file of the screen with connect.css and connect.js first in its head. */
+export const withKit = (html: string, session: string): string =>
+  firstInHead(html, `<link rel="stylesheet" href="/${session}/_connect/connect.css"><script src="/${session}/_connect/connect.js"></script>`);

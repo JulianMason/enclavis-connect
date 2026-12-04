@@ -2,8 +2,10 @@ import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolProposalRequestV1, BuiltToolV1 } from "../contracts/built-tool-types.js";
 import { TRUST, trustAmount } from "../internal/trust/trust-settings.js";
-import { listBuiltTools, needsOf, toolActions } from "../internal/persistence/built-tool-store.js";
+import { isBuiltToolsConnection, listBuiltTools, needsOf, toolActions } from "../internal/persistence/built-tool-store.js";
+import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { mayCall } from "./tool-events.js";
+import { toolPath } from "./tool-path.js";
 import { connectVersion } from "../internal/host/runtime-identity.js";
 
 /**
@@ -31,11 +33,20 @@ export const folderOf = (tool: Pick<BuiltToolV1, "source" | "files">): Readonly<
 export const skillsOf = (tool: Pick<BuiltToolV1, "files">): readonly { readonly name: string; readonly path: string; readonly text: string }[] =>
   Object.entries(tool.files).filter(([path]) => /^skills\/[^/]+\.md$/.test(path)).map(([path, text]) => ({ name: path.slice(7, -3), path, text }));
 
-/** The skills of the live tools this harness may call, named tool/skill, with the text only when asked by name. */
-export const toolSkills = (database: DatabaseSync, attachmentId: string, name?: string) =>
+/** The skills of the live tools this harness may call, named tool/skill, with the text only when asked by name or `withText`. */
+export const toolSkills = (database: DatabaseSync, attachmentId: string, name?: string, withText = false) =>
   listBuiltTools(database).filter((tool) => tool.status === "live" && mayCall(database, attachmentId, tool)).flatMap((tool) => skillsOf(tool).map((skill) => ({
-    name: `${tool.name}/${skill.name}`, tool: tool.name, version: tool.version, ...(name === `${tool.name}/${skill.name}` ? { guidance: skill.text } : {}),
+    name: `${tool.name}/${skill.name}`, tool: tool.name, version: tool.version, ...(withText || name === `${tool.name}/${skill.name}` ? { guidance: skill.text } : {}),
   })));
+
+/** The live tools this harness may call that have a screen, ui/index.html, with their ui/ files when asked by name. */
+export const toolScreens = (database: DatabaseSync, attachmentId: string, name?: string) => {
+  const connection = listToolConnections(database).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
+  return connection === undefined ? [] : listBuiltTools(database).filter((tool) => tool.status === "live" && tool.files["ui/index.html"] !== undefined && (name === undefined || tool.name === name) && mayCall(database, attachmentId, tool)).map((tool) => ({
+    name: tool.name, connectionId: connection.connectionId, path: toolPath({ sourceLabel: connection.label, address: { operationKey: tool.name } }),
+    ...(name === undefined ? {} : { files: Object.fromEntries(Object.entries(tool.files).filter(([path]) => path.startsWith("ui/"))) }),
+  }));
+};
 
 /** Whether a version names actions in operations.json. */
 /** The operation key one call of a tool runs: the tool itself, or one of its actions, which a tool with actions must name. */
