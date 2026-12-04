@@ -148,7 +148,9 @@ export function Ridge({ days, name, shadow, onPick, say, strata, fill = "var(--l
   const [on, setOn] = useState<number | null>(null);
   const top = Math.max(...days.map((d) => d.tokens), 1);
   const it = on === null ? null : days[on];
-  const high = (d: Bucket) => Math.max(5, Math.round((d.tokens / top) * 104));
+  /* Apart, the scale stays linear, but a day with any tokens stands at least a short column tall, so one huge day cannot
+     flatten the rest into the same stub an empty day shows. An empty day pours no goo; its column wears a faint tick. */
+  const high = (d: Bucket) => apart && d.tokens === 0 ? 0 : Math.max(apart ? 12 : 5, Math.round((d.tokens / top) * 104));
   /* Fewer, fatter columns need a wider gap to stay countable, and a stronger
      blur so they still fuse at the base instead of standing apart. */
   const gap = days.length < 10 ? 15 : days.length < 22 ? 11 : 7;
@@ -178,7 +180,7 @@ export function Ridge({ days, name, shadow, onPick, say, strata, fill = "var(--l
             <Liquid.Item key={day.at} morph={MORPH}>
               <button
                 type="button"
-                className={`col${on === i ? " on" : ""}`}
+                className={`col${on === i ? " on" : ""}${high(day) === 0 ? " empty" : ""}`}
                 style={{ height: high(day) }}
                 onMouseEnter={() => setOn(i)}
                 onMouseLeave={() => setOn(null)}
