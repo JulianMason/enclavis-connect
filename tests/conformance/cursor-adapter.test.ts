@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCursorAdapter } from "../../packages/connect/src/internal/agents/adapters/cursor.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -13,7 +14,7 @@ const installation = (root: string): AgentInstallationV1 => ({ agentId: "cursor-
 describe("Cursor CLI adapter", () => {
   it("detects the installed cursor-agent release and documented global config", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-cursor-adapter-")); roots.push(root);
-    const binary = join(root, "cursor-agent"); writeFileSync(binary, "#!/bin/sh\nprintf '2026.05.05-84a231c\\n'\n"); chmodSync(binary, 0o755);
+    const binary = join(root, "cursor-agent"); writeFakeBinary(binary, "#!/bin/sh\nprintf '2026.05.05-84a231c\\n'\n");
     await expect(createCursorAdapter({ searchPath: root, home: join(root, ".cursor") }).detect()).resolves.toMatchObject({ agentId: "cursor-cli", binaryPath: binary, binaryVersion: "2026.5.5", configPath: join(root, ".cursor", "mcp.json"), supported: true });
   });
 
@@ -37,7 +38,7 @@ describe("Cursor CLI adapter", () => {
   it("returns bounded redacted stderr when the MCP canary fails", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-cursor-adapter-")); roots.push(root);
     const binary = join(root, "cursor-agent"); const secret = "cursor-pass-secret";
-    writeFileSync(binary, `#!/bin/sh\nprintf 'upstream MCP failure token=${secret} Bearer ${secret}\\n' >&2\nexit 1\n`); chmodSync(binary, 0o755);
+    writeFakeBinary(binary, `#!/bin/sh\nprintf 'upstream MCP failure token=${secret} Bearer ${secret}\\n' >&2\nexit 1\n`);
     const install = { ...installation(root), binaryPath: binary }; const adapter = createCursorAdapter();
     const result = await adapter.runCanary({ installation: install, surface: { ...surface, toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "invoke" }, catalogueRevision: 1, input: {} } }, grantToken: secret, budgetMs: 5_000 }, "tool");
     expect(result).toMatchObject({ ran: false });

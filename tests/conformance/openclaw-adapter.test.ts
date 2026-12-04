@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import { createOpenClawAdapter } from "../../packages/connect/src/internal/agents/adapters/openclaw.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43121", toolUrl: "http://127.0.0.1:43121/mcp", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "small" };
 const roots: string[] = [];
@@ -44,8 +45,7 @@ describe("OpenClaw adapter", () => {
   it("detects the verified OpenClaw release without trusting its name", async () => {
     const { root } = fixture();
     const binary = join(root, "openclaw");
-    writeFileSync(binary, "#!/bin/sh\nprintf 'OpenClaw 2026.7.1-2\\n'\n");
-    chmodSync(binary, 0o755);
+    writeFakeBinary(binary, "#!/bin/sh\nprintf 'OpenClaw 2026.7.1-2\\n'\n");
     const adapter = createOpenClawAdapter({ searchPath: root, stateDir: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "openclaw", binaryPath: binary, binaryVersion: "2026.7.1", configPath: join(root, "openclaw.json"), supported: true });
   });

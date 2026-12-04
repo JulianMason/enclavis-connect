@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPiAdapter } from "../../packages/connect/src/internal/agents/adapters/pi.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: path, supported: true });
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43121", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "small" };
@@ -34,8 +35,7 @@ describe("the Pi configuration Connect writes", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     try {
       const binary = join(directory, "pi");
-      writeFileSync(binary, '#!/bin/sh\n[ "$1" = "--version" ] && echo "0.80.3"\n');
-      chmodSync(binary, 0o755);
+      writeFakeBinary(binary, '#!/bin/sh\n[ "$1" = "--version" ] && echo "0.80.3"\n');
       const adapter = createPiAdapter({ searchPath: directory, agentDir: directory });
       expect((await adapter.detect())?.supported).toBe(true);
       const compiled = adapter.compileManagedFragment(installation(join(directory, "models.json")), undefined, { ...surface, toolUrl: "http://127.0.0.1:43121/mcp" });
@@ -49,8 +49,7 @@ describe("the Pi configuration Connect writes", () => {
     const previous = process.env[inheritedName];
     try {
       const binary = join(directory, "pi");
-      writeFileSync(binary, `#!/bin/sh\n[ "\$${inheritedName}" = "kept" ] && [ "\$ENCLAVIS_CONNECT_MODEL_ORIGIN" = "${surface.modelOrigin}" ] && [ "\$ENCLAVIS_CONNECT_TOKEN" = "test-pass" ] && [ "\$PI_CODING_AGENT_DIR" = "${directory}" ] && [ "\$(/bin/pwd -P)" = "${realpathSync(directory)}" ]\n`);
-      chmodSync(binary, 0o755);
+      writeFakeBinary(binary, `#!/bin/sh\n[ "\$${inheritedName}" = "kept" ] && [ "\$ENCLAVIS_CONNECT_MODEL_ORIGIN" = "${surface.modelOrigin}" ] && [ "\$ENCLAVIS_CONNECT_TOKEN" = "test-pass" ] && [ "\$PI_CODING_AGENT_DIR" = "${directory}" ] && [ "\$(/bin/pwd -P)" = "${realpathSync(directory)}" ]\n`);
       process.env[inheritedName] = "kept";
       const adapter = createPiAdapter({ agentDir: directory });
       await expect(adapter.runCanary({ installation: { ...installation(join(directory, "models.json")), binaryPath: binary }, surface, grantToken: "test-pass", budgetMs: 5_000 }, "model")).resolves.toMatchObject({ ran: true });
