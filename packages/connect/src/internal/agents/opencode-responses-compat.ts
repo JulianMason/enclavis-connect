@@ -34,6 +34,9 @@ export const needsChatCompatibility = (provider: string, path: string, request: 
   return path === "/v1/messages" && identity !== "anthropic" && identity !== "claude" && !/anthropic/i.test(endpoint);
 };
 
+/** OpenRouter takes Anthropic cache marks on Chat content parts and at the top of the request; other Chat upstreams are not known to. */
+export const takesCacheMarks = (endpoint: string): boolean => { try { return new URL(endpoint).hostname === "openrouter.ai"; } catch { return false; } };
+
 export const responseContent = (value: WireValue | undefined): string => {
   if (isWireText(value)) return value;
   if (!isWireArray(value)) return "";
@@ -313,11 +316,15 @@ export const rewriteWhole = (rewriter: ModelStreamRewriter, body: string): strin
 const chatIndex = (value: WireValue | undefined): number => isWireNumber(value) && Number.isInteger(value) && value >= 0 ? value : 0;
 
 /** Convert the interoperable Anthropic Messages subset Claude Code sends into Chat Completions. */
-export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject => {
+export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMarks = false): WireObject => {
   const messages: WireValue[] = [];
+  // A cache mark rides on the Chat part made from its block; where Chat has no part for the block, the mark goes.
+  const marked = (part: WireObject, block: WireObject): WireObject => keepCacheMarks && block.cache_control !== undefined ? { ...part, cache_control: block.cache_control } : part;
+  const isMarked = (part: WireObject): boolean => part.cache_control !== undefined;
   const system = asked.system;
   const systemText = responseContent(system);
-  if (systemText.length > 0) messages.push({ role: "system", content: systemText });
+  const systemParts = isWireArray(system) ? system.flatMap((block) => isWireObject(block) && isWireText(block.text) ? [marked({ type: "text", text: block.text }, block)] : []) : [];
+  if (systemText.length > 0) messages.push({ role: "system", content: systemParts.some(isMarked) ? systemParts : systemText });
   const turns = isWireArray(asked.messages) ? asked.messages : [];
   for (const turn of turns) {
     if (!isWireObject(turn)) continue;
@@ -337,8 +344,8 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
       if (!isWireObject(candidate)) continue;
       const block = candidate;
       const image = messagesImage(block);
-      if (image !== undefined) parts.push(image);
-      else if (block.type === "text" && isWireText(block.text)) { text.push(block.text); parts.push({ type: "text", text: block.text }); }
+      if (image !== undefined) parts.push(marked(image, block));
+      else if (block.type === "text" && isWireText(block.text)) { text.push(block.text); parts.push(marked({ type: "text", text: block.text }, block)); }
       else if (block.type === "thinking" && isWireText(block.thinking)) thought.push(block.thinking);
       else if (block.type === "redacted_thinking") continue;
       else if (block.type === "tool_use" && isWireText(block.id) && isWireText(block.name)) calls.push({ id: block.id, type: "function", function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) } });
@@ -346,7 +353,9 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
         const shown = chatParts(block.content, messagesImage);
         const output = shown === undefined ? undefined : toolOutput(shown);
         if (output !== undefined) parts.push(...output.images);
-        results.push({ role: "tool", tool_call_id: block.tool_use_id, content: output?.text ?? (responseContent(block.content) || JSON.stringify(block.content ?? "")) });
+        const content = output?.text ?? (responseContent(block.content) || JSON.stringify(block.content ?? ""));
+        const part = marked({ type: "text", text: content }, block);
+        results.push({ role: "tool", tool_call_id: block.tool_use_id, content: isMarked(part) ? [part] : content });
       }
       else throw new Error("unsupported Anthropic content block");
     }
@@ -359,9 +368,10 @@ export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject 
     // retained as a distinct user message so it cannot be mistaken for a
     // tool result by an OpenAI-compatible upstream.
     messages.push(...results);
-    if (calls.length === 0 && (text.length > 0 || images)) messages.push({ role, content: images ? parts : text.join(""), ...reasoning });
+    if (calls.length === 0 && (text.length > 0 || images)) messages.push({ role, content: images || parts.some(isMarked) ? parts : text.join(""), ...reasoning });
   }
   const converted: WireObject = { model: asked.model, stream: true, messages };
+  if (keepCacheMarks && asked.cache_control !== undefined) converted.cache_control = asked.cache_control;
   if (isWireNumber(asked.max_tokens)) converted.max_tokens = asked.max_tokens;
   if (isWireArray(asked.tools)) converted.tools = asked.tools.map((value) => {
     if (!isWireObject(value)) throw new Error("invalid Anthropic tool declaration");

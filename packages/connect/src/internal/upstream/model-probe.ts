@@ -137,7 +137,7 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       if (secret !== undefined) {
         if (geminiApi) { headers.set("x-goog-api-key", secret); headers.set("x-goog-api-client", "enclavis-connect/0.1"); }
         else if (anthropicApi) { headers.set("x-api-key", secret); headers.set("anthropic-version", "2023-06-01"); }
-        else if (subscription === "claude") { headers.set("authorization", `Bearer ${secret}`); headers.set("anthropic-version", "2023-06-01"); headers.set("anthropic-beta", "oauth-2025-04-20,extended-cache-ttl-2025-04-11"); for (const [name, value] of Object.entries(claudeOAuthIdentity)) headers.set(name, value); headers.set("x-claude-code-session-id", randomUUID()); headers.set("x-client-request-id", randomUUID()); }
+        else if (subscription === "claude") { headers.set("authorization", `Bearer ${secret}`); headers.set("anthropic-version", "2023-06-01"); headers.set("anthropic-beta", "oauth-2025-04-20"); for (const [name, value] of Object.entries(claudeOAuthIdentity)) headers.set(name, value); headers.set("x-claude-code-session-id", randomUUID()); headers.set("x-client-request-id", randomUUID()); }
         else headers.set("authorization", `Bearer ${secret}`);
         if (subscription === "codex") { headers.set("originator", "codex-tui"); headers.set("user-agent", codexUserAgent()); if (identity?.accountId !== undefined) headers.set("chatgpt-account-id", identity.accountId); }
       }

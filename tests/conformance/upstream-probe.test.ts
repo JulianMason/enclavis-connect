@@ -50,7 +50,7 @@ describe("the outbound model check", () => {
       expect(server.requests[1]).toMatchObject({ path: "/v1/models?client_version=0.170.1", authorization: "Bearer codex-token", accountId: "acct-123", originator: "codex-tui" });
       expect(server.requests[1]?.userAgent).toContain("codex-tui/0.170.1");
       await expect(probe.listModels(`${server.origin}/v1`, "claude-token", { credentialKind: "api_key", subscriptionProfile: "claude_subscription" })).resolves.toEqual(["qwen2.5:7b-instruct"]);
-      expect(server.requests[2]).toMatchObject({ path: "/v1/models", authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20,extended-cache-ttl-2025-04-11", claudeIdentity: "true" });
+      expect(server.requests[2]).toMatchObject({ path: "/v1/models", authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20", claudeIdentity: "true" });
     } finally { await server.close(); }
   });
 

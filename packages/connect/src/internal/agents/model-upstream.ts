@@ -104,9 +104,9 @@ const supportsConnectionDialect = (connection: ModelConnectionRow, path: string)
 
 type SubscriptionKind = "codex" | "claude";
 
-/** The betas a Claude subscription call needs, after any the agent asked for itself. */
+/** The betas a Claude subscription call needs, after any the agent asked for itself. The 1 hour cache needs none since August 2025. */
 const claudeSubscriptionBetas = (asked: string | undefined): string =>
-  [...new Set([...(asked ?? "").split(",").map((beta) => beta.trim()).filter(Boolean), "oauth-2025-04-20", "extended-cache-ttl-2025-04-11"])].join(",");
+  [...new Set([...(asked ?? "").split(",").map((beta) => beta.trim()).filter(Boolean), "oauth-2025-04-20"])].join(",");
 
 const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined =>
   connection.subscriptionProfile === "codex_subscription"
