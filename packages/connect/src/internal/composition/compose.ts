@@ -321,7 +321,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     agent = startedAgent;
     lifetime.own("harness endpoint", () => startedAgent.close());
-    const credentialsWarmed = warmModelCredentials(database.database, credentials);
+    // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
+    void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.
@@ -367,8 +368,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       .then(() => recoverAttachSkills(ownerAgentAccess, packages, database.database))
       .catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })))
       .then(() => registrationsChanged())
-      .catch(() => undefined)
-      .then(() => credentialsWarmed);
+      .catch(() => undefined);
     lifetime.own("start recovery", () => settledAfterStart);
     lifetime.started();
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
