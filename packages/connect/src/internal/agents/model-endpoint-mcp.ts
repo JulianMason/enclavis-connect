@@ -20,16 +20,13 @@ import {
   asks,
   toolNamed,
   refuses,
-  maximumCallsAtOnce,
   headers,
   send,
   readBody,
+  retryLater,
   type AuthenticatedPrincipal,
   type ModelEndpointOptions,
 } from "./model-endpoint-primitives.js";
-
-/** The calls Connect is carrying to a source or a model right now, shared by every door that opens one. */
-export interface CallSlots { carrying: number }
 
 /** One MCP message that has passed the door: its caller is known and still current. */
 export interface McpCallV1 {
@@ -43,11 +40,10 @@ export interface McpCallV1 {
 }
 
 type McpDoorOptions = Pick<ModelEndpointOptions, "database" | "catalogue" | "artifacts" | "witness" | "observeExternalMcpHandshake"> & {
-  readonly slots: CallSlots;
   readonly origin: () => string;
 };
 
-export const createMcpDoor = ({ database, catalogue, artifacts, witness, observeExternalMcpHandshake, slots, origin }: McpDoorOptions) => {
+export const createMcpDoor = ({ database, catalogue, artifacts, witness, observeExternalMcpHandshake, origin }: McpDoorOptions) => {
   /**
    * The owner's own name for each tool source.
    *
@@ -62,8 +58,12 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
 
   const answerPost = async ({ request, response, principal, attachment, token, watchedStagingCredential, stopped }: McpCallV1): Promise<void> => {
     let message: unknown;
-    try { message = JSON.parse(await readBody(request)) as unknown; }
+    try { message = JSON.parse(await readBody(request, response)) as unknown; }
     catch (error) {
+      if (error instanceof EndpointRefusal && error.status === 503) {
+        send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: error.plain } }, retryLater(error.status));
+        return;
+      }
       const unread = error instanceof EndpointRefusal
         ? "Connect accepts a message of at most 1 MiB. Send a larger tool in parts: save_tool with stage: true for each part, then once without stage."
         : "Connect could not read that message.";
@@ -143,13 +143,6 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
       });
       return;
     }
-    // A tool call holds a socket to the source while it runs, exactly as a
-    // model call does, so the same bound answers both.
-    if (slots.carrying >= maximumCallsAtOnce) {
-      send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }, { "retry-after": "1" });
-      return;
-    }
-    slots.carrying += 1;
     const stream = elicitations.open(principalKey, request, response, headers, version, principal.budgetMs);
     let gone = false;
     response.once("close", () => { gone = true; });
@@ -203,7 +196,6 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
       const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
       answer = { status: 200, value: { jsonrpc: "2.0", id: errorId, error: { code: -32603, message: "Connect could not complete this tool operation." } } };
     } finally {
-      slots.carrying -= 1;
       if (requestKey !== undefined && openRequests.get(requestKey) === open) openRequests.delete(requestKey);
     }
     // A listing proves only that the agent can reach Connect and discover

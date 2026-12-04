@@ -1,4 +1,5 @@
 import { type IncomingMessage, type ServerResponse } from "node:http";
+import { getHeapStatistics } from "node:v8";
 import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
@@ -102,24 +103,6 @@ const upstreamTimeoutMs = 180_000;
 const streamIdleMs = 120_000;
 /** How often a call in flight looks again at whether it still has authority. */
 const grantWatchMs = 250;
-/**
- * How many model calls Connect carries at once.
- *
- * One pass may start any number of calls, and each held call holds a socket to
- * the upstream and memory here. A bound means a careless or hostile agent
- * slows itself down rather than the daemon.
- */
-// Measured with 64 slow streamed calls at once: each added about 1 MiB and none failed, but past 32 the p99 SQLite write wait rose from 13 ms to 56 ms.
-const maximumCallsAtOnce = 32;
-/**
- * How many requests this endpoint reads at once.
- *
- * A request is counted before its body is read, because a model request may
- * be 32 MiB and the cost of holding it starts long before the call it asks for
- * is admitted. A call holds its count until its answer ends, so the bodies
- * being read keep 32 places beside the calls being carried.
- */
-const maximumRequestsAtOnce = maximumCallsAtOnce + 32;
 /** A read from the credential store that takes longer than this is a read that has stalled. */
 const credentialReadMs = 10_000;
 /** Claude Code validates this name locally before it ever calls a gateway. */
@@ -182,35 +165,63 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return presented.every((key) => key === presented[0]) ? presented[0] : undefined;
 };
 
-const readBody = (request: IncomingMessage, maximumBytes = 1024 * 1024): Promise<string> => new Promise((resolve, reject) => {
+/**
+ * The request bytes this daemon holds at one moment, across every request.
+ *
+ * A body is held from its first byte until its answer ends, because the parsed
+ * request lives for the whole call. The bound is memory, not a count: many
+ * small calls run side by side, and only a body that would pass this budget
+ * is refused, with a hint to ask again.
+ *
+ * Measured on Node 24 with 1 MiB and 30 MiB bodies, each held byte costs about
+ * 2 bytes of V8 heap and 4 to 5 bytes of resident memory. An eighth of the heap
+ * limit keeps a full budget under a third of the heap, so the daemon cannot run
+ * out of heap from bodies, and the bound follows the machine's memory.
+ */
+const bodyBudgetBytes = Math.floor(getHeapStatistics().heap_size_limit / 8);
+let heldBodyBytes = 0;
+
+const readBody = (request: IncomingMessage, response: ServerResponse, maximumBytes = 1024 * 1024): Promise<string> => new Promise((resolve, reject) => {
   const chunks: Buffer[] = [];
   let read = 0;
   let refused = false;
+  const release = (): void => { heldBodyBytes -= read; read = 0; chunks.length = 0; };
+  const refuse = (refusal: EndpointRefusal): void => { refused = true; release(); request.resume(); reject(refusal); };
+  if (response.closed) { reject(new Error("the caller went away")); return; }
+  response.once("close", () => { refused = true; release(); });
   request.on("data", (chunk: Buffer) => {
     // Counted as it arrives. Measuring the whole body again for every piece
     // would let a caller who sends one byte at a time spend this daemon's time
     // in proportion to the square of what they sent.
     if (refused) return;
+    if (read + chunk.byteLength > maximumBytes) { refuse(new EndpointRefusal(413, `Connect accepts requests up to ${maximumBytes / (1024 * 1024)} MiB.`, "invalid_request")); return; }
+    if (heldBodyBytes + chunk.byteLength > bodyBudgetBytes) { refuse(new EndpointRefusal(503, "Connect is holding as much as it can. Ask again in a moment.", "too_many_calls")); return; }
     read += chunk.byteLength;
-    if (read > maximumBytes) { refused = true; request.resume(); reject(new EndpointRefusal(413, `Connect accepts requests up to ${maximumBytes / (1024 * 1024)} MiB.`, "invalid_request")); return; }
+    heldBodyBytes += chunk.byteLength;
     chunks.push(chunk);
   });
   request.on("end", () => {
+    if (refused) return;
     // Read once, at the end, and only if it is text. Decoding as it arrives
     // would put a replacement character where a malformed byte was, and Connect
     // would send the upstream a request the agent never wrote.
     try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
     catch { reject(new Error("the request was not valid text")); }
+    chunks.length = 0;
   });
   request.on("error", reject);
 });
 
+/** The wait a caller is told when the body budget is full. */
+const retryLater = (status: number): Readonly<Record<string, string>> => status === 503 ? { "retry-after": "1" } : {};
+
 /**
  * Refuses work that outlives the time it was given.
  *
- * A call slot is held for as long as the work inside it runs. Anything that can
- * hang, including a read from the credential store, must therefore have an end,
- * or one stalled call would hold a slot for the life of the daemon.
+ * A call holds its socket and its request body for as long as the work inside
+ * it runs. Anything that can hang, including a read from the credential store,
+ * must therefore have an end, or one stalled call would hold them for the life
+ * of the daemon.
  */
 const beforeDeadline = async <T>(work: Promise<T>, ms: number, refusal: EndpointRefusal): Promise<T> => {
   let timer: NodeJS.Timeout | undefined;
@@ -314,8 +325,6 @@ export {
   upstreamTimeoutMs,
   streamIdleMs,
   grantWatchMs,
-  maximumCallsAtOnce,
-  maximumRequestsAtOnce,
   credentialReadMs,
   claudeLocalModelAlias,
   affinityPattern,
@@ -326,6 +335,7 @@ export {
   failure,
   bearer,
   readBody,
+  retryLater,
   beforeDeadline,
   waitForRoom,
   relayedPaths,

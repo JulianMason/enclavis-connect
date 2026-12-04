@@ -19,37 +19,22 @@ import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, toolPath, maximumRequestBytes, upstreamTimeoutMs, maximumRequestsAtOnce, headers, send, failure, bearer, readBody, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, toolPath, maximumRequestBytes, upstreamTimeoutMs, headers, send, failure, bearer, readBody, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
-import { createMcpDoor, type CallSlots } from "./model-endpoint-mcp.js";
+import { createMcpDoor } from "./model-endpoint-mcp.js";
 import { createModelCall } from "./model-call.js";
 import { createUpstreamForward } from "./model-upstream.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
-  const slots: CallSlots = { carrying: 0 };
-  let reading = 0;
   const { hostedModels, hostedModelNamed, relayHostedModel } = createHostedModelRelay(enclavis, witness);
-  const mcp = createMcpDoor({ database, catalogue, artifacts, witness, observeExternalMcpHandshake, slots, origin: () => origin });
+  const mcp = createMcpDoor({ database, catalogue, artifacts, witness, observeExternalMcpHandshake, origin: () => origin });
 
   const forward = createUpstreamForward({ database, credentials, oauth, grants });
-  const modelCall = createModelCall({ database, grants, modelDelivery, artifacts, witness, forward, slots, relayHostedModel });
+  const modelCall = createModelCall({ database, grants, modelDelivery, artifacts, witness, forward, relayHostedModel });
 
   const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, async (request, response) => {
-    // Counted here, before a single byte of the body is read. A caller who
-    // opens more requests than this endpoint will serve is told so straight
-    // away rather than after Connect has held a megabyte for each of them.
-    if (reading >= maximumRequestsAtOnce) { send(response, 503, failure("Connect is reading as many requests as it can. Ask again in a moment.", "too_many_calls"), { "retry-after": "1" }); return; }
-    reading += 1;
-    let requestFinished = false;
-    let responseFinished = false;
-    const releaseReading = (): void => { if (requestFinished && responseFinished) reading -= 1; };
-    const finishRequest = (): void => { if (!requestFinished) { requestFinished = true; releaseReading(); } };
-    request.once("end", finishRequest);
-    request.once("error", finishRequest);
-    request.once("close", finishRequest);
-    response.once("close", () => { responseFinished = true; releaseReading(); });
     void (async () => {
       // Only the address this endpoint listens on may reach it. A page in a
       // browser that resolves some other name to this port is not this endpoint.
@@ -74,7 +59,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (await answerSignIn(request, response, askedUrl, origin, database)) return;
       // A webhook trigger: a signed call from a program on this Mac starts a built tool run, under the rules of a schedule.
       const webhook = /^\/webhooks\/([0-9a-f-]{36})$/.exec(path);
-      if (webhook !== null) { const body = request.method === "POST" ? await readBody(request).catch(() => undefined) : undefined; const answer = body === undefined ? { status: request.method === "POST" ? 413 : 405, message: request.method === "POST" ? "Send a JSON body of at most 64 KiB." : "Send a POST." } : await receiveWebhook(database, credentials, webhook[1]!, request.headers, body); send(response, answer.status, { message: answer.message }); return; }
+      if (webhook !== null) {
+        if (request.method !== "POST") { send(response, 405, { message: "Send a POST." }); return; }
+        const body = await readBody(request, response).catch((error: unknown) => error instanceof EndpointRefusal && error.status === 503 ? error : undefined);
+        if (typeof body !== "string") { send(response, body === undefined ? 413 : 503, { message: body?.plain ?? "Send a JSON body of at most 64 KiB." }, retryLater(body?.status ?? 413)); return; }
+        const answer = await receiveWebhook(database, credentials, webhook[1]!, request.headers, body);
+        send(response, answer.status, { message: answer.message });
+        return;
+      }
       const ticketedArtifact = /^\/artifacts\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{43})$/.exec(path);
       if (ticketedArtifact !== null && request.method === "GET") {
         if (!redeemArtifactTicket(ticketedArtifact[2], ticketedArtifact[1], artifacts)) { send(response, 401, failure("This artifact link is invalid or expired.", "invalid_grant")); return; }
@@ -171,8 +163,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const upstreamPath = relayedPaths[path] ?? (geminiCall === undefined ? undefined : path);
       if (upstreamPath !== undefined && request.method === "POST") {
         let asked: ReturnType<typeof parseWireObject>;
-        try { asked = parseWireObject(JSON.parse(await readBody(request, maximumRequestBytes))); }
-        catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
+        try { asked = parseWireObject(JSON.parse(await readBody(request, response, maximumRequestBytes))); }
+        catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind), retryLater(error.status)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (geminiCall !== undefined) asked = { ...asked, model: geminiCall.model, stream: geminiCall.method === "streamGenerateContent" };
         const normalized = geminiCall === undefined ? normalizeModelRequest(path, asked) : { model: geminiCall.model };
@@ -185,9 +177,6 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     })().catch((error) => { if (!response.headersSent) send(response, error instanceof ModelInvocationConflictError ? 409 : 500, failure(error instanceof ModelInvocationConflictError ? "That idempotency key was already used for different model input." : "Connect could not answer that.", error instanceof ModelInvocationConflictError ? "invocation_conflict" : "internal")); else if (!response.writableEnded) response.destroy(); });
   });
   server.headersTimeout = 10_000;
-  // Loopback, one owner, a handful of agents. A caller opening more sockets
-  // than this is not doing work this endpoint exists for.
-  server.maxConnections = 128;
   server.requestTimeout = upstreamTimeoutMs + 20_000;
   server.maxHeadersCount = 64;
   // The address an agent was attached to comes first, so a restart leaves every

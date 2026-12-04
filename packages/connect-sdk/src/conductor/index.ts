@@ -32,7 +32,6 @@ export type ConductorRequest = {
   /** A JSON value the program reads as `input`, for a built tool's arguments. */
   readonly input?: unknown
   readonly timeoutMs?: number
-  readonly maxToolCalls?: number
   readonly maxOutputBytes?: number
 }
 
@@ -133,7 +132,7 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
         const execute = host[operation]
         return execute === undefined ? [] : [[operation, call(operation, execute)]]
       })) },
-      limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
+      limits: { timeoutMs: request.timeoutMs, maxOutputBytes: request.maxOutputBytes },
     })
     const plain = operations.filter((operation) => !stepOperations.has(operation) && host[operation] !== undefined).map((operation) => `${operation}: tools.catalogue.${operation}, `).join("")
     const catalogue = host.step === undefined && host.data === undefined && host.emit === undefined ? "const catalogue = tools.catalogue;\n"

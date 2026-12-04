@@ -87,7 +87,7 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
   }
   if (path === "/oauth/register") {
     if (request.method !== "POST") { refuse(response, 405, "invalid_request", "Send a POST."); return true; }
-    const asked = jsonOf(await readBody(request).catch(() => ""));
+    const asked = jsonOf(await readBody(request, response).catch(() => ""));
     const registered = registerOAuthClient(database, asked);
     if ("error" in registered) { refuse(response, 400, registered.error, registered.description); return true; }
     const { client } = registered;
@@ -134,7 +134,7 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
   }
   if (path === "/oauth/token") {
     if (request.method !== "POST") { refuse(response, 405, "invalid_request", "Send a POST."); return true; }
-    const form = new URLSearchParams(await readBody(request).catch(() => ""));
+    const form = new URLSearchParams(await readBody(request, response).catch(() => ""));
     const client = findOAuthClient(database, form.get("client_id"));
     if (client === undefined) { refuse(response, 401, "invalid_client", "Connect does not know this app. Sign in again."); return true; }
     if (form.get("grant_type") === "refresh_token") {
@@ -157,7 +157,7 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
   }
   if (path === "/oauth/revoke") {
     if (request.method !== "POST") { refuse(response, 405, "invalid_request", "Send a POST."); return true; }
-    const form = new URLSearchParams(await readBody(request).catch(() => ""));
+    const form = new URLSearchParams(await readBody(request, response).catch(() => ""));
     const client = findOAuthClient(database, form.get("client_id"));
     if (client === undefined) { refuse(response, 401, "invalid_client", "Connect does not know this app."); return true; }
     const token = form.get("token");

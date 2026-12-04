@@ -88,7 +88,6 @@ export interface LocalCatalogueOptions {
 /** The largest answer this build can hand back whole, as canonical JSON. */
 const maximumInlineBytes = 256 * 1024;
 const maximumRequestIdLength = 128;
-const maximumConductorToolCalls = 100;
 const maximumConductorOutputBytes = maximumInlineBytes;
 /** A small fixed page makes an attached agent's catalogue reads predictable. */
 const searchPageSize = 50;
@@ -572,7 +571,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (conductorRuntime === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE)) : failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE);
       const { runConductor } = conductorRuntime;
       const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true), recheck: checkOnce });
-      const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
+      const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxOutputBytes: maximumConductorOutputBytes }, {
         ...http,
         propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
         proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),
