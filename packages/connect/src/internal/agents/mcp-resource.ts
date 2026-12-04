@@ -7,6 +7,7 @@ import { proposalFrom } from "../../catalogue/built-tools.js";
 import { missingText, type LocatedToolV1 } from "../../catalogue/tool-path.js";
 import { TOOL_API, TOOL_APPS } from "./tool-apps-guidance.js";
 import { supportedProtocolVersions } from "../upstream/mcp-client.js";
+import { connectNotice } from "./connect-notice.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -272,7 +273,9 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     // other is offered the newest, and an agent that cannot speak it stops.
     const asked = params.protocolVersion;
     const protocolVersion = negotiatedVersion(asked);
-    return result(id, { protocolVersion, capabilities: { tools: { listChanged: false }, events: {} }, serverInfo: { name: serverName, version: serverVersion } });
+    // Connect holds no stream open, so it cannot send tools/list_changed; a new session reads what changed.
+    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? []);
+    return result(id, { protocolVersion, capabilities: { tools: { listChanged: false }, events: {} }, serverInfo: { name: serverName, version: serverVersion }, instructions });
   }
   // A notification carries no identifier and expects no answer.
   if (id === undefined || id === null) return { status: 202 };
@@ -296,7 +299,8 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
   }
 
   if (method === "tools/list") {
-    return result(id, { tools: catalogueTools, nextCursor: undefined });
+    const { searchKinds } = connectNotice(await catalogue.reach?.(attachmentId) ?? []);
+    return result(id, { tools: catalogueTools.map((tool) => tool.name === "search" ? { ...tool, description: `${tool.description} ${searchKinds}` } : tool), nextCursor: undefined });
   }
 
   // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
