@@ -165,7 +165,7 @@ export const scanPastHistory = async (database: DatabaseSync, homes: PastHomes, 
       if (keys.has(key)) continue;
       keys.add(key);
       const folder = row.source.folder;
-      upsert.run(key, row.source.kind, row.source.agentId, row.source.locator, row.source.sessionHash ?? null, folder ?? null, row.source.general || folder === undefined ? null : projectKeyOf(folder), folder !== undefined && !existsSync(folder) ? 1 : 0, row.firstAt, row.lastAt, row.turns, row.tokens, row.chunks, row.size, row.skip);
+      upsert.run(key, row.source.kind, row.source.agentId, row.source.locator, row.source.sessionHash ?? null, folder ?? null, row.source.general || folder === undefined ? null : projectKeyOf(folder) ?? (existsSync(folder) ? null : folder), folder !== undefined && !existsSync(folder) ? 1 : 0, row.firstAt, row.lastAt, row.turns, row.tokens, row.chunks, row.size, row.skip);
     }
     for (const key of previous.keys()) if (!keys.has(key)) database.prepare("DELETE FROM memory_backfill_sources WHERE source_key = ?").run(key);
     database.exec("COMMIT");

@@ -13,25 +13,38 @@ export const memoryModeNamed = (value: unknown): MemorySessionMode | undefined =
 
 /* Text a harness adds to the person's message for the model, not said by the person. */
 export const harnessNotes = /<(system-reminder|environment_context|user_instructions|command-message|local-command-stdout)>[\s\S]*?<\/\1>/g;
-const folderNamed = /(?:working directory:\s*|<cwd>\s*)(\/[^\s<>"'`]+)/i;
+/*
+ * Where each harness states this session's folder. Codex sends a text part that is wholly an
+ * <environment_context> block, and a new one when the folder changes, so the latest counts.
+ * OpenCode and Claude Code open an environment section in their system prompt ahead of any
+ * project instructions, so the first counts. A path anywhere else is data.
+ */
+const contextPart = /^<environment_context>[\s\S]*<\/environment_context>$/;
+const contextFolder = /<cwd>\s*(\/[^<\n]*?)\s*<\/cwd>/;
+const systemFolder = /(?:<env>\s*|following environment:\s*-\s*primary\s+)working directory:[ \t]*(\/[^<\n]*?)[ \t]*$/im;
 export const sessionMarker = /\[(private|no memory) session\]/i;
 export const promptMarker = /^\[(private|no memory)\]|\[(private|no memory)\]$/i;
 const markerMode = (found: RegExpExecArray | null): MemorySessionMode | undefined => found === null ? undefined : /private/i.test(found[0]) ? "private" : "learn_only";
 
 /** Plain text parts only. Tool results, images, files and reasoning have other types and are left out. */
-const textOf = (content: WireValue | undefined): string => isWireText(content) ? content
-  : isWireArray(content) ? content.flatMap((part) => isWireObject(part) && (part.type === undefined || part.type === "text" || part.type === "input_text") && part.thought !== true && isWireText(part.text) ? [part.text] : []).join("\n")
-  : "";
+const textsOf = (content: WireValue | undefined): readonly string[] => isWireText(content) ? [content]
+  : isWireArray(content) ? content.flatMap((part) => isWireObject(part) && (part.type === undefined || part.type === "text" || part.type === "input_text") && part.thought !== true && isWireText(part.text) ? [part.text] : [])
+  : [];
+const textOf = (content: WireValue | undefined): string => textsOf(content).join("\n");
 
-/** The person's words in order and the project of the folder the harness names, read straight from any of the four dialects. */
-const promptOf = (asked: WireObject): { readonly humans: readonly string[]; readonly project: string | null } => {
+/**
+ * The person's words in order and the project of the folder the harness states, read straight
+ * from any of the four dialects. Project is undefined when this call states no folder.
+ */
+const promptOf = (asked: WireObject): { readonly humans: readonly string[]; readonly project: string | null | undefined } => {
   const listed: readonly WireValue[] = isWireArray(asked.messages) ? asked.messages : isWireArray(asked.input) ? asked.input : isWireText(asked.input) ? [{ role: "user", content: asked.input }] : isWireArray(asked.contents) ? asked.contents : [];
   const turns = listed.filter(isWireObject);
   const contentOf = (turn: WireObject): WireValue | undefined => turn.content ?? turn.parts;
   const said = turns.filter((turn) => turn.role === "user").map((turn) => textOf(contentOf(turn)));
   const setting = [asked.system, asked.instructions, isWireObject(asked.systemInstruction) ? asked.systemInstruction.parts : undefined, ...turns.filter((turn) => turn.role === "system" || turn.role === "developer").map(contentOf)].map(textOf);
-  const folder = [...setting, ...said].map((text) => folderNamed.exec(text)?.[1]).find((found) => found !== undefined)?.replace(/\/+$/, "");
-  return { humans: said.map((text) => text.replace(harnessNotes, "").trim()).filter((text) => text.length > 0), project: folder === undefined || folder.length === 0 ? null : projectKeyOf(folder) };
+  const folder = (turns.flatMap((turn) => textsOf(contentOf(turn))).map((text) => text.trim()).filter((text) => contextPart.test(text)).map((text) => contextFolder.exec(text)?.[1]).filter((found) => found !== undefined).at(-1)
+    ?? setting.map((text) => systemFolder.exec(text)?.[1]).find((found) => found !== undefined))?.replace(/\/+$/, "");
+  return { humans: said.map((text) => text.replace(harnessNotes, "").trim()).filter((text) => text.length > 0), project: folder === undefined ? undefined : folder.length === 0 ? null : projectKeyOf(folder) };
 };
 
 /** What Brain may do with one model call, worked out before it goes out. */
@@ -52,14 +65,17 @@ export interface MemoryCall {
  */
 export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: WireObject; readonly agentId: string; readonly sessionKey: string; readonly header: string | readonly string[] | undefined; readonly launched: MemorySessionMode | undefined }): MemoryCall | undefined => {
   try {
-    const { humans, project } = promptOf(call.asked);
+    const { humans, project: stated } = promptOf(call.asked);
     const sessionHash = sha256(call.sessionKey);
+    const session = readMemorySession(database, sessionHash);
+    // A call that states no folder, such as one after compaction, stays in its session's project.
+    const project = stated === undefined ? session?.project ?? null : stated;
     const place = { agentId: call.agentId };
     let mode: MemoryMode = call.agentId === memoryAgentId || !trustOn(database, "memory_learn", place) ? "private" : trustOn(database, "memory_use", place) ? "on" : "learn_only";
     mode = stricterMode(mode, call.launched);
     mode = stricterMode(mode, memoryModeNamed(typeof call.header === "string" ? call.header.trim().toLowerCase() : undefined));
     const marked = humans.map((text) => markerMode(sessionMarker.exec(text))).reduce<MemoryMode>((most, found) => stricterMode(most, found), "on");
-    const stuck = readMemorySession(database, sessionHash)?.mode;
+    const stuck = session?.mode;
     if (marked !== "on" && stricterMode(marked, stuck) !== stuck) {
       touchMemorySession(database, sessionHash, call.agentId, project, new Date().toISOString());
       setMemorySessionMode(database, sessionHash, marked);

@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 /**
@@ -62,9 +63,11 @@ const originOf = (commonDir: string): string | undefined => {
   return undefined;
 };
 
-const resolveKey = (folder: string): string => {
+const resolveKey = (folder: string): string | null => {
   let real: string;
-  try { real = realpathSync(folder); } catch { return folder; }
+  try { real = realpathSync(folder); } catch { return null; }
+  // The home folder and the root hold every project, so work started there belongs to none.
+  if (real === dirname(real) || real === realpathSync(homedir())) return null;
   const gitDir = gitDirOf(real);
   if (gitDir === undefined) return real;
   let common: string;
@@ -77,12 +80,13 @@ const resolveKey = (folder: string): string => {
 const keys = new Map<string, string>();
 /**
  * One project however a harness reaches it: the origin remote's repository, else the git
- * folder all its worktrees share, else the real folder. Read from a few small git files
- * once per folder, then from memory. No command runs and nothing goes over the network.
+ * folder all its worktrees share, else the real folder. Null for the home folder, the root
+ * and a folder that does not exist, so only general notes apply there. Read from a few small
+ * git files once per folder, then from memory. No command runs and nothing goes over the network.
  */
-export const projectKeyOf = (folder: string): string => {
-  let key = keys.get(folder);
-  if (key === undefined) { key = resolveKey(folder); keys.set(folder, key); }
+export const projectKeyOf = (folder: string): string | null => {
+  let key: string | null | undefined = keys.get(folder);
+  if (key === undefined) { key = resolveKey(folder); if (key !== null) keys.set(folder, key); }
   return key;
 };
 
