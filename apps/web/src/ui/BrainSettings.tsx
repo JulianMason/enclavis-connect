@@ -1,0 +1,91 @@
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { toast } from "sonner";
+
+import type { MemoryChangeV1, MemoryModeV1, MemoryReadV1 } from "../../../../packages/connect/src/contracts/memory-types";
+import { ControlTransportFailure } from "../product-control";
+import { Confirm } from "./AccountSheets";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
+import { Sheet } from "./Sheet";
+
+const MODES: readonly (readonly [MemoryModeV1, string])[] = [["on", "On"], ["learn_only", "Learn only"], ["private", "Private"]];
+const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
+const RAISE_REFUSED = "Only the Connect app on this Mac can raise the limit. You can lower it here.";
+
+/** Brain's settings over the page: each agent's mode, the daily spend limit, and Forget everything behind a confirm. */
+export function BrainSettings({ read, change, onClose }: { read: MemoryReadV1; change: (next: MemoryChangeV1) => Promise<void>; onClose: () => void }) {
+  const [wiping, setWiping] = useState(false);
+  const limit = read.spend.limitCents;
+  const [dollars, setDollars] = useState(limit === null ? "" : (limit / 100).toFixed(2));
+  const [refused, setRefused] = useState<string>();
+  const cents = Math.round(Number(dollars) * 100);
+  const fits = dollars.trim() !== "" && Number.isFinite(cents) && cents >= 1 && cents <= 100_000;
+  const unsaved = fits && cents !== limit;
+
+  const mode = (agentId: string, label: string, next: MemoryModeV1) => {
+    change({ op: "mode", agentId, mode: next }).then(() => toast(`${label}: ${MODES.find(([value]) => value === next)![1]}.`), (error: unknown) => toast(said(error)));
+  };
+  const spend = () => {
+    setRefused(undefined);
+    change({ op: "spend", cents }).then(() => toast(`Brain may spend ${(cents / 100).toFixed(2)} dollars a day.`), (error: unknown) => {
+      if (error instanceof ControlTransportFailure && error.code === "connect_window_required") setRefused(RAISE_REFUSED); else setRefused(said(error));
+    });
+  };
+  const wipe = async () => {
+    try { await change({ op: "forget_all" }); toast("Brain forgot everything."); onClose(); }
+    catch (error) { toast(said(error)); }
+  };
+
+  if (wiping) return createPortal(<Confirm title="Forget everything" say={`Brain forgets ${read.items.length === 1 ? "the one thing" : `all ${read.items.length.toLocaleString("en-GB")} things`} it knows. Your agents' sessions stay as they are, and Brain starts learning again from new work.`} act="Forget everything" keep="Keep it" onConfirm={wipe} onClose={() => setWiping(false)} />, document.body);
+  return createPortal(
+    <Sheet label="Brain settings" onClose={onClose}>
+      <div className="panel acct-sheet brain-sheet">
+        <div className="body-top"><h3>Brain settings</h3></div>
+        <div className="scroll">
+          <section>
+            <h2>Agents</h2>
+            <p className="line">On gives notes and learns. Learn only learns but gives no notes. Private does neither.</p>
+            {read.agents.length === 0 ? <p className="a-none">No agent is attached yet.</p> : (
+              <div className="list">
+                {read.agents.map((agent) => (
+                  <div key={agent.agentId} className="set">
+                    <span>{agent.label}<small>{agent.added === 0 ? "Taught nothing yet" : `Taught ${agent.added.toLocaleString("en-GB")}`}</small></span>
+                    <Select value={agent.mode} onValueChange={(next) => { const picked = MODES.find(([value]) => value === next); if (picked) mode(agent.agentId, agent.label, picked[0]); }}>
+                      <SelectTrigger className="sel" aria-label={`Brain for ${agent.label}`}><SelectValue /></SelectTrigger>
+                      <SelectContent>{MODES.map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          <section>
+            <h2>Daily spend</h2>
+            <div className="list">
+              <div className="set wrap">
+                <span>Brain may spend per day<small>Past this, Brain stops learning until tomorrow. Agents still get what it knows.</small></span>
+                <div className="sched-line">
+                  <span className="brain-dollar">$</span>
+                  <input className="sched-num" type="number" min={0.01} max={1000} step={0.01} inputMode="decimal" aria-label="Dollars per day" value={dollars} onChange={(event) => { setDollars(event.target.value); setRefused(undefined); }} />
+                  {unsaved ? <button type="button" className="btn sm main" onClick={spend}>Save</button> : null}
+                </div>
+                {refused ? <span className="changed brain-refused" role="alert">{refused}</span> : dollars.trim() !== "" && !fits ? <span className="changed quiet" role="status">Choose from $0.01 to $1,000.</span> : null}
+              </div>
+            </div>
+          </section>
+          <section>
+            <h2>Forget</h2>
+            <div className="list">
+              <div className="set">
+                <span>Forget everything<small>Brain keeps nothing it learned so far.</small></span>
+                <button type="button" className="btn sm danger" disabled={read.items.length === 0} onClick={() => setWiping(true)}>Forget everything</button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div className="note-acts acct-foot"><button type="button" className="btn" onClick={onClose}>Done</button></div>
+      </div>
+    </Sheet>,
+    document.body,
+  );
+}

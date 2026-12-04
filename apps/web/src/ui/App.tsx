@@ -17,6 +17,8 @@ import type { CommunityReadV1 } from "../../../../packages/connect/src/contracts
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
 import type { TrustReadV1 } from "../../../../packages/connect/src/contracts/trust-types";
+import type { MemoryControl } from "./Brain";
+import type { MemoryReadV1 } from "../../../../packages/connect/src/contracts/memory-types";
 import { Connect } from "./Connect";
 import type { ModelSwitch } from "./ModelList";
 import type { AccountNote } from "./Account";
@@ -245,6 +247,10 @@ export function App() {
     change: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },
     readOnly: async (agentId, connectionIds) => { for (const connectionId of connectionIds) await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope: "read", names: [] } }); },
   }), [transport]);
+  const memory = useMemo<MemoryControl>(() => ({
+    read: async (search) => transport.action<MemoryReadV1>({ schema: "connect.control.v1", actionId: "memory.read", operation: "query", input: search ? { search } : {} }),
+    change: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "memory.change", operation: "commit", input: { ...change } }); },
+  }), [transport]);
   const exportDiagnostics = useCallback(() => {
     if (status === null) return;
     const daemon = status.product.daemon;
@@ -427,7 +433,7 @@ export function App() {
     {SCENARIOS || projection ? <HoldProvider value={holds}>
     <div className="shell" style={outage ? { display: "none" } : undefined}>
       <div className={`stage app-stage${still ? " still" : ""}`}>
-        <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onPlanLimits={SCENARIOS ? undefined : planLimits} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onUsageShare={SCENARIOS ? undefined : transport.shareUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
+        <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onPlanLimits={SCENARIOS ? undefined : planLimits} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onUsageShare={SCENARIOS ? undefined : transport.shareUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} memory={SCENARIOS ? undefined : memory} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
         {signIn ? (
           <Confirm key={signIn.requestId} title="Sign in request" say={`${signIn.name} asks to use your tools.${signIn.uses.length ? "" : " It can use no tools yet."}`} act="Allow" keep="Deny" onConfirm={() => answerSignIn(signIn, true)} onKeep={() => void answerSignIn(signIn, false)} onClose={() => setHiddenSignIns((hidden) => [...hidden, signIn.requestId])}>
             {signIn.uses.length ? <div className="list sign-in-uses">{signIn.uses.map((use) => <div key={use.label} className="set"><span>{use.label}</span><small>{use.access}</small></div>)}</div> : null}
