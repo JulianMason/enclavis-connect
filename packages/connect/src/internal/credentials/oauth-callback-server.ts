@@ -36,7 +36,8 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
       if (code) callback.code = code;
       if (error) callback.error = error;
       const outcome = await operations.completeByState(callback);
-      const status = outcome.status === "succeeded" ? 200 : outcome.status === "authorization_pending" ? 202 : outcome.status === "effect_unknown" ? 502 : 400;
+      // The browser asked well when the token address refused or did not answer: that is the provider's failure, not a bad request.
+      const status = outcome.status === "succeeded" ? 200 : outcome.status === "authorization_pending" ? 202 : outcome.status === "effect_unknown" || outcome.status === "failed" && outcome.reason === "exchange_failed" ? 502 : 400;
       response.writeHead(status, { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "referrer-policy": "no-referrer" });
       response.end(status === 200 ? "<!doctype html><title>Connect</title><p>Authorization completed. You can close this window.</p>" : "<!doctype html><title>Connect</title><p>Authorization was not completed. Return to Connect.</p>");
       void onOutcome(outcome).catch(() => undefined);
