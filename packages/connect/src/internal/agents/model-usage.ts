@@ -52,6 +52,56 @@ const providerErrorCode = (connection: ModelConnectionRow, path: string, body: s
   } catch { return undefined; }
 };
 
+/** Limits the providers name for the whole account, project or plan, not for one model: OpenAI's
+ *  quota and spend codes, Codex's plan limit and Anthropic's spend limit. Their other 429s are
+ *  per model, as their rate limit pages say. */
+const accountLimits = new Set(["insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded", "usage_limit_reached", "enforced_spend_limit_reached"]);
+
+/** Text an agent may read: no keys, tokens, account or organization ids, mail or network addresses, and at most 600 characters. */
+const withoutSecrets = (text: string): string => {
+  const plain = text
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi, "[address]")
+    .replace(/\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b/g, "[address]")
+    .replace(/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g, "[address]")
+    .replace(/\[?\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b\]?|\[?\b(?:[0-9a-f]{1,4}:)+:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?\]?/gi, "[address]")
+    .replace(/\b(?:localhost|[\w-]+(?:\.[\w-]+)*\.(?:internal|local|lan|corp|home))(?::\d+)?\b/gi, "[address]")
+    .replace(/\bBearer\s+[\w.~+/=-]{8,}/g, "Bearer [hidden]")
+    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*|\bAIza[\w-]{20,}|\bya29\.[\w-]+/g, "[hidden]")
+    .replace(/\b(?:sk|pk|rk|key|sess|org|proj|acct|user|cus|sub)[-_](?=[\w-]*\d)[\w-]{12,}/gi, "[hidden]")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "[hidden]")
+    .replace(/\b(?=[\w+/=]*\d)(?=[\w+/=]*[A-Za-z])[\w+/=]{24,}/g, "[hidden]")
+    .replace(/\b\d{10,}\b/g, "[hidden]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length <= 600 ? plain : `${plain.slice(0, 600).replace(/\s+\S*$/, "")}...`;
+};
+
+/**
+ * What a provider said when it refused a call, read from the error shape of OpenAI, Anthropic or
+ * Gemini, and whether its limit covers the whole account rather than the one model. A plan sold
+ * as a subscription is limited as one. The words go to an agent only through withoutSecrets.
+ */
+const providerRefusal = (connection: ModelConnectionRow, body: string): { readonly said?: ModelConversionFailure; readonly accountLimited: boolean } => {
+  let value: WireValue | undefined;
+  try { value = parseWireValue(JSON.parse(body)); } catch { value = undefined; }
+  const top = Array.isArray(value) ? value[0] : value;
+  const error = isWireObject(top) ? isWireObject(top.error) ? top.error : top : undefined;
+  const details = error !== undefined && isWireObject(error.details) ? error.details : undefined;
+  const word = (field: WireValue | undefined): string | undefined => isWireText(field) && /^[\w.-]{1,64}$/.test(field) && withoutSecrets(field) === field ? field : undefined;
+  const code = word(details?.error_code) ?? word(error?.code);
+  const type = word(error?.type) ?? word(error?.status);
+  const message = error !== undefined && isWireText(error.message) ? error.message.trim() : "";
+  return {
+    ...(message.length === 0 ? {} : { said: { type: type ?? "provider_error", ...(code === undefined ? {} : { code }), message } }),
+    accountLimited: limitsAccount(connection, [code, type]),
+  };
+};
+
+const limitsAccount = (connection: ModelConnectionRow, names: readonly (string | undefined)[]): boolean =>
+  connection.subscriptionProfile === "codex_subscription" || connection.subscriptionProfile === "claude_subscription"
+  || names.some((name) => name !== undefined && accountLimits.has(name));
+
 const providerRequestId = (headers: Readonly<Record<string, string>>): string | undefined => {
   const value = headers["x-request-id"] ?? headers["request-id"];
   return value !== undefined && value.length > 0 && value.length <= 256 && /^[\x21-\x7e]+$/.test(value) ? value : undefined;
@@ -165,4 +215,7 @@ export {
   usageFromBody,
   codexFailureStatus,
   codexFailureEvidence,
+  providerRefusal,
+  limitsAccount,
+  withoutSecrets,
 };

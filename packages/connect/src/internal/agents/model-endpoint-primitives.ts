@@ -141,6 +141,17 @@ const sendArtifact = (response: ServerResponse, artifacts: ArtifactStore | undef
 
 const failure = (message: string, type: string): { error: { message: string; type: string } } => ({ error: { message, type } });
 
+const anthropicErrorTypes: Readonly<Record<number, string>> = { 400: "invalid_request_error", 401: "authentication_error", 402: "billing_error", 403: "permission_error", 404: "not_found_error", 409: "conflict_error", 413: "request_too_large", 429: "rate_limit_error", 500: "api_error", 504: "timeout_error", 529: "overloaded_error" };
+const geminiErrorStatuses: Readonly<Record<number, string>> = { 400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 409: "ABORTED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE", 504: "DEADLINE_EXCEEDED" };
+
+/** A provider's refusal in the error shape of the dialect the agent spoke, as each provider documents it. */
+const providerFailure = (spoke: "openai" | "messages" | "gemini", status: number, said: { readonly message: string; readonly type: string; readonly code?: string }, retryAfterMs: number | undefined): object =>
+  spoke === "messages"
+    ? { type: "error", error: { type: anthropicErrorTypes[status] ?? (status >= 500 ? "api_error" : "invalid_request_error"), message: said.message } }
+    : spoke === "gemini"
+      ? { error: { code: status, message: said.message, status: geminiErrorStatuses[status] ?? (status >= 500 ? "INTERNAL" : "FAILED_PRECONDITION") } }
+      : { error: { message: said.message, type: said.type, ...(said.code === undefined ? {} : { code: said.code }), ...(retryAfterMs === undefined ? {} : { retry_after_ms: retryAfterMs }) } };
+
 /** A refusal this endpoint decided on, with the words the agent is given. */
 class EndpointRefusal extends Error {
   constructor(readonly status: number, readonly plain: string, readonly kind: string, readonly dispatch: OutboundDispatchState = "possibly_sent") {
@@ -339,6 +350,7 @@ export {
   sendRaw,
   sendArtifact,
   failure,
+  providerFailure,
   bearer,
   readBody,
   retryLater,
