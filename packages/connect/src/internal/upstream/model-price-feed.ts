@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isSea } from "node:sea";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackgroundClock } from "../background-clock.js";
 import { readPriceFeed, storeModelPrices, storedPriceRevision } from "../persistence/model-prices.js";
@@ -10,8 +11,12 @@ const feedUrl = "https://models.dev/api.json";
  * Fetches public model prices from models.dev when the daemon starts and every six hours after.
  * The request carries nothing but the revision Connect holds, so an unchanged document is not
  * sent again. A failed fetch keeps the last good prices; stop ends a fetch in flight.
+ * A daemon run from source with ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED=off never fetches and prices
+ * from the copy built in, so tests and scratch runs stay off the network. The release build is a
+ * single executable, where isSea() is true, so the setting does nothing there.
  */
 export const startModelPriceFeed = (clock: BackgroundClock, db: DatabaseSync): void => {
+  if (!isSea() && process.env.ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED === "off") return;
   const ending = new AbortController();
   let fetching: Promise<void> | undefined;
   const fetchOnce = async (): Promise<void> => {

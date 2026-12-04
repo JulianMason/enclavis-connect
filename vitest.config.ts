@@ -14,5 +14,6 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    env: { ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off" },
   },
 });

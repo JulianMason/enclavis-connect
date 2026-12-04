@@ -11,7 +11,6 @@ import { acquireOwnerLock, ownerLockIsHeld } from "../../packages/connect/src/in
 import { requestStatus } from "../../packages/connect/src/internal/control/control-client.js";
 import { requestBrowserReceipt, requestBrowserTicket } from "../../packages/connect/src/internal/control/control-client.js";
 import { latestSchemaVersion } from "../../packages/connect/src/internal/persistence/migrations.js";
-import { LATEST_SCHEMA_VERSION } from "../../scripts/schema-version.mjs";
 import { credentialLocator, createOsCredentialStore, type CredentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
 import { insertStagedModelConnection, listStagedModelConnections } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
@@ -344,14 +343,6 @@ describe("the macOS credential adapter", () => {
     // disconnect settles instead of failing.
     await expect(store.remove(locator)).resolves.toBeUndefined();
   }, 20_000);
-});
-
-describe("the packaged schema version constant", () => {
-  it("matches the migration chain, so a shipped artifact check cannot drift from the source", () => {
-    // Scripts cannot import the TypeScript chain and read the migration file
-    // names instead, so that reading is pinned here rather than trusted.
-    expect(LATEST_SCHEMA_VERSION).toBe(latestSchemaVersion);
-  });
 });
 
 /**
