@@ -38,9 +38,12 @@ const problemOf = (kind: string, paused: boolean): string => {
 
 const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined, backfill: MemoryBackfillChoicesV1 | undefined): Promise<MemoryReadV1> => {
   const snapshot = await agents.snapshot({});
-  const words = search?.trim().toLowerCase() || null;
+  // SQLite's lower() folds ASCII letters only, so the search folds case here, the same way for every script.
+  const fold = (text: string): string => text.normalize("NFKC").toUpperCase().toLowerCase();
+  const words = fold(search?.trim() ?? "");
   // SAFETY: the named columns of memory_items.
-  const rows = database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin FROM memory_items WHERE state = 'active' AND (?1 IS NULL OR instr(lower(text), ?1) > 0 OR instr(lower(topic), ?1) > 0) ORDER BY happened_at DESC, id DESC").all(words) as Row[];
+  const rows = (database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin FROM memory_items WHERE state = 'active' ORDER BY happened_at DESC, id DESC").all() as Row[])
+    .filter((row) => words === "" || fold(row.text).includes(words) || fold(row.topic).includes(words));
   const items = rows.map((row): MemoryItemV1 => ({
     id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectLabelOf(row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
     agents: (JSON.parse(row.agent_ids_json) as string[]).map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })), origin: row.origin,
