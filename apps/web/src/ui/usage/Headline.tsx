@@ -1,7 +1,7 @@
 import { count, listed, money } from "../../data/say";
 import { Read } from "../charts";
 import type { UsageGroupV1 } from "../../../../../packages/connect/src/contracts/usage-types";
-import { TokenReads } from "./rows";
+import { Count, TokenReads } from "./rows";
 import { ESTIMATED, number } from "./words";
 
 /** The period in figures: what was spent, what plan use was worth, the calls and what the cache saved, then the tokens
@@ -22,7 +22,7 @@ export function Headline({ totals }: { readonly totals: UsageGroupV1 }) {
       <Read label="Cache savings" value={totals.cacheSavingsUsd.value === undefined ? "None" : money(totals.cacheSavingsUsd.value)} under={totals.cachedInputTokens.value ? "Cached input at its lower price" : "Nothing read from cache"} />
     </div>
     <TokenReads totals={totals} />
-    {totals.totalTokens.value ? <p className="a-note token-sum">{number(totals.totalTokens.value)} tokens in all</p> : null}
+    {totals.totalTokens.value ? <p className="a-note token-sum"><Count value={totals.totalTokens.value} /> tokens in all</p> : null}
     {parts.length || totals.unpricedCalls ? <p className="a-note estimate-note">
       {parts.length ? <><em className="said estimate">{ESTIMATED}</em> {`Covers ${listed(parts)}.`} </> : null}
       {totals.unpricedCalls ? `${count(totals.unpricedCalls, "call has", "calls have")} no known price. ${totals.unpricedCalls === 1 ? "It is" : "They are"} not in these figures.` : null}
