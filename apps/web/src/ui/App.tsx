@@ -108,6 +108,7 @@ export function App() {
       // ponytail: integrations reads only its first page, because the list holds thousands of entries. Ask the owner per search when more are needed.
       for (let more = true; more;) {
         const page = await transport.action<PackageSourceSearchResultV1>({ schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input: { source, query: "", limit: 20, offset: found.length } });
+        if (page.unavailable === true) throw new Error(`${source} unavailable`);
         found.push(...page.results);
         more = source === "executor" && page.results.length > 0 && found.length < page.total;
       }

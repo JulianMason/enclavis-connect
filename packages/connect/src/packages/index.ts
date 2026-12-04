@@ -26,7 +26,8 @@ export interface PackageSourceSearchItemV1 {
   };
   readonly attribution?: Readonly<Record<string, string>>;
 }
-export type PackageSourceSearchResultV1 = Readonly<{ readonly schema: "PackageSourceSearchResultV1"; readonly source: PackageSourceSearchV1["source"]; readonly results: readonly PackageSourceSearchItemV1[]; readonly total: number; readonly sourceRevision: string }>;
+/** `unavailable` is set when an outside list, such as Integrations.sh, could not be reached; the call still answers, with no results. */
+export type PackageSourceSearchResultV1 = Readonly<{ readonly schema: "PackageSourceSearchResultV1"; readonly source: PackageSourceSearchV1["source"]; readonly results: readonly PackageSourceSearchItemV1[]; readonly total: number; readonly sourceRevision: string; readonly unavailable?: true }>;
 
 /** The one public owner for immutable Package revisions and installation state. */
 export interface Packages {
