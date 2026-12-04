@@ -178,10 +178,11 @@ describe("bounded observer and owned-process I/O", () => {
 
   it("marks cleanup that needs SIGKILL as failed and non-clean", async () => {
     const scope = createLifecycleScope({ label: "SIGKILL escalation", deadlineMs: absoluteDeadline(undefined, 2_000, "SIGKILL escalation"), cleanupMs: 100, handleSignals: false });
-    const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM',()=>{}); setInterval(()=>{},1000)"], { stdio: "ignore", label: "SIGKILL escalation child" });
+    const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
+    const ready = join(root, "ready.txt");
+    const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM',()=>{}); require('node:fs').writeFileSync(process.argv[1],'READY\\n'); setInterval(()=>{},1000)", ready], { stdio: "ignore", label: "SIGKILL escalation child" });
     try {
-      await new Promise<void>((resolve) => child.once("spawn", () => resolve()));
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await waitForMarker(ready, 5_000);
       scope.register("SIGKILL escalation child", () => terminateOwnedChild(child, { label: "SIGKILL escalation child", gracefulMs: 25, hardMs: 100 }));
       const outcome = await scope.cancel(new Error("force cleanup"));
       expect(outcome.failures).toHaveLength(1);
@@ -189,6 +190,7 @@ describe("bounded observer and owned-process I/O", () => {
       expect(settlementHealthy(outcome)).toBe(false);
     } finally {
       await terminateOwnedChild(child, { label: "SIGKILL escalation child", gracefulMs: 100, hardMs: 100 }).catch(() => undefined);
+      removeOwnedDirectory(root, "enclavis-connect-lifecycle-");
     }
   });
 
@@ -218,8 +220,8 @@ describe("bounded observer and owned-process I/O", () => {
     const signalMarker = join(marker, "signal.txt");
     const scope = createLifecycleScope({ label: "signal lifecycle", deadlineMs: absoluteDeadline(undefined, 2_000, "signal lifecycle"), cleanupMs: 500, handleSignals: false });
     try {
-      const command = runOwnedCommand(process.execPath, ["-e", "process.on('SIGTERM',()=>require('node:fs').writeFileSync(process.argv[1],'term')); setInterval(()=>{},1000)", signalMarker], { label: "scope command", timeoutMs: 1_000, gracefulMs: 50, hardMs: 200, stdio: "ignore", scope }).catch((value) => value);
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      const command = runOwnedCommand(process.execPath, ["-e", "const fs=require('node:fs'); process.on('SIGTERM',()=>fs.writeFileSync(process.argv[1],'term')); fs.writeFileSync(process.argv[1],'READY\\n'); setInterval(()=>{},1000)", signalMarker], { label: "scope command", timeoutMs: 1_000, gracefulMs: 50, hardMs: 200, stdio: "ignore", scope }).catch((value) => value);
+      await waitForMarker(signalMarker, 5_000);
       await scope.cancel(new Error("synthetic SIGTERM"));
       const error = await command;
       expect(error).toMatchObject({ code: "ERR_BOUNDED_CANCELLED", label: "scope command" });
@@ -234,12 +236,12 @@ describe("bounded observer and owned-process I/O", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-groups-"));
     const firstMarker = join(root, "first.txt");
     const secondMarker = join(root, "second.txt");
-    const childCode = "const fs=require('node:fs'); process.on('SIGTERM',()=>{fs.writeFileSync(process.argv[1],'term'); process.exit(0)}); setInterval(()=>{},1000);";
+    const childCode = "const fs=require('node:fs'); process.on('SIGTERM',()=>{fs.writeFileSync(process.argv[1],'term'); process.exit(0)}); fs.writeFileSync(process.argv[1],'READY\\n'); setInterval(()=>{},1000);";
     const scope = createLifecycleScope({ label: "separate descendant groups", deadlineMs: absoluteDeadline(undefined, 2_000, "separate descendant groups"), cleanupMs: 500, handleSignals: false });
     try {
       const first = runOwnedCommand(process.execPath, ["-e", childCode, firstMarker], { label: "first descendant group", timeoutMs: 1_000, gracefulMs: 100, hardMs: 200, stdio: "ignore", scope }).catch((value) => value);
       const second = runOwnedCommand(process.execPath, ["-e", childCode, secondMarker], { label: "second descendant group", timeoutMs: 1_000, gracefulMs: 100, hardMs: 200, stdio: "ignore", scope }).catch((value) => value);
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await Promise.all([waitForMarker(firstMarker, 5_000), waitForMarker(secondMarker, 5_000)]);
       await scope.cancel(new Error("cancel separate groups"));
       await expect(first).resolves.toMatchObject({ code: "ERR_BOUNDED_CANCELLED" });
       await expect(second).resolves.toMatchObject({ code: "ERR_BOUNDED_CANCELLED" });
@@ -266,12 +268,18 @@ describe("bounded observer and owned-process I/O", () => {
 
 
   it("shuts down an owned Chrome observer child with SIGTERM then SIGKILL", async () => {
-    const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore", label: "Chrome observer test child" });
-    await new Promise<void>((resolve) => child.once("spawn", () => resolve()));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const result = await terminateOwnedChild(child, { label: "Chrome observer test child", gracefulMs: 25, hardMs: 100 });
-    expect(result.escalated).toBe(true);
-    expect(child.exitCode === null && child.signalCode === null).toBe(false);
+    const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
+    const ready = join(root, "ready.txt");
+    const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], 'READY\\n'); setInterval(() => {}, 1000)", ready], { stdio: "ignore", label: "Chrome observer test child" });
+    try {
+      await waitForMarker(ready, 5_000);
+      const result = await terminateOwnedChild(child, { label: "Chrome observer test child", gracefulMs: 25, hardMs: 100 });
+      expect(result.escalated).toBe(true);
+      expect(child.exitCode === null && child.signalCode === null).toBe(false);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) await terminateOwnedChild(child, { label: "Chrome observer test child", gracefulMs: 100, hardMs: 100 }).catch(() => undefined);
+      removeOwnedDirectory(root, "enclavis-connect-lifecycle-");
+    }
   });
 
   it("enforces the npx smoke hard deadline and cleans its owned acceptance root", async () => {
@@ -332,9 +340,10 @@ describe("bounded observer and owned-process I/O", () => {
     const pidMarker = join(acceptance, "pid.txt");
     const signalMarker = join(acceptance, "signal.txt");
     const descendantCode = termResistant
-      ? "const fs=require('node:fs'); process.on('SIGTERM',()=>fs.writeFileSync(process.argv[1],'term')); setInterval(()=>{},1000)"
-      : "const fs=require('node:fs'); process.on('SIGTERM',()=>{fs.writeFileSync(process.argv[1],'term'); setTimeout(()=>{fs.appendFileSync(process.argv[1],':graceful'); process.exit(0)},40)}); setInterval(()=>{},1000)";
-    const childCode = `const { spawn } = require('node:child_process'); const fs = require('node:fs'); const descendant = spawn(process.execPath, ['-e', ${JSON.stringify(descendantCode)}, process.argv[2]], { detached: false, stdio: 'ignore' }); descendant.unref(); fs.writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => process.exit(0), 100);`;
+      ? "const fs=require('node:fs'); process.on('SIGTERM',()=>fs.writeFileSync(process.argv[1],'term')); fs.writeFileSync(process.argv[1],'READY\\n'); setInterval(()=>{},1000)"
+      : "const fs=require('node:fs'); process.on('SIGTERM',()=>{fs.writeFileSync(process.argv[1],'term'); setTimeout(()=>{fs.appendFileSync(process.argv[1],':graceful'); process.exit(0)},40)}); fs.writeFileSync(process.argv[1],'READY\\n'); setInterval(()=>{},1000)";
+    // The child exits once the descendant's SIGTERM handler is in place; the command's 1-second timeout bounds that wait.
+    const childCode = `const { spawn } = require('node:child_process'); const fs = require('node:fs'); const descendant = spawn(process.execPath, ['-e', ${JSON.stringify(descendantCode)}, process.argv[2]], { detached: false, stdio: 'ignore' }); descendant.unref(); fs.writeFileSync(process.argv[1], String(process.pid)); (function waitForDescendant() { fs.existsSync(process.argv[2]) && fs.readFileSync(process.argv[2], 'utf8').includes('READY') ? process.exit(0) : setTimeout(waitForDescendant, 10); })();`;
     try {
       const error = await runOwnedCommand(process.execPath, ["-e", childCode, pidMarker, signalMarker], { label: "successful descendant child", timeoutMs: 1_000, gracefulMs: 120, hardMs: 250, stdio: "ignore" }).catch((value) => value);
       expect(error.message).toContain("owned process group remained");
