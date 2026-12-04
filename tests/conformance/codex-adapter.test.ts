@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
@@ -22,6 +22,7 @@ import { createCodexAdapter } from "../../packages/connect/src/internal/agents/a
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 /**
  * The Codex adapter, against Codex's own file and Codex's own binary.
@@ -86,8 +87,7 @@ const temporary = (name: string): string => {
 const fakeCodex = (version: string): string => {
   const folder = temporary("connect-codex-bin-");
   const binary = join(folder, "codex");
-  writeFileSync(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli ${version}"; exit 0; fi\nexit 0\n`);
-  chmodSync(binary, 0o755);
+  writeFakeBinary(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli ${version}"; exit 0; fi\nexit 0\n`);
   return folder;
 };
 
@@ -113,8 +113,7 @@ describe("the Codex configuration Connect writes", () => {
     const home = temporary("connect-codex-home-");
     const binaryDirectory = temporary("connect-codex-bin-");
     const binary = join(binaryDirectory, "codex");
-    writeFileSync(binary, '#!/bin/sh\nprintf \'Bearer grant-secret api_key=upstream-secret\\n\' >&2\nexit 7\n');
-    chmodSync(binary, 0o755);
+    writeFakeBinary(binary, '#!/bin/sh\nprintf \'Bearer grant-secret api_key=upstream-secret\\n\' >&2\nexit 7\n');
     writeFileSync(join(home, "config.toml"), "model = \"small\"\n", { mode: 0o600 });
     const adapter = createCodexAdapter({ searchPath: binaryDirectory, home });
     const installation = await adapter.detect();
@@ -533,8 +532,7 @@ const codexDriver = (): string => {
     'process.exit(0);',
   ].join("\n"));
   const binary = join(folder, "codex");
-  writeFileSync(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
-  chmodSync(binary, 0o755);
+  writeFakeBinary(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
   return folder;
 };
 

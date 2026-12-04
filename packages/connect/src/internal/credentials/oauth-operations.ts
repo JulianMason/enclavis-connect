@@ -355,6 +355,9 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     });
   };
 
+  // A sign in again writes over the grant a live connection uses, and the store swaps it whole. Left alone after
+  // a failure or crash it is the old grant or the complete new one, so only a new connection's grant is removed.
+  const servesConnection = (grantLocator: string): boolean => database.prepare("SELECT 1 FROM model_connections WHERE credential_locator = ? AND lifecycle_state <> 'staging' UNION ALL SELECT 1 FROM tool_connections WHERE credential_locator = ? AND lifecycle_state <> 'staging'").get(grantLocator, grantLocator) !== undefined;
   let owner: OAuthOperations;
   const expireAuthorization = async (operationId: string, early = false): Promise<void> => {
     const row = rowFor(database, operationId);
@@ -435,7 +438,6 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     // as effect_unknown and removes any unusable local token material.
     const fenced = Number(database.prepare("UPDATE oauth_operations SET lifecycle_state = 'dispatching', updated_at = ? WHERE operation_id = ? AND lifecycle_state = 'pending_callback'").run(now().toISOString(), row.operationId).changes);
     if (fenced !== 1) return await status(row.operationId);
-    // A sign in again keeps the grant it would replace until its new one is written, so a refused exchange leaves it working.
     let writing = false;
     try {
       const grant = await exchange({ kind: "authorization_code", subscriptionProfile: row.subscriptionProfile, tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId, ...(privateState.clientSecret === undefined ? {} : { clientSecret: privateState.clientSecret }), redirectUri: privateState.redirectUri, code: callback.code, codeVerifier: privateState.codeVerifier, state: privateState.state });
@@ -453,7 +455,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       return await status(row.operationId);
     } catch (error) {
       try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* the durable fence remains */ }
-      if (writing) try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
+      if (writing && !servesConnection(row.grantLocator)) try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
       // A decoded HTTP rejection is a definite failure. A timeout, socket
       // loss or process interruption may have reached the provider, so it
       // remains fenced instead of receiving an unsafe automatic retry.
@@ -496,7 +498,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       }
       nextDevicePoll.delete(operationId);
       try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* the durable fence remains */ }
-      if (writing) try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
+      if (writing && !servesConnection(row.grantLocator)) try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
       const known =error instanceof KnownOAuthExchangeFailure;
       if (code === "expired_token") mark(operationId, "expired", undefined, ["dispatching"]);
       else mark(operationId, known ? "failed" : "effect_unknown", !known ? "effect_unknown" : code === "access_denied" ? "provider_denied" : "exchange_failed", ["dispatching"]);
@@ -727,10 +729,10 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
             // No automatic retry after a possibly-dispatched token request. An
             // interrupted refresh keeps its grant: the next call tries once with
             // the saved refresh token, and the provider ends the grant if a lost
-            // answer had rotated it. An interrupted sign in never settled, so its
-            // new grant goes.
+            // answer had rotated it. An interrupted first sign in never settled, so
+            // its new grant goes; a sign in again keeps the grant its connection uses.
             if (current.operationLocator) try { await credentials.remove({ kind: "oauth_operation", account: current.operationLocator }); } catch { /* retry cleanup later */ }
-            if (current.grantLocator && current.operationKind !== "refresh") try { await credentials.remove({ kind: "oauth_grant", account: current.grantLocator }); } catch { /* retry cleanup later */ }
+            if (current.grantLocator && current.operationKind !== "refresh" && !servesConnection(current.grantLocator)) try { await credentials.remove({ kind: "oauth_grant", account: current.grantLocator }); } catch { /* retry cleanup later */ }
             mark(current.operationId, "effect_unknown", "effect_unknown", ["dispatching"]);
           }
         });

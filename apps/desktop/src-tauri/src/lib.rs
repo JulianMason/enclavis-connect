@@ -4,6 +4,7 @@ const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test fe
 mod authorization;
 mod control_client;
 mod deep_link;
+mod health_watch;
 mod input_gate;
 mod notify;
 mod presence;
@@ -407,6 +408,7 @@ pub fn run() {
                 if let Some(action) = c0_action {
                     if let Err(error) = service_state::run_lifecycle(&handle, action) { eprintln!("Connect lifecycle failed; showing the diagnostic window: {error}"); }
                 }
+                if let (true, Ok(socket)) = (starts, socket_path()) { health_watch::watch(&socket, || service_state::restart_silent_service(&handle)); }
             });
             Ok(())
         })

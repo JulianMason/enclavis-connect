@@ -1,10 +1,11 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createKimiAdapter } from "../../packages/connect/src/internal/agents/adapters/kimi.js";
 import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
 import type { AgentInstallationV1, AgentLaunchEnvironmentRequestV1, CanaryRequestV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "kimi-for-test", toolUrl: "http://127.0.0.1:43123/mcp", toolKey: "invoke" };
 const installation = (configPath = "/tmp/kimi/mcp.json"): AgentInstallationV1 => ({ agentId: "kimi-code", displayName: "Kimi Code", binaryPath: "/usr/bin/kimi", binaryVersion: "0.34.0", configPath, supported: true });
@@ -48,7 +49,7 @@ describe("Kimi Code adapter", () => {
   it("hands its MCP bearer pass to the real canary child only", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-kimi-adapter-")); roots.push(root);
     const binary = join(root, "kimi");
-    writeFileSync(binary, '#!/bin/sh\n[ "$ENCLAVIS_CONNECT_TOKEN" = "canary-pass" ] || exit 1\nprintf ok\n'); chmodSync(binary, 0o755);
+    writeFakeBinary(binary, '#!/bin/sh\n[ "$ENCLAVIS_CONNECT_TOKEN" = "canary-pass" ] || exit 1\nprintf ok\n');
     const adapter = createKimiAdapter({ home: root });
     const request: CanaryRequestV1 = { installation: { ...installation(join(root, "mcp.json")), binaryPath: binary }, surface, grantToken: "canary-pass", budgetMs: 5_000 };
     await expect(adapter.runCanary(request, "model")).resolves.toMatchObject({ ran: true });
@@ -56,7 +57,7 @@ describe("Kimi Code adapter", () => {
 
   it("detects the current Kimi Code 0.34.x line", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-kimi-adapter-")); roots.push(root);
-    const binary = join(root, "kimi"); writeFileSync(binary, "#!/bin/sh\nprintf '0.34.0\\n'\n"); chmodSync(binary, 0o755);
+    const binary = join(root, "kimi"); writeFakeBinary(binary, "#!/bin/sh\nprintf '0.34.0\\n'\n");
     const adapter = createKimiAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "kimi-code", binaryPath: binary, binaryVersion: "0.34.0", supported: true, configPath: join(root, "mcp.json") });
   });

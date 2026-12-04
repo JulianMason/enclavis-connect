@@ -4,12 +4,21 @@ import type { DatabaseSync } from "node:sqlite";
 import { findOAuthClient, passForSignedInApp, refreshSignedInApp, registerOAuthClient, signOutApp } from "../persistence/oauth-client-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { signedInAppAgentId } from "./external-mcp-client.js";
-import { readBody, send } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, readBody, retryLater, send } from "./model-endpoint-primitives.js";
 
 /** An OAuth error in the shape an OAuth client reads (RFC 6749 section 5.2). */
 const refuse = (response: ServerResponse, status: number, error: string, description: string): void => send(response, status, { error, error_description: description });
 
 const jsonOf = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
+
+/** The body, or undefined once the caller has its answer: a busy Connect is 503 with a time to ask again, not a bad request. */
+const bodyOf = async (request: IncomingMessage, response: ServerResponse): Promise<string | undefined> => {
+  try { return await readBody(request, response); } catch (error) {
+    if (error instanceof EndpointRefusal) send(response, error.status, { error: error.status === 503 ? "temporarily_unavailable" : "invalid_request", error_description: error.plain }, retryLater(error.status));
+    else refuse(response, 400, "invalid_request", "Connect could not read that request.");
+    return undefined;
+  }
+};
 
 interface SignInRequest { readonly requestId: string; readonly clientId: string; readonly name: string; readonly redirectUri: string; readonly state: string | null; readonly codeChallenge: string; readonly expiresAtMs: number; answer?: "allowed" | "denied" }
 interface SignInCode { readonly clientId: string; readonly redirectUri: string; readonly codeChallenge: string; readonly expiresAtMs: number }
@@ -87,9 +96,10 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
   }
   if (path === "/oauth/register") {
     if (request.method !== "POST") { refuse(response, 405, "invalid_request", "Send a POST."); return true; }
-    const asked = jsonOf(await readBody(request, response).catch(() => ""));
-    const registered = registerOAuthClient(database, asked);
-    if ("error" in registered) { refuse(response, 400, registered.error, registered.description); return true; }
+    const body = await bodyOf(request, response);
+    if (body === undefined) return true;
+    const registered = registerOAuthClient(database, jsonOf(body));
+    if ("error" in registered) { send(response, registered.retryAfterSeconds === undefined ? 400 : 503, { error: registered.error, error_description: registered.description }, registered.retryAfterSeconds === undefined ? {} : { "retry-after": String(registered.retryAfterSeconds) }); return true; }
     const { client } = registered;
     send(response, 201, { client_id: client.clientId, client_id_issued_at: Math.floor(Date.parse(client.createdAt) / 1000), client_name: client.name, redirect_uris: client.redirectUris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
     return true;
@@ -134,7 +144,9 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
   }
   if (path === "/oauth/token") {
     if (request.method !== "POST") { refuse(response, 405, "invalid_request", "Send a POST."); return true; }
-    const form = new URLSearchParams(await readBody(request, response).catch(() => ""));
+    const body = await bodyOf(request, response);
+    if (body === undefined) return true;
+    const form = new URLSearchParams(body);
     const client = findOAuthClient(database, form.get("client_id"));
     if (client === undefined) { refuse(response, 401, "invalid_client", "Connect does not know this app. Sign in again."); return true; }
     if (form.get("grant_type") === "refresh_token") {
@@ -157,7 +169,9 @@ export const answerSignIn = async (request: IncomingMessage, response: ServerRes
   }
   if (path === "/oauth/revoke") {
     if (request.method !== "POST") { refuse(response, 405, "invalid_request", "Send a POST."); return true; }
-    const form = new URLSearchParams(await readBody(request, response).catch(() => ""));
+    const body = await bodyOf(request, response);
+    if (body === undefined) return true;
+    const form = new URLSearchParams(body);
     const client = findOAuthClient(database, form.get("client_id"));
     if (client === undefined) { refuse(response, 401, "invalid_client", "Connect does not know this app."); return true; }
     const token = form.get("token");

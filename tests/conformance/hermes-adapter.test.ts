@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHermesAdapter } from "../../packages/connect/src/internal/agents/adapters/hermes.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const surface: ConnectSurfaceV1 = {
   modelOrigin: "http://127.0.0.1:43121",
@@ -55,8 +56,7 @@ describe("Hermes adapter", () => {
   it("detects the installed supported binary without trusting its name", async () => {
     const { root } = fixture();
     const binary = join(root, "hermes");
-    writeFileSync(binary, "#!/bin/sh\nprintf 'Hermes Agent v0.11.0\\n'\n");
-    chmodSync(binary, 0o755);
+    writeFakeBinary(binary, "#!/bin/sh\nprintf 'Hermes Agent v0.11.0\\n'\n");
     const adapter = createHermesAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "hermes", binaryPath: binary, binaryVersion: "0.11.0", configPath: join(root, "config.yaml"), supported: true });
   });

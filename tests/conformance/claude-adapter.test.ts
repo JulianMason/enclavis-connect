@@ -22,6 +22,7 @@ import { createClaudeAdapter } from "../../packages/connect/src/internal/agents/
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 /**
  * The Claude Code adapter, against Claude Code's own files and its own binary.
@@ -113,8 +114,7 @@ const fakeClaude = (version: string): string => {
     'process.exit(0);',
   ].join("\n"));
   const binary = join(folder, "claude");
-  writeFileSync(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
-  chmodSync(binary, 0o755);
+  writeFakeBinary(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
   return folder;
 };
 

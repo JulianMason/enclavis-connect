@@ -1,16 +1,17 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 import { createKiloAdapter } from "../../packages/connect/src/internal/agents/adapters/kilo.js";
 import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43129", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "model-for-test", toolUrl: "http://127.0.0.1:43129/mcp", toolKey: "invoke" };
 const roots: string[] = [];
 const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "enclavis-connect-kilo-test-")); roots.push(root);
-  const binary = join(root, "kilo"); writeFileSync(binary, "#!/bin/sh\nprintf '7.4.23\\n'\n"); chmodSync(binary, 0o755);
+  const binary = join(root, "kilo"); writeFakeBinary(binary, "#!/bin/sh\nprintf '7.4.23\\n'\n");
   const installation = { agentId: "kilo-code", displayName: "Kilo Code", binaryPath: binary, binaryVersion: "7.4.23", configPath: join(root, "kilo.json"), supported: true } satisfies AgentInstallationV1;
   return { root, installation };
 };

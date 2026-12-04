@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGrokAdapter } from "../../packages/connect/src/internal/agents/adapters/grok.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -68,7 +69,7 @@ describe("Grok Build adapter", () => {
   it("accepts the current Grok Build 1.x line and refuses pre-release builds", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-grok-adapter-")); roots.push(root);
     const binary = join(root, "grok");
-    writeFileSync(binary, '#!/bin/sh\ncase "$1" in version) printf "grok 1.0.5\\n" ;; *) printf "grok 0.1.0\\n" ;; esac\n'); chmodSync(binary, 0o755);
+    writeFakeBinary(binary, '#!/bin/sh\ncase "$1" in version) printf "grok 1.0.5\\n" ;; *) printf "grok 0.1.0\\n" ;; esac\n');
     const adapter = createGrokAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "grok-build", binaryPath: binary, binaryVersion: "1.0.5", supported: true, configPath: join(root, "config.toml") });
   });

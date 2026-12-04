@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDroidAdapter } from "../../packages/connect/src/internal/agents/adapters/droid.js";
 import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -42,14 +43,14 @@ describe("Droid adapter", () => {
   });
 
   it("detects only the documented supported version line", async () => {
-    const f = fixture(); const binary = join(f.root, "droid"); writeFileSync(binary, "#!/bin/sh\nprintf 'Droid 0.36.0\\n'\n"); chmodSync(binary, 0o755);
+    const f = fixture(); const binary = join(f.root, "droid"); writeFakeBinary(binary, "#!/bin/sh\nprintf 'Droid 0.36.0\\n'\n");
     const adapter = createDroidAdapter({ searchPath: f.root, settingsPath: f.settings, mcpPath: f.mcp });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "droid", binaryPath: binary, binaryVersion: "0.36.0", supported: true });
     expect(existsSync(join(f.root, ".factory", "settings.json"))).toBe(false);
   });
 
   it("uses the documented FACTORY_HOME override when no explicit home is supplied", async () => {
-    const f = fixture(); const binary = join(f.root, "droid"); writeFileSync(binary, "#!/bin/sh\nprintf 'Droid 0.36.0\\n'\n"); chmodSync(binary, 0o755); const previous = process.env.FACTORY_HOME; process.env.FACTORY_HOME = f.root;
+    const f = fixture(); const binary = join(f.root, "droid"); writeFakeBinary(binary, "#!/bin/sh\nprintf 'Droid 0.36.0\\n'\n"); const previous = process.env.FACTORY_HOME; process.env.FACTORY_HOME = f.root;
     try {
       const adapter = createDroidAdapter({ searchPath: f.root });
       await expect(adapter.detect()).resolves.toMatchObject({ configPath: f.settings });
@@ -83,7 +84,7 @@ describe("Droid adapter", () => {
       '  }',
       '});',
     ].join("\n"));
-    writeFileSync(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`); chmodSync(binary, 0o755);
+    writeFakeBinary(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
     const adapter = createDroidAdapter({ settingsPath: f.settings, mcpPath: f.mcp });
     const report = await adapter.runCanary?.({ installation: { ...f.installation, binaryPath: binary }, surface: { ...surface, toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "test", connectionGeneration: 1, resourceKind: "tool", operationKey: "read" }, catalogueRevision: 1, input: {} } }, grantToken: "test-pass", budgetMs: 5_000 }, "tool");
     expect(report).toMatchObject({ ran: true });
