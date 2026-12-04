@@ -14,35 +14,69 @@ export interface MemoryModel {
   readonly blended: number;
   readonly output: number;
 }
-/** Asks one model one question through Connect's own door and gives back the answer text. */
-export type BrainAsk = (model: string, system: string, user: string) => Promise<string>;
+/** Asks one model one question through Connect's own door and gives back the answer text, at most maxTokens long when given. */
+export type BrainAsk = (model: string, system: string, user: string, maxTokens?: number) => Promise<string>;
 
 /** A refusal from Connect's door or the provider, kept apart from a model that answered badly. */
 export class BrainCallFailed extends Error {
   constructor(readonly status: number) { super(`Brain's model call ended with ${status}`); this.name = "BrainCallFailed"; }
 }
+/** The next call could pass the owner's daily spend, or its answer was cut at what was left of it. Brain stops for today; nothing failed. */
+export class SpendReached extends Error { constructor() { super("Brain's daily spend is used up"); this.name = "SpendReached"; } }
+
+const messagesOf = (system: string, user: string) => [{ role: "system", content: system }, { role: "user", content: user }];
 
 /**
  * Brain's calls go through the same door as a harness's, under its own pass,
  * so routing, Pause, the owner's limits, prices and Usage treat them alike.
  */
-export const brainAsk = (origin: () => string, pass: () => string): BrainAsk => async (model, system, user) => {
+export const brainAsk = (origin: () => string, pass: () => string): BrainAsk => async (model, system, user, maxTokens) => {
   // The shipped daemon runs without a JIT, where fetch cannot work, so this uses Connect's own client. The door's own request clock bounds the call.
-  const response = await sendOutbound({
+  const send = (bound: Record<string, number>) => sendOutbound({
     url: `${origin()}/v1/chat/completions`,
     method: "POST",
     proxy: "direct",
     headers: { "content-type": "application/json", authorization: `Bearer ${pass()}` },
-    body: JSON.stringify({ model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+    body: JSON.stringify({ model, stream: false, messages: messagesOf(system, user), ...bound }),
     timeoutMs: doorRequestTimeoutMs,
     overallTimeoutMs: doorRequestTimeoutMs,
     maximumBytes: maximumAnswerBytes,
   });
+  let response = await send(maxTokens === undefined ? {} : { max_tokens: maxTokens });
+  // OpenAI's reasoning models refuse the bound under its first name and take it only under the newer one.
+  if (response.status === 400 && maxTokens !== undefined) response = await send({ max_completion_tokens: maxTokens });
+  // A model refuses a bound past its own longest answer, and then its answer cannot pass the bound anyway.
+  // ponytail: a provider that refuses both names for another reason is sent no bound; name it here when one shows up.
+  if (response.status === 400 && maxTokens !== undefined) response = await send({});
   if (response.status !== 200) throw new BrainCallFailed(response.status);
-  let content: unknown;
+  let choice: { message?: { content?: unknown }; finish_reason?: unknown } | undefined;
   // SAFETY: a Chat completion as Connect's door answers it; a different shape reads as no text.
-  try { content = (JSON.parse(response.body) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message?.content; } catch { content = undefined; }
-  return typeof content === "string" ? content : "";
+  try { choice = (JSON.parse(response.body) as { choices?: (typeof choice)[] }).choices?.[0]; } catch { choice = undefined; }
+  if (maxTokens !== undefined && choice?.finish_reason === "length") throw new SpendReached();
+  return typeof choice?.message?.content === "string" ? choice.message.content : "";
+};
+
+/**
+ * Holds the owner's daily spend before each call, not after it. The call goes out only when
+ * its prompt at the dearest rate any connection serving the model may charge fits in what is
+ * left today, and its answer is bounded to the rest. Every prompt token is at least one byte, so
+ * the prompt's bytes are its most tokens. A model with no known price is not called under a limit.
+ * ponytail: the Codex subscription refuses an answer bound and its seam takes the bound out, so
+ * a Brain call there is not held to it; its cost is a plan's value, not money spent.
+ */
+export const spendGate = (database: DatabaseSync, ask: BrainAsk, left: () => number | undefined): BrainAsk => async (model, system, user) => {
+  const room = left();
+  if (room === undefined) return ask(model, system, user);
+  const prices = listCatalogueModels(database).filter((row) => row.operationKey === model).map((row) => modelPriceOf(database, row.connectionId, model));
+  if (prices.length === 0 || prices.some((price) => price === undefined)) throw new SpendReached();
+  const rates = prices.flatMap((price) => [price!, ...price!.tiers]);
+  // A long cache write costs at most two and a half times input; thinking is charged at its own rate when it has one.
+  const input = Math.max(...rates.map((rate) => Math.max(2.5 * rate.input, rate.cacheWrite ?? 0, rate.cacheRead ?? 0)));
+  const output = Math.max(...rates.map((rate) => Math.max(rate.output, rate.reasoning ?? 0)));
+  const promptCents = Buffer.byteLength(JSON.stringify(messagesOf(system, user))) * input / 10_000;
+  const maxTokens = output === 0 ? undefined : Math.floor((room - promptCents) * 10_000 / output);
+  if (promptCents >= room || maxTokens !== undefined && maxTokens < 1) throw new SpendReached();
+  return ask(model, system, user, maxTokens);
 };
 
 const planted = "QX7-PLANTED-4417-ZEBRA";
