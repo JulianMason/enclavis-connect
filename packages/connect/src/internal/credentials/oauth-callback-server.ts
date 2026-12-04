@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { OAuthOperations } from "./oauth-operations.js";
 import type { OAuthSubscriptionProfile } from "../../contracts/types.js";
+import { rememberedPort, rememberPort } from "../agents/loopback-address.js";
 
 const isBoundTcpAddress = (value: ReturnType<Server["address"]>): value is Exclude<ReturnType<Server["address"]>, string | null> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
 
@@ -55,7 +56,8 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
 const fixedPort = (profile: OAuthSubscriptionProfile): number | undefined => profile === "codex_subscription" ? 1455 : profile === "claude_subscription" ? 54545 : undefined;
 const authorizationLifetimeMs = 10 * 60 * 1000;
 
-export const startOAuthCallbackServer = async (operations: OAuthOperations, initialProfiles: readonly OAuthSubscriptionProfile[] = []): Promise<OAuthCallbackServer> => {
+/** `addressFile` keeps the generic callback on one port across starts, so an app the owner registered with it keeps working. */
+export const startOAuthCallbackServer = async (operations: OAuthOperations, initialProfiles: readonly OAuthSubscriptionProfile[] = [], addressFile?: string): Promise<OAuthCallbackServer> => {
   const active = new Map<OAuthSubscriptionProfile, ActiveCallback>();
   const releaseProfile = async (profile: OAuthSubscriptionProfile, token?: symbol): Promise<void> => {
     if (profile === "generic_oauth") return;
@@ -81,7 +83,11 @@ export const startOAuthCallbackServer = async (operations: OAuthOperations, init
     expiry.unref();
     active.set(profile, { token, pair, expiry });
   };
-  const generic = await startLoopbackPair(operations, 0, "generic_oauth", async () => undefined);
+  const remembered = rememberedPort(addressFile);
+  const startGeneric = (port: number) => startLoopbackPair(operations, port, "generic_oauth", async () => undefined);
+  // A port another program took since is given up for a new one; the owner then registers the new callback.
+  const generic = remembered.kind === "port" ? await startGeneric(remembered.port).catch(() => startGeneric(0)) : await startGeneric(0);
+  try { rememberPort(addressFile, Number(new URL(generic.origin).port)); } catch { /* Unwritten, the next start takes a new port, as before this file existed. */ }
   const close = async (): Promise<void> => { const callbacks = [...active.values()]; active.clear(); for (const callback of callbacks) clearTimeout(callback.expiry); await Promise.allSettled([generic.close(), ...callbacks.map((callback) => callback.pair.close())]); };
   try {
     for (const profile of new Set(initialProfiles)) await prepareProfile(profile);

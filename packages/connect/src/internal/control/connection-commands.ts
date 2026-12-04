@@ -37,7 +37,7 @@ const authorizationParameters = (value: unknown): OAuthAuthorizationParametersV1
 export const parseConnectionCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
-  if (value.kind === "detect") return { kind: "detect" };
+  if (value.kind === "detect") return value.clientId === undefined && value.clientSecret === undefined ? { kind: "detect" } : text(value.clientId) && value.clientId.trim().length > 0 && value.clientId.length <= 512 && (value.clientSecret === undefined || text(value.clientSecret) && value.clientSecret.length > 0 && value.clientSecret.length <= 512) ? { kind: "detect", clientId: value.clientId.trim(), ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }) } : undefined;
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
   if (value.kind === "agentcard_user_token" && text(value.value)) return { kind: "agentcard_user_token", value: value.value };
   if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && (value.revocationEndpoint === undefined || text(value.revocationEndpoint)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile)) && (value.grant === undefined || value.grant === "device_code")) {

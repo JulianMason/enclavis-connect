@@ -586,8 +586,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const client = current.grant === "client_credentials" ? validClientCredentials(current) : undefined;
       if (client !== undefined) return force || needsRefresh(current, now(), earlyMs) ? await fetchClientToken(connectionId, grantLocator, client, current, force, proxy) : { status: "current" };
       if (!force && !needsRefresh(current, now(), earlyMs)) return { status: "current" };
-      // A sign in that cannot renew still works until it runs out, however early a background pass asks.
-      if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return earlyMs !== undefined && !needsRefresh(current, now()) ? { status: "current" } : { status: "unavailable", reason: "refresh_unavailable" };
+      // A sign in that cannot renew still works until it runs out, however early a background pass asks. One that never runs out works until the provider refuses it.
+      if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return !force && current.expiresAt === undefined || earlyMs !== undefined && !needsRefresh(current, now()) ? { status: "current" } : { status: "unavailable", reason: "refresh_unavailable" };
       const authorization = database.prepare("SELECT provider, subscription_profile FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' AND lifecycle_state = 'succeeded' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { provider?: unknown; subscription_profile?: unknown } | undefined;
       const subscriptionProfile = normalizeOAuthSubscriptionProfile(typeof authorization?.subscription_profile === "string" ? authorization.subscription_profile : undefined);
       if (typeof authorization?.provider !== "string" || subscriptionProfile === undefined) return { status: "unavailable", reason: "missing_grant" };

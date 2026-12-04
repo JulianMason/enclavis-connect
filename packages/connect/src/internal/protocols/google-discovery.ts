@@ -37,7 +37,7 @@ const recipe = (value: string | undefined, operationKey: string): Recipe | undef
   return { schema: "GoogleDiscoveryDeliveryRecipeV1", operationKey, method: item.method as Method, endpoint: item.endpoint, path: item.path, parameters: parameters as Recipe["parameters"], body: item.body, bodyRequired: item.bodyRequired };
 };
 
-const document = async (source: string): Promise<Record<string, unknown> | undefined> => {
+export const discoveryDocument = async (source: string): Promise<Record<string, unknown> | undefined> => {
   try { const answer = await sendOutbound({ url: source, method: "GET", headers: { accept: "application/json" }, timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: maximumDocumentBytes }); return answer.status >= 200 && answer.status <= 299 ? parse(answer.body) : undefined; } catch { return undefined; }
 };
 
@@ -76,7 +76,7 @@ const compile = (source: string, value: Record<string, unknown>): readonly Opera
 
 export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
   discoverTools: async (source) => {
-    const value = await document(source); const operations = value === undefined ? undefined : compile(source, value);
+    const value = await discoveryDocument(source); const operations = value === undefined ? undefined : compile(source, value);
     if (operations === undefined) return undefined;
     const serverLabel = text(value?.title) ?? "Google Discovery"; const protocolVersion = text(value?.revision) ?? "discovery";
     // Every operation shares the one endpoint the document names.
@@ -84,14 +84,14 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
     if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(operations[0]!.endpoint, route.refusal) };
     return { serverLabel, protocolVersion, tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
-  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This Google Discovery catalogue entry has no valid durable delivery recipe; reconnect the source." };
     let route: Route;
     try { route = serverRoute(source, operation.endpoint); } catch { return { outcome: "refused", message: "The Google operation could not form a safe request URL." }; }
     // A recipe stored by an older build is checked again, not trusted.
     if ("refusal" in route) return { outcome: "refused", message: serverRefused(operation.endpoint, route.refusal) };
-    if (secret !== undefined && (!mayCarryCredential(operation.endpoint) || new URL(operation.endpoint).origin !== new URL(source).origin)) return { outcome: "refused", message: "This Google API endpoint cannot carry the owner's credential safely." };
+    if (secret !== undefined && (!mayCarryCredential(operation.endpoint) || ![new URL(source).origin, credentialAudience].includes(new URL(operation.endpoint).origin))) return { outcome: "refused", message: "This Google API endpoint cannot carry the owner's credential safely." };
     if (Object.keys(input).some((key) => key !== "body" && !operation.parameters.some((parameter) => parameter.name === key))) return { outcome: "refused", message: "The Google operation received an undeclared argument." };
     let target: URL;
     try {

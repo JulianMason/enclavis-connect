@@ -65,7 +65,7 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
-import { discoverSignIn, resolveDetectedSignIn } from "../internal/credentials/oauth-discovery.js";
+import { findSignIn, resolveDetectedSignIn } from "../internal/credentials/oauth-discovery.js";
 import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js";
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
@@ -636,11 +636,11 @@ export const createLocalConnections = ({
       await ensureRecovered();
       const planId = newId();
       const command = requested.kind === "add_tool_source" && requested.credential.kind === "detect" ? await resolveDetectedSignIn(requested, oauthRedirectFor("generic_oauth"), credentials, oauthClientMetadataUrl) : requested;
-      if ("cause" in command) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: command.cause, fix: command.fix };
+      if ("cause" in command) return { ...rejectedPlan(planId, "sign_in_unavailable"), ...command };
       // A tool source signs in again the way its address asks today, found as when it was added.
       const again = command.kind === "reauthorize" && oauthRedirectFor("generic_oauth").length > 0 ? currentState().toolSources.find((row) => row.connectionId === command.connectionId) : undefined;
-      const signIn = again === undefined ? undefined : await discoverSignIn(again.source, new URL(oauthRedirectFor("generic_oauth")).toString(), credentials, oauthClientMetadataUrl).catch(() => undefined);
-      if (signIn !== undefined && "cause" in signIn) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: signIn.cause, fix: signIn.fix };
+      const signIn = again === undefined ? undefined : await findSignIn(again.protocol, again.source, oauthRedirectFor("generic_oauth"), credentials, oauthClientMetadataUrl).catch(() => undefined);
+      if (signIn !== undefined && "cause" in signIn) return { ...rejectedPlan(planId, "sign_in_unavailable"), ...signIn };
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route" && command.kind !== "edit_connection") return rejectedPlan(planId, "unsupported_in_c0");

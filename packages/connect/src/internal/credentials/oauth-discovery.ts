@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1 } from "../../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, OAuthClientSetupV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { parseStdioSource } from "../upstream/stdio-source.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { discoveryDocument } from "../protocols/google-discovery.js";
 import type { CredentialStore } from "./os-credential-store.js";
+import { clientSetupFor, compactGoogleScopes, googleAuthorizationParameters, googleIssuer } from "./oauth-client-setup.js";
 
 type OAuthInput = Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }>;
-/** Why Connect cannot set up a sign in, in words the owner can act on. */
-export interface SignInUnavailable { readonly cause: string; readonly fix: string }
+/** Why Connect cannot set up a sign in, in words the owner can act on, and how to register an app when that is the fix. */
+export interface SignInUnavailable { readonly cause: string; readonly fix: string; readonly clientSetup?: OAuthClientSetupV1 }
+/** An app the owner registered with the provider themselves. */
+type SuppliedClient = { readonly clientId: string; readonly clientSecret?: string };
 
 /**
  * Clients registered with a provider ahead of time, matched on the endpoints its metadata names,
@@ -49,15 +53,20 @@ const probe = async (source: string): Promise<string | undefined | false> => {
   } catch { return false; }
 };
 
-/** RFC 7591 registration, once per provider: a saved client is used again while the callback address it names still holds. */
-const clientFor = async (credentials: CredentialStore, issuer: string, server: Record<string, unknown>, redirectUri: string, host: string): Promise<{ readonly clientId: string; readonly clientSecret?: string } | SignInUnavailable> => {
+/**
+ * The client for one provider, kept per provider so the owner gives it once: the owner's own app when they give one,
+ * else a saved client while the callback address it names still holds, else one RFC 7591 registration.
+ */
+const clientFor = async (credentials: CredentialStore, issuer: string, server: Record<string, unknown>, redirectUri: string, source: string, supplied: SuppliedClient | undefined): Promise<SuppliedClient | SignInUnavailable> => {
   const locator = { kind: "oauth_client" as const, account: createHash("sha256").update(issuer).digest("hex").slice(0, 32) };
+  const host = new URL(source).host;
+  if (supplied !== undefined) { await credentials.put(locator, JSON.stringify({ redirectUri, ...supplied })); return supplied; }
   try {
     const saved: unknown = JSON.parse(await credentials.read(locator) ?? "null");
     if (record(saved) && saved.redirectUri === redirectUri && typeof saved.clientId === "string") return { clientId: saved.clientId, ...(typeof saved.clientSecret === "string" ? { clientSecret: saved.clientSecret } : {}) };
   } catch { /* An unreadable saved client is replaced by a new registration. */ }
   const registration = endpoint(server.registration_endpoint);
-  if (registration === undefined) return { cause: `${host} asks you to sign in, but only with an app registered there first, and it does not let Connect register one.`, fix: "Add it with a key instead, or ask its owner to allow new apps." };
+  if (registration === undefined) return { cause: `${host} asks you to sign in with an app you register there first. It does not let Connect register one.`, fix: "Register your own app, then give Connect its client ID and secret.", clientSetup: clientSetupFor([issuer, endpoint(server.authorization_endpoint), endpoint(server.token_endpoint), source], host, redirectUri) };
   const methods = strings(server.token_endpoint_auth_methods_supported);
   const grants = strings(server.grant_types_supported);
   let answer: Record<string, unknown> | undefined;
@@ -76,7 +85,7 @@ const clientFor = async (credentials: CredentialStore, issuer: string, server: R
  * How to sign in to an MCP address that asks for it: RFC 9728 resource metadata, then RFC 8414 or
  * OpenID metadata for the server it names, then a client. Undefined when the address does not ask.
  */
-export const discoverSignIn = async (source: string, redirectUri: string, credentials: CredentialStore, clientMetadataUrl?: string): Promise<OAuthInput | SignInUnavailable | undefined> => {
+const discoverSignIn = async (source: string, redirectUri: string, credentials: CredentialStore, clientMetadataUrl: string | undefined, supplied: SuppliedClient | undefined): Promise<OAuthInput | SignInUnavailable | undefined> => {
   const challenge = await probe(source);
   if (challenge === false) return undefined;
   const address = new URL(source);
@@ -89,6 +98,33 @@ export const discoverSignIn = async (source: string, redirectUri: string, creden
     if (declared?.origin !== address.origin || !`${path}/`.startsWith(`${trimmed(declared.pathname)}/`)) return { cause: `${host} described a different address than the one you added, so Connect did not use its sign in details.`, fix: "Check the address, then try again." };
   }
   const issuer = strings(resource?.authorization_servers)?.[0] ?? address.origin;
+  const scopes = (parameter(challenge, "scope")?.split(" ").filter(Boolean) ?? strings(resource?.scopes_supported) ?? []).slice(0, 32);
+  // RFC 8707: the grant is asked for this address only, when the address fits an authorization parameter.
+  const canonical = `${address.origin}${path}`;
+  return await signInThrough(issuer, source, scopes, redirectUri, credentials, clientMetadataUrl, supplied, canonical.length <= 128 && /^[A-Za-z0-9._~:/ -]+$/.test(canonical) ? { authorizationParameters: { resource: canonical } } : {});
+};
+
+/**
+ * A Discovery document names the scopes it needs but no sign in server. Google's serves every API under
+ * googleapis.com; any other host serves its own. Its operations may live on another Google host, so the
+ * grant is sent there too, and that is shown to the owner before they approve.
+ */
+const discoverGoogleSignIn = async (source: string, redirectUri: string, credentials: CredentialStore, supplied: SuppliedClient | undefined): Promise<OAuthInput | SignInUnavailable | undefined> => {
+  const document = await discoveryDocument(source);
+  const declared = document?.auth;
+  const scopes = record(declared) && record(declared.oauth2) && record(declared.oauth2.scopes) ? compactGoogleScopes(Object.keys(declared.oauth2.scopes)) : [];
+  if (scopes.length === 0) return undefined;
+  const address = new URL(source);
+  const google = (host: string): boolean => host === "googleapis.com" || host.endsWith(".googleapis.com");
+  let root: URL | undefined; try { root = new URL(String(document?.rootUrl)); } catch { root = undefined; }
+  // Only a host the source shares, or another Google API host for a Google source, may receive the grant.
+  const audience = root === undefined || root.origin === address.origin || !(root.hostname === address.hostname || google(address.hostname) && google(root.hostname)) ? undefined : root.origin;
+  return await signInThrough(google(address.hostname) ? googleIssuer : address.origin, source, scopes, redirectUri, credentials, undefined, supplied, { authorizationParameters: googleAuthorizationParameters, ...(audience === undefined ? {} : { deliveryAudience: audience }) });
+};
+
+/** Signs in through the server an issuer describes in its RFC 8414 or OpenID metadata. */
+const signInThrough = async (issuer: string, source: string, scopes: readonly string[], redirectUri: string, credentials: CredentialStore, clientMetadataUrl: string | undefined, supplied: SuppliedClient | undefined, extra: Pick<OAuthInput, "authorizationParameters" | "deliveryAudience">): Promise<OAuthInput | SignInUnavailable> => {
+  const host = new URL(source).host;
   let issuerUrl: URL; try { issuerUrl = new URL(issuer); } catch { return { cause: `${host} named a sign in server Connect cannot read.`, fix: "Check the address. If it is right, add it with a key instead." }; }
   const server = await firstJson(serverMetadataLocations(issuerUrl), (value) => typeof value.issuer === "string" && trimmed(value.issuer) === trimmed(issuer) && endpoint(value.authorization_endpoint) !== undefined && endpoint(value.token_endpoint) !== undefined);
   if (server === undefined) return { cause: `${host} asks you to sign in, but Connect could not find how.`, fix: "Check the address. If it is right, add it with a key instead." };
@@ -98,19 +134,24 @@ export const discoverSignIn = async (source: string, redirectUri: string, creden
   const tokenEndpoint = endpoint(server.token_endpoint)!;
   const known = knownOAuthClients.find((client) => client.authorizationEndpoint === authorizationEndpoint && client.tokenEndpoint === tokenEndpoint);
   // A server that reads client metadata documents takes Connect's document address as its client id, so nothing is registered (connect-hosted-services.v1 F3).
-  const client = known !== undefined ? { clientId: known.clientId } : clientMetadataUrl !== undefined && server.client_id_metadata_document_supported === true ? { clientId: clientMetadataUrl } : await clientFor(credentials, issuer, server, redirectUri, host);
+  const client = supplied === undefined && known !== undefined ? { clientId: known.clientId } : supplied === undefined && clientMetadataUrl !== undefined && server.client_id_metadata_document_supported === true ? { clientId: clientMetadataUrl } : await clientFor(credentials, issuer, server, redirectUri, source, supplied);
   if ("cause" in client) return client;
-  const scopes = (parameter(challenge, "scope")?.split(" ").filter(Boolean) ?? strings(resource?.scopes_supported) ?? []).slice(0, 32);
   const revocationEndpoint = endpoint(server.revocation_endpoint);
-  // RFC 8707: the grant is asked for this address only, when the address fits an authorization parameter.
-  const canonical = `${address.origin}${path}`;
-  return { kind: "oauth", provider: issuerUrl.host, authorizationEndpoint, tokenEndpoint, ...client, scopes, subscriptionProfile: "generic_oauth", ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }), ...(canonical.length <= 128 && /^[A-Za-z0-9._~:/ -]+$/.test(canonical) ? { authorizationParameters: { resource: canonical } } : {}) };
+  return { kind: "oauth", provider: issuerUrl.host, authorizationEndpoint, tokenEndpoint, ...client, scopes, subscriptionProfile: "generic_oauth", ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }), ...extra };
+};
+
+/** How a tool source signs in, found from its address: an MCP server's metadata, or the scopes a Discovery document names. */
+export const findSignIn = async (protocol: ToolProtocolV1, source: string, redirectUri: string, credentials: CredentialStore, clientMetadataUrl?: string, supplied?: SuppliedClient): Promise<OAuthInput | SignInUnavailable | undefined> => {
+  if (parseStdioSource(source) !== undefined || !mayCarryCredential(source) || redirectUri.length === 0) return undefined;
+  // The callback is registered in the form the authorization request sends it, so a bare origin gains its slash.
+  const callback = new URL(redirectUri).toString();
+  return protocol === "mcp" ? await discoverSignIn(source, callback, credentials, clientMetadataUrl, supplied) : protocol === "discovery" ? await discoverGoogleSignIn(source, callback, credentials, supplied) : undefined;
 };
 
 /** A tool source added by address asks Connect to find out whether it needs a sign in. Anything else adds without a credential. */
 export const resolveDetectedSignIn = async (command: Extract<ConnectionCommandV1, { readonly kind: "add_tool_source" }>, redirectUri: string, credentials: CredentialStore, clientMetadataUrl?: string): Promise<ConnectionCommandV1 | SignInUnavailable> => {
-  const source = command.source.trim();
-  // The callback is registered in the form the authorization request sends it, so a bare origin gains its slash.
-  const found = command.protocol === "mcp" && parseStdioSource(source) === undefined && mayCarryCredential(source) && redirectUri.length > 0 ? await discoverSignIn(source, new URL(redirectUri).toString(), credentials, clientMetadataUrl) : undefined;
+  const detect = command.credential.kind === "detect" ? command.credential : undefined;
+  const supplied = detect?.clientId === undefined ? undefined : { clientId: detect.clientId, ...(detect.clientSecret === undefined ? {} : { clientSecret: detect.clientSecret }) };
+  const found = await findSignIn(command.protocol, command.source.trim(), redirectUri, credentials, clientMetadataUrl, supplied);
   return found !== undefined && "cause" in found ? found : { ...command, credential: found ?? { kind: "none" } };
 };

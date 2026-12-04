@@ -93,7 +93,7 @@ export type ConnectionCredentialInputV1 =
   | { readonly kind: "client_credentials"; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret: string; readonly scopes: readonly string[]; readonly audience?: string; /** How the client proves itself: an HTTP Basic header (the default), form body fields, or, for a Google service account, an assertion signed with its private key (RFC 7523): the client ID is then its email and the secret its PKCS #8 key in base64. */ readonly clientAuthentication?: "basic" | "body" | "jwt_bearer"; readonly deliveryAudience?: string }
   | { readonly kind: "none" }
   /** A tool source added by address: Connect asks the address whether it needs a sign in and, when it does, finds how from the provider's metadata. */
-  | { readonly kind: "detect" };
+  | { readonly kind: "detect"; /** An app the owner registered with a provider that lets no app register itself. The secret crosses this input boundary only and is kept in the OS credential store. */ readonly clientId?: string; readonly clientSecret?: string };
 
 /** The source kinds Connect can speak. Only `mcp` answers before C2. */
 export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom" | "executable";
@@ -449,7 +449,9 @@ export interface ReadyConnectionPlanV1 {
   readonly expectedSourceDigest: string;
   readonly changeSummary: PlanChangeSummaryV1;
 }
-export interface RejectedConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1; /** What was found and what to do, in words the owner can act on. */ readonly cause?: string; readonly fix?: string }
+/** How the owner registers their own app with a provider that lets no app register itself. `createAddress` opens a ready made app, when the provider offers one. */
+export interface OAuthClientSetupV1 { readonly guide: "slack" | "google" | "other"; readonly host: string; readonly callback: string; readonly createAddress?: string }
+export interface RejectedConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1; /** What was found and what to do, in words the owner can act on. */ readonly cause?: string; readonly fix?: string; readonly clientSetup?: OAuthClientSetupV1 }
 export interface ExpiredConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type ConnectionPlanV1 = ReadyConnectionPlanV1 | RejectedConnectionPlanV1 | ExpiredConnectionPlanV1;
 

@@ -28,7 +28,7 @@ import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
-import { boundServiceLogs, connectAgentAddressFile, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
+import { boundServiceLogs, connectAgentAddressFile, connectOAuthCallbackAddressFile, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { holdCredentials } from "../credentials/held-credentials.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
@@ -177,7 +177,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const credentials = holdCredentials(watchCredentialStore(createOsCredentialStore()));
     const onePassword = createOnePasswordCredentialProvider(credentials);
     const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
-    const oauthCallback = await startOAuthCallbackServer(oauth, oauth.pendingSubscriptionProfiles());
+    const oauthCallback = await startOAuthCallbackServer(oauth, oauth.pendingSubscriptionProfiles(), connectOAuthCallbackAddressFile());
     lifetime.own("OAuth callback", () => oauthCallback.close());
     const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
     artifacts.reconcile();
