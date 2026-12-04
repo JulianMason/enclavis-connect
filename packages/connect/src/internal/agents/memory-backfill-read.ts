@@ -4,8 +4,9 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { createZstdDecompress } from "node:zlib";
+import { openForeignReadOnly } from "../persistence/foreign-database.js";
 import { harnessNotes, promptMarker, sessionMarker } from "./memory-mode.js";
 
 /** One person message from past history, with every answer text that followed it. */
@@ -106,8 +107,8 @@ export const readCodexSession = async (path: string): Promise<PastSession> => {
   return { sessionId, folder, helper, ...build.done() };
 };
 
-/** OpenCode keeps sessions in one SQLite file in two layouts. Opened read only; its own writes are never touched. */
-const openOpenCode = (path: string): DatabaseSync => new DatabaseSync(path, { readOnly: true });
+/** OpenCode keeps sessions in one SQLite file in two layouts. */
+const openOpenCode = openForeignReadOnly;
 const tablesIn = (database: DatabaseSync): Set<string> => new Set((database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name));
 
 /** Every top level OpenCode session, as table and id. Child sessions are another agent's helpers. */
