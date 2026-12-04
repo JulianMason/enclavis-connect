@@ -130,6 +130,12 @@
                     "$ref": "#/components/schemas/trust.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/memory.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/memory.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/events.read.query"
                   },
                   {
@@ -814,6 +820,84 @@
           }
         ],
         "title": "TrustChangeV1"
+      },
+      "MemoryReadQueryV1": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string"
+          }
+        },
+        "title": "MemoryReadQueryV1"
+      },
+      "MemoryChangeV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "itemId"
+            ],
+            "properties": {
+              "op": {
+                "const": "forget"
+              },
+              "itemId": {
+                "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "const": "forget_all"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "agentId",
+              "mode"
+            ],
+            "properties": {
+              "op": {
+                "const": "mode"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "on",
+                  "learn_only",
+                  "private"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "cents"
+            ],
+            "properties": {
+              "op": {
+                "const": "spend"
+              },
+              "cents": {
+                "type": "number"
+              }
+            }
+          }
+        ],
+        "title": "MemoryChangeV1"
       },
       "EventHookChangeV1": {
         "type": "object",
@@ -4424,6 +4508,63 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Trust",
         "x-connect-window-only": "For a change that gives less protection."
+      },
+      "memory.read.query": {
+        "type": "object",
+        "title": "memory.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "memory.read"
+          },
+          "input": {
+            "$ref": "#/components/schemas/MemoryReadQueryV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "memory.change.commit": {
+        "type": "object",
+        "title": "memory.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "memory.change"
+          },
+          "input": {
+            "$ref": "#/components/schemas/MemoryChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust",
+        "x-connect-window-only": "For a higher spend limit."
       },
       "events.read.query": {
         "type": "object",
@@ -8204,6 +8345,8 @@
               "trust.read",
               "trust.preview",
               "trust.change",
+              "memory.read",
+              "memory.change",
               "events.read",
               "events.change",
               "tokens.read",

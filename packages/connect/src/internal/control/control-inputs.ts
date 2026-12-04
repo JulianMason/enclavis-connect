@@ -2,6 +2,7 @@ import type { AgentCommandV1, ConnectionCommandV1, PackageCommandV1, ToolkitComm
 import type { UsageQueryV1 } from "../../contracts/usage-types.js";
 import type { EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { TrustChangeV1 } from "../../contracts/trust-types.js";
+import type { MemoryChangeV1 } from "../../contracts/memory-types.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { PackageSourceSearchV1 } from "../../packages/index.js";
 import type { PolicyExplanationQueryV1 } from "../../catalogue/policy-explanation.js";
@@ -28,6 +29,8 @@ export type ControlInputTypesV1 = {
   "built_tools.add commit": NonNullable<BuiltToolAdd["copy"]> | NonNullable<BuiltToolAdd["file"]>;
   "trust.preview query": TrustChangeV1;
   "trust.change commit": TrustChangeV1;
+  "memory.read query": Fields<"memory_read">;
+  "memory.change commit": MemoryChangeV1;
   "events.change commit": EventHookChangeV1;
   "tokens.change commit": Fields<"tokens_change">["change"];
   "schedules.change commit": ScheduleChangeV1;

@@ -51,6 +51,7 @@ import { createAttachSkills } from "./attach-skills.js";
 import { createHeldRemovals, type HeldRemovalRequestV1 } from "./held-removals.js";
 import { handleBuiltTools, type WebhookPlace } from "./built-tool-commands.js";
 import { handleTrust } from "./trust-commands.js";
+import { handleMemory } from "./memory-commands.js";
 import { handleHosted } from "./hosted-commands.js";
 
 /** The proxy setting, and the port harnesses reach Connect at from the next start. */
@@ -134,6 +135,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/connections/tool-scope") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { agentId: string; connectionId: string; scope: "all" | "read" | "selected"; names: string[]; always?: string[] }; setToolScope(database, asked.agentId, asked.connectionId, asked.scope, asked.names, new Date().toISOString()); if (asked.always !== undefined) setAlwaysAllowed(database, asked.agentId, asked.connectionId, asked.always, new Date().toISOString(), trustAmount(database, "always_allow_lifetime", { agentId: asked.agentId })); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ToolScopeV1", ...asked }) }; }
     if (path.startsWith("/built-tools/")) return internal ? handleBuiltTools(path, raw, database, agents, localOwner, webhooks === undefined ? undefined : { ...webhooks, ...(enclavis === undefined ? {} : { routes: enclavis.webhookRoutes }) }) : undefined;
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
+    if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
     if (path.startsWith("/hosted/")) return internal ? handleHosted(path, raw, { enclavis, database, status, run: (next, body) => execute(next, body, source, true, session) }) : undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
