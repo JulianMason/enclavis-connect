@@ -25,8 +25,10 @@ export const BROWSE_PIN = {
  */
 const reads = new Set(["status", "snapshot", "screenshot", "screenshot_diff", "wait_for"]);
 
-export const browseReads = (source: string, tool: string): boolean =>
-  parseStdioSource(source)?.sha256 === BROWSE_PIN.binarySha256 && reads.has(tool);
+/** True when a connection source runs the pinned Browse program. */
+export const isBrowseSource = (source: string): boolean => parseStdioSource(source)?.sha256 === BROWSE_PIN.binarySha256;
+
+export const browseReads = (source: string, tool: string): boolean => isBrowseSource(source) && reads.has(tool);
 
 // Every Browse argument that names a file on this Mac. Browse itself also allows the shared temp folders.
 const paths: Record<string, readonly string[]> = {
@@ -38,7 +40,7 @@ const paths: Record<string, readonly string[]> = {
  * reads or writes must sit in the one folder Connect made for it.
  */
 export const browsePathRefusal = (source: string, secret: string | undefined, tool: string, input: Readonly<Record<string, unknown>>): string | undefined => {
-  if (parseStdioSource(source)?.sha256 !== BROWSE_PIN.binarySha256) return undefined;
+  if (!isBrowseSource(source)) return undefined;
   const folder = environmentOf(secret).OPENCODE_BROWSER_FILE_ROOTS;
   const named = (paths[tool] ?? []).flatMap((key) => [input[key]].flat()).filter((value) => value !== undefined);
   const inside = (value: unknown) => folder !== undefined && typeof value === "string" && isAbsolute(value) && resolve(value).startsWith(`${folder}/`);
