@@ -67,7 +67,7 @@ const probe = async (source: string): Promise<string | undefined | false> => {
  * the same client ID; else an own app that already signed in through this token address and callback; else a saved
  * registration while the callback address it names still holds; else one RFC 7591 registration.
  */
-const clientFor = async (credentials: CredentialStore, issuer: string, server: Record<string, unknown>, redirectUri: string, source: string, { supplied, owned }: OwnClients): Promise<FoundClient | SignInUnavailable> => {
+const clientFor = async (credentials: CredentialStore, issuer: string, server: Record<string, unknown>, redirectUri: string, source: string, scopes: readonly string[], { supplied, owned }: OwnClients): Promise<FoundClient | SignInUnavailable> => {
   const locator = { kind: "oauth_client" as const, account: createHash("sha256").update(issuer).digest("hex").slice(0, 32) };
   const host = new URL(source).host;
   const tokenEndpoint = endpoint(server.token_endpoint);
@@ -82,9 +82,9 @@ const clientFor = async (credentials: CredentialStore, issuer: string, server: R
   } catch { /* An unreadable saved client is replaced by a new registration. */ }
   const registration = endpoint(server.registration_endpoint);
   if (registration === undefined) {
-    const clientSetup = clientSetupFor([issuer, endpoint(server.authorization_endpoint), tokenEndpoint, source], host, redirectUri);
+    const clientSetup = clientSetupFor([issuer, endpoint(server.authorization_endpoint), tokenEndpoint, source], host, redirectUri, scopes.length > 0 ? scopes : strings(server.scopes_supported) ?? []);
     const service = clientSetup.guide === "slack" ? "Slack" : clientSetup.guide === "google" ? "Google" : host;
-    return { cause: `${service} asks you to sign in with an app you register there first. It does not let Connect register one.`, fix: "Register your own app, then give Connect its client ID and secret.", clientSetup };
+    return { cause: `${service} asks you to sign in with an app you register there first. It does not let Connect register one.`, fix: `Register your own app, then give Connect its client ID${clientSetup.guide === "slack" ? "" : " and secret"}.`, clientSetup };
   }
   const methods = strings(server.token_endpoint_auth_methods_supported);
   const grants = strings(server.grant_types_supported);
@@ -153,7 +153,7 @@ const signInThrough = async (issuer: string, source: string, scopes: readonly st
   const tokenEndpoint = endpoint(server.token_endpoint)!;
   const known = knownOAuthClients.find((client) => client.authorizationEndpoint === authorizationEndpoint && client.tokenEndpoint === tokenEndpoint);
   // A server that reads client metadata documents takes Connect's document address as its client id, so nothing is registered (connect-hosted-services.v1 F3).
-  const client = clients.supplied === undefined && known !== undefined ? { clientId: known.clientId } : clients.supplied === undefined && clientMetadataUrl !== undefined && server.client_id_metadata_document_supported === true ? { clientId: clientMetadataUrl } : await clientFor(credentials, issuer, server, redirectUri, source, clients);
+  const client = clients.supplied === undefined && known !== undefined ? { clientId: known.clientId } : clients.supplied === undefined && clientMetadataUrl !== undefined && server.client_id_metadata_document_supported === true ? { clientId: clientMetadataUrl } : await clientFor(credentials, issuer, server, redirectUri, source, scopes, clients);
   if ("cause" in client) return client;
   const revocationEndpoint = endpoint(server.revocation_endpoint);
   return { kind: "oauth", provider: issuerUrl.host, authorizationEndpoint, tokenEndpoint, ...client, scopes, subscriptionProfile: "generic_oauth", ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }), ...extra };
