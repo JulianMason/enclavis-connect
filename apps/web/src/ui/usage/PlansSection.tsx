@@ -11,6 +11,8 @@ import { ESTIMATED, inOut, number, ratio } from "./words";
 
 /** How often the screen asks again while it is open. Connect asks each provider no more often than this either. */
 const REFRESH_MS = 5 * 60_000;
+/** A reading older than this says its age on the block, not only on hover. */
+const STALE_MS = 60 * 60_000;
 
 /** A plan's fee for a period: the monthly fee spread over the days, a month counted as 30. */
 export const feeFor = (monthly: number, from: string, to: string): number => monthly * daysIn(from, to) / 30;
@@ -30,95 +32,97 @@ export function usePlanLimits(stored: readonly ProviderLimitV1[], onPlanLimits?:
   return stored.map((limit) => { const newer = asked.find((item) => item.connectionId === limit.connectionId); return readAt(newer) > readAt(limit) ? newer! : limit; });
 }
 
-/** The time now, moved on each minute, so "resets in" and "as of" stay true while the screen is open. */
+/** The time now, moved on each minute, so a reset and a reading's age stay true while the screen is open. */
 function useMinute(): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer); }, []);
   return now;
 }
 
-const PLAN_NAMES: Readonly<Record<string, string>> = { free: "Free", go: "Go", plus: "Plus", pro: "Pro", prolite: "Pro Lite", promax: "Pro Max", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu", education: "Education" };
-const planName = (plan: string): string => PLAN_NAMES[plan] ?? plan.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
-/** A stretch of time the way a person says it: "45 min", "2 h 14 min", "3 days 4 h". */
-const lasting = (ms: number): string => {
+const TIERS: Readonly<Record<string, string>> = { free: "Free", go: "Go", plus: "Plus", pro: "Pro", prolite: "Pro Lite", promax: "Pro Max", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu", education: "Education" };
+const tierName = (plan: string): string => TIERS[plan] ?? plan.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
+/** A plan by the name it was bought under, "ChatGPT Pro", or by its connection's label when Connect knows no product. */
+const planTitle = (limit: ProviderLimitV1): string => limit.product === undefined ? limit.label : [limit.product, limit.reading?.plan ? tierName(limit.reading.plan) : ""].filter(Boolean).join(" ");
+/** A stretch of time said short: "47m", "2h", "3d". */
+const short = (ms: number): string => {
   const minutes = Math.max(1, Math.round(ms / 60_000));
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor(minutes % 1440 / 60);
-  const rest = minutes % 60;
-  return days ? `${days} ${days === 1 ? "day" : "days"}${hours ? ` ${hours} h` : ""}` : hours ? `${hours} h${rest ? ` ${rest} min` : ""}` : `${rest} min`;
+  return minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
 };
-const at = (time: number, now: number): string => new Date(time).toDateString() === new Date(now).toDateString() ? `at ${clock(time)}` : `on ${dayName(time)} at ${clock(time)}`;
-const span = (minutes: number | undefined): string => minutes === undefined ? "Plan limit" : minutes === 10080 ? "Weekly limit" : minutes === 1440 ? "Daily limit"
-  : minutes % 1440 === 0 ? `${minutes / 1440} day limit` : minutes % 60 === 0 ? `${minutes / 60} hour limit` : `${minutes} minute limit`;
-/** A window by its length, and by the provider's own name when it gave one, such as a limit on one model. */
-const windowName = (window: ProviderLimitWindowV1): string => {
-  const plain = span(window.windowMinutes);
-  return window.name === undefined || window.name.toLowerCase() === plain.toLowerCase() ? plain : `${window.name} · ${plain.toLowerCase()}`;
-};
+const at = (time: number, now: number): string => new Date(time).toDateString() === new Date(now).toDateString() ? clock(time) : `${dayName(time)} at ${clock(time)}`;
+const windowShort = (minutes: number | undefined): string => minutes === undefined ? "Plan" : minutes === 10080 ? "Week" : minutes === 1440 ? "Day"
+  : minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+/** The plan's own limits first, shortest window first, then any limit the provider named, such as one on a single model. */
+const ordered = (windows: readonly ProviderLimitWindowV1[]): readonly ProviderLimitWindowV1[] => [...windows].sort((left, right) =>
+  Number(left.name !== undefined) - Number(right.name !== undefined) || (left.windowMinutes ?? Infinity) - (right.windowMinutes ?? Infinity));
+const read = (reading: NonNullable<ProviderLimitV1["reading"]>, now: number): string => `${reading.source === "read" ? "Read from the provider" : "From the last answer through Connect"} ${short(now - Date.parse(reading.readAt))} ago`;
 
-function Meter({ window, now }: { readonly window: ProviderLimitWindowV1; readonly now: number }) {
+/** One limit on one line: its window, what is left as a bar and a figure, and when it resets. */
+function Limit({ window, label, reading, now }: { readonly window: ProviderLimitWindowV1; readonly label: string; readonly reading: string; readonly now: number }) {
   const reset = window.resetAt === undefined ? undefined : Date.parse(window.resetAt);
-  const name = <span className="m-name">{windowName(window)}</span>;
-  if (reset !== undefined && reset <= now) return <li className="m-reset">
-    <div className="m-top">{name}<span className="m-sub">Reset since the last reading</span></div>
-    <span className="gauge none"></span>
-    <p className="m-foot">{`It reset ${at(reset, now)}. The next reading shows the new use.`}</p>
+  if (reset !== undefined && reset <= now) return <li className="spent" title={`${label} reset at ${at(reset, now)}. The next reading shows the new use. ${reading}.`}>
+    <span className="pl-name">{label}</span><span className="gauge none"></span><span className="pl-left">Reset</span><span className="pl-reset"></span>
   </li>;
-  const used = Math.min(1, window.usedShare);
-  const full = window.usedShare >= 1;
-  const resets = reset === undefined ? "" : `resets in ${lasting(reset - now)}, ${at(reset, now)}`;
-  return <li>
-    <div className="m-top">{name}<span className={`m-sub num${used > 0.8 ? " warn" : ""}`}>{`${Math.round(used * 100)}% used · ${Math.round((1 - used) * 100)}% left`}</span></div>
-    <span className="gauge"><span className={used > 0.8 ? "hot" : ""} style={{ width: `${used * 100}%` }}></span></span>
-    {full ? <p className="m-foot warn">{`Limit reached${resets ? `, ${resets}` : ""}`}</p> : resets ? <p className="m-foot">{resets.replace(/^r/, "R")}</p> : null}
+  const used = Math.min(1, Math.max(0, window.usedShare));
+  const left = Math.round((1 - used) * 100);
+  const state = used >= 1 ? "full" : used >= 0.85 ? "hot" : "";
+  return <li className={state} title={`${label}: ${Math.round(used * 100)}% used, ${left}% left.${reset === undefined ? "" : ` Resets ${at(reset, now)}.`} ${reading}.`}>
+    <span className="pl-name">{label}</span>
+    <span className="gauge"><span className={state} style={{ width: `${left}%` }}></span></span>
+    <span className="pl-left num">{used >= 1 ? "Reached" : `${left}% left`}</span>
+    <span className="pl-reset num">{reset === undefined ? null : <><span className="sr">resets in </span>{short(reset - now)}</>}</span>
   </li>;
 }
 
 /** What a plan block says when it has no reading to show. */
-const NO_READING: Readonly<Record<NonNullable<ProviderLimitV1["planReport"]>, string>> = {
-  read: "Plan use shows here once Connect has read it from the provider.",
-  answers: "Plan use shows here after the next call through Connect.",
-  none: "This provider does not report plan use.",
-};
+const NO_READING: Readonly<Record<NonNullable<ProviderLimitV1["planReport"]>, string>> = { read: "Not read yet", answers: "Shows after the next call", none: "Does not report plan use" };
 
-/**
- * Each plan sign in: the limits its provider reports, as the provider said them, and what its use
- * would have cost at API prices against the plan's fee. Nothing about the limits is worked out here.
- */
-export function Plans({ limits, report, fees, onFees, faces }: {
-  readonly limits: readonly ProviderLimitV1[];
-  readonly report?: UsageReportV1 | undefined;
-  readonly fees: Record<string, PlanFee>;
-  readonly onFees: (fees: Record<string, PlanFee>) => void;
-  readonly faces?: UsageFaces | undefined;
-}) {
+/** Each plan sign in and the limits its provider reports, as the provider said them. Nothing about the limits is worked out here. */
+export function Plans({ limits, faces }: { readonly limits: readonly ProviderLimitV1[]; readonly faces?: UsageFaces | undefined }) {
   const now = useMinute();
-  const valued = report?.groups.filter((group) => group.key !== undefined && group.apiValueUsd.value !== undefined) ?? [];
-  const signedIn = limits.filter((limit) => limit.planReport !== undefined);
-  const blocks = [
-    ...signedIn.map((limit) => ({ id: limit.connectionId, label: limit.label, limit, group: valued.find((group) => group.key === limit.connectionId) })),
-    ...valued.filter((group) => !signedIn.some((limit) => limit.connectionId === group.key)).map((group) => ({ id: group.key!, label: group.label ?? "Plan connection", limit: undefined, group })),
-  ];
-  if (blocks.length === 0) return null;
-  const set = (id: string, next: PlanFee) => { const all = { ...fees, [id]: next }; keepPlanFees(all); onFees(all); };
+  const plans = limits.filter((limit) => limit.planReport !== undefined);
+  if (plans.length === 0) return null;
+  const titles = plans.map(planTitle);
   return <section aria-label="Plans" className="plans">
-    <p className="a-head">Plans</p>
-    <ul className="plan-list">
-      {blocks.map(({ id, label, limit, group }) => {
-        const reading = limit?.reading;
-        const windows = reading?.windows.filter((window) => window.measure === "plan") ?? [];
-        return <li key={id}>
-          <div className="plan-top">
-            <span className="plan-name"><span className="ava solo">{markIn(faces?.connection(id) ?? { icon: "models" })}</span><h4>{label}</h4>{reading?.plan ? <em className="said">{planName(reading.plan)}</em> : null}</span>
-            {reading && windows.length ? <span className="m-sub">{`As of ${now - Date.parse(reading.readAt) < 60_000 ? "just now" : `${lasting(now - Date.parse(reading.readAt))} ago`}, ${reading.source === "read" ? "read from the provider" : "from the last answer through Connect"}`}</span> : null}
+    <ul className="plan-grid">
+      {plans.map((limit, index) => {
+        const reading = limit.reading;
+        const windows = ordered(reading?.windows.filter((window) => window.measure === "plan") ?? []);
+        const age = reading === undefined ? 0 : now - Date.parse(reading.readAt);
+        const said = reading === undefined ? "" : read(reading, now);
+        const label = (window: ProviderLimitWindowV1) => window.name === undefined ? windowShort(window.windowMinutes) : windows.filter((other) => other.name === window.name).length > 1 ? `${window.name} ${windowShort(window.windowMinutes)}` : window.name;
+        return <li key={limit.connectionId}>
+          <div className="plan-top" title={said || undefined}>
+            <span className="ava solo">{markIn(faces?.connection(limit.connectionId) ?? { icon: "models" })}</span>
+            <h4>{titles[index]}</h4>
+            {titles.filter((title) => title === titles[index]).length > 1 ? <span className="plan-of">{limit.label}</span> : null}
+            {windows.length && age > STALE_MS ? <span className="plan-age">{`Read ${short(age)} ago`}</span> : null}
           </div>
-          {windows.length ? <ul className="meters">{windows.map((window, index) => <Meter key={index} window={window} now={now} />)}</ul>
-            : limit?.planReport ? <p className="plan-none">{NO_READING[limit.planReport]}</p> : null}
-          {group && report ? <Value group={group} report={report} kept={fees[id]} label={label} onSet={(next) => set(id, next)} /> : null}
+          {windows.length ? <ul className="plan-limits">{windows.map((window, at) => <Limit key={at} window={window} label={label(window)} reading={said} now={now} />)}</ul>
+            : <p className="plan-none">{NO_READING[limit.planReport!]}</p>}
         </li>;
       })}
     </ul>
-    {valued.length ? <p className="a-note"><em className="said estimate">{ESTIMATED}</em> The plan fee is the monthly fee spread over these {number(daysIn(report!.from, report!.to))} days, a month counted as 30.</p> : null}
+  </section>;
+}
+
+/** What each plan's use would have cost at API prices, against the plan's fee, for the Details. */
+export function PlanValue({ limits, report, fees, onFees }: {
+  readonly limits: readonly ProviderLimitV1[];
+  readonly report: UsageReportV1;
+  readonly fees: Record<string, PlanFee>;
+  readonly onFees: (fees: Record<string, PlanFee>) => void;
+}) {
+  const valued = report.groups.filter((group) => group.key !== undefined && group.apiValueUsd.value !== undefined);
+  if (valued.length === 0) return null;
+  const set = (id: string, next: PlanFee) => { const all = { ...fees, [id]: next }; keepPlanFees(all); onFees(all); };
+  return <section aria-label="Plan value">
+    <p className="a-head">Plan value</p>
+    {valued.map((group) => {
+      const limit = limits.find((item) => item.connectionId === group.key);
+      const label = limit ? planTitle(limit) : group.label ?? "Plan connection";
+      return <Value key={group.key} group={group} report={report} kept={fees[group.key!]} label={label} onSet={(next) => set(group.key!, next)} />;
+    })}
+    <p className="a-note plan-fee-note"><em className="said estimate">{ESTIMATED}</em> The plan fee is the monthly fee spread over these {number(daysIn(report.from, report.to))} days, a month counted as 30.</p>
   </section>;
 }
 
@@ -128,7 +132,7 @@ function Value({ group, report, kept, label, onSet }: { readonly group: UsageGro
   const value = group.apiValueUsd.value ?? 0;
   const fee = kept?.fee === undefined ? undefined : feeFor(kept.fee, report.from, report.to);
   return <div className="pv-row">
-    <div className="named"><span className="s">{inOut(group.inputTokens.value ?? 0, group.outputTokens.value ?? 0)}</span><span className="s">{fee ? `${ratio(value / fee)}× the plan fee for these days` : "Pick the plan to compare"}</span></div>
+    <div className="named"><h4>{label}</h4><span className="s">{inOut(group.inputTokens.value ?? 0, group.outputTokens.value ?? 0)}{fee ? ` · ${ratio(value / fee)}× the plan fee` : ""}</span></div>
     <span className="pv-value num">{money(value)}<span className="s">API value</span></span>
     <Select value={kept?.plan ?? ""} onValueChange={(plan) => { const listed = PLANS.find((item) => item.id === plan)?.fee; onSet(listed === undefined ? { plan } : { plan, fee: listed }); }}>
       <SelectTrigger className="pv-plan" aria-label={`Plan for ${label}`}><SelectValue placeholder="Choose plan" /></SelectTrigger>
