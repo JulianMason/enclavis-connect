@@ -102,8 +102,8 @@ const lifecycleLockPath = () => connectDataLifecycleLockPath(dataDirectory());
 const launchAgentTemporaryPattern = (): RegExp => new RegExp(`^${launchAgentPath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.tmp-\\d+$`);
 export const isConnectOwnedLaunchAgentPath = (path: string): boolean => path === launchAgentPath() || launchAgentTemporaryPattern().test(path);
 
-const launchctl = async (args: readonly string[], allowFailure = false, detached = true): Promise<string> => {
-  try { return await runOwnedCommand("launchctl", [...args], { detached, encoding: "utf8", timeoutMs: 5_000, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
+const launchctl = async (args: readonly string[], allowFailure = false, detached = true, timeoutMs = 5_000): Promise<string> => {
+  try { return await runOwnedCommand("launchctl", [...args], { detached, encoding: "utf8", timeoutMs, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
   catch (error) { if (allowFailure) return ""; throw error; }
 };
 const loaded = async (): Promise<boolean> => (await launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true)).length > 0;
@@ -205,6 +205,34 @@ const waitForIdentity = async (timeout: number): Promise<ConnectHealth> => {
   }
   throw new Error("timed out waiting for connectd control socket");
 };
+// launchd holds the start of a job that last ran for less than its ThrottleInterval (10 s) until that time has passed,
+// and kickstart waits with it. With -k it also kills and starts the job a second time, which takes about 17 s.
+const throttledKickstartMs = 15_000;
+/**
+ * Starts the registered job if it is not running and waits until a daemon answers. Without -k, kickstart starts a
+ * stopped job and leaves a running one alone, so a daemon that is starting, stopping or stopped all end the same way.
+ */
+const kickstartUntilAnswering = async (timeout = 30_000): Promise<ConnectHealth> => {
+  const job = `${launchDomain()}/${launchAgentLabel}`;
+  const answer = async (): Promise<ConnectHealth | undefined> => {
+    for (const deadline = Date.now() + timeout; Date.now() < deadline;) {
+      await launchctl(["kickstart", job], true, true, throttledKickstartMs);
+      const health = await waitForIdentity(1_000).catch(() => undefined);
+      if (health !== undefined) return health;
+    }
+    return undefined;
+  };
+  const first = await answer();
+  if (first !== undefined) return first;
+  // A daemon still running after the whole window without an answer is hung, not starting. It is killed once,
+  // and KeepAlive or the next kickstart starts a new one.
+  if (/^\s*pid = \d+\s*$/m.test(await launchctl(["print", job], true))) {
+    await launchctl(["kill", "SIGKILL", job], true);
+    const second = await answer();
+    if (second !== undefined) return second;
+  }
+  throw new Error("timed out waiting for connectd control socket");
+};
 
 const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => {
   assertOwnedDataDirectory();
@@ -264,7 +292,7 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
       // is gone. Restart it before waiting; otherwise `start` never reaches
       // its own recovery branch because this install path times out first.
       try { await requestStatus(socketPath()); }
-      catch { await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]); }
+      catch { await kickstartUntilAnswering(); }
     }
     await waitForSocket(socketTimeout);
     return;
@@ -313,7 +341,7 @@ const start = async (): Promise<void> => {
     return;
   } catch {}
   if (await loaded()) {
-    await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
+    await kickstartUntilAnswering();
     await waitForSocket();
     return;
   }
@@ -332,14 +360,10 @@ const restartRegistered = async (): Promise<void> => {
   await runOwnedCommand("plutil", ["-lint", registration], { timeoutMs: 5_000, label: "daemon lifecycle registered plist validation", stdio: "ignore" });
   if (!(await loaded())) throw new Error("Connect restart requires a loaded LaunchAgent registration");
   const prior = await readHealth(socketPath());
+  // A daemon that does not answer is starting, stopping or stopped, and restart then needs only one that answers.
   if (prior === undefined) {
-    // A daemon that does not answer is starting, stopping or stopped, and restart then needs only one that answers.
-    // kickstart without -k starts a stopped job and leaves a running one, so asking again until one answers covers all three.
-    for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
-      await launchctl(["kickstart", `${launchDomain()}/${launchAgentLabel}`], true);
-      if (await waitForIdentity(1_000).then(() => true, () => false)) return;
-    }
-    throw new Error("timed out waiting for connectd control socket");
+    await kickstartUntilAnswering();
+    return;
   }
 
   // Keep the fixed registration loaded. A graceful successful daemon exit is
@@ -347,8 +371,7 @@ const restartRegistered = async (): Promise<void> => {
   // lease can settle before kickstarting the same label.
   await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`]);
   await waitForSettlement(15_000, false, true);
-  await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
-  const current = await waitForIdentity(30_000);
+  const current = await kickstartUntilAnswering();
   if (current.processId === prior.processId || current.startedAt === prior.startedAt) throw new Error("Connect restart did not establish a new daemon identity");
 };
 
