@@ -1,6 +1,6 @@
 import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import type { PlanReportV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
-import { isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { isPlanSignIn } from "../credentials/oauth-profile.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue, type WireValue } from "./wire-value.js";
 
@@ -68,19 +68,16 @@ const codexUsageUrl = (endpoint: string): string | undefined => /\/codex\/?$/.te
 const kimiCodePath = new URL(OAUTH_SUBSCRIPTIONS.kimi_code.modelEndpoint).pathname;
 /** Where Kimi Code reads plan use: the usages route under its coding address (MoonshotAI/kimi-cli, /usage). */
 const kimiUsageUrl = (endpoint: string): string | undefined => { try { return new URL(endpoint).pathname.replace(/\/+$/, "") === kimiCodePath ? `${endpoint.replace(/\/+$/, "")}/usages` : undefined; } catch { return undefined; } };
-type PlanConnection = Pick<ModelConnectionRow, "accountLabel" | "subscriptionProfile" | "endpoint">;
-const signedIn = (connection: PlanConnection): boolean => isOAuthAccountLabel(connection.accountLabel) && !isClientCredentialsAccountLabel(connection.accountLabel);
+type PlanConnection = Parameters<typeof isPlanSignIn>[0];
 
 /** Where a plan connection's use can be read without a model call, if its provider offers that. */
 export const planUsageUrl = (connection: PlanConnection): string | undefined =>
-  connection.subscriptionProfile === "codex_subscription" ? codexUsageUrl(connection.endpoint)
-    : connection.subscriptionProfile === "generic_oauth" && signedIn(connection) ? kimiUsageUrl(connection.endpoint) : undefined;
+  !isPlanSignIn(connection) ? undefined
+    : connection.subscriptionProfile === "codex_subscription" ? codexUsageUrl(connection.endpoint) : kimiUsageUrl(connection.endpoint);
 
 /** How a plan connection's provider reports plan use; nothing for a key, which has rate limits and no plan. */
 export const planReportOf = (connection: PlanConnection): PlanReportV1 | undefined =>
-  planUsageUrl(connection) !== undefined ? "read"
-    : connection.subscriptionProfile === "codex_subscription" || connection.subscriptionProfile === "claude_subscription" ? "answers"
-      : signedIn(connection) ? "none" : undefined;
+  !isPlanSignIn(connection) ? undefined : planUsageUrl(connection) !== undefined ? "read" : connection.subscriptionProfile === "generic_oauth" ? "none" : "answers";
 
 export interface PlanUsageReading { readonly plan?: string; readonly windows: readonly ProviderLimitWindowV1[] }
 const field = (value: WireValue | undefined): number | undefined => isWireNumber(value) ? value : isWireText(value) ? figure(value) : undefined;
