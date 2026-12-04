@@ -32,6 +32,7 @@ export const newMcpSession = (): string => randomBytes(16).toString("hex");
 export const mcpSessionOf = (value: unknown): string | undefined => typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
 const serverName = "Enclavis Connect";
 const serverVersion = "0.1.0";
+const capabilities = { tools: { listChanged: false }, events: {} };
 const maximumToolNameLength = 128;
 
 /** The closed capability that names one catalogue resource. */
@@ -261,7 +262,7 @@ const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { rea
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -275,7 +276,13 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     const protocolVersion = negotiatedVersion(asked);
     // Connect holds no stream open, so it cannot send tools/list_changed; a new session reads what changed.
     const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? []);
-    return result(id, { protocolVersion, capabilities: { tools: { listChanged: false }, events: {} }, serverInfo: { name: serverName, version: serverVersion }, instructions });
+    return result(id, { protocolVersion, capabilities, serverInfo: { name: serverName, version: serverVersion }, instructions });
+  }
+  // A client of revision 2026-07-28 sends no initialize. It may ask server/discover, and the notice reaches it there.
+  // The notice changes as the owner connects things, so nobody keeps it. Connect names only the revisions it speaks.
+  if (method === "server/discover") {
+    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? []);
+    return result(id, { resultType: "complete", supportedVersions: [...supportedProtocolVersions], capabilities, _meta: { "io.modelcontextprotocol/serverInfo": { name: serverName, version: serverVersion } }, instructions, ttlMs: 0, cacheScope: "private" });
   }
   // A notification carries no identifier and expects no answer.
   if (id === undefined || id === null) return { status: 202 };

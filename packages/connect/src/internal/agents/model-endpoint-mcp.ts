@@ -6,7 +6,6 @@ import { endHeldCall, heldCallsSince } from "../persistence/held-call-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { markConnectionCheck } from "../persistence/invocation-store.js";
 import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
-import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
@@ -44,14 +43,6 @@ type McpDoorOptions = Pick<ModelEndpointOptions, "database" | "catalogue" | "art
 };
 
 export const createMcpDoor = ({ database, catalogue, artifacts, witness, observeExternalMcpHandshake, origin }: McpDoorOptions) => {
-  /**
-   * The owner's own name for each tool source.
-   *
-   * Read at the moment it is needed, never held, because the owner may connect
-   * or end a source between one message and the next, and a held copy would
-   * name a source that is gone or miss one that is there.
-   */
-  const sourceNames = (): ReadonlyMap<string, string> => new Map(listToolConnections(database).map((row) => [row.connectionId, row.label]));
   const elicitations = createElicitationBroker();
   // Tool requests still open, by caller and MCP request id, so a cancellation notice can name one.
   const openRequests = new Map<string, { readonly attachmentId: string; readonly since: string; stopped: boolean }>();
@@ -124,7 +115,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
       response.end();
       return;
     }
-    if (stopped !== undefined && !asks(message, "initialize") && !asks(message, "notifications/initialized")
+    if (stopped !== undefined && !asks(message, "initialize") && !asks(message, "server/discover") && !asks(message, "notifications/initialized")
       && !asks(message, "tools/list") && !asks(message, "ping")) {
       const stoppedId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
       send(response, 403, { jsonrpc: "2.0", id: stoppedId, error: { code: -32003, message: stopped.text, data: { reason: stopped.code } } });
@@ -137,7 +128,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
     }
     elicitations.observe(principalKey, message, principal.isCurrent);
     if (attachment?.lifecycleState === "staging" && isExternalMcpAttachment(attachment)
-      && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list")) {
+      && !asks(message, "initialize") && !asks(message, "server/discover") && !asks(message, "notifications/initialized") && !asks(message, "tools/list")) {
       const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
       send(response, 403, {
         jsonrpc: "2.0",
@@ -172,7 +163,6 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
       if (requestKey !== undefined) openRequests.set(requestKey, open);
       answer = await answerMcpMessage(
         catalogue,
-        sourceNames(),
         callerAttachment?.attachmentId ?? "local-agent",
         message,
         principal.budgetMs,
