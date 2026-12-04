@@ -6,7 +6,7 @@ import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
-import type { ModelConversionFailure } from "./opencode-responses-compat.js";
+import { takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
 import type { WireObject } from "./wire-value.js";
 import { GeminiDialectRefusal, geminiNativeUpstream, geminiTokenCount, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { canonicalJson } from "../canonical-json.js";
@@ -243,7 +243,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           else {
             let translated: ReturnType<typeof translateRequest>;
             try {
-              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription" });
+              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription", cacheMarks: takesCacheMarks(targetConnection.endpoint) });
             } catch (error) {
               if (!plan.upstream.native) throw error;
               if (error instanceof GeminiDialectRefusal) {

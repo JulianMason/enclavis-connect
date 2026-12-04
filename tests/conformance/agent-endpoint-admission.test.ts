@@ -364,7 +364,7 @@ describe("endpoint admission and provider wire behavior", () => {
     const grant = connect.grants.issue();
     const response = await fetch(`${connect.origin}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}`, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model: "small", max_tokens: 10, messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }] }) });
     expect(response.status).toBe(200);
-    expect(server.seen[0]).toMatchObject({ authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20,extended-cache-ttl-2025-04-11", claudeIdentity: "true", xApiKey: "" });
+    expect(server.seen[0]).toMatchObject({ authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20", claudeIdentity: "true", xApiKey: "" });
   });
 
   it("names only the models the owner connected", async () => {

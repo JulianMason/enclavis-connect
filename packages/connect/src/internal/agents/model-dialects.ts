@@ -59,6 +59,8 @@ export interface RequestCallV1 extends Pick<DialectCallV1, "usageKey" | "streami
   readonly session?: string;
   /** The upstream keeps a cached prefix for an hour when asked. */
   readonly longCache?: boolean;
+  /** The Chat upstream takes Anthropic cache marks. */
+  readonly cacheMarks?: boolean;
 }
 
 /** A whole upstream answer read as one Chat stream. */
@@ -75,7 +77,7 @@ export type WholeAnswerV1 =
 /** One wire dialect, read and written through Chat. */
 export interface ModelDialectV1 {
   /** A request asked in this dialect, as Chat for the upstream it goes to. */
-  readonly toChat: (request: WireObject, upstream?: ModelDialectV1) => WireObject;
+  readonly toChat: (request: WireObject, upstream?: ModelDialectV1, call?: RequestCallV1) => WireObject;
   /** A Chat request as this upstream takes it, or undefined when it has no field for a part of it. */
   readonly fromChat: (chat: WireObject, call: RequestCallV1) => WireObject | undefined;
   /** This upstream's stream rewritten as Chat, when it is not Chat already. */
@@ -197,7 +199,7 @@ const chat: ModelDialectV1 = {
 };
 
 const messages: ModelDialectV1 = {
-  toChat: (request, upstream) => messagesToChat(request, upstream?.takesTopK),
+  toChat: (request, upstream, call) => messagesToChat(request, upstream?.takesTopK, upstream === chat && call?.cacheMarks === true),
   fromChat: (request, call) => {
     const anthropic = chatToAnthropic(request, call.longCache);
     return anthropic !== undefined && call.streaming ? { ...anthropic, stream: true } : anthropic;
@@ -326,7 +328,7 @@ export const translateRequest = (
   outbound: WireObject,
   call: RequestCallV1,
 ) => {
-  const asChat = plan.askedIn.toChat(outbound, plan.upstream);
+  const asChat = plan.askedIn.toChat(outbound, plan.upstream, call);
   return { request: plan.upstream.fromChat(asChat, call), oneCall: asChat.parallel_tool_calls === false };
 };
 
