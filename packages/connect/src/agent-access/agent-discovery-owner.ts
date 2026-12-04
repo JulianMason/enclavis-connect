@@ -7,7 +7,7 @@ import { projectionChanged } from "../internal/persistence/projection-changes.js
 import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
 import { attachmentCredentialEffectDigest, packagedHelperCommand, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { requireUsableKeychain } from "../internal/credentials/keychain-state.js";
-import { binaryIdentity, sourceDigest } from "./agent-access-primitives.js";
+import { binaryIdentity, sourceDigest, untilStopped } from "./agent-access-primitives.js";
 
 interface AgentDiscoveryOwnerOptions {
   readonly database: DatabaseSync;
@@ -133,7 +133,7 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
  * and read back exactly, the row returns to the old digest: a file that still
  * holds the old bytes agrees with it again, and any other file needs Repair.
  */
-const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
+const reconcileAttachment = async (row: AttachmentRow, stopping?: AbortSignal): Promise<boolean> => {
   const adapter = byId.get(row.agentId);
   const discovery = discoveries.get(row.agentId);
   const installation = discovery?.status === "ready" ? discovery.installation : undefined;
@@ -145,7 +145,9 @@ const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
   // This pass runs on its own, so it must never make macOS ask for a keychain.
   // While the keychain cannot be used, row and file stay as they are and a later pass tries again.
-  if (adapter.opensKeychain === true) { try { await requireUsableKeychain(); } catch { return false; } }
+  if (adapter.opensKeychain === true) { try { await untilStopped(requireUsableKeychain(), stopping); } catch { return false; } }
+  // From here the row and the file change together, so a stop that came first leaves both as they are, and a later one waits for this row.
+  if (stopping?.aborted === true) return false;
   const staged = { ...row, managedDigest: sourceDigest(migrated) };
   let recorded = false;
   try {
@@ -161,16 +163,18 @@ const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   return recorded;
 };
 
-const rehydrateAttachmentCredentials = async (): Promise<void> => {
+/** Fills the pass cache at start. A stop ends the checks and keychain reads, which only look. */
+const rehydrateAttachmentCredentials = async (stopping?: AbortSignal): Promise<void> => {
   attachmentCredentials.clear();
   if (credentials === undefined) return;
   for (const listed of liveAttachments(database)) {
+    if (stopping?.aborted === true) return;
     if (listed.lifecycleState !== "attached" || listed.verifierDigest === undefined) continue;
     try {
-      if (await attestedAttachment(listed) === undefined && !await reconcileAttachment(listed).catch(() => false)) continue;
+      if (await untilStopped(attestedAttachment(listed), stopping) === undefined && !await reconcileAttachment(listed, stopping).catch(() => false)) continue;
       const row = liveAttachments(database).find((candidate) => candidate.attachmentId === listed.attachmentId && candidate.lifecycleState === "attached");
-      if (row === undefined || !attachmentUsable(database, row) || await attestedAttachment(row) === undefined) continue;
-      await remember(row, "startup");
+      if (row === undefined || !attachmentUsable(database, row) || await untilStopped(attestedAttachment(row), stopping) === undefined) continue;
+      await untilStopped(remember(row, "startup"), stopping);
     } catch { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: listed.agentId, generation: listed.generation, stage: "startup" })); }
   }
 };
