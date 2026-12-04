@@ -1,6 +1,6 @@
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -32,8 +32,20 @@ fn tell(app: &AppHandle, action: &str, phase: Phase) {
 
 /// Runs one lifecycle change to its end on the calling thread. Never call it on the main thread.
 pub(crate) fn run_lifecycle(app: &AppHandle, action: &str) -> Result<(), String> {
-    let args = super::lifecycle_args(action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?;
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    change(app, action)
+}
+
+/// Restarts a service that runs but does not answer, through the same restart as the window's. A start, stop or
+/// restart already under way owns the service, so the watch leaves it be.
+pub(crate) fn restart_silent_service(app: &AppHandle) {
+    let _turn = match TURN.try_lock() { Ok(turn) => turn, Err(TryLockError::Poisoned(turn)) => turn.into_inner(), Err(TryLockError::WouldBlock) => return };
+    eprintln!("Connect did not answer for {} seconds while it ran; restarting it.", super::health_watch::SILENT_LIMIT.as_secs());
+    if let Err(error) = change(app, "restart") { eprintln!("Connect restart after silence failed: {error}"); }
+}
+
+fn change(app: &AppHandle, action: &str) -> Result<(), String> {
+    let args = super::lifecycle_args(action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?;
     tell(app, action, Phase::Begun);
     let result = super::invoke_sidecar(app, args);
     tell(app, action, Phase::Settled);

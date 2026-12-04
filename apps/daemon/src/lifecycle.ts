@@ -360,8 +360,11 @@ const restartRegistered = async (): Promise<void> => {
   await runOwnedCommand("plutil", ["-lint", registration], { timeoutMs: 5_000, label: "daemon lifecycle registered plist validation", stdio: "ignore" });
   if (!(await loaded())) throw new Error("Connect restart requires a loaded LaunchAgent registration");
   const prior = await readHealth(socketPath());
-  // A daemon that does not answer is starting, stopping or stopped, and restart then needs only one that answers.
+  // A daemon that does not answer is stopped, starting or stuck, and restart then needs only one that answers. One
+  // still running is ended first: waiting it out would take longer than the window gives a lifecycle change.
   if (prior === undefined) {
+    const job = `${launchDomain()}/${launchAgentLabel}`;
+    if (/^\s*pid = \d+\s*$/m.test(await launchctl(["print", job], true))) await launchctl(["kill", "SIGKILL", job], true);
     await kickstartUntilAnswering();
     return;
   }
