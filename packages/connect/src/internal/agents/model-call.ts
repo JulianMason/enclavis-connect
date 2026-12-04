@@ -18,7 +18,6 @@ import { askStreamUsage, refusesStreamUsage, relayModelAnswer } from "./model-en
 import {
   EndpointRefusal,
   refuses,
-  maximumCallsAtOnce,
   claudeLocalModelAlias,
   affinityPattern,
   headers,
@@ -34,7 +33,6 @@ import {
 import { providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
-import type { CallSlots } from "./model-endpoint-mcp.js";
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
 export interface AdmittedModelCallV1 {
@@ -54,14 +52,10 @@ export interface AdmittedModelCallV1 {
 
 type ModelCallOptions = Pick<ModelEndpointOptions, "database" | "grants" | "modelDelivery" | "artifacts" | "witness"> & {
   readonly forward: ReturnType<typeof createUpstreamForward>;
-  readonly slots: CallSlots;
   readonly relayHostedModel: ReturnType<typeof createHostedModelRelay>["relayHostedModel"];
 };
 
-const busy = (): ReturnType<typeof failure> =>
-  failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls");
-
-export const createModelCall = ({ database, grants, modelDelivery, artifacts, witness, forward, slots, relayHostedModel }: ModelCallOptions) => {
+export const createModelCall = ({ database, grants, modelDelivery, artifacts, witness, forward, relayHostedModel }: ModelCallOptions) => {
   // A connection that refused stream_options and then answered without it is
   // not asked again. This is held in memory only, so a restart asks once more.
   const refusingStreamUsage = new Set<string>();
@@ -112,13 +106,11 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         send(response, 400, failure("Hosted token counting is not available through this contract.", "unsupported_model_dialect"));
         return;
       }
-      if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, busy(), { "retry-after": "1" }); return; }
       const idempotencyKeyHeader = request.headers["idempotency-key"];
       const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
       const stop = new AbortController();
       const halt = (): void => { if (!response.writableEnded) stop.abort(); };
       response.once("close", halt);
-      slots.carrying += 1;
       try {
         await relayHostedModel(response, principal, path, search, asked, model, token, idempotencyKey, stop.signal);
       } catch (error) {
@@ -131,7 +123,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               : failure("The hosted model did not answer.", "upstream_unavailable"),
           );
         } else if (!response.writableEnded) response.destroy();
-      } finally { response.off("close", halt); slots.carrying -= 1; }
+      } finally { response.off("close", halt); }
       return;
     }
     const way = modelRouteFor(database, model);
@@ -182,7 +174,6 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       path = "/v1/chat/completions";
       geminiCall = undefined;
     }
-    if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, busy(), { "retry-after": "1" }); return; }
     // An agent that walks away must not leave a call running upstream in
     // its name, so its going stops the call it started.
     const stop = new AbortController();
@@ -311,7 +302,6 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             refusingStreamUsage.add(usageKey);
             console.error(JSON.stringify({ event: "model_stream_usage_refused", provider: targetConnection.provider }));
           };
-          slots.carrying += 1;
           try {
             if (plan !== undefined) {
               return await answerTranslated({
@@ -413,7 +403,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               };
             }
             return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
-          } finally { slots.carrying -= 1; }
+          }
         },
       };
       const held = { invocationId };
