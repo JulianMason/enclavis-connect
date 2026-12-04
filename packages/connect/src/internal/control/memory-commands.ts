@@ -18,7 +18,16 @@ const counted = (keys: readonly string[]): { key: string; count: number }[] => {
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
   return [...counts].map(([key, count]) => ({ key, count }));
 };
-const problems: Readonly<Record<string, string>> = { unreadable_notes: "Brain's model gave notes Connect could not read.", no_model: "No model with a known price passed Brain's check.", unreachable: "Brain could not reach its model." };
+const problems: Readonly<Record<string, string>> = {
+  unreadable_notes: "Brain's model gave notes Connect could not read. Brain will try again.",
+  no_model: "No model with a known price passed Brain's check. Connect a model with a known price.",
+  unreachable: "Brain could not reach its model. Brain will try again.",
+  internal: "Brain hit a problem inside Connect. Brain will try again.",
+  status_401: "Brain's model needs you to sign in again.",
+  status_403: "Connect did not let Brain's call through. Check Pause and your limits.",
+  status_429: "Brain's model is busy or past its limit. Brain will try again later.",
+};
+const problemOf = (kind: string): string => problems[kind] ?? (kind.startsWith("status_5") ? "Brain's model provider did not answer. Brain will try again later." : "Brain's model refused the call. Brain will try again later.");
 
 const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined): Promise<MemoryReadV1> => {
   const snapshot = await agents.snapshot({});
@@ -45,7 +54,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
     learning: {
       observer: state.observer_model, reflector: state.reflector_model,
       pausedUntil: state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null,
-      problem: state.last_error_kind === null ? null : problems[state.last_error_kind] ?? "Brain's model call failed.",
+      problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind),
     },
   };
 };

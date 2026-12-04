@@ -100,6 +100,8 @@ const maximumAnswerBytes = 8 * 1024 * 1024;
 const maximumStreamBytes = 64 * 1024 * 1024;
 /** A local model answers in its own time. This is long enough to let it think. */
 const upstreamTimeoutMs = 180_000;
+/** The longest one request to the door may take, so a call that is out with its upstream still gets its answer. */
+const doorRequestTimeoutMs = upstreamTimeoutMs + 20_000;
 /** While a stream is still arriving the call has not hung. This is the quiet time allowed. */
 const streamIdleMs = 120_000;
 /** How often a call in flight looks again at whether it still has authority. */
@@ -326,6 +328,7 @@ export {
   maximumAnswerBytes,
   maximumStreamBytes,
   upstreamTimeoutMs,
+  doorRequestTimeoutMs,
   streamIdleMs,
   grantWatchMs,
   credentialReadMs,

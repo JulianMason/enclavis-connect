@@ -19,7 +19,7 @@ import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, toolPath, maximumRequestBytes, upstreamTimeoutMs, headers, send, failure, bearer, readBody, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, headers, send, failure, bearer, readBody, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
 import { createMcpDoor } from "./model-endpoint-mcp.js";
@@ -177,7 +177,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     })().catch((error) => { if (!response.headersSent) send(response, error instanceof ModelInvocationConflictError ? 409 : 500, failure(error instanceof ModelInvocationConflictError ? "That idempotency key was already used for different model input." : "Connect could not answer that.", error instanceof ModelInvocationConflictError ? "invocation_conflict" : "internal")); else if (!response.writableEnded) response.destroy(); });
   });
   server.headersTimeout = 10_000;
-  server.requestTimeout = upstreamTimeoutMs + 20_000;
+  server.requestTimeout = doorRequestTimeoutMs;
   server.maxHeadersCount = 64;
   // The address an agent was attached to comes first, so a restart leaves every
   // attached agent talking to the same place. A free port is the fallback, not
