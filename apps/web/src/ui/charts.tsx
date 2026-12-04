@@ -129,11 +129,15 @@ export const Read = ({ label, value, under, name, onPick }: {
 /* A day is a column of goo. Neighbours fuse at the base into one ridge, so
    a month of work reads as a landscape before it reads as a chart. The
    column under the pointer says its own numbers, over its own head. */
-export function Ridge({ days, name, shadow, onPick }: {
+export function Ridge({ days, name, shadow, onPick, say, strata }: {
   days: Bucket[];
   name: (at: number) => string;
   shadow: string;
   onPick: (day: Bucket) => void;
+  /** What the column under the pointer says after its name, when tokens, calls and work are not the words. */
+  say?: (day: Bucket) => ReactNode;
+  /** Tinted layers inside a column, bottom up, each a share of its height. */
+  strata?: (day: Bucket) => readonly { readonly key: string; readonly part: number; readonly tone: string }[];
 }) {
   const [on, setOn] = useState<number | null>(null);
   const top = Math.max(...days.map((d) => d.tokens), 1);
@@ -154,7 +158,7 @@ export function Ridge({ days, name, shadow, onPick }: {
       <div className="ridge-plot">
         {it && (
           <p className="ridge-tip" style={{ left: `${at * 100}%`, bottom: high(it) + 12, transform: lean }}>
-            <b>{name(it.at)}</b> {tokens(it.tokens)} tokens · {it.calls} calls · {money(it.list)} of work
+            <b>{name(it.at)}</b> {say ? say(it) : `${tokens(it.tokens)} tokens · ${it.calls} calls · ${money(it.list)} of work`}
           </p>
         )}
         <Liquid
@@ -174,7 +178,7 @@ export function Ridge({ days, name, shadow, onPick }: {
                 onClick={() => onPick(day)}
                 onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}
                 title={name(day.at)}
-              ></button>
+              >{strata ? <span className="strata">{strata(day).map((layer) => <span key={layer.key} style={{ height: `${layer.part * 100}%`, background: layer.tone }} />)}</span> : null}</button>
             </Liquid.Item>
           ))}
         </Liquid>

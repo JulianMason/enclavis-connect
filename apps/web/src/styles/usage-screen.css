@@ -1,0 +1,61 @@
+/* ---------------- usage: the period in figures, over time, and shared ---------------- */
+
+/* Five headline figures fit one line on a wide panel and wrap to three on a narrow one. */
+.reads.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) { .reads.five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.a-note.estimate-note { margin-top: -6px; line-height: 1.7; }
+.a-note.estimate-note .said { margin-right: 4px; }
+
+/* A split column is the same goo body, cut into layers from the floor up. */
+.col .strata {
+  position: absolute; inset: 0; overflow: hidden; border-radius: 7px;
+  display: flex; flex-direction: column-reverse; pointer-events: none;
+}
+.col .strata > span { flex: none; transition: height 0.32s var(--ease); }
+.over-time .a-head.row { margin-bottom: 4px; padding: 0; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: -10px 0 12px; padding: 0; font-size: 11.5px; color: var(--ink2); }
+.legend li { display: inline-flex; align-items: center; gap: 7px; }
+.legend i { width: 9px; height: 9px; border-radius: 3px; }
+.legend .num { color: var(--ink3); }
+
+/* A year of days, a week to a column, Monday at the top. */
+.heat {
+  display: grid; grid-template-rows: repeat(7, auto); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.heat > span { aspect-ratio: 1; border-radius: 2px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.heat > span[data-level="1"] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.heat > span[data-level="2"] { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+.heat > span[data-level="3"] { background: color-mix(in srgb, var(--accent) 74%, transparent); }
+.heat > span[data-level="4"] { background: var(--accent); }
+.year .ridge-axis { margin-bottom: 8px; }
+
+/* A plan row: what it is, what its use was worth, which plan and its fee; the price source sits under. */
+.rows.plan-value li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 176px 150px; gap: 6px 18px; align-items: center;
+}
+.plan-value .pv-value { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; }
+.plan-value .pv-value .s { font-size: 11px; color: var(--ink3); }
+.plan-value .pv-fee { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink3); }
+.plan-value .pv-fee input {
+  width: 64px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: transparent; color: var(--ink); font: inherit; font-variant-numeric: tabular-nums;
+}
+.plan-value .pv-fee input:focus-visible { outline: none; border-color: var(--accent); }
+.plan-value .pv-source { grid-column: 1 / -1; font-size: 11px; color: var(--ink3); }
+
+/* The share sheet: the card as it will be posted, then how it looks, then what to do with it. */
+.share-sheet { display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+.share-sheet .body-top { margin-bottom: 0; }
+.share-pick { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.share-card { display: block; width: 100%; aspect-ratio: 1200 / 675; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+.share-card.wait { display: grid; place-items: center; }
+.share-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.share-acts .share-repo { margin-left: auto; }
+.share-sheet .a-note { margin: 0; }
+
+/* A breakdown row that narrows the page is the row's own button, laid out as the bar row is. */
+.rows.bars > li.go { display: flex; }
+.rows.bars > li.go > .go-btn { display: grid; grid-template-columns: 186px 1fr 128px; gap: 18px; align-items: center; }
+.usage-acts { display: flex; gap: 8px; }
+.rows.plan-value + .a-note { margin-top: 12px; }

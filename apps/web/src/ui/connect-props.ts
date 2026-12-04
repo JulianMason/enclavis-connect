@@ -2,7 +2,8 @@ import type { Health, Stage, World } from "../data/types";
 import type { Who } from "../data/enclavis";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
-import type { UsageQuery } from "./ProductionUsage";
+import type { UsageQuery } from "./usage/report";
+import type { UsageShare } from "../product-control/types";
 import type { ToolCallReader } from "./Activity";
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
@@ -27,6 +28,7 @@ export interface ConnectProps {
   usageSnapshot?: UsageSnapshotV1;
   onUsageQuery?: UsageQuery;
   onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved">;
+  onUsageShare?: (share: UsageShare) => Promise<void>;
   onToolCalls?: ToolCallReader;
   builtTools?: BuiltToolControl;
   trust?: TrustControl;
