@@ -6,7 +6,7 @@ import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
-import { takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
+import { DialectRefusal, takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
 import type { WireObject } from "./wire-value.js";
 import { GeminiDialectRefusal, geminiNativeUpstream, geminiTokenCount, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { canonicalJson } from "../canonical-json.js";
@@ -26,12 +26,13 @@ import {
   retryLater,
   sendArtifact,
   failure,
+  providerFailure,
   countsTokensOnly,
   type AuthenticatedPrincipal,
   type ModelEndpointOptions,
   type UpstreamCallV1,
 } from "./model-endpoint-primitives.js";
-import { providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
+import { providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody, withoutSecrets } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import { modelSessionFor } from "./model-session.js";
 import { captureMemoryTurn } from "./memory-capture.js";
@@ -72,7 +73,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const at = new Date().toISOString();
     let soonest: { readonly until: string; readonly reason: string } | undefined;
     for (const target of targets) {
-      const state = readModelTargetEligibility(database, target.connectionId, target.connectionGeneration, at);
+      const state = readModelTargetEligibility(database, target.connectionId, target.connectionGeneration, at, target.upstreamModelId);
       if (state.status === "eligible" || state.status === "expired_fence") return undefined;
       if (state.status === "active_fence" && (soonest === undefined || state.until < soonest.until)) soonest = state;
     }
@@ -192,7 +193,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const memory = memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
     const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
     if (!counted) {
-      let observedCodexFailure: ModelConversionFailure | undefined;
+      let observedFailure: ModelConversionFailure | undefined;
       let refusedDialect: string | undefined;
       let credentialLate = false;
       const idempotencyKeyHeader = request.headers["idempotency-key"];
@@ -228,6 +229,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         affinityKey: affinityKey ?? session.key,
         transport: (lease, output) => withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
+          observedFailure = undefined;
           const targetConnection = connectedRow(lease.target.connectionId, lease.target.connectionGeneration);
           if (targetConnection === undefined) return { outcome: "proved_not_dispatched", reason: "target_stale_before_send" };
           const assertDispatchable = (): void => {
@@ -248,9 +250,10 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           else {
             let translated: ReturnType<typeof translateRequest>;
             try {
-              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription", cacheMarks: takesCacheMarks(targetConnection.endpoint) });
+              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription", cacheMarks: takesCacheMarks(targetConnection.endpoint), endpoint: targetConnection.endpoint });
             } catch (error) {
-              if (!plan.upstream.native) throw error;
+              if (error instanceof DialectRefusal) refusedDialect = `The connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
+              else if (!plan.upstream.native) throw error;
               if (error instanceof GeminiDialectRefusal) {
                 refusedDialect = `The Gemini connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
               }
@@ -332,7 +335,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 usageRetried: () => { usageRetried = true; },
                 rememberRefusal,
                 refuse: (text) => { refusedDialect = text; },
-                observeCodexFailure: (seen) => { observedCodexFailure = seen; },
+                observeFailure: (seen) => { observedFailure = seen; },
               });
             }
             const through = passthrough!;
@@ -351,9 +354,12 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               }
               const streamed = { providerRequestId: relayed.providerRequestId, usage: relayed.usage };
               if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) {
+                const refusal = providerRefusal(targetConnection, relayed.body?.toString("utf8") ?? "");
+                observedFailure = refusal.said;
                 return {
                   outcome: "provider_rejected",
                   status: relayed.status,
+                  accountLimited: refusal.accountLimited,
                   retryAfterMs: relayed.retryAfterMs,
                   ...streamed,
                   noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? ""),
@@ -370,9 +376,12 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             const answered = { providerRequestId: providerRequestId(answer.headers), usage: usageFromBody(answer.body) };
             const answerRetryAfterMs = retryAfterMs(answer.headers, targetConnection, answer.status);
             if (answer.status < 200 || answer.status > 299) {
+              const refusal = providerRefusal(targetConnection, answer.body);
+              observedFailure = refusal.said;
               return {
                 outcome: "provider_rejected",
                 status: answer.status,
+                accountLimited: refusal.accountLimited,
                 retryAfterMs: answerRetryAfterMs,
                 ...answered,
                 noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body),
@@ -437,17 +446,16 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         const held = settled === undefined || settled.providerStatus === 429 ? rest : undefined;
         const status = settled?.providerStatus ?? (held !== undefined && held.reason !== "provider_unavailable" ? 429 : 503);
         const retry = rest?.ms ?? settled?.providerRetryAfterMs ?? (settled?.providerStatus === undefined && credentialLate ? 1000 : undefined);
-        const message = held === undefined ? outcome.message
+        const heldText = held === undefined ? undefined
           : `Every connection for ${model} is ${held.reason === "provider_unavailable" ? "resting because its provider could not be reached" : "held because its provider is limiting calls"}. Try again in ${plainWait(held.ms)}.`;
-        const observed = observedCodexFailure;
-        const body = JSON.stringify(observed === undefined ? failure(message, outcome.reason) : {
-          error: {
-            message: observed.message,
-            type: observed.type,
-            ...(observed.code === undefined ? {} : { code: observed.code }),
-            ...(retry === undefined ? {} : { retry_after_ms: retry }),
-          },
-        });
+        // The provider's own words when it refused, in the error shape of the dialect the agent spoke; Connect's sentence when Connect was the cause.
+        const said = settled?.providerStatus === undefined ? undefined : observedFailure;
+        const body = JSON.stringify(said === undefined
+          ? failure(heldText ?? outcome.message, outcome.reason)
+          : providerFailure(admitted.geminiCall !== undefined ? "gemini" : anthropicDialect(admitted.path) ? "messages" : "openai", status, {
+            ...said,
+            message: [withoutSecrets(said.message) || outcome.message, heldText].filter((part) => part !== undefined && part.length > 0).join(" "),
+          }, retry));
         if (retry === undefined) response.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body) });
         else response.writeHead(status, { ...headers, "retry-after": String(Math.ceil(retry / 1000)), "content-length": Buffer.byteLength(body) });
         response.end(body);
@@ -494,7 +502,10 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       try {
         const answer = await forward(call, token, principal, stop);
         if (answer.status < 200 || answer.status > 299) {
-          send(response, answer.status, failure("The model upstream rejected the request.", "upstream_rejected"));
+          const said = providerRefusal(connection, answer.body).said;
+          send(response, answer.status, said === undefined
+            ? failure("The model upstream rejected the request.", "upstream_rejected")
+            : providerFailure(admitted.geminiCall !== undefined ? "gemini" : anthropicDialect(admitted.path) ? "messages" : "openai", answer.status, { ...said, message: withoutSecrets(said.message) || "The model upstream rejected the request." }, undefined));
         } else if (connection.wireProfile !== "gemini_api" || geminiCall !== undefined) sendRaw(response, answer.status, answer.body);
         else {
           const total = geminiTokenCount(answer.body);

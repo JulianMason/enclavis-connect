@@ -45,9 +45,10 @@ export type ModelTargetEligibilityV1 =
   | { readonly status: "expired_fence"; readonly reason: NonNullable<ModelConnectionRow["eligibilityReason"]>; readonly until: string }
   | { readonly status: "malformed_fence" };
 
+/** A hold on the whole connection, or, given an upstream model, on that one model there. Reading with a model sees both. */
 export interface ModelTargetEligibilityOwnerV1 {
-  readonly read: (connectionId: string, generation: number, at: string) => ModelTargetEligibilityV1;
-  readonly fence: (connectionId: string, generation: number, reason: NonNullable<ModelConnectionRow["eligibilityReason"]>, until: string, at: string) => void;
+  readonly read: (connectionId: string, generation: number, at: string, upstreamModelId?: string) => ModelTargetEligibilityV1;
+  readonly fence: (connectionId: string, generation: number, reason: NonNullable<ModelConnectionRow["eligibilityReason"]>, until: string, at: string, upstreamModelId?: string) => void;
 }
 
 interface RawRow {
@@ -103,13 +104,9 @@ const canonicalFuture = (value: string, at: string): boolean => {
   try { return new Date(value).toISOString() === value && value > at; } catch { return false; }
 };
 
-export const readModelTargetEligibility = (db: DatabaseSync, connectionId: string, generation: number, at: string): ModelTargetEligibilityV1 => {
-  // SAFETY: this projection contains only the two nullable columns selected below; SQLite returns one row or undefined.
-  const raw = db.prepare("SELECT eligibility_reason, eligibility_until FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").get(connectionId, generation) as { eligibility_reason?: string | null; eligibility_until?: string | null } | undefined;
-  if (raw === undefined) return { status: "malformed_fence" };
-  if (raw.eligibility_reason === null && raw.eligibility_until === null) return { status: "eligible" };
-  const reason = eligibilityReason(raw.eligibility_reason ?? null);
-  const until = raw.eligibility_until;
+const fenceState = (rawReason: string | null | undefined, until: string | null | undefined, at: string): ModelTargetEligibilityV1 => {
+  if (rawReason === null && until === null) return { status: "eligible" };
+  const reason = eligibilityReason(rawReason ?? null);
   if (reason === undefined || until === undefined || until === null) return { status: "malformed_fence" };
   try {
     if (new Date(until).toISOString() !== until) return { status: "malformed_fence" };
@@ -117,8 +114,25 @@ export const readModelTargetEligibility = (db: DatabaseSync, connectionId: strin
   return until > at ? { status: "active_fence", reason, until } : { status: "expired_fence", reason, until };
 };
 
-export const fenceModelTarget = (db: DatabaseSync, connectionId: string, generation: number, reason: NonNullable<ModelConnectionRow["eligibilityReason"]>, until: string, at: string): void => {
+export const readModelTargetEligibility = (db: DatabaseSync, connectionId: string, generation: number, at: string, upstreamModelId?: string): ModelTargetEligibilityV1 => {
+  // SAFETY: this projection contains only the two nullable columns selected below; SQLite returns one row or undefined.
+  const raw = db.prepare("SELECT eligibility_reason, eligibility_until FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").get(connectionId, generation) as { eligibility_reason?: string | null; eligibility_until?: string | null } | undefined;
+  if (raw === undefined) return { status: "malformed_fence" };
+  const whole = fenceState(raw.eligibility_reason, raw.eligibility_until, at);
+  if (upstreamModelId === undefined || whole.status === "active_fence" || whole.status === "malformed_fence") return whole;
+  // SAFETY: two text columns of one row found by its primary key, or undefined.
+  const held = db.prepare("SELECT reason, until FROM model_holds WHERE connection_id = ? AND connection_generation = ? AND upstream_model_id = ?").get(connectionId, generation, upstreamModelId) as { reason: string; until: string } | undefined;
+  return held === undefined ? whole : fenceState(held.reason, held.until, at);
+};
+
+export const fenceModelTarget = (db: DatabaseSync, connectionId: string, generation: number, reason: NonNullable<ModelConnectionRow["eligibilityReason"]>, until: string, at: string, upstreamModelId?: string): void => {
   if (!canonicalFuture(until, at)) throw new Error("connectd refused a model eligibility fence that is not a canonical future instant");
+  if (upstreamModelId !== undefined) {
+    db.prepare("DELETE FROM model_holds WHERE until <= ?").run(at);
+    const held = db.prepare("INSERT INTO model_holds (connection_id, connection_generation, upstream_model_id, reason, until) SELECT connection_id, generation, ?, ?, ? FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1 ON CONFLICT (connection_id, connection_generation, upstream_model_id) DO UPDATE SET reason = excluded.reason, until = excluded.until").run(upstreamModelId, reason, until, connectionId, generation).changes;
+    if (Number(held) !== 1) throw new Error("connectd could not hold the model on its connection");
+    return;
+  }
   const changed = db.prepare("UPDATE model_connections SET eligibility_reason = ?, eligibility_until = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").run(reason, until, at, connectionId, generation).changes;
   if (Number(changed) !== 1) throw new Error("connectd could not fence the model target");
 };

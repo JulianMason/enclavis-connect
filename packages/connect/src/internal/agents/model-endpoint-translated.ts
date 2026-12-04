@@ -6,7 +6,7 @@ import { responseFailureOf } from "./codex-chat-compat.js";
 import type { DialectCallV1, DialectPlanV1 } from "./model-dialects.js";
 import { relayModelAnswer, type ModelForward } from "./model-endpoint-relay.js";
 import type { AuthenticatedPrincipal, UpstreamCallV1 } from "./model-endpoint-primitives.js";
-import { codexFailureEvidence, codexFailureStatus, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
+import { codexFailureEvidence, codexFailureStatus, limitsAccount, providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { composeRewriters, type ModelConversionFailure, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 
 /** One model call Connect answers in a dialect other than the one its upstream speaks. */
@@ -27,7 +27,8 @@ export interface TranslatedCallV1 {
   readonly usageRetried: () => void;
   readonly rememberRefusal: () => void;
   readonly refuse: (text: string | undefined) => void;
-  readonly observeCodexFailure: (failure: ModelConversionFailure | undefined) => void;
+  /** What the provider said when it refused, for the agent to read. */
+  readonly observeFailure: (failure: ModelConversionFailure | undefined) => void;
 }
 
 interface AnswerFactsV1 {
@@ -66,9 +67,12 @@ const providerRejected = (c: TranslatedCallV1, status: number, body: string, fac
   // A past tool call Gemini refuses for its lost signature is answered with that cause, typed as a dialect gap.
   const refusedDialect = c.plan.upstream.refusal?.(c.connection.label, status, body);
   c.refuse(refusedDialect);
+  const refusal = providerRefusal(c.connection, body);
+  c.observeFailure(refusal.said);
   return {
     outcome: "provider_rejected",
     status,
+    accountLimited: refusal.accountLimited,
     retryAfterMs: facts.retryAfterMs,
     providerRequestId: facts.providerRequestId,
     usage: facts.usage,
@@ -82,6 +86,7 @@ const refusedBeforeOutput = (c: TranslatedCallV1, failure: ModelConversionFailur
   outcome: "provider_rejected",
   status: codexFailureStatus(failure),
   message: "The model did not answer.",
+  accountLimited: limitsAccount(c.connection, [failure?.code, failure?.type]),
   retryAfterMs: facts.retryAfterMs ?? failure?.retryAfterMs,
   noEffectEvidence: codexFailureEvidence(c.connection, failure),
   providerRequestId: facts.providerRequestId,
@@ -111,7 +116,7 @@ const answerStreaming = async (c: TranslatedCallV1): Promise<ModelPhysicalResult
   // A stream that failed before any output went out is a refusal, as the buffered call reads it.
   if (!relayed.outputStarted && (relayed.failure !== undefined || rewrite.done() && !rewrite.succeeded())) {
     const failure = responseFailureOf(relayed.failure);
-    if (c.plan.upstream.showsFailure) c.observeCodexFailure(failure);
+    if (c.plan.upstream.showsFailure) c.observeFailure(failure);
     return refusedBeforeOutput(c, failure, facts);
   }
   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: facts.providerRequestId, usage: facts.usage };
@@ -132,7 +137,7 @@ const answerWhole = async (c: TranslatedCallV1): Promise<ModelPhysicalResultV1> 
   const lost: ModelPhysicalResultV1 = { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: facts.providerRequestId, usage: facts.usage };
   const whole = plan.upstream.decodeWhole(answer.body, dialect);
   if (whole.kind === "rejected") {
-    c.observeCodexFailure(whole.failure);
+    c.observeFailure(whole.failure);
     return refusedBeforeOutput(c, whole.failure, facts);
   }
   if (whole.kind === "lost") return lost;

@@ -622,7 +622,7 @@ export const createLocalConnections = ({
 
   return {
     recheck: (connectionId) => recheckConnection(maintenanceParts, connectionId),
-    modelTargetEligibility: { read: (connectionId, generation, at) => readModelTargetEligibility(database, connectionId, generation, at), fence: (connectionId, generation, reason, until, at) => fenceModelTarget(database, connectionId, generation, reason, until, at) },
+    modelTargetEligibility: { read: (connectionId, generation, at, upstreamModelId) => readModelTargetEligibility(database, connectionId, generation, at, upstreamModelId), fence: (connectionId, generation, reason, until, at, upstreamModelId) => fenceModelTarget(database, connectionId, generation, reason, until, at, upstreamModelId) },
     snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
       await ensureRecovered();
       dropExpired(elapsedMs(), now().getTime());

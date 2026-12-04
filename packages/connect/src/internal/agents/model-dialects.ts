@@ -39,7 +39,7 @@ import {
   type ModelConversionState,
   type ModelStreamRewriter,
 } from "./opencode-responses-compat.js";
-import { isWireArray, isWireBoolean, isWireObject, isWireText, parseWireObject, type WireObject } from "./wire-value.js";
+import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** What one translated call needs to read and write its answer in either dialect. */
 export interface DialectCallV1 {
@@ -61,6 +61,8 @@ export interface RequestCallV1 extends Pick<DialectCallV1, "usageKey" | "streami
   readonly longCache?: boolean;
   /** The Chat upstream takes Anthropic cache marks. */
   readonly cacheMarks?: boolean;
+  /** The upstream's address, which says what a Chat upstream takes for the reasoning effort. */
+  readonly endpoint?: string;
 }
 
 /** A whole upstream answer read as one Chat stream. */
@@ -179,9 +181,86 @@ const normalizeCodexSubscriptionRequest = (asked: WireObject, session: string | 
   return normalized;
 };
 
+// How hard the model thinks, carried through Chat's reasoning_effort to the field each provider's docs name,
+// at a level that model takes. Levels run from least to most.
+const efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The level the model takes nearest below the one asked, or its least when none is below. */
+const nearest = (effort: WireValue | undefined, takes: readonly string[]): string | undefined => {
+  const asked = isWireText(effort) ? efforts.indexOf(effort) : -1;
+  return asked < 0 ? undefined : [...takes].reverse().find((level) => efforts.indexOf(level) <= asked) ?? takes[0];
+};
+
+/** A thinking budget in tokens as an effort, at the thresholds CLIProxyAPI reads it by. */
+const budgetEffort = (budget: WireValue | undefined): string | undefined =>
+  !isWireNumber(budget) || budget <= 0 ? undefined : budget <= 512 ? "minimal" : budget <= 1024 ? "low" : budget <= 8192 ? "medium" : budget <= 24576 ? "high" : "xhigh";
+
+/** The effort a client asked in its own dialect, as Chat's reasoning_effort, when it names a level Chat has. */
+const withEffort = (asChat: WireObject, effort: string | undefined): WireObject => {
+  const level = effort?.toLowerCase();
+  return level === undefined || !efforts.includes(level) || asChat.reasoning_effort !== undefined ? asChat : { ...asChat, reasoning_effort: level };
+};
+
+const hostOf = (endpoint: string | undefined): string => { try { return new URL(endpoint ?? "").hostname; } catch { return ""; } };
+
+/** The efforts an Anthropic model takes in output_config.effort, by Anthropic's effort page; undefined for one that takes none. */
+const anthropicEfforts = (model: string): readonly string[] | undefined =>
+  /^claude-opus-4-5/.test(model) ? ["low", "medium", "high"]
+    : /^claude-(opus-4-6|sonnet-4-6|mythos-preview)/.test(model) ? ["low", "medium", "high", "max"]
+      : /^claude-(opus-4-[78]|opus-5|sonnet-5|haiku-5-5|fable|mythos)/.test(model) ? ["low", "medium", "high", "xhigh", "max"] : undefined;
+
+/** Effort, and adaptive thinking where the model takes it and the request allows thinking at all. */
+const anthropicThinking = (request: WireObject, effort: WireValue | undefined): WireObject => {
+  const takes = isWireText(request.model) ? anthropicEfforts(request.model) : undefined;
+  const level = takes === undefined ? undefined : nearest(effort, takes);
+  if (level === undefined) return request;
+  const output_config = { ...(isWireObject(request.output_config) ? request.output_config : {}), effort: level };
+  // Thinking refuses a set temperature, top_p or top_k and a forced tool; Opus 4.5 thinks only on a budget.
+  const choice = isWireObject(request.tool_choice) ? request.tool_choice.type : "auto";
+  const thinks = effort !== "none" && !/^claude-opus-4-5/.test(String(request.model)) && request.temperature === undefined
+    && request.top_p === undefined && request.top_k === undefined && (choice === "auto" || choice === "none");
+  return { ...request, output_config, ...(thinks ? { thinking: { type: "adaptive" } } : {}) };
+};
+
+/** The thinking levels a Gemini model takes, by Gemini's thinking page. The first entry a model id starts with wins. */
+const geminiLevels: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ["gemini-4-neon", ["low", "medium", "high", "xhigh"]], ["gemini-4-hydrogen", ["low", "medium", "high", "xhigh"]],
+  ["gemini-4-carbon", ["low", "medium", "high"]], ["gemini-4-argon", ["low", "medium", "high"]], ["gemini-3.8-flash", ["low", "medium", "high"]],
+  ["gemini-3.6-flash", ["minimal", "low", "medium", "high"]], ["gemini-3.5-flash-lite", ["minimal", "low", "medium", "high"]],
+  ["gemini-3.1-pro", ["low", "medium", "high"]], ["gemini-3.1-flash-lite-image", ["minimal", "high"]],
+  ["gemini-3.1-flash-lite", ["minimal", "low", "medium", "high"]], ["gemini-3-flash", ["minimal", "low", "medium", "high"]],
+  ["gemini-3-pro", ["low", "high"]], ["gemini-2.5-flash-lite", ["low", "medium", "high"]],
+  ["gemini-robotics-er-2", ["minimal", "low", "medium", "high"]],
+];
+
+/** Gemini 3 and later take a thinking level; Gemini 2.5 a budget, at the tokens Gemini's OpenAI compatibility page maps each effort to. */
+const geminiThinking = (request: WireObject, model: WireValue | undefined, effort: WireValue | undefined): WireObject => {
+  const id = isWireText(model) ? model.replace(/^models\//, "") : "";
+  const levels = geminiLevels.find(([prefix]) => id.startsWith(prefix))?.[1];
+  const level = levels === undefined ? undefined : nearest(effort, levels);
+  const budget = levels !== undefined || !id.startsWith("gemini-2.5-") || !isWireText(effort) ? undefined
+    : effort === "none" ? (id.startsWith("gemini-2.5-pro") ? undefined : 0)
+      : ({ minimal: 1024, low: 1024, medium: 8192 } as Record<string, number>)[effort] ?? (efforts.includes(effort) ? 24576 : undefined);
+  const thinkingConfig = level !== undefined ? { thinkingLevel: level.toUpperCase() } : budget !== undefined ? { thinkingBudget: budget } : undefined;
+  if (thinkingConfig === undefined) return request;
+  return { ...request, generationConfig: { ...(isWireObject(request.generationConfig) ? request.generationConfig : {}), thinkingConfig } };
+};
+
+/** OpenAI's reasoning models take reasoning_effort as asked; OpenRouter takes it as reasoning.effort; other Chat upstreams are not known to take it. */
+const chatEffort = (request: WireObject, call: RequestCallV1): WireObject => {
+  if (request.reasoning_effort === undefined) return request;
+  const { reasoning_effort: effort, ...rest } = request;
+  const host = hostOf(call.endpoint);
+  if (host === "api.openai.com" && /^(o\d|gpt-5)/.test(String(request.model))) return request;
+  return host === "openrouter.ai" ? { ...rest, reasoning: { effort } } : rest;
+};
+
+/** Upstreams that run a hosted web search for Chat's web_search_options. */
+const searchesFor = (upstream: ModelDialectV1 | undefined): boolean => upstream === messages || upstream === gemini;
+
 const chat: ModelDialectV1 = {
   toChat: (request) => request,
-  fromChat: (request) => request,
+  fromChat: chatEffort,
   decoder: () => undefined,
   encoder: () => undefined,
   decodeWhole: (body) => ({ kind: "chat", sse: body }),
@@ -199,10 +278,17 @@ const chat: ModelDialectV1 = {
 };
 
 const messages: ModelDialectV1 = {
-  toChat: (request, upstream, call) => messagesToChat(request, upstream?.takesTopK, upstream === chat && call?.cacheMarks === true),
+  toChat: (request, upstream, call) => {
+    const config = isWireObject(request.output_config) ? request.output_config : {};
+    const thinking = isWireObject(request.thinking) ? request.thinking : {};
+    const effort = isWireText(config.effort) ? config.effort : thinking.type === "enabled" ? budgetEffort(thinking.budget_tokens) : undefined;
+    return withEffort(messagesToChat(request, upstream?.takesTopK, upstream === chat && call?.cacheMarks === true, searchesFor(upstream)), effort);
+  },
   fromChat: (request, call) => {
     const anthropic = chatToAnthropic(request, call.longCache);
-    return anthropic !== undefined && call.streaming ? { ...anthropic, stream: true } : anthropic;
+    if (anthropic === undefined) return undefined;
+    const thinking = anthropicThinking(anthropic, request.reasoning_effort);
+    return call.streaming ? { ...thinking, stream: true } : thinking;
   },
   decoder: (call) => createAnthropicToChatStreamRewriter(call.model, call.withUsage),
   encoder: (call) => createChatToMessagesStreamRewriter(call.asked),
@@ -223,7 +309,13 @@ const messages: ModelDialectV1 = {
 };
 
 const responses: ModelDialectV1 = {
-  toChat: (request) => responsesToChat(request),
+  toChat: (request, upstream) => {
+    const asChat = responsesToChat(request);
+    const effort = isWireObject(request.reasoning) && isWireText(request.reasoning.effort) ? request.reasoning.effort : undefined;
+    // Responses' hosted web search becomes Chat's for an upstream that runs one; a Chat upstream goes without, as before.
+    const search = isWireArray(request.tools) && request.tools.some((tool) => isWireObject(tool) && isWireText(tool.type) && tool.type.startsWith("web_search"));
+    return withEffort(search && searchesFor(upstream) ? { ...asChat, web_search_options: {} } : asChat, effort);
+  },
   fromChat: (request, call) => normalizeCodexSubscriptionRequest(chatRequestToResponses(request), call.session),
   decoder: (call) => createResponsesToChatCompletionsStreamRewriter(call.asked, call.withUsage),
   encoder: (call) => createChatToResponsesStreamRewriter(call.asked),
@@ -250,8 +342,11 @@ const responses: ModelDialectV1 = {
 };
 
 const gemini: ModelDialectV1 = {
-  toChat: (request) => geminiToChatRequest(request),
-  fromChat: (request, call) => chatToGemini(request, call.usageKey),
+  toChat: (request) => {
+    const config = isWireObject(request.generationConfig) && isWireObject(request.generationConfig.thinkingConfig) ? request.generationConfig.thinkingConfig : {};
+    return withEffort(geminiToChatRequest(request), isWireText(config.thinkingLevel) ? config.thinkingLevel : budgetEffort(config.thinkingBudget));
+  },
+  fromChat: (request, call) => geminiThinking(chatToGemini(request, call.usageKey), request.model, request.reasoning_effort),
   decoder: (call) => createGeminiToChatStreamRewriter(call.model, call.usageKey, call.withUsage, call.oneCall),
   encoder: (call) => createChatToGeminiStreamRewriter(call.model),
   decodeWhole: (body, call) => wholeFromChat(geminiToChatCompletion(body, call.model, call.usageKey, call.oneCall), call),
@@ -342,6 +437,22 @@ export interface PassthroughV1 {
   readonly whole: (body: string) => WireObject | undefined;
 }
 
+/**
+ * Thinking Connect wrote from a Chat upstream's reasoning carries no signature, and Anthropic refuses a
+ * conversation that sends one back. The text is the model's own scratch work, so it goes, as Anthropic
+ * drops a block it cannot read.
+ */
+const withoutUnsignedThinking = (asked: WireObject): WireObject => {
+  if (!isWireArray(asked.messages)) return asked;
+  const unsigned = (block: WireValue): boolean => isWireObject(block) && block.type === "thinking" && !(isWireText(block.signature) && block.signature.length > 0);
+  if (!asked.messages.some((turn) => isWireObject(turn) && isWireArray(turn.content) && turn.content.some(unsigned))) return asked;
+  return { ...asked, messages: asked.messages.map((turn) => {
+    if (!isWireObject(turn) || !isWireArray(turn.content)) return turn;
+    const kept = turn.content.filter((block) => !unsigned(block));
+    return kept.length === 0 ? turn : { ...turn, content: kept };
+  }) };
+};
+
 export const passthroughFor = (
   connection: ModelConnectionRow,
   path: string,
@@ -354,7 +465,8 @@ export const passthroughFor = (
   return {
     request: directCodexResponses
       ? normalizeCodexSubscriptionRequest(outbound, session)
-      : ollama ? lowerOllamaAdditionalTools(outbound) : outbound,
+      : ollama ? lowerOllamaAdditionalTools(outbound)
+        : path === "/v1/messages" && speaksMessagesOnly(connection) ? withoutUnsignedThinking(outbound) : outbound,
     asksStreamUsage: dialectOfPath(path).asksStreamUsage,
     rewriter: () => ollama && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined,
     whole: (body) => directCodexResponses ? completedCodexResponse(body) : parseWireObject(JSON.parse(body)),

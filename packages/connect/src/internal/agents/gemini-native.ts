@@ -145,13 +145,14 @@ export const chatToGemini = (asked: WireObject, scope: string): WireObject => {
     if (isWireObject(format.json_schema.schema)) generationConfig.responseJsonSchema = format.json_schema.schema;
   } else if (format !== undefined && format !== null && !(isWireObject(format) && format.type === "text")) refuse("the answer format the harness asked for");
   // Fields that change what the answer is and that Gemini has no field for. A field that only
-  // tunes the call (user, store, metadata, service_tier, reasoning_effort and the like) is left out.
+  // tunes the call (user, store, metadata, service_tier and the like) is left out; the dialect registry carries reasoning_effort.
   if (asked.n !== undefined && asked.n !== null && asked.n !== 1) refuse("a request for more than one answer");
   if (asked.logprobs === true || isWireNumber(asked.top_logprobs) && asked.top_logprobs > 0) refuse("a request for token log probabilities");
   if (isWireObject(asked.logit_bias) && Object.keys(asked.logit_bias).length > 0) refuse("a logit bias");
   if (isWireObject(asked.audio) || isWireArray(asked.modalities) && asked.modalities.some((kind) => kind !== "text")) refuse("a request for an answer that is not text");
   if (isWireArray(asked.functions) && asked.functions.length > 0) refuse("tools in the old functions field");
-  if (isWireObject(asked.web_search_options)) refuse("a request to search the web");
+  // Chat's web search is Gemini's Google Search grounding, which Gemini runs and answers in text.
+  if (isWireObject(asked.web_search_options)) request.tools = [...(isWireArray(request.tools) ? request.tools : []), { googleSearch: {} }];
   if (Object.keys(generationConfig).length > 0) request.generationConfig = generationConfig;
   return request;
 };

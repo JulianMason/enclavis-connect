@@ -101,12 +101,12 @@ export const memoryProbe = (ask: BrainAsk) => async (candidate: MemoryModel): Pr
  */
 export const memoryCandidates = (database: DatabaseSync, now = new Date()): readonly MemoryModel[] => {
   const checks = connectionChecks(database);
-  const usable = (connectionId: string, generation: number): boolean => {
+  const usable = (connectionId: string, generation: number, model: string): boolean => {
     const check = checks.get(connectionId);
-    return check?.outcome !== "credential_rejected" && check?.renewalFailed !== true && ["eligible", "expired_fence"].includes(readModelTargetEligibility(database, connectionId, generation, now.toISOString()).status);
+    return check?.outcome !== "credential_rejected" && check?.renewalFailed !== true && ["eligible", "expired_fence"].includes(readModelTargetEligibility(database, connectionId, generation, now.toISOString(), model).status);
   };
   return listCatalogueModels(database).flatMap((row) => {
-    const price = usable(row.connectionId, row.connectionGeneration) ? modelPriceOf(database, row.connectionId, row.operationKey) : undefined;
+    const price = usable(row.connectionId, row.connectionGeneration, row.operationKey) ? modelPriceOf(database, row.connectionId, row.operationKey) : undefined;
     return price === undefined ? [] : [{ connectionId: row.connectionId, generation: row.connectionGeneration, model: row.operationKey, blended: 3 * price.input + price.output, output: price.output }];
   }).sort((left, right) => left.blended - right.blended || left.output - right.output || `${left.connectionId}/${left.model}`.localeCompare(`${right.connectionId}/${right.model}`));
 };

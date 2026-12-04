@@ -15,6 +15,7 @@ import { modelRouteAffinityColumns, modelRouteAffinityIndexExpectation } from ".
 import { modelPricesColumns, pricedAttemptsColumns, pricedAttemptsInsertTrigger, pricedAttemptsUpdateTrigger } from "./migration-v103-model-prices.js";
 import { memoryItemsColumns, memorySessionsColumns, memoryStateColumns, memoryTurnsColumns } from "./migration-v106-memory.js";
 import { memoryBackfillColumns, memoryBackfillSourcesColumns } from "./migration-v107-memory-backfill.js";
+import { modelHoldsColumns } from "./migration-v110-model-holds.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -282,6 +283,7 @@ const v106Expectation: SchemaExpectation = { ...v105Expectation, version: 106, t
 const v107Expectation: SchemaExpectation = { ...v106Expectation, version: 107, tables: [...v106Expectation.tables.map((table) => table.name === "memory_sessions" ? { ...table, columns: [...table.columns, "first_seen_at"] } : table), { name: "memory_backfill", columns: [...memoryBackfillColumns] }, { name: "memory_backfill_sources", columns: [...memoryBackfillSourcesColumns] }] };
 const v108Expectation: SchemaExpectation = { ...v107Expectation, version: 108, tables: v107Expectation.tables.map((table) => table.name === "memory_backfill_sources" ? { ...table, columns: [...table.columns, "in_run"] } : table) };
 const v109Expectation: SchemaExpectation = { ...v108Expectation, version: 109 };
+const v110Expectation: SchemaExpectation = { ...v109Expectation, version: 110, tables: [...v109Expectation.tables, { name: "model_holds", columns: [...modelHoldsColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -587,6 +589,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v107Expectation,
   v108Expectation,
   v109Expectation,
+  v110Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
