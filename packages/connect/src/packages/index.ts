@@ -37,8 +37,11 @@ export interface Packages {
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1>;
   /** HostComposition-only lookup; UI receives only the reference projection. */
   resolveRecipe?(reference: PackageRecipeIdentityV1): PackageConnectionRecipeContributionV1 | undefined;
-  /** Reconcile durable projection intents against the target after a restart. */
-  reconcile?(): Promise<void>;
+  /**
+   * Reconcile durable projection intents against the target after a restart.
+   * A change with no copy written goes back before this returns; written copies are looked at once `after` settles, and `prepare`, `apply` and `inspectCopies` wait for that.
+   */
+  reconcile?(after?: Promise<unknown>): Promise<void>;
   /** Look again at every Skill copy Connect holds, so an owner edit shows without a restart. */
   inspectCopies?(): Promise<SkillCopiesInspectionV1>;
 }

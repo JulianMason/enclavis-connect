@@ -164,7 +164,7 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
       ensure();
       const live = database.prepare("SELECT sha256 FROM artifacts WHERE lifecycle_state = 'available'").all() as Array<{ sha256: string }>;
       const referenced = new Set(live.map((row) => row.sha256));
-      for (const sha256 of referenced) content(sha256);
+      // Bytes are not hashed here: every read already checks them, and hashing the whole store held each start for seconds.
       for (const name of readdirSync(contentRoot)) {
         const path = join(contentRoot, name);
         if (/^[0-9a-f]{64}$/.test(name) && !referenced.has(name) || /^\..+\.tmp$/.test(name) && !staging.has(path)) unlinkSync(path);

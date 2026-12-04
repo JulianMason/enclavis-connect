@@ -206,8 +206,8 @@ export const createLocalAgentAccess = ({
 
   let attachmentLeaf: NonNullable<AgentAccess["attachmentLeaf"]>;
   return {
-    // Recovery and the pass cache touch only harnesses with a record, so start waits for their version checks alone.
-    recover: async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); void initialDiscovery.then(() => serialize(clearUnrecorded)).catch(() => undefined); },
+    // Recovery takes the first place in the change queue when called, so no change runs before it, and there it waits for the version checks of harnesses with a record alone.
+    recover: async () => { await serialize(async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await recoverStaged(); await rehydrateAttachmentCredentials(); }); void initialDiscovery.then(() => serialize(clearUnrecorded)).catch(() => undefined); },
     packageProjectionTargets,
     packageTargetRefusal,
     agentDisplayName: (agentId: string) => byId.get(agentId)?.displayName,

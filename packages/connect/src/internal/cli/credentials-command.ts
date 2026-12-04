@@ -3,11 +3,10 @@ import type { SQLOutputValue } from "node:sqlite";
 import { accountSessionLocator } from "../adapters/enclavis/account-session.js";
 import { DEFAULT_ENCLAVIS_DEPLOYMENT, normalizeEnclavisDeployment } from "../adapters/enclavis/deployment.js";
 import { attachmentCredentialLocator } from "../agents/attachment-credentials.js";
-import { controlSocketPath } from "../control/control-client.js";
+import { controlSocketPath, readHealth } from "../control/control-client.js";
 import { credentialChunkVersion, credentialLocator, credentialServiceName, listCredentialAccounts, removeCredentialAccount } from "../credentials/os-credential-store.js";
 import { readDatabase } from "../persistence/database-access.js";
 import { databasePath } from "../persistence/owner-database.js";
-import { readHealth } from "./doctor-command.js";
 
 type Row = Record<string, SQLOutputValue>;
 const baseName = /^[a-f0-9]{64}$/;

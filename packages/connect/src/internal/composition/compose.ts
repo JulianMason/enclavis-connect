@@ -324,10 +324,11 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.
     if (startedAgent.moved) console.error("Connect is serving harnesses at a new address because the one it used before was taken. Repair each harness.");
-    // What the last run of this daemon did not finish is undone before anything
-    // is served. An agent's file is never left holding a fragment from a change
-    // that was never proved, and no owner has to ask for that to happen.
-    await agentAccess.recover();
+    // What the last run of this daemon did not finish is undone before any agent
+    // change runs: recovery takes the first place in that queue now and waits
+    // there for attached harnesses' version checks, so serving does not wait for
+    // them. No owner has to ask for it to happen.
+    const agentsRecovered = agentAccess.recover().catch((error: unknown) => console.error(JSON.stringify({ event: "agent_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
     await channels.recover();
     const { programs: strandedPrograms, interrupted } = recoverInvocationsAfterRestart(database.database, daemonStartedAt, new Date().toISOString());
     if (strandedPrograms > 0) console.error(`Connect stopped ${strandedPrograms === 1 ? "one program" : `${strandedPrograms} programs`} left waiting by an older version. Run ${strandedPrograms === 1 ? "it" : "them"} again if still needed.`);
@@ -342,11 +343,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await startTelemetryExport(clock, database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.
     startFollowingHarnessSettings(clock, database.database);
-    await packages.reconcile?.();
-    // An attach approved before the stop still owes its harness the Skills it named.
-    await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
+    // A Package change stopped before any copy was written goes back now. Written copies are looked at after agent recovery has its harnesses' answers.
+    const packagesReconciled = packages.reconcile?.(agentsRecovered) ?? agentsRecovered;
     await createdPackageHost.rehydrate();
-    await registrationsChanged().catch(() => undefined);
     const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections) };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue);
@@ -357,6 +356,17 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
     lifetime.own("control server", () => startedControl.close());
     lifetime.own("grants", () => grants.revokeAll());
+    const settledAfterStart = packagesReconciled
+      .catch((error: unknown) => console.error(JSON.stringify({ event: "package_reconcile_failed", message: error instanceof Error ? error.message : String(error) })))
+      // A change the look settled can turn on a Package's tool.
+      .then(() => createdPackageHost.rehydrate())
+      .catch(() => undefined)
+      // An attach approved before the stop still owes its harness the Skills it named.
+      .then(() => recoverAttachSkills(ownerAgentAccess, packages, database.database))
+      .catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })))
+      .then(() => registrationsChanged())
+      .catch(() => undefined);
+    lifetime.own("start recovery", () => settledAfterStart);
     lifetime.started();
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
     void herdr.settleOpenCode().catch(() => undefined);

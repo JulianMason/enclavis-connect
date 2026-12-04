@@ -60,6 +60,8 @@ const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | un
   try {
     const adapter = byId.get(row.agentId);
     let discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
+    // A request that comes while this daemon is still asking the harness its version waits for that answer rather than being refused.
+    if (discovery?.status === "pending") { await discovery.work; discovery = discoveries.get(row.agentId); }
     // An agent that updated itself in place left a new binary at the path it
     // was found at. That binary is asked its version again rather than refused.
     const seen = discovery?.status === "ready" ? discovery.installation : undefined;
