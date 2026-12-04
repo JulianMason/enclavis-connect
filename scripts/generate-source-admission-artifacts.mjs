@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifiedPinnedSources } from "./public-source-lib.mjs";
@@ -7,7 +6,6 @@ import { parseCLIProxyAPISourceLeaves } from "./source-admission-manifest-parser
 import { parsePresetDirectoryRecords } from "./executor-manifest-parser.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
-const admissionBaseline = "0d33d769d19068dda238c3191fdfd232183086e0";
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const compare = (left, right) => left < right ? -1 : left > right ? 1 : 0;
 const sourceDigest = (checkout, path) => hash(readFileSync(join(checkout, path)));
@@ -34,7 +32,6 @@ const executor = sourceFor(sources, "Executor");
 const executorV1 = sourceFor(sources, "Executor v1");
 const cliProxyApi = sourceFor(sources, "CLIProxyAPI");
 const composio = sourceFor(sources, "Composio");
-if (!/^[0-9a-f]{40}$/.test(admissionBaseline)) throw new Error("invalid audited admission baseline");
 
 const candidateRecords = parsePresetDirectoryRecords(executorV1.checkout).map((record) => ({
   ...record,
@@ -144,12 +141,6 @@ const composioBase = { schema: "PackageSourceCandidateManifestV1", source_reposi
 const composioManifest = { ...composioBase, directory_digest: hash(JSON.stringify(composioBase)) };
 addOutcome({ outcome_id: "composio-source-candidates", user_outcome: "Explicit Composio source candidate metadata", owner: "Connections", phase: "C2", implementation_package: "P7.2", status: "equivalent_unproven", live_assertion: "Packaged Package-source browsing exposes the three source-pinned Composio provider records as inert setup-required MCP recipes without a Composio runtime.", leaves: composioCandidates.map((candidate) => ({ source: composio.repository, locators: [`${candidate.path}#L1`], source_digest: sourceDigest(composio.checkout, candidate.path) })), evidence: composioCandidates.map((candidate) => evidenceUrl(composio, `${candidate.path}#L1`)) });
 
-try {
-  execFileSync("git", ["cat-file", "-e", `${admissionBaseline}^{commit}`], { cwd: root, stdio: "ignore" });
-  execFileSync("git", ["merge-base", "--is-ancestor", admissionBaseline, "HEAD"], { cwd: root, stdio: "ignore" });
-} catch {
-  throw new Error(`audited admission baseline ${admissionBaseline} is not a resolvable ancestor of the current lane`);
-}
 const liveEvidencePath = "docs/source/parity-live-evidence.json";
 const liveVerdicts = JSON.parse(readFileSync(join(root, liveEvidencePath), "utf8")).outcomes;
 for (const [outcomeId, verdict] of Object.entries(liveVerdicts)) {
@@ -166,21 +157,18 @@ for (const outcome of outcomes.values()) {
 }
 const ledgerBase = {
   schema: "ParityOutcomeLedgerV1",
-  connect_commit: admissionBaseline,
   sources: sources.map((source) => ({ repository: source.repository, commit: source.commit, license_digest: source.license_digest })),
   outcomes: [...outcomes.values()].map((outcome) => ({ ...outcome, source_leaves: outcome.source_leaves.sort((left, right) => left.source.localeCompare(right.source) || left.locators.join("\n").localeCompare(right.locators.join("\n"))), evidence_refs: [...new Set(outcome.evidence_refs)].sort(compare), same_cutover_deletions: [...new Set(outcome.same_cutover_deletions)].sort(compare) })).sort((left, right) => left.outcome_id.localeCompare(right.outcome_id)),
 };
 const ledger = { ...ledgerBase, ledger_digest: hash(JSON.stringify(ledgerBase)) };
 const candidateJson = `${JSON.stringify(candidateManifest)}\n`;
 const ledgerJson = `${JSON.stringify(ledger)}\n`;
-mkdirSync(join(root, "fixtures/source-admission"), { recursive: true });
 writeAtomically(join(root, "fixtures/executor/PackageSourceCandidateManifestV1.json"), candidateJson);
 writeAtomically(join(root, "docs/source/package-source-candidate-manifest.json"), candidateJson);
 const composioJson = `${JSON.stringify(composioManifest)}\n`;
 mkdirSync(join(root, "fixtures/composio"), { recursive: true });
 writeAtomically(join(root, "fixtures/composio/PackageSourceCandidateManifestV1.json"), composioJson);
 writeAtomically(join(root, "docs/source/composio-package-source-candidate-manifest.json"), composioJson);
-writeAtomically(join(root, "fixtures/source-admission/ParityOutcomeLedgerV1.json"), ledgerJson);
 writeAtomically(join(root, "docs/source/parity-outcome-ledger.json"), ledgerJson);
 // ProductControl reads this canonical manifest through
 // packages/connect/src/packages/source-candidate-directory.ts. The retired
