@@ -60,7 +60,8 @@ export interface EnclavisAuthorityAdapter {
   /** Lets Enclavis chat use this Mac's tools while the owner allows it; a change waits for the owner. */
   startCatalogueServe(options: Omit<CatalogueServeOptions, "channel" | "accountReady">): void;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
-  streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
+  /** heard runs each time Enclavis answers a step of the call, before its first event. */
+  streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal, heard?: () => void): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
   startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady" | "principal">): void;
   changeRoomWake(change: RoomWakeChangeV1): Promise<string | undefined>;
@@ -199,9 +200,9 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
       return page.toString();
     },
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
-    streamModel: async (payload, onEvent, signal) => {
+    streamModel: async (payload, onEvent, signal, heard) => {
       try {
-        await synchronizeRegistrations(); const { terminal } = await input.startModel(payload, onEvent, signal);
+        await synchronizeRegistrations(); const { terminal } = await input.startModel(payload, onEvent, signal, heard);
         refusedCall(object(payload) && object(payload.identity) ? payload.identity.attachmentId : undefined, terminal); return terminal;
       }
       catch (error) {

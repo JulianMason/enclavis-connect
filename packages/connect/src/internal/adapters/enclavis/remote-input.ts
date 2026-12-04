@@ -17,8 +17,8 @@ const object = (value: JsonV1 | undefined): value is { readonly [key: string]: J
 const reworded = (error: unknown, maximumTotalBytes: number): unknown => !(error instanceof RemoteRefusalError) ? error : error.code === "input_too_large" ? tooLarge(maximumTotalBytes) : new RemoteRefusalError(error.code, error.code === "input_busy" ? busyWords : wholeWords);
 
 export interface RemoteInput {
-  /** Starts a hosted model call. A start too large for one message goes as pieces when Enclavis offers it, and is refused before sending when it does not. */
-  startModel(payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal): Promise<RemoteStreamResultV1>;
+  /** Starts a hosted model call. A start too large for one message goes as pieces when Enclavis offers it, and is refused before sending when it does not. heard runs each time Enclavis takes a piece or answers the start. */
+  startModel(payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal, heard?: () => void): Promise<RemoteStreamResultV1>;
 }
 
 export const createRemoteInput = (channel: RemoteChannel): RemoteInput => {
@@ -46,7 +46,7 @@ export const createRemoteInput = (channel: RemoteChannel): RemoteInput => {
     if (object(answer) && answer.schema === "RemoteAuthorityErrorV1" && typeof answer.code === "string") throw new RemoteRefusalError(answer.code.slice(0, 64), wholeWords);
     if (!object(answer) || answer.schema !== "RemoteAuthorityInvocationInputAcceptedV1" || answer.invocationId !== invocationId || answer.index !== index || answer.receivedBytes !== receivedBytes) throw new RemoteRefusalError("input_invalid", wholeWords);
   };
-  const upload = async (invocationId: string, body: Buffer, pieceBytes: number, signal?: AbortSignal): Promise<number> => {
+  const upload = async (invocationId: string, body: Buffer, pieceBytes: number, signal?: AbortSignal, heard?: () => void): Promise<number> => {
     const count = Math.ceil(body.byteLength / pieceBytes); const unanswered: Promise<void>[] = [];
     // The first refusal ends the upload at once, even while earlier pieces still wait for their answer.
     let refuse = (_error: unknown): void => undefined; const refused = new Promise<never>((_resolve, reject) => { refuse = reject; }); refused.catch(() => undefined);
@@ -56,7 +56,7 @@ export const createRemoteInput = (channel: RemoteChannel): RemoteInput => {
         if (unanswered.length >= pieceWindow) await Promise.race([unanswered.shift(), refused]);
         signal?.throwIfAborted();
         const piece = body.subarray(index * pieceBytes, (index + 1) * pieceBytes);
-        const answer = channel.request("invocation.input", { schema: "RemoteAuthorityInvocationInputV1", invocationId, index, count, totalBytes: body.byteLength, contentBase64: piece.toString("base64") }).then((value) => accepted(value, invocationId, index, Math.min(body.byteLength, (index + 1) * pieceBytes))).catch((error: unknown) => { refuse(error); throw error; });
+        const answer = channel.request("invocation.input", { schema: "RemoteAuthorityInvocationInputV1", invocationId, index, count, totalBytes: body.byteLength, contentBase64: piece.toString("base64") }).then((value) => { accepted(value, invocationId, index, Math.min(body.byteLength, (index + 1) * pieceBytes)); heard?.(); }).catch((error: unknown) => { refuse(error); throw error; });
         answer.catch(() => undefined); unanswered.push(answer); sent += 1;
       }
       await Promise.race([Promise.all(unanswered), refused]);
@@ -68,13 +68,13 @@ export const createRemoteInput = (channel: RemoteChannel): RemoteInput => {
     }
   };
   return {
-    startModel: async (payload, onEvent, signal) => {
+    startModel: async (payload, onEvent, signal, heard) => {
       const request = object(payload) ? payload.request : undefined; const identity = object(payload) ? payload.identity : undefined;
-      if (!object(payload) || !object(request) || typeof request.body !== "string" || !object(identity) || typeof identity.invocationId !== "string") return channel.stream("invocation.start", payload, onEvent, signal);
+      if (!object(payload) || !object(request) || typeof request.body !== "string" || !object(identity) || typeof identity.invocationId !== "string") return channel.stream("invocation.start", payload, onEvent, signal, heard);
       const limits = await channel.limits();
       const body = Buffer.from(request.body, "utf8");
       // The envelope escapes the body, so a body at the frame size never fits in one message.
-      if (body.byteLength < limits.maximumFrameBytes && Buffer.byteLength(encodeRemoteAuthorityClientEnvelopeV1({ schema: "RemoteAuthorityClientEnvelopeV1", protocolVersion: remoteAuthorityProtocolVersionV1, socketGeneration: Number.MAX_SAFE_INTEGER, requestId: "r".repeat(32), kind: "invocation.start", payload })) <= limits.maximumFrameBytes - startHeadroomBytes) return channel.stream("invocation.start", payload, onEvent, signal);
+      if (body.byteLength < limits.maximumFrameBytes && Buffer.byteLength(encodeRemoteAuthorityClientEnvelopeV1({ schema: "RemoteAuthorityClientEnvelopeV1", protocolVersion: remoteAuthorityProtocolVersionV1, socketGeneration: Number.MAX_SAFE_INTEGER, requestId: "r".repeat(32), kind: "invocation.start", payload })) <= limits.maximumFrameBytes - startHeadroomBytes) return channel.stream("invocation.start", payload, onEvent, signal, heard);
       if (limits.input === undefined) throw tooLarge(limits.maximumFrameBytes);
       if (body.byteLength > limits.input.maximumTotalBytes) throw tooLarge(limits.input.maximumTotalBytes);
       const pieceBytes = Math.min(limits.input.maximumPieceBytes, Math.floor((limits.maximumFrameBytes - pieceHeadroomBytes) / 4) * 3);
@@ -82,10 +82,10 @@ export const createRemoteInput = (channel: RemoteChannel): RemoteInput => {
       const unhold = await hold(invocationId); let free: (() => void) | undefined;
       const done = (): void => { free?.(); unhold(); };
       let count: number;
-      try { free = await takeSlot(limits.input.maximumPendingInputs, signal); count = await upload(invocationId, body, pieceBytes, signal); }
+      try { free = await takeSlot(limits.input.maximumPendingInputs, signal); count = await upload(invocationId, body, pieceBytes, signal, heard); }
       catch (error) { done(); throw reworded(error, total); }
       const { body: _body, ...rest } = request;
-      return channel.stream("invocation.start", { ...payload, request: { ...rest, bodyPieces: { count, totalBytes: body.byteLength } } }, onEvent, signal, done)
+      return channel.stream("invocation.start", { ...payload, request: { ...rest, bodyPieces: { count, totalBytes: body.byteLength } } }, onEvent, signal, () => { done(); heard?.(); })
         .catch((error: unknown) => { throw reworded(error, total); })
         .finally(done);
     },

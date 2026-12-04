@@ -372,7 +372,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     if (capabilityTier > 0 && Date.now() >= capabilityRetryAt) capabilityTier = 0;
     // A forwarded webhook call carries up to 1 MiB of body as base64, about 1.4 MiB, so a frame from Enclavis may be up to 2 MiB.
     const address = deploymentSocketUrl(accountSnapshot.deployment!);
-    const ws = new WebSocket(address, { headers: { authorization: `Bearer ${token}` }, maxPayload: 2 * 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs, ...(address.startsWith("wss:") ? { createConnection: timedTlsConnect as unknown as ClientOptions["createConnection"] } : {}) }); socket = ws;
+    const ws = new WebSocket(address, { headers: { authorization: `Bearer ${token}` }, maxPayload: 2 * 1024 * 1024, perMessageDeflate: false, handshakeTimeout: openAttemptMs, ...(address.startsWith("wss:") ? { createConnection: timedTlsConnect as unknown as ClientOptions["createConnection"] } : {}) }); socket = ws;
     try {
       await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
       if (actorGeneration !== generation || closed) { ws.close(); throw new Error("stale Enclavis socket generation"); }
