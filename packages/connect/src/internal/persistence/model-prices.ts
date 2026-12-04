@@ -124,3 +124,40 @@ export const priceAttempt = (db: DatabaseSync, connectionId: string, model: stri
   const { cost, savings } = estimate(provider, found.price, usage);
   return { source: found.source, revision: found.revision, ...(usage.costUsd === undefined && cost !== undefined ? { estimatedCostUsd: cost } : {}), ...(savings === undefined ? {} : { cacheSavingsUsd: savings }) };
 };
+
+type UnpricedRow = { readonly invocation_id: string; readonly position: number; readonly connection_id: string; readonly upstream_model_id: string; readonly input_tokens: unknown; readonly output_tokens: unknown; readonly total_tokens: unknown; readonly cache_read_tokens: unknown; readonly cache_write_tokens: unknown; readonly cache_write_long_tokens: unknown; readonly reasoning_tokens: unknown };
+const count = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+/**
+ * Prices the attempts that settled before Connect knew their model's price: tokens, no reported
+ * cost and no price yet. Each is priced exactly as a live attempt is, and marked as priced later
+ * ("feed_later", "built_in_later"). Runs in batches of `batch`, each in one transaction, giving
+ * way between them; rows with a reported cost or a price are never touched, so it can run again.
+ */
+export const priceEarlierAttempts = async (db: DatabaseSync, stop: AbortSignal, batch = 200): Promise<{ readonly priced: number; readonly unknown: number }> => {
+  let priced = 0, unknown = 0, after: readonly [string, number] = ["", -1];
+  // SAFETY: the named columns of invocation_attempts, keyset paged by its primary key.
+  const next = db.prepare(`SELECT invocation_id, position, connection_id, upstream_model_id, input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, cache_write_long_tokens, reasoning_tokens
+    FROM invocation_attempts WHERE price_source IS NULL AND cost_usd IS NULL AND (input_tokens IS NOT NULL OR output_tokens IS NOT NULL) AND (invocation_id, position) > (?, ?)
+    ORDER BY invocation_id, position LIMIT ?`);
+  const write = db.prepare("UPDATE invocation_attempts SET estimated_cost_usd = ?, cache_savings_usd = ?, price_source = ?, price_revision = ? WHERE invocation_id = ? AND position = ? AND price_source IS NULL AND cost_usd IS NULL");
+  while (!stop.aborted) {
+    db.exec("BEGIN IMMEDIATE");
+    let rows: readonly UnpricedRow[];
+    try {
+      rows = next.all(after[0], after[1], batch) as UnpricedRow[];
+      for (const row of rows) {
+        const usage: ModelUsageV1 = Object.fromEntries(Object.entries({ inputTokens: row.input_tokens, outputTokens: row.output_tokens, totalTokens: row.total_tokens, cacheReadTokens: row.cache_read_tokens, cacheWriteTokens: row.cache_write_tokens, cacheWriteLongTokens: row.cache_write_long_tokens, reasoningTokens: row.reasoning_tokens }).flatMap(([key, value]) => { const tokens = count(value); return tokens === undefined ? [] : [[key, tokens]]; }));
+        const price = priceAttempt(db, row.connection_id, row.upstream_model_id, usage);
+        if (price?.estimatedCostUsd === undefined) { unknown += 1; continue; }
+        priced += Number(write.run(price.estimatedCostUsd, price.cacheSavingsUsd ?? null, `${price.source}_later`, price.revision, row.invocation_id, row.position).changes);
+      }
+      db.exec("COMMIT");
+    } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
+    const last = rows.at(-1);
+    if (rows.length < batch || last === undefined) break;
+    after = [last.invocation_id, last.position];
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return { priced, unknown };
+};

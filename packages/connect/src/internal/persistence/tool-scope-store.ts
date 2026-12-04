@@ -47,32 +47,34 @@ export const HARNESS_DETACHED = "harness_detached: the owner detached this harne
  * Why this harness may not use this tool, or nothing when it may. The answer
  * starts with its code, so a harness and a person read the same reason.
  * `renewAt` marks a call that will run, which restarts the idle clock.
+ * `standing` asks only whether this harness was given the tool: a pause, a hold
+ * or an idle end leaves the answer as it was.
  */
-export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefined, address: ResourceAddressV1, reads: boolean, renewAt?: string): string | undefined => {
+export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefined, address: ResourceAddressV1, reads: boolean, renewAt?: string, standing = false): string | undefined => {
   if (attachmentId === undefined || address.resourceKind !== "tool" || address.authorityId !== "local") return undefined;
   // Checked on every call, so a program, built tool or step already running stops at its next call too.
-  if (connectPaused(db)) return `connect_paused: ${PAUSED_TEXT} Do not retry until the owner turns it back on.`;
+  if (!standing && connectPaused(db)) return `connect_paused: ${PAUSED_TEXT} Do not retry until the owner turns it back on.`;
   // Detach keeps the row, so a detached harness is always found here. A staging one is the attach check
   // itself calling. An id with no row is an internal caller that never had an attachment.
   const attachment = db.prepare("SELECT agent_id AS agentId, lifecycle_state AS state FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agentId: string; state: string } | undefined;
   if (attachment === undefined) return undefined;
-  if (attachment.state === "detached" || isHeld(db, "harness", attachment.agentId)) return HARNESS_DETACHED;
+  if (!standing && (attachment.state === "detached" || isHeld(db, "harness", attachment.agentId))) return HARNESS_DETACHED;
   const now = Date.now();
   const scope = scopeOf(db, attachment.agentId, address.connectionId, now);
-  if (scope.ended) return `access_ended: this harness went ${scope.endsAfter} without using this connection, so its access ended. The owner can give it back in Connect.`;
+  if (!standing && scope.ended) return `access_ended: this harness went ${scope.endsAfter} without using this connection, so its access ended. The owner can give it back in Connect.`;
   const inScope = scope.kind === "all" || (scope.kind === "read" ? reads : scope.names.includes(address.operationKey));
   if (!inScope) return `outside_tool_scope: the owner gave this harness only ${scope.kind === "read" ? "the tools of this connection that read" : "chosen tools of this connection"}, and this is not one of them.`;
   if (renewAt !== undefined) db.prepare("UPDATE tool_scopes SET used_at = ? WHERE agent_id = ? AND connection_id = ?").run(renewAt, attachment.agentId, address.connectionId);
   return undefined;
 };
 
-/** What a harness can reach now, in the words the owner sees in Connect: no ids. */
-export const harnessWhoami = (db: DatabaseSync, agentId: string | undefined, harness: string): Record<string, unknown> => {
+/** What a harness can reach, in the words the owner sees in Connect: no ids. `given` holds the connections it was given, and no other is named. */
+export const harnessWhoami = (db: DatabaseSync, agentId: string | undefined, harness: string, given: ReadonlySet<string>): Record<string, unknown> => {
   const paused = connectPaused(db);
   const detached = agentId !== undefined && isHeld(db, "harness", agentId);
   const now = Date.now();
   const rows = db.prepare("SELECT connection_id AS connectionId, label, protocol, enabled, lifecycle_state AS state FROM tool_connections WHERE lifecycle_state IN ('connected', 'disabled', 'verification_required') ORDER BY label").all() as { connectionId: string; label: string; protocol: string; enabled: number; state: string }[];
-  const connections = agentId === undefined ? [] : rows.map(({ connectionId, label, protocol, enabled, state }) => {
+  const connections = agentId === undefined ? [] : rows.filter((row) => given.has(row.connectionId)).map(({ connectionId, label, protocol, enabled, state }) => {
     const scope = scopeOf(db, agentId, connectionId, now);
     const health = enabled !== 1 || state === "disabled" ? "off" : state === "connected" ? "ready" : "needs the owner to sign in again";
     return { connection: label, kind: protocol, health, access: scope.ended ? `ended after ${scope.endsAfter} without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };

@@ -48,12 +48,15 @@ export interface Catalogue {
   events?(attachmentId: string, ask: EventsAsk): Promise<EventsAnswer>;
   /** This harness's approval requests nobody has answered yet; each lives as long as the Trust page says, 15 minutes unless changed. */
   requests?(attachmentId: string): Promise<readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt?: string }[]>;
-  /** The connections this harness may use now, by the rule search applies: label and kind only. */
-  reach?(attachmentId: string): Promise<readonly ReachV1[]>;
+  /**
+   * The connections this harness may use now, by the rule search applies. `standing` also keeps the
+   * ones it was given but cannot use for now: turned off, paused, held or idle too long.
+   */
+  reach?(attachmentId: string, standing?: boolean): Promise<readonly ReachV1[]>;
 }
 
 /** One connection a harness may use. `browser` is the pinned Browse program, which is an MCP source underneath. */
-export interface ReachV1 { readonly label: string; readonly kind: ToolProtocolV1 | "browser" }
+export interface ReachV1 { readonly connectionId: string; readonly label: string; readonly kind: ToolProtocolV1 | "browser" }
 
 export type { SearchPageV1 } from "../contracts/types.js";
 export type { CatalogueSearchQueryV1 } from "./search-query.js";

@@ -298,14 +298,14 @@ export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConne
   } catch (error) { db.exec("ROLLBACK"); throw error; }
 };
 
-/** Everything every settled source offers, in one list, for the catalogue projection. A migration before schema v85 reads it without the person's notes. */
-export const listCatalogueTools = (db: DatabaseSync, withNotes = true): readonly CatalogueToolRow[] =>
+/** Everything every settled source offers, in one list, for the catalogue projection. A migration before schema v85 reads it without the person's notes. `withOff` keeps the sources the owner turned off. */
+export const listCatalogueTools = (db: DatabaseSync, withNotes = true, withOff = false): readonly CatalogueToolRow[] =>
   db.prepare(
     `SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, ${withNotes ? "connection_notes.description" : "NULL"} AS source_description, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id`
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
     + (withNotes ? " LEFT JOIN connection_notes ON connection_notes.connection_id = tool_connections.connection_id" : "")
-    + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
+    + ` WHERE tool_connections.${live}${withOff ? "" : " AND tool_connections.enabled = 1"}`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all().map(catalogueRow);
 

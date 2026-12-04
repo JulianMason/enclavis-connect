@@ -2,10 +2,18 @@
    number was unreadable at a glance, and a usage page is nothing but numbers
    read at a glance. */
 
-export const tokens = (n: number): string =>
-  n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`
-    : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}k`
-      : `${Math.round(n)}`;
+/** A count of tokens to three figures in the largest unit it fills, with no
+ *  trailing zero: "408k", "33.9M", "96k", "135M". */
+export const tokens = (n: number): string => {
+  let value = Math.round(n);
+  if (value < 1000) return `${value}`;
+  for (const unit of ["k", "M"]) {
+    value /= 1000;
+    const shown = Number(value.toPrecision(3));
+    if (shown < 1000) return `${shown}${unit}`;
+  }
+  return `${Number((value / 1000).toPrecision(3))}B`;
+};
 
 export const money = (n: number): string =>
   n >= 100 ? `$${Math.round(n).toLocaleString("en-GB")}` : n >= 0.01 ? `$${n.toFixed(2)}` : "$0";

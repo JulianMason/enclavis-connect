@@ -129,11 +129,21 @@ export const Read = ({ label, value, under, name, onPick }: {
 /* A day is a column of goo. Neighbours fuse at the base into one ridge, so
    a month of work reads as a landscape before it reads as a chart. The
    column under the pointer says its own numbers, over its own head. */
-export function Ridge({ days, name, shadow, onPick }: {
+export function Ridge({ days, name, shadow, onPick, say, strata, fill = "var(--liquid)", apart, peak }: {
   days: Bucket[];
   name: (at: number) => string;
   shadow: string;
   onPick: (day: Bucket) => void;
+  /** What the column under the pointer says after its name, when tokens, calls and work are not the words. */
+  say?: (day: Bucket) => ReactNode;
+  /** Tinted layers inside a column, bottom up, each a share of its height. */
+  strata?: (day: Bucket) => readonly { readonly key: string; readonly part: number; readonly tone: string }[];
+  /** The colour the goo is poured in. */
+  fill?: string;
+  /** Columns that stand apart at every count instead of fusing at the base, with the reading over the scale. */
+  apart?: boolean;
+  /** The figure the top of the scale stands for, said over it. */
+  peak?: string;
 }) {
   const [on, setOn] = useState<number | null>(null);
   const top = Math.max(...days.map((d) => d.tokens), 1);
@@ -142,6 +152,8 @@ export function Ridge({ days, name, shadow, onPick }: {
   /* Fewer, fatter columns need a wider gap to stay countable, and a stronger
      blur so they still fuse at the base instead of standing apart. */
   const gap = days.length < 10 ? 15 : days.length < 22 ? 11 : 7;
+  /* Apart, a light blur keeps every gap open and an empty day's stub visible, so columns stay countable at any count. */
+  const blur = apart ? 3 : gap - 2;
   /* The reading rides over the column it belongs to, so it is never off the
      top of the page when you are pointing at the bottom of the chart. At
      either end it leans inwards instead of hanging off the edge. */
@@ -152,14 +164,15 @@ export function Ridge({ days, name, shadow, onPick }: {
   return (
     <div className="ridge">
       <div className="ridge-plot">
+        {peak ? <p className="ridge-peak">{peak}</p> : null}
         {it && (
-          <p className="ridge-tip" style={{ left: `${at * 100}%`, bottom: high(it) + 12, transform: lean }}>
-            <b>{name(it.at)}</b> {tokens(it.tokens)} tokens · {it.calls} calls · {money(it.list)} of work
+          <p className="ridge-tip" style={{ left: `${at * 100}%`, bottom: apart ? 112 : high(it) + 12, transform: lean }}>
+            <b>{name(it.at)}</b> {say ? say(it) : `${tokens(it.tokens)} tokens · ${it.calls} calls · ${money(it.list)} of work`}
           </p>
         )}
         <Liquid
-          style={{ display: "flex", alignItems: "flex-end", gap, height: 104 }}
-          blur={gap - 2} contrast={24} fill="var(--liquid)" shadow={shadow} filterPadding={28}
+          style={{ display: "flex", alignItems: "flex-end", gap, height: 104, ...(apart ? { justifyContent: "space-between" } : {}) }}
+          blur={blur} contrast={24} fill={fill} shadow={shadow} filterPadding={28}
         >
           {days.map((day, i) => (
             <Liquid.Item key={day.at} morph={MORPH}>
@@ -174,7 +187,7 @@ export function Ridge({ days, name, shadow, onPick }: {
                 onClick={() => onPick(day)}
                 onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}
                 title={name(day.at)}
-              ></button>
+              >{strata ? <span className="strata">{strata(day).map((layer) => <span key={layer.key} style={{ height: `${layer.part * 100}%`, background: layer.tone }} />)}</span> : null}</button>
             </Liquid.Item>
           ))}
         </Liquid>

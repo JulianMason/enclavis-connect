@@ -1,8 +1,9 @@
 import type { Health, Stage, World } from "../data/types";
 import type { Who } from "../data/enclavis";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
-import type { UsageQuery } from "./ProductionUsage";
+import type { ProviderLimitV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
+import type { UsageQuery } from "./usage/report";
+import type { UsageShare } from "../product-control/types";
 import type { ToolCallReader } from "./Activity";
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
@@ -26,7 +27,10 @@ export interface ConnectProps {
   accountSnapshot?: EnclavisAccountSnapshotV1;
   usageSnapshot?: UsageSnapshotV1;
   onUsageQuery?: UsageQuery;
+  /** Asks providers that offer a read for plan use now, at most once in a while each. */
+  onPlanLimits?: () => Promise<readonly ProviderLimitV1[]>;
   onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved">;
+  onUsageShare?: (share: UsageShare) => Promise<void>;
   onToolCalls?: ToolCallReader;
   builtTools?: BuiltToolControl;
   trust?: TrustControl;

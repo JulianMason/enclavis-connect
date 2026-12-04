@@ -24,7 +24,7 @@ import { awaitProjectionChange, projectionChanged, type ProductChangeAfterV1 } f
 import { switchModels, type ModelSwitchV1 } from "../persistence/model-switch-store.js";
 import { listModelConnections } from "../persistence/model-connection-store.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
-import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
+import type { ProviderLimitV1, UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 import { parseUsageQuery } from "./usage-query-input.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 import { dispatchProductControl } from "./product-control.js";
@@ -77,6 +77,8 @@ type DispatcherParts = {
   readonly productState?: ProductState;
   readonly status?: () => Promise<ControlStatusV1>;
   readonly usage?: (query: UsageQueryV1) => Promise<UsageReportV1>;
+  /** Reads plan use from providers that offer a read, at most once in a while each, and answers every connection's latest limits. */
+  readonly planLimits?: () => Promise<readonly ProviderLimitV1[]>;
   readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
   readonly lifecycle?: (raw: string) => Promise<CommandResponse>;
   readonly presentation?: SurfaceSessionAuthority;
@@ -116,7 +118,7 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database, webhooks, localOwner }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, planLimits, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database, webhooks, localOwner }: DispatcherParts) => {
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
@@ -197,6 +199,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       try { query = parseUsageQuery(JSON.parse(raw)); } catch { query = undefined; }
       return query === undefined ? { status: 400, body: JSON.stringify({ error: "invalid_usage_query" }) } : { status: 200, body: JSON.stringify(await usage(query)) };
     }
+    if (path === "/usage/plan-limits") return planLimits === undefined ? unavailable("usage_unavailable") : { status: 200, body: JSON.stringify(await planLimits()) };
     if (path === "/tool-calls/query") return toolCalls === undefined ? unavailable("usage_unavailable") : { status: 200, body: JSON.stringify(await toolCalls(JSON.parse(raw) as ToolCallLogQueryV1)) };
     if (path === "/models/switch") return database === undefined ? unavailable("models_unavailable") : switchModels(database, JSON.parse(raw) as ModelSwitchV1, new Date().toISOString());
     if (path === "/network/query") return { status: 200, body: JSON.stringify(networkStatus(database)) };

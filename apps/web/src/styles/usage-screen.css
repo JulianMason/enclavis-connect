@@ -1,0 +1,101 @@
+/* ---------------- usage: the period in figures, over time, and shared ---------------- */
+
+/* Five headline figures fit one line on a wide panel and wrap to three on a narrow one. */
+.reads.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) { .reads.five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.a-note.estimate-note { margin-top: -6px; line-height: 1.7; }
+.a-note.estimate-note .said { margin-right: 4px; }
+
+/* A split column is the same goo body, cut into layers from the floor up. */
+.col .strata {
+  position: absolute; inset: 0; overflow: hidden; border-radius: 7px;
+  display: flex; flex-direction: column-reverse; pointer-events: none;
+}
+.col .strata > span { flex: none; transition: height 0.32s var(--ease); }
+.over-time .a-head.row { margin-bottom: 4px; padding: 0; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: -10px 0 12px; padding: 0; font-size: 11.5px; color: var(--ink2); }
+.legend li { display: inline-flex; align-items: center; gap: 7px; }
+.legend i { width: 9px; height: 9px; border-radius: 3px; }
+.legend .num { color: var(--ink3); }
+
+/* A year of days, a week to a column, Monday at the top. */
+.heat {
+  display: grid; grid-template-rows: repeat(7, auto); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.heat > span { aspect-ratio: 1; border-radius: 2px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.heat > span[data-level="1"] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.heat > span[data-level="2"] { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+.heat > span[data-level="3"] { background: color-mix(in srgb, var(--accent) 74%, transparent); }
+.heat > span[data-level="4"] { background: var(--accent); }
+.year .ridge-axis { margin-bottom: 8px; }
+
+/* A plan block: whose plan it is and how recent its reading, a meter per window the provider
+   reports, then what the plan's use was worth against its fee. */
+.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-list > li { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
+.plan-list > li:first-child { padding-top: 0; }
+.plan-list > li:last-child { border-bottom: 0; }
+.plan-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.plan-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.plan-name h4 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+.plan-list .meters { margin: 6px 0 0; }
+.plan-list .meters li { padding: 10px 0; border-bottom: 0; }
+.m-sub.warn, .m-foot.warn { color: var(--warn); }
+.m-foot { margin: 7px 0 0; font-size: 11.5px; color: var(--ink3); }
+.meters li.m-reset .m-name { color: var(--ink2); }
+.plan-none { margin: 10px 0 0; font-size: 12.5px; color: var(--ink3); }
+.pv-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 176px 150px; gap: 6px 18px; align-items: center;
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line);
+}
+.pv-row .pv-value { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; }
+.pv-row .pv-value .s { font-size: 11px; color: var(--ink3); }
+.pv-row .pv-fee { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink3); }
+.pv-row .pv-fee input {
+  width: 64px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: transparent; color: var(--ink); font: inherit; font-variant-numeric: tabular-nums;
+}
+.pv-row .pv-fee input:focus-visible { outline: none; border-color: var(--accent); }
+.pv-row .pv-source { grid-column: 1 / -1; font-size: 11px; color: var(--ink3); }
+.plan-list + .a-note { margin-top: 12px; }
+
+/* The share sheet: the card as it will be posted, then how it looks, then what to do with it. */
+.share-sheet { display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+.share-sheet .body-top { margin-bottom: 0; }
+.share-pick { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.share-card { display: block; width: 100%; aspect-ratio: 1200 / 675; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+.share-card.wait { display: grid; place-items: center; }
+.share-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.share-acts .share-repo { margin-left: auto; }
+.share-sheet .a-note { margin: 0; }
+
+/* A breakdown row that narrows the page is the row's own button, laid out as the bar row is. */
+.rows.bars > li.go { display: flex; }
+.rows.bars > li.go > .go-btn { display: grid; grid-template-columns: 186px 1fr 128px; gap: 18px; align-items: center; }
+.usage-acts { display: flex; gap: 8px; }
+
+/* The usage chart's goo is poured in the accent and its columns stand apart; the top of the scale says what it stands for. */
+.ridge-peak {
+  position: absolute; left: 0; right: 0; bottom: 104px; z-index: 2; margin: 0; padding-bottom: 3px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--ink) 16%, transparent);
+  font-size: 11px; color: var(--ink3); pointer-events: none;
+}
+/* While a column says its own numbers, over the scale, the scale label steps back so the two never overprint. */
+.ridge-plot:has(.ridge-tip) .ridge-peak { opacity: 0; }
+.over-time .ridge-tip { padding: 3px 8px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--line); }
+/* A column keeps a column's width when there are only a few, so a week reads as seven columns, not seven cushions. */
+.over-time .col { max-width: 44px; }
+/* Speed and the latest calls wait behind one word, below the picture of the period. */
+.a-more.usage-more { margin: 28px 0 14px; }
+/* Under a column's calls and cost, its parts on one line, each with the swatch it wears in the column. */
+.ridge-tip .tip-parts { display: flex; gap: 10px; margin-top: 2px; }
+.ridge-tip .tip-parts > span { display: inline-flex; align-items: center; gap: 5px; }
+.ridge-tip .tip-parts i { width: 8px; height: 8px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--line); }
+.token-sum { margin-top: -8px; }
+/* A breakdown bar is cut into the same parts as the chart's columns, with the parts said under it. */
+.bars .bar-parts { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.bars .bar-parts .gauge { height: 6px; border-radius: 3px; }
+.bars .bar-parts .gauge > span { display: flex; border-radius: 3px; }
+.bars .bar-parts .gauge > span > i { flex: none; height: 100%; }
+.bars .bar-parts .s { font-size: 11px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

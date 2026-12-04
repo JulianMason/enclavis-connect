@@ -1,5 +1,8 @@
-import type { ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
+import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
+import type { PlanReportV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
+import { isPlanSignIn } from "../credentials/oauth-profile.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue, type WireValue } from "./wire-value.js";
 
 type Headers = Readonly<Record<string, string>>;
 type Reader = (headers: Headers, readAt: number) => readonly ProviderLimitWindowV1[];
@@ -20,8 +23,9 @@ const span = (text: string | undefined): number | undefined => {
   const [hours, minutes, seconds, millis] = parts.slice(1).map((part) => Number(part ?? 0)) as [number, number, number, number];
   return ((hours * 60 + minutes) * 60 + seconds) * second + millis;
 };
-const limitWindow = (measure: ProviderLimitWindowV1["measure"], usedShare: number | undefined, reset: string | undefined, windowMinutes?: number): readonly ProviderLimitWindowV1[] =>
-  usedShare === undefined ? [] : [{ measure, usedShare, ...(windowMinutes === undefined ? {} : { windowMinutes }), ...(reset === undefined ? {} : { resetAt: reset }) }];
+const limitWindow = (measure: ProviderLimitWindowV1["measure"], usedShare: number | undefined, reset: string | undefined, windowMinutes?: number, name?: string): readonly ProviderLimitWindowV1[] =>
+  usedShare === undefined ? [] : [{ measure, usedShare, ...(windowMinutes === undefined ? {} : { windowMinutes }), ...(reset === undefined ? {} : { resetAt: reset }), ...(name === undefined ? {} : { name }) }];
+const planMinutes = (minutes: number | undefined): number | undefined => minutes !== undefined && Number.isSafeInteger(minutes) && minutes > 0 && minutes <= longestLimitWindowMinutes ? minutes : undefined;
 /** Used share from a limit and what remains of it; a limit of nothing is no reading. */
 const usedOf = (limit: number | undefined, remaining: number | undefined): number | undefined => limit === undefined || remaining === undefined || limit <= 0 || remaining > limit ? undefined : share((limit - remaining) / limit);
 const measures = [["requests", "requests"], ["tokens", "tokens"], ["input-tokens", "input_tokens"], ["output-tokens", "output_tokens"]] as const;
@@ -34,7 +38,7 @@ const codexPlan: Reader = (headers, readAt) => (["primary", "secondary"] as cons
   const minutes = figure(headers[`x-codex-${slot}-window-minutes`]);
   const after = figure(headers[`x-codex-${slot}-reset-after-seconds`]);
   const reset = resetAt(epochSeconds(headers[`x-codex-${slot}-reset-at`]) ?? (after === undefined ? undefined : readAt + after * second), readAt);
-  return limitWindow("plan", share(percent === undefined ? undefined : percent / 100), reset, minutes !== undefined && Number.isSafeInteger(minutes) && minutes > 0 && minutes <= longestLimitWindowMinutes ? minutes : undefined);
+  return limitWindow("plan", share(percent === undefined ? undefined : percent / 100), reset, planMinutes(minutes));
 });
 const anthropicKey: Reader = (headers, readAt) => measures.flatMap(([name, measure]) =>
   limitWindow(measure, usedOf(figure(headers[`anthropic-ratelimit-${name}-limit`]), figure(headers[`anthropic-ratelimit-${name}-remaining`])), resetAt(Date.parse(headers[`anthropic-ratelimit-${name}-reset`] ?? ""), readAt)));
@@ -56,3 +60,81 @@ const readersFor = (connection: ModelConnectionRow): readonly Reader[] =>
  */
 export const providerLimitsFrom = (connection: ModelConnectionRow, headers: Headers, readAt: number): readonly ProviderLimitWindowV1[] =>
   readersFor(connection).flatMap((read) => read(headers, readAt));
+
+/* Plan use read without a model call, as each provider's own client reads it with the same sign in. */
+
+/** Where Codex reads plan use: the ChatGPT backend's usage route beside its Codex route (openai/codex, backend-client). */
+const codexUsageUrl = (endpoint: string): string | undefined => /\/codex\/?$/.test(endpoint) ? endpoint.replace(/\/codex\/?$/, "/wham/usage") : undefined;
+const kimiCodePath = new URL(OAUTH_SUBSCRIPTIONS.kimi_code.modelEndpoint).pathname;
+/** Where Kimi Code reads plan use: the usages route under its coding address (MoonshotAI/kimi-cli, /usage). */
+const kimiUsageUrl = (endpoint: string): string | undefined => { try { return new URL(endpoint).pathname.replace(/\/+$/, "") === kimiCodePath ? `${endpoint.replace(/\/+$/, "")}/usages` : undefined; } catch { return undefined; } };
+type PlanConnection = Parameters<typeof isPlanSignIn>[0];
+
+/** Where a plan connection's use can be read without a model call, if its provider offers that. */
+export const planUsageUrl = (connection: PlanConnection): string | undefined =>
+  !isPlanSignIn(connection) ? undefined
+    : connection.subscriptionProfile === "codex_subscription" ? codexUsageUrl(connection.endpoint) : kimiUsageUrl(connection.endpoint);
+
+/** How a plan connection's provider reports plan use; nothing for a key, which has rate limits and no plan. */
+export const planReportOf = (connection: PlanConnection): PlanReportV1 | undefined =>
+  !isPlanSignIn(connection) ? undefined : planUsageUrl(connection) !== undefined ? "read" : connection.subscriptionProfile === "generic_oauth" ? "none" : "answers";
+
+export interface PlanUsageReading { readonly plan?: string; readonly windows: readonly ProviderLimitWindowV1[] }
+const field = (value: WireValue | undefined): number | undefined => isWireNumber(value) ? value : isWireText(value) ? figure(value) : undefined;
+const label = (value: WireValue | undefined): string | undefined => isWireText(value) && value.trim().length > 0 ? value.trim().slice(0, 128) : undefined;
+const clamped = (used: number, limit: number): number => Math.min(1, Math.max(0, used / limit));
+
+/** One Codex window: RateLimitWindowSnapshot, with used_percent, limit_window_seconds, reset_at and reset_after_seconds. */
+const codexReadWindow = (value: WireValue | undefined, readAt: number, name?: string): readonly ProviderLimitWindowV1[] => {
+  if (!isWireObject(value)) return [];
+  const percent = field(value.used_percent);
+  const seconds = field(value.limit_window_seconds);
+  const at = field(value.reset_at);
+  const after = field(value.reset_after_seconds);
+  const reset = resetAt(at !== undefined ? at * second : after === undefined ? undefined : readAt + after * second, readAt);
+  return limitWindow("plan", percent === undefined ? undefined : clamped(percent, 100), reset, planMinutes(seconds === undefined || seconds % 60 !== 0 ? undefined : seconds / 60), name);
+};
+const codexReadDetails = (value: WireValue | undefined, readAt: number, name?: string): readonly ProviderLimitWindowV1[] =>
+  isWireObject(value) ? [...codexReadWindow(value.primary_window, readAt, name), ...codexReadWindow(value.secondary_window, readAt, name)] : [];
+
+/** Codex's RateLimitStatusPayload: plan_type, rate_limit, and additional_rate_limits each named by limit_name. */
+const codexUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
+  if (!isWireObject(body)) return undefined;
+  const extra = isWireArray(body.additional_rate_limits) ? body.additional_rate_limits.flatMap((item) => isWireObject(item) ? codexReadDetails(item.rate_limit, readAt, label(item.limit_name) ?? label(item.metered_feature)) : []) : [];
+  const plan = label(body.plan_type);
+  return { ...(plan === undefined || plan === "unknown" ? {} : { plan }), windows: [...codexReadDetails(body.rate_limit, readAt), ...extra] };
+};
+
+const kimiUnits: Readonly<Record<string, number>> = { MINUTE: 1, HOUR: 60, DAY: 1440 };
+/** One Kimi Code row: limit with used or remaining, and a reset as a time or as seconds from now. */
+const kimiRow = (detail: WireValue | undefined, readAt: number, windowMinutes: number | undefined, name: string | undefined): readonly ProviderLimitWindowV1[] => {
+  if (!isWireObject(detail)) return [];
+  const limit = field(detail.limit);
+  const remaining = field(detail.remaining);
+  const used = field(detail.used) ?? (limit === undefined || remaining === undefined ? undefined : limit - remaining);
+  const at = ["reset_at", "resetAt", "reset_time", "resetTime"].map((key) => detail[key]).find(isWireText);
+  const after = ["reset_in", "resetIn", "ttl"].map((key) => field(detail[key])).find((value) => value !== undefined);
+  const reset = resetAt(at !== undefined ? Date.parse(at) : after === undefined ? undefined : readAt + after * second, readAt);
+  return limitWindow("plan", limit === undefined || used === undefined || limit <= 0 ? undefined : clamped(used, limit), reset, windowMinutes, label(detail.name) ?? label(detail.title) ?? name);
+};
+
+/** Kimi Code's usages answer: a summary its client calls the weekly limit, and limits that each name a window. */
+const kimiUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
+  if (!isWireObject(body)) return undefined;
+  const limits = isWireArray(body.limits) ? body.limits.flatMap((item) => {
+    if (!isWireObject(item)) return [];
+    const window = isWireObject(item.window) ? item.window : item;
+    const duration = field(window.duration);
+    const unit = isWireText(window.timeUnit) ? Object.entries(kimiUnits).find(([name]) => (window.timeUnit as string).includes(name))?.[1] : undefined;
+    return kimiRow(isWireObject(item.detail) ? item.detail : item, readAt, planMinutes(duration === undefined || unit === undefined ? undefined : duration * unit), label(item.name) ?? label(item.title) ?? label(item.scope));
+  }) : [];
+  return { windows: [...kimiRow(body.usage, readAt, 10_080, undefined), ...limits] };
+};
+
+/** What a plan use read answered, or nothing for a body that is not the provider's documented shape. */
+export const planUsageFrom = (connection: PlanConnection, body: string, readAt: number): PlanUsageReading | undefined => {
+  let value: WireValue | undefined;
+  try { value = parseWireValue(JSON.parse(body)); } catch { return undefined; }
+  if (value === undefined) return undefined;
+  return connection.subscriptionProfile === "codex_subscription" ? codexUsageRead(value, readAt) : kimiUsageRead(value, readAt);
+};

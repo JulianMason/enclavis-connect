@@ -114,7 +114,7 @@ export type {
   EnclavisRemoteChannelStreamEvidenceV1,
   EnclavisSignInChallengeV1,
 } from "./contracts/types.js";
-export type { UsageSnapshotV1, UsageQueryV1, UsageReportV1, UsageGroupV1, UsageTimingV1, UsageDimensionV1, UsageFiltersV1, UsageCallV1, UsageModelCallV1, UsageToolCallV1, UsageAmountV1, UsageFactProvenanceV1, ProviderLimitV1, ProviderLimitWindowV1 } from "./contracts/usage-types.js";
+export type { UsageSnapshotV1, UsageQueryV1, UsageReportV1, UsageGroupV1, UsageTimingV1, UsageDimensionV1, UsageFiltersV1, UsageCallV1, UsageModelCallV1, UsageToolCallV1, UsageAmountV1, UsageFactProvenanceV1, ProviderLimitV1, ProviderLimitWindowV1, PlanReportV1 } from "./contracts/usage-types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
 export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
 export { emptyProductProjection } from "./contracts/empty.js";

@@ -3,6 +3,7 @@ import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/type
 import type { UsageAmountV1, UsageBucketV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageModelCallV1, UsageQueryV1, UsageReportV1, UsageSeriesFiguresV1, UsageSeriesQueryV1, UsageSeriesSplitV1, UsageTimingV1 } from "../../contracts/usage-types.js";
 import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { writeCounter } from "../persistence/write-counter.js";
+import { isPlanSignIn } from "../credentials/oauth-profile.js";
 import { agentLabelFor, agentLabelResolver } from "./agent-label.js";
 import { isToolCall } from "./tool-call-log.js";
 
@@ -73,7 +74,7 @@ model_use AS (
     ${attemptFailure("reason", "failure_reason", "effect_reason", "attempt.terminal_class")} AS failure_reason,
     ${attemptFailure("message", "failure_message", "'Connect does not know whether this call finished.'", "'The model did not answer.'")} AS failure_message,
     attempt.estimated_cost_usd, attempt.cache_savings_usd,
-    CASE WHEN model_connection.subscription_profile IN ('codex_subscription', 'claude_subscription') THEN 'plan' ELSE 'pay_per_token' END AS billing
+    coalesce(attempt.billing, CASE WHEN attempt.connection_id IN (SELECT value FROM json_each(:plans)) THEN 'plan' ELSE 'pay_per_token' END) AS billing
   FROM model_row JOIN invocation_attempts AS attempt ON attempt.invocation_id = model_row.invocation_id
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = model_row.attachment_id
   LEFT JOIN model_connections AS model_connection ON model_connection.connection_id = attempt.connection_id
@@ -167,14 +168,14 @@ UNION ALL SELECT * FROM (SELECT 0, ${callColumns} FROM picked ${newest} LIMIT :l
    calls, so a running count of the starts before a call names its bucket in one
    pass. A split keeps the five busiest models or harnesses of the whole window
    and sums the rest. */
-const seriesColumns = "occurred_at, kind, lifecycle, billing, model, harness, input_tokens, cache_read_tokens, output_tokens, cost_usd, estimated_cost_usd";
+const seriesColumns = "occurred_at, kind, lifecycle, billing, model, harness, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, cost_usd, estimated_cost_usd";
 const seriesFigures = `count(*) AS calls, count(*) FILTER (WHERE lifecycle = 'failed') AS failed, coalesce(sum(input_tokens), 0) AS input_tokens, coalesce(sum(cache_read_tokens), 0) AS cache_read_tokens,
-  coalesce(sum(output_tokens), 0) AS output_tokens, coalesce(sum(cost_usd), 0) AS cost_usd, coalesce(sum(estimated_cost_usd) FILTER (WHERE billing = 'pay_per_token'), 0) AS estimated_usd`;
+  coalesce(sum(cache_write_tokens), 0) AS cache_write_tokens, coalesce(sum(output_tokens), 0) AS output_tokens, coalesce(sum(reasoning_tokens), 0) AS reasoning_tokens, coalesce(sum(cost_usd), 0) AS cost_usd, coalesce(sum(estimated_cost_usd) FILTER (WHERE billing = 'pay_per_token'), 0) AS estimated_usd`;
 const seriesStatement = (filters: UsageFiltersV1, failedOnly: boolean, splitBy: "model" | "harness" | undefined): string => `${picked(seriesColumns, filters, failedOnly)},${splitBy === undefined ? "" : `
 top AS (SELECT ${splitBy} AS member FROM picked WHERE ${splitBy} IS NOT NULL${reaches[splitBy]} GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 5),`}
 placed AS MATERIALIZED (SELECT * FROM (
   SELECT sum(mark) OVER (ORDER BY occurred_at, mark DESC ROWS UNBOUNDED PRECEDING) - 1 AS position, * FROM (
-    SELECT 0 AS mark, ${seriesColumns} FROM picked UNION ALL SELECT 1, value, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM json_each(:starts))
+    SELECT 0 AS mark, ${seriesColumns} FROM picked UNION ALL SELECT 1, value, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM json_each(:starts))
 ) WHERE mark = 0)
 SELECT position, 1 AS whole, NULL AS member, ${seriesFigures} FROM placed GROUP BY position${splitBy === undefined ? "" : `
 UNION ALL
@@ -185,7 +186,7 @@ type GroupRow = { readonly whole: number; readonly other: number; readonly group
 type CallRow = { readonly running: number; readonly kind: "model" | "tool"; readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageModelCallV1["terminalClass"] | null; readonly connection: string | null; readonly generation: number | null; readonly model: string | null; readonly tool: string | null; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly reasoning_tokens: Figure; readonly cost_usd: Figure; readonly estimated_cost_usd: Figure; readonly reply_ms: Figure; readonly first_reply_ms: Figure; readonly failure_reason: string | null; readonly failure_message: string | null };
 
 const estimated = (value: Figure, calls: number): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "estimate", reportedCalls: calls };
-type SeriesRow = { readonly position: number; readonly whole: number; readonly member: string | null; readonly calls: number; readonly failed: number; readonly input_tokens: number; readonly cache_read_tokens: number; readonly output_tokens: number; readonly cost_usd: number; readonly estimated_usd: number };
+type SeriesRow = { readonly position: number; readonly whole: number; readonly member: string | null; readonly calls: number; readonly failed: number; readonly input_tokens: number; readonly cache_read_tokens: number; readonly cache_write_tokens: number; readonly output_tokens: number; readonly reasoning_tokens: number; readonly cost_usd: number; readonly estimated_usd: number };
 const reported = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "provider_reported" };
 const measured = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "measured" };
 const summed = (value: Figure, reportedCalls: number): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "derived_sum", reportedCalls };
@@ -211,7 +212,7 @@ const toolNamesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<
 const usageWrites = [
   "INSERT ON invocations", "UPDATE ON invocations", "DELETE ON invocations",
   "INSERT ON attachments", "DELETE ON attachments", "UPDATE OF agent_id ON attachments",
-  "INSERT ON model_connections", "DELETE ON model_connections", "UPDATE OF label, provider, subscription_profile ON model_connections",
+  "INSERT ON model_connections", "DELETE ON model_connections", "UPDATE OF label, provider, subscription_profile, endpoint, account_label ON model_connections",
   "INSERT ON tool_connections", "DELETE ON tool_connections", "UPDATE OF label, package_id, package_revision ON tool_connections",
   "INSERT ON package_revisions", "DELETE ON package_revisions", "UPDATE OF manifest_json ON package_revisions",
 ];
@@ -229,6 +230,11 @@ const ledgerRows = <Row>(database: DatabaseSync, sql: string, parameters: Record
   return rows as readonly Row[];
 };
 
+/* The connections paid for by plan now, read for an attempt that was admitted before attempts recorded it. */
+const plansOf = (database: DatabaseSync): readonly string[] =>
+  (database.prepare("SELECT connection_id, subscription_profile, endpoint, account_label FROM model_connections").all() as Array<{ connection_id: string; subscription_profile: string; endpoint: string; account_label: string | null }>)
+    .filter((row) => isPlanSignIn({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined })).map((row) => row.connection_id);
+
 /**
  * Answers one usage query from the invocation ledger. SQLite does the
  * counting, summing and ranking; this function only names what it returns.
@@ -240,7 +246,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
   const names = namesOf(context.connections);
   const toolNames = toolNamesOf(context.connections);
   const connectionLabel = (connectionId: string | null, stored: string | null): string => (connectionId === null ? undefined : names.get(connectionId)?.label) ?? stored ?? "Removed connection";
-  const parameters: Record<string, SQLInputValue> = { from: window.from, to: window.to, earliest: new Date(Date.parse(window.from) - invocationSpanMs).toISOString(), names: JSON.stringify(Object.fromEntries(names)) };
+  const parameters: Record<string, SQLInputValue> = { from: window.from, to: window.to, earliest: new Date(Date.parse(window.from) - invocationSpanMs).toISOString(), names: JSON.stringify(Object.fromEntries(names)), plans: JSON.stringify(plansOf(database)) };
   for (const dimension of usageDimensions) { const keys = filters[dimension]; if (keys !== undefined) parameters[`filter_${dimension}`] = JSON.stringify(keys); }
   const label = (row: GroupRow): string | undefined => {
     if (row.grouped === null) return undefined;
@@ -281,8 +287,8 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     const boundaries = usageSeriesBoundaries(window, query.series);
     if (boundaries === undefined) throw new RangeError("A usage series cuts its window at ascending boundaries from its from to its to.");
     const splitBy = query.series.splitBy;
-    const figures = (row: SeriesRow): UsageSeriesFiguresV1 => ({ calls: row.calls, failed: row.failed, inputTokens: row.input_tokens, cachedInputTokens: row.cache_read_tokens, outputTokens: row.output_tokens, costUsd: row.cost_usd, estimatedCostUsd: row.estimated_usd });
-    const zero: UsageSeriesFiguresV1 = { calls: 0, failed: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: 0, estimatedCostUsd: 0 };
+    const figures = (row: SeriesRow): UsageSeriesFiguresV1 => ({ calls: row.calls, failed: row.failed, inputTokens: row.input_tokens, cachedInputTokens: row.cache_read_tokens, cacheWriteTokens: row.cache_write_tokens, outputTokens: row.output_tokens, reasoningTokens: row.reasoning_tokens, costUsd: row.cost_usd, estimatedCostUsd: row.estimated_usd });
+    const zero: UsageSeriesFiguresV1 = { calls: 0, failed: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, costUsd: 0, estimatedCostUsd: 0 };
     const seriesRows = ledgerRows<SeriesRow>(database, seriesStatement(filters, query.failed === true, splitBy), { ...parameters, starts: JSON.stringify(boundaries.slice(0, -1)) });
     const splitLabel = (key: string | null): string => key === null ? "Other" : splitBy === "harness" ? agentLabelFor(context.agents, key) : key;
     const byPosition = new Map<number, SeriesRow[]>();

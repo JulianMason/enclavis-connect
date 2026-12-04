@@ -45,7 +45,15 @@ export const installedPiExtensionPath = () => join(runtimeDirectory(), "pi-conne
 const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
 /** The helper path agents keep in their files. It outlives every runtime version. */
 const stableHelperPath = () => join(dataDirectory(), "runtime", "connectd");
-const conductorSourceDirectory = () => process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR ?? dirname(sidecarPath());
+/* The npm package keeps the conductor files beside its sidecar. The app keeps them in Contents/Resources/resources
+   while the sidecar is Contents/MacOS/connectd, the folder the desktop app passes; its bundled commands pass none. */
+const conductorSourceDirectory = () => {
+  const configured = process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR;
+  if (configured !== undefined) return configured;
+  const beside = dirname(sidecarPath());
+  const bundled = join(beside, "..", "Resources", "resources");
+  return !existsSync(join(beside, "conductor-runtime-manifest.json")) && existsSync(join(bundled, "conductor-runtime-manifest.json")) ? bundled : beside;
+};
 const conductorSourcePath = () => join(conductorSourceDirectory(), "conductor-runtime.cjs");
 const conductorSourceManifestPath = () => join(conductorSourceDirectory(), "conductor-runtime-manifest.json");
 
