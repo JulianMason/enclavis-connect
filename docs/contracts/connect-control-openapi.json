@@ -2170,6 +2170,12 @@
               "connectionId": {
                 "type": "string"
               },
+              "clientId": {
+                "type": "string"
+              },
+              "clientSecret": {
+                "type": "string"
+              },
               "authorityId": {
                 "enum": [
                   "local",

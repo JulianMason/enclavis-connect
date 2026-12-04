@@ -105,12 +105,18 @@ export const changeConnectionProxy = async (parts: Parameters<typeof checkModelC
   return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
 };
 
-/** Adds each machine to machine sign in as saved, without its secret, so its edit form starts from it. */
+/**
+ * Adds each machine to machine sign in as saved, and the client ID of each sign in through an app the owner
+ * registered, never a secret, so the form that changes it starts from what is saved.
+ */
 export const withSavedClients = async (snapshot: ConnectionSnapshotV1, oauth: OAuthOperations | undefined): Promise<ConnectionSnapshotV1> => {
-  if (oauth === undefined || snapshot.status === "empty" || !snapshot.toolSources.some((source) => source.detail?.credentialMethod === "client_credentials")) return snapshot;
+  if (oauth === undefined || snapshot.status === "empty" || !snapshot.toolSources.some((source) => source.detail?.credentialMethod === "client_credentials" || source.detail?.credentialMethod === "oauth")) return snapshot;
   const toolSources = await Promise.all(snapshot.toolSources.map(async (source) => {
-    const saved = source.detail?.credentialMethod === "client_credentials" ? await oauth.savedClient(credentialLocator(source.connectionId, "oauth_grant", source.generation)) : undefined;
-    return saved === undefined || source.detail === undefined ? source : { ...source, detail: { ...source.detail, clientCredentials: saved } };
+    const locator = credentialLocator(source.connectionId, "oauth_grant", source.generation);
+    const saved = source.detail?.credentialMethod === "client_credentials" ? await oauth.savedClient(locator) : undefined;
+    const own = source.detail?.credentialMethod === "oauth" ? await oauth.ownClientId(locator) : undefined;
+    if (source.detail === undefined) return source;
+    return saved !== undefined ? { ...source, detail: { ...source.detail, clientCredentials: saved } } : own !== undefined ? { ...source, detail: { ...source.detail, ownClient: { clientId: own } } } : source;
   }));
   return { ...snapshot, toolSources };
 };

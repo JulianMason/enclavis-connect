@@ -34,10 +34,14 @@ const authorizationParameters = (value: unknown): OAuthAuthorizationParametersV1
   return Object.fromEntries(entries) as OAuthAuthorizationParametersV1;
 };
 
+/** An app the owner registered: none, or a client ID with an optional secret. Undefined when what was sent is not one. */
+const ownApp = (value: Record<string, unknown>): { readonly clientId?: string; readonly clientSecret?: string } | undefined =>
+  value.clientId === undefined && value.clientSecret === undefined ? {} : text(value.clientId) && value.clientId.trim().length > 0 && value.clientId.length <= 512 && (value.clientSecret === undefined || text(value.clientSecret) && value.clientSecret.length > 0 && value.clientSecret.length <= 512) ? { clientId: value.clientId.trim(), ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }) } : undefined;
+
 export const parseConnectionCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
-  if (value.kind === "detect") return value.clientId === undefined && value.clientSecret === undefined ? { kind: "detect" } : text(value.clientId) && value.clientId.trim().length > 0 && value.clientId.length <= 512 && (value.clientSecret === undefined || text(value.clientSecret) && value.clientSecret.length > 0 && value.clientSecret.length <= 512) ? { kind: "detect", clientId: value.clientId.trim(), ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }) } : undefined;
+  if (value.kind === "detect") { const app = ownApp(value); return app === undefined ? undefined : { kind: "detect", ...app }; }
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
   if (value.kind === "agentcard_user_token" && text(value.value)) return { kind: "agentcard_user_token", value: value.value };
   if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && (value.revocationEndpoint === undefined || text(value.revocationEndpoint)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile)) && (value.grant === undefined || value.grant === "device_code")) {
@@ -140,7 +144,10 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
       if (!text(value.connectionId) || value.address !== undefined && !text(value.address) || value.credential !== undefined && credential?.kind !== "api_key" && credential?.kind !== "client_credentials" || value.address === undefined && value.credential === undefined) return undefined;
       return { kind: "edit_connection", ...authority, connectionId: value.connectionId, ...(value.address === undefined ? {} : { address: value.address }), ...(credential?.kind === "api_key" || credential?.kind === "client_credentials" ? { credential } : {}) };
     }
-    case "reauthorize":
+    case "reauthorize": {
+      const app = ownApp(value);
+      return text(value.connectionId) && app !== undefined ? { kind: "reauthorize", ...authority, connectionId: value.connectionId, ...app } : undefined;
+    }
     case "enable":
     case "disable":
     case "disconnect":

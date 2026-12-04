@@ -65,7 +65,7 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
-import { findSignIn, resolveDetectedSignIn } from "../internal/credentials/oauth-discovery.js";
+import { findSignIn, resolveDetectedSignIn, suppliedClient } from "../internal/credentials/oauth-discovery.js";
 import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js";
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
@@ -186,9 +186,11 @@ export const createLocalConnections = ({
   now = () => new Date(),
   newId = randomUUID,
 }: LocalConnectionsOptions): Connections & { readonly modelTargetEligibility: ModelTargetEligibilityOwnerV1 } => {
-  // The sign in each reauthorize plan started or took up, so its outcome answers the plan that waited on it,
-  // even once the plan is closed. Kept a while and only so many, like the answers of closed plans.
+  // The sign in each reauthorize plan, or own app add, started or took up, so its outcome answers the plan, even once closed;
+  // an own app its token address refused ends the plan. Kept a while and only so many, like the answers of closed plans.
   const reauthorizations = createExpiringMap<string>(30 * 60_000, 512);
+  const ownAdds = createExpiringMap<string>(30 * 60_000, 512);
+  const refusedOwnApp = async (operationId: string | undefined): Promise<boolean> => { const outcome = operationId === undefined ? undefined : await oauth?.status(operationId); return outcome?.status === "failed" && outcome.reason === "exchange_failed"; };
   const maintenanceParts = { database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now };
   if (sourceRefresh !== undefined) startConnectionMaintenance(sourceRefresh.clock, maintenanceParts, sourceRefresh.everyMs);
   const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : profile === "claude_subscription" ? "http://localhost:54545/callback" : oauthRedirectUri ?? "";
@@ -373,6 +375,7 @@ export const createLocalConnections = ({
     // index on this upstream. Left alone it would turn every later attempt
     // into a constraint failure until the daemon restarts, so the unfinished
     // write is cleared here as well as at the next start.
+    if (await refusedOwnApp(ownAdds.get(planId))) { ownAdds.delete(planId); return rejectedResult(planId, "credential_rejected"); }
     await clearStagedWrites();
     // The row must be able to name the credential that is about to exist. If
     // the file behind this handle is no longer the file at the configured
@@ -428,7 +431,9 @@ export const createLocalConnections = ({
           redirectUri: change.oauth.clientId === oauthClientMetadataUrl ? oauthRedirectFor(subscriptionProfile).replace("://localhost:", "://127.0.0.1:") : oauthRedirectFor(subscriptionProfile),
           grantLocator: locator,
           ...(change.oauth.grant === undefined ? {} : { grant: change.oauth.grant }),
+          ...(change.oauth.ownClient === true ? { ownClient: true } : {}),
         });
+        if (change.oauth.ownClient === true) ownAdds.set(planId, challenge.operationId);
         return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
       } catch {
         if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(subscriptionProfile).catch(() => undefined);
@@ -635,11 +640,11 @@ export const createLocalConnections = ({
       const holdNewest = supersede.claim();
       await ensureRecovered();
       const planId = newId();
-      const command = requested.kind === "add_tool_source" && requested.credential.kind === "detect" ? await resolveDetectedSignIn(requested, oauthRedirectFor("generic_oauth"), credentials, oauthClientMetadataUrl) : requested;
+      const command = requested.kind === "add_tool_source" && requested.credential.kind === "detect" ? await resolveDetectedSignIn(requested, oauthRedirectFor("generic_oauth"), credentials, oauthClientMetadataUrl, oauth?.ownedClients) : requested;
       if ("cause" in command) return { ...rejectedPlan(planId, "sign_in_unavailable"), ...command };
-      // A tool source signs in again the way its address asks today, found as when it was added.
+      // A tool source signs in again the way its address asks today, found as when it was added, and through its own app unless the owner names another.
       const again = command.kind === "reauthorize" && oauthRedirectFor("generic_oauth").length > 0 ? currentState().toolSources.find((row) => row.connectionId === command.connectionId) : undefined;
-      const signIn = again === undefined ? undefined : await findSignIn(again.protocol, again.source, oauthRedirectFor("generic_oauth"), credentials, oauthClientMetadataUrl).catch(() => undefined);
+      const signIn = again === undefined || command.kind !== "reauthorize" ? undefined : await findSignIn(again.protocol, again.source, oauthRedirectFor("generic_oauth"), credentials, oauthClientMetadataUrl, { supplied: suppliedClient(command) ?? (again.credentialLocator === undefined ? undefined : await oauth?.ownClientId({ kind: "oauth_grant", account: again.credentialLocator }).then((clientId) => clientId === undefined ? undefined : { clientId })), owned: oauth?.ownedClients }).catch(() => undefined);
       if (signIn !== undefined && "cause" in signIn) return { ...rejectedPlan(planId, "sign_in_unavailable"), ...signIn };
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
@@ -752,7 +757,9 @@ export const createLocalConnections = ({
             const definition = change.oauth ?? oauthSubscriptionDefinition(plan.change.profile);
             if (definition === undefined) return rejectedResult(planId, "apply_failed");
             const existing = await oauth.statusForConnection(change.connectionId);
-            if (existing.status === "authorization_pending") {
+            // A sign in through the owner's own app ends an older page, as it may carry other app details, and starts its own.
+            const older = existing.status === "authorization_pending" && change.oauth?.ownClient === true && reauthorizations.get(planId) !== existing.operationId;
+            if (older) await oauth.retire(existing.operationId); else if (existing.status === "authorization_pending") {
               const challenge = await oauth.challengeForConnection(change.connectionId);
               if (challenge === undefined) return rejectedResult(planId, "apply_failed");
               reauthorizations.set(planId, challenge.operationId);
@@ -764,12 +771,13 @@ export const createLocalConnections = ({
               if (change.oauth !== undefined) await recheckConnection(maintenanceParts, change.connectionId).catch(() => undefined);
               return reauthorized(planId, plan.planDigest);
             }
+            if (change.oauth?.ownClient === true && existing.status === "failed" && existing.reason === "exchange_failed" && reauthorizations.get(planId) === existing.operationId) { reauthorizations.delete(planId); return rejectedResult(planId, "credential_rejected"); }
             try { await prepareOAuthCallback?.(plan.change.profile); } catch (error) {
               if (error instanceof Error) return rejectedResult(planId, "apply_failed");
               throw error;
             }
             try {
-              const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, ...("publicClientId" in definition ? { clientId: definition.publicClientId } : { clientId: definition.clientId, clientSecret: definition.clientSecret, revocationEndpoint: definition.revocationEndpoint }), scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
+              const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, ...("publicClientId" in definition ? { clientId: definition.publicClientId } : { clientId: definition.clientId, clientSecret: definition.clientSecret, revocationEndpoint: definition.revocationEndpoint }), scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator }, ...(plan.change.oauth?.ownClient === true ? { ownClient: true } : {}) });
               reauthorizations.set(planId, challenge.operationId);
               return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
             } catch (error) {
