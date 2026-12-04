@@ -103,7 +103,7 @@ type ProductUpdateV1 = { readonly kind: "product_update" } | { readonly kind: "p
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
-type UsageQueryActionV1 = { readonly kind: "usage_query"; readonly query: UsageQueryV1 } | { readonly kind: "tool_call_log"; readonly query: ToolCallLogQueryV1 };
+type UsageQueryActionV1 = { readonly kind: "usage_query"; readonly query: UsageQueryV1 } | { readonly kind: "tool_call_log"; readonly query: ToolCallLogQueryV1 } | { readonly kind: "plan_limits" };
 type BrowserActionV1 = { readonly kind: "browser_status" | "browser_store" | "browser_remove" } | { readonly kind: "browser_setup"; readonly browser: string };
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
@@ -139,6 +139,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "tokens.read", version: 1, effect: "owner.query", owner: "BuiltTools", legalOperations: ["query"], inputContract: "HarnessTokensQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tokens" },
   { actionId: "tokens.change", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "HarnessTokenChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tokens" },
   { actionId: "schedules.change", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "ScheduleChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
+  { actionId: "invocations.plan_limits", version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "PlanLimitsQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/usage" },
   { actionId: "invocations.tool_calls", version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "ToolCallLogQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tool-calls" },
   { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
   { actionId: "enclavis.cancel_sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisCancelSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/cancel-sign-in" },
@@ -410,6 +411,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     if (item === undefined || !exact(item, ["limit", "offset", "tool", "failed", "waiting"]) || item.limit !== undefined && !(Number.isSafeInteger(item.limit) && Number(item.limit) >= 1 && Number(item.limit) <= 200) || item.offset !== undefined && !(Number.isSafeInteger(item.offset) && Number(item.offset) >= 0) || item.tool !== undefined && !(isWireText(item.tool) && item.tool.length <= 256) || item.failed !== undefined && typeof item.failed !== "boolean" || item.waiting !== undefined && typeof item.waiting !== "boolean") return undefined;
     return { kind: "tool_call_log", query: { ...(item.limit === undefined ? {} : { limit: Number(item.limit) }), ...(item.offset === undefined ? {} : { offset: Number(item.offset) }), ...(item.tool === undefined ? {} : { tool: item.tool }), ...(item.failed === undefined ? {} : { failed: item.failed }), ...(item.waiting === undefined ? {} : { waiting: item.waiting }) } };
   }
+  if (id === "invocations.plan_limits" && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "plan_limits" };
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.usage && operation === "query") { const query = parseUsageQuery(value); return query === undefined ? undefined : { kind: "usage_query", query }; }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.productState) { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
@@ -547,6 +549,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "package_source_search") return (await execute("/package-sources/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "usage_query") return (await execute("/usage/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "tool_call_log") return (await execute("/tool-calls/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
+  if (typed.kind === "plan_limits") return (await execute("/usage/plan-limits", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_state_get") {
     try { return { status: 200, body: JSON.stringify(await productState!.get(typed.authority, policyFor, validateDraft)) }; } catch (cause) { return error(cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }
   }

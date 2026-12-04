@@ -1,4 +1,4 @@
-import { money, secs } from "../../data/say";
+import { money, secs, tokens } from "../../data/say";
 import { failureForPerson } from "../../product-control/plain";
 import { Read } from "../charts";
 import { ICONS, markIn } from "../icons";
@@ -46,16 +46,19 @@ const CallReads = ({ totals }: { readonly totals: UsageGroupV1 }) => {
   </div>;
 };
 
+/** A token count said short, with the whole number on hover. */
+export const Count = ({ value }: { readonly value: number | undefined }) => value === undefined ? <>Not reported</> : <span title={`${number(value)} tokens`}>{tokens(value)}</span>;
+
 /** Where the tokens of the model calls went, part by part as each is priced. Reasoning shows when a provider reported it. */
 export const TokenReads = ({ totals }: { readonly totals: UsageGroupV1 }) => {
   if (!totals.modelCalls) return null;
   const { inputTokens: input, cachedInputTokens: cached, cacheWriteTokens: writes, outputTokens: output, reasoningTokens: reasoning } = totals;
   return <div className={`reads${reasoning.value ? " five" : ""}`}>
-    <Read label="Fresh input" value={input.value === undefined ? "Not reported" : number(partsOf(input.value, cached.value, writes.value).fresh)} under={input.value === undefined ? reportedBy(input, totals.modelCalls) : "Input not read from or written to cache"} />
-    <Read label="Cached input" value={number(cached.value)} under={cached.value ? `${hitRate(totals)} of input` : reportedBy(cached, totals.modelCalls)} />
-    <Read label="Cache writes" value={number(writes.value)} under={reportedBy(writes, totals.modelCalls)} />
-    <Read label="Output" value={number(output.value)} under={reportedBy(output, totals.modelCalls)} />
-    {reasoning.value ? <Read label="Reasoning" value={number(reasoning.value)} under="Part of output for most providers" /> : null}
+    <Read label="Fresh input" value={<Count value={input.value === undefined ? undefined : partsOf(input.value, cached.value, writes.value).fresh} />} under={input.value === undefined ? reportedBy(input, totals.modelCalls) : "Input not read from or written to cache"} />
+    <Read label="Cached input" value={<Count value={cached.value} />} under={cached.value ? `${hitRate(totals)} of input` : reportedBy(cached, totals.modelCalls)} />
+    <Read label="Cache writes" value={<Count value={writes.value} />} under={reportedBy(writes, totals.modelCalls)} />
+    <Read label="Output" value={<Count value={output.value} />} under={reportedBy(output, totals.modelCalls)} />
+    {reasoning.value ? <Read label="Reasoning" value={<Count value={reasoning.value} />} under="Part of output for most providers" /> : null}
   </div>;
 };
 

@@ -27,7 +27,7 @@ import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
-import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
+import type { ProviderLimitV1, UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 
 const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
@@ -125,6 +125,7 @@ export interface ControlServerParts {
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly usage?: (query: UsageQueryV1) => Promise<UsageReportV1>;
   readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
+  readonly planLimits?: () => Promise<readonly ProviderLimitV1[]>;
   /** A cheap liveness answer that reads no owner state. */
   readonly health?: () => { readonly schema: "ConnectHealthV1"; readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number; readonly environment: readonly { readonly name: string; readonly used: boolean }[] };
   readonly registrationsChanged?: () => Promise<void>;
@@ -155,6 +156,7 @@ export const startControlServer = async ({
   localOwner,
   enclavis,
   usage,
+  planLimits,
   toolCalls,
   health,
   registrationsChanged,
@@ -177,6 +179,7 @@ export const startControlServer = async ({
     database: database.database,
     status: () => createControlStatus(projection, database, browser, agent, catalogue),
     usage,
+    ...(planLimits === undefined ? {} : { planLimits }),
     toolCalls,
     enclavis,
     registrationsChanged,

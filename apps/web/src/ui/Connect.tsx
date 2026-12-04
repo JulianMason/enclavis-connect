@@ -72,7 +72,7 @@ const TITLES: Record<string, string> = {
 const HEAD_ADD: Partial<Record<string, readonly [SectionKey, string]>> = {
   models: ["models", "Add provider"], connections: ["connections", "Add connection"], skills: ["skills", "Add skill"], packages: ["packages", "Add package"],
 };
-export function Connect({ shadow, stage, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onUsageShare, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, onWatch }: ConnectProps) {
+export function Connect({ shadow, stage, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onPlanLimits, onUsageExport, onUsageShare, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, onWatch }: ConnectProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
@@ -544,7 +544,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         ) : trusting ? (
           <Trust control={trust} opens={detail ?? undefined} />
         ) : usage ? (
-          usageSnapshot ? <ProductionUsage usage={usageSnapshot} faces={usageFacesOf(world)} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onExport={onUsageExport} onShare={onUsageShare} shadow={shadow} /> : <Usage
+          usageSnapshot ? <ProductionUsage usage={usageSnapshot} faces={usageFacesOf(world)} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onPlanLimits={onPlanLimits} onExport={onUsageExport} onShare={onUsageShare} shadow={shadow} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}
             range={range} setRange={setRange}
             shadow={shadow} mood={stage.usage}

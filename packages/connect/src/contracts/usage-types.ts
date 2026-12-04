@@ -102,8 +102,13 @@ export interface UsageSeriesV1 { readonly splitBy?: "model" | "harness"; readonl
 export interface UsageReportV1 { readonly schema: "UsageReportV1"; readonly from: string; readonly to: string; readonly groupBy: UsageDimensionV1; readonly filters: UsageFiltersV1; readonly totals: UsageGroupV1; readonly groups: readonly UsageGroupV1[]; readonly series?: UsageSeriesV1; readonly running: readonly UsageCallV1[]; readonly calls: readonly UsageCallV1[] }
 export interface UsageSnapshotV1 { readonly schema: "UsageSnapshotV1"; readonly status: "ready" | "empty" | "degraded"; readonly availableFrom?: string; readonly windows: { readonly today: UsageReportV1; readonly days7: UsageReportV1; readonly days30: UsageReportV1 }; readonly providerLimits: readonly ProviderLimitV1[]; readonly toolCalls: readonly ToolCallLogEntryV1[]; readonly degradation?: "malformed_invocation_ledger" }
 /** One limit window as the provider reported it: a plan window such as five
- *  hours or seven days, or an API rate limit on requests or tokens. */
-export interface ProviderLimitWindowV1 { readonly measure: "plan" | "requests" | "tokens" | "input_tokens" | "output_tokens"; readonly usedShare: number; readonly windowMinutes?: number; readonly resetAt?: string }
-/** A connected model connection and the latest limits its provider sent on an
- *  answer that passed through Connect. No reading until the next such call. */
-export interface ProviderLimitV1 { readonly connectionId: string; readonly label: string; readonly provider: string; readonly reading?: { readonly readAt: string; readonly windows: readonly ProviderLimitWindowV1[] } }
+ *  hours or seven days, or an API rate limit on requests or tokens. `name` is
+ *  the provider's own name for a window beyond its usual ones, such as a limit
+ *  on one model. */
+export interface ProviderLimitWindowV1 { readonly measure: "plan" | "requests" | "tokens" | "input_tokens" | "output_tokens"; readonly usedShare: number; readonly windowMinutes?: number; readonly resetAt?: string; readonly name?: string }
+/** How a plan's provider reports its use: a read Connect asks for, the headers of each answer, or not at all. */
+export type PlanReportV1 = "read" | "answers" | "none";
+/** A connected model connection and the latest limits its provider reported,
+ *  from a plan use read or from an answer that passed through Connect.
+ *  `planReport` is set for a plan sign in and absent for a key. */
+export interface ProviderLimitV1 { readonly connectionId: string; readonly label: string; readonly provider: string; readonly planReport?: PlanReportV1; readonly reading?: { readonly readAt: string; readonly source: "read" | "answer"; readonly plan?: string; readonly windows: readonly ProviderLimitWindowV1[] } }
