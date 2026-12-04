@@ -122,7 +122,8 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
   let continuation: ConductorContinuationV1 | undefined
   const call = (operation: keyof ConductorHost, execute: (input: unknown) => Promise<unknown>) => tool(operation, async (input) => {
     const value = await execute(input)
-    if (isContinuation(value)) {
+    // Only this program's own child call pauses it. Any other operation may read another call's pending approval as data.
+    if (operation === "invoke" && isContinuation(value)) {
       continuation = value
       throw new Error("catalogue invocation is awaiting owner approval")
     }

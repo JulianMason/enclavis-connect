@@ -197,7 +197,7 @@ const runsAsInvoke: ReadonlySet<string> = new Set(["invoke", "call"]);
 const insideExecute = catalogueTools.filter((tool) => !codeSurface.has(tool.name) && !runsAsInvoke.has(tool.name));
 const hiddenHere = (name: string): string =>
   `${name} is not offered here. Do this work inside one execute program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
-const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool runs again on a resume, as credentials and fetch do.`;
+const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool is replayable like invoke, and catalogue.tool({ name: "resume", input: { requestId } }) waits for the person's answer.`;
 const listed = (surface: ToolSurface, searchKinds: string) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name)))
   .map((tool) => tool.name === "search" ? { ...tool, description: `${surface === "code" ? tool.description.replace("that describe, invoke and call take.", "that describe and catalogue.invoke inside execute take.") : tool.description} ${searchKinds}` }
     : surface === "code" && tool.name === "execute" ? { ...tool, description: `${tool.description} ${codeExecute}` } : tool);
@@ -506,15 +506,16 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
 
 /**
  * catalogue.tool({ name, input }) inside an execute program: one of Connect's
- * own tools, answered exactly as a direct call to it is. A tool call runs as
- * catalogue.invoke instead, so it stays a child of the program it belongs to.
+ * own tools, answered exactly as a direct call to it is, and resume waits for
+ * the person the same way. A tool call runs as catalogue.invoke instead, so it
+ * stays a child of the program it belongs to.
  */
-export const answerInsideExecute = async (catalogue: Catalogue, artifacts: ArtifactStore | undefined, attachmentId: string, asked: unknown, budgetMs: number): Promise<unknown> => {
+export const answerInsideExecute = async (catalogue: Catalogue, artifacts: ArtifactStore | undefined, attachmentId: string, asked: unknown, budgetMs: number, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1>): Promise<unknown> => {
   const refusal = (text: string): Error => Object.assign(new Error(text), { name: "ConnectRefusal" });
   const given = asRecord(asked);
   const name = given?.name;
   if (typeof name !== "string" || !insideExecute.some((tool) => tool.name === name)) throw refusal(`catalogue.tool takes { name, input }, where name is one of ${insideExecute.map((tool) => tool.name).join(", ")}. Call a tool with catalogue.invoke({ path, input }).`);
-  const answer = await answerMcpMessage(catalogue, attachmentId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: given?.input ?? {} } }, budgetMs, undefined, artifacts);
+  const answer = await answerMcpMessage(catalogue, attachmentId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: given?.input ?? {} } }, budgetMs, undefined, artifacts, undefined, undefined, undefined, waitForOwner);
   const value = asRecord(answer.value);
   const answered = asRecord(value?.result);
   if (answered === undefined) throw refusal(String(asRecord(value?.error)?.message ?? `${name} did not answer.`));
