@@ -309,6 +309,16 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     return left?.operation_id !== undefined && !mutations.has(left.operation_id) && mark(left.operation_id, "effect_unknown", "effect_unknown", ["dispatching"]) && fence();
   };
 
+  // One renewal per grant at a time. A caller that finds one running shares its answer, rather than meeting the fence and being refused.
+  const renewals = new Map<string, Promise<OAuthMaintenanceResult>>();
+  const renewOnce = (grantLocator: CredentialLocator, work: () => Promise<OAuthMaintenanceResult>): Promise<OAuthMaintenanceResult> => {
+    const running = renewals.get(grantLocator.account);
+    if (running !== undefined) return running;
+    const started = work().finally(() => { if (renewals.get(grantLocator.account) === started) renewals.delete(grantLocator.account); });
+    renewals.set(grantLocator.account, started);
+    return started;
+  };
+
   /** A machine to machine token: the client ID and secret fetch it, and are kept with it, so the next one needs nothing else. */
   const fetchClientToken = async (connectionId: string, grantLocator: CredentialLocator, client: OAuthClientCredentials, current: StoredGrant | undefined, force: boolean, proxy?: string): Promise<OAuthMaintenanceResult> => {
     const operationId = newId();
@@ -584,7 +594,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const current = storedGrant(await credentials.read(grantLocator));
       if (current === undefined) return { status: "unavailable", reason: "missing_grant" };
       const client = current.grant === "client_credentials" ? validClientCredentials(current) : undefined;
-      if (client !== undefined) return force || needsRefresh(current, now(), earlyMs) ? await fetchClientToken(connectionId, grantLocator, client, current, force, proxy) : { status: "current" };
+      if (client !== undefined) return force || needsRefresh(current, now(), earlyMs) ? await renewOnce(grantLocator, () => fetchClientToken(connectionId, grantLocator, client, current, force, proxy)) : { status: "current" };
       if (!force && !needsRefresh(current, now(), earlyMs)) return { status: "current" };
       // A sign in that cannot renew still works until it runs out, however early a background pass asks.
       if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return earlyMs !== undefined && !needsRefresh(current, now()) ? { status: "current" } : { status: "unavailable", reason: "refresh_unavailable" };
@@ -597,7 +607,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const clientSecret = current.clientSecret;
       const refreshToken = current.refreshToken;
       const operationId = newId();
-      return await withOperationLease(operationId, async () => {
+      return await renewOnce(grantLocator, () => withOperationLease(operationId, async () => {
         // A caller that cannot take the fence must neither issue another token request nor use an expiring token.
         if (!takeFence(operationId, connectionId, provider, subscriptionProfile, grantLocator, digest(JSON.stringify({ connectionId, provider, subscriptionProfile, tokenEndpoint, clientId })))) return { status: "unavailable", reason: "refresh_in_progress" };
         try {
@@ -621,7 +631,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
           if (!ended && current.expiresAt !== undefined && Date.parse(current.expiresAt) > now().getTime()) return { status: "current" };
           return { status: "unavailable", reason: ended ? "grant_ended" : "refresh_failed" };
         }
-      });
+      }));
     },
 
     revocation: async ({ connectionId, grantLocator }) => {
