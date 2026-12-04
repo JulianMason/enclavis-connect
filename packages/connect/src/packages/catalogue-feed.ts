@@ -120,16 +120,21 @@ export const catalogueFeed = (now = Date.now()): { readonly sequence: number; re
   return feed === undefined ? undefined : { sequence: feed.sequence, entries: Date.parse(feed.expiresAt) > now ? feed.entries : [], revoked: feed.revoked };
 };
 
-/** Fetches the feed now and then every 5 minutes. A refusal, 404, 503 or a lost network keeps the last good document. */
+/** Fetches the feed now and then every 5 minutes. A refusal, 404, 503 or a lost network keeps the last good document. Stop ends a fetch in flight. */
 export const startCatalogueFeed = (clock: BackgroundClock, deployment: string): void => {
+  const ending = new AbortController();
+  let fetching: Promise<void> | undefined;
   const fetchOnce = async (): Promise<void> => {
     const etag = heldFeed()?.etag;
     let outcome: string;
     try {
-      const response = await sendOutbound({ url: `${deployment}/v1/connect/catalogue/feed`, method: "GET", headers: { accept: "application/json", ...(etag === undefined ? {} : { "if-none-match": etag }) }, timeoutMs: 15_000, overallTimeoutMs: 30_000, maximumBytes: 2 << 20 });
+      const response = await sendOutbound({ url: `${deployment}/v1/connect/catalogue/feed`, method: "GET", headers: { accept: "application/json", ...(etag === undefined ? {} : { "if-none-match": etag }) }, timeoutMs: 15_000, overallTimeoutMs: 30_000, maximumBytes: 2 << 20, stop: ending.signal });
       outcome = response.status === 304 ? "not_modified" : response.status === 200 ? acceptCatalogueFeed(response.body, response.headers.etag) : `status_${response.status}`;
-    } catch { outcome = "unreachable"; }
+    } catch {
+      if (ending.signal.aborted) return;
+      outcome = "unreachable";
+    }
     console.error(JSON.stringify({ event: "catalogue_feed", outcome, sequence: heldFeed()?.feed.sequence ?? 0 }));
   };
-  clock.every({ name: "catalogue_feed_failed", everyMs: 5 * 60_000, now: true, run: fetchOnce });
+  clock.every({ name: "catalogue_feed_failed", everyMs: 5 * 60_000, now: true, run: () => (fetching = fetchOnce()), stop: () => { ending.abort(); return fetching; } });
 };

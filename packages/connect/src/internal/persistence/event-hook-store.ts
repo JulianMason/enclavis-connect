@@ -48,19 +48,10 @@ export const removeEventHook = (database: DatabaseSync, hookId: string, why: str
 export const addDelivery = (database: DatabaseSync, hookId: string, eventId: string, name: string, body: string, at: string): boolean =>
   database.prepare("INSERT INTO event_deliveries (hook_id, event_id, name, body, status, attempts, next_try_at, response_status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'waiting', 0, ?, NULL, NULL, ?, ?) ON CONFLICT DO NOTHING").run(hookId, eventId, name, body, at, at, at).changes === 1;
 
-/*
- * Deliveries leave waiting and never come back, and new ones take a higher id, so
- * the oldest waiting id is a floor below which nothing is due.
- * ponytail: a delivery that waits for a long time (a paused address) holds the floor down;
- * a partial index on next_try_at WHERE status = 'waiting' makes the due read cheap at any age.
- */
-export const waitingFloor = (database: DatabaseSync, floor: number): number => {
-  const first = database.prepare("SELECT delivery_id FROM event_deliveries WHERE delivery_id >= ? AND status = 'waiting' ORDER BY delivery_id LIMIT 1").get(floor) as { delivery_id: number } | undefined;
-  return first?.delivery_id ?? (database.prepare("SELECT IFNULL(MAX(delivery_id), 0) + 1 AS next FROM event_deliveries").get() as { next: number }).next;
-};
 export type DueDelivery = { readonly delivery_id: number; readonly hook_id: string; readonly event_id: string; readonly body: string; readonly attempts: number; readonly address: string; readonly agent_id: string | null };
-export const dueDeliveries = (database: DatabaseSync, floor: number, at: string): DueDelivery[] =>
-  database.prepare("SELECT d.delivery_id, d.hook_id, d.event_id, d.body, d.attempts, h.address, h.agent_id FROM event_deliveries d JOIN event_hooks h ON h.hook_id = d.hook_id WHERE d.delivery_id >= ? AND d.status = 'waiting' AND h.status = 'on' AND (h.expires_at IS NULL OR h.expires_at > ?) AND d.next_try_at <= ? ORDER BY d.delivery_id LIMIT 20").all(floor, at, at) as DueDelivery[];
+/** Reads through event_deliveries_due, so only waiting rows are read. */
+export const dueDeliveries = (database: DatabaseSync, at: string): DueDelivery[] =>
+  database.prepare("SELECT d.delivery_id, d.hook_id, d.event_id, d.body, d.attempts, h.address, h.agent_id FROM event_deliveries d JOIN event_hooks h ON h.hook_id = d.hook_id WHERE d.status = 'waiting' AND h.status = 'on' AND (h.expires_at IS NULL OR h.expires_at > ?) AND d.next_try_at <= ? ORDER BY d.delivery_id LIMIT 20").all(at, at) as DueDelivery[];
 /** Settles the try of a delivery read with `attempts`; false when something else settled or ended it first. */
 export const settleDelivery = (database: DatabaseSync, delivery: DueDelivery, to: DeliveryState, responseStatus: number | null, error: string | null, nextTryAt: string | null, at: string): boolean =>
   deliveries.move(database, "settle", ["waiting"], to, "attempts = ?, response_status = ?, error = ?, next_try_at = ?, updated_at = ?", "delivery_id = ? AND attempts = ?", delivery.attempts + 1, responseStatus, error, nextTryAt, at, delivery.delivery_id, delivery.attempts).length === 1;
