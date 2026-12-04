@@ -26,13 +26,15 @@ const SLACK: f64 = 2.0;
 #[derive(serde::Deserialize, Clone, Copy)]
 pub(crate) struct At { x: f64, y: f64, width: f64, height: f64 }
 
-/// Whether this envelope may say yes to a waiting approval, put a tool a harness built live, run one as a trial or by hand, give a schedule power or change trust.
+/// Whether this envelope may say yes to a waiting approval, put a tool a harness built live, run one as a trial or by hand, give a schedule power, change trust or set Brain's spend limit.
 pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
     let decision = envelope.get("input").and_then(|input| input.get("decision")).and_then(serde_json::Value::as_str);
     match envelope.get("actionId").and_then(serde_json::Value::as_str) {
         Some("invocations.resume") => decision != Some("deny"),
         Some("built_tools.decide") => decision != Some("decline") && decision != Some("retire"),
         Some("built_tools.trial" | "built_tools.run" | "built_tools.restore" | "built_tools.skill" | "built_tools.screen" | "trust.change") => true,
+        // Brain's limit is a trust setting; forget and an agent's mode give nothing away.
+        Some("memory.change") => envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str) == Some("spend"),
         Some("schedules.change") => matches!(envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str), Some("create" | "make_live" | "edit" | "resume" | "run_now" | "new_secret")),
         _ => false,
     }

@@ -1,0 +1,36 @@
+/* Brain: one line per thing it knows. The fact takes the room; the agent and time sit in narrow
+   fixed tracks at the right, so every grey column starts, or ends, on the same pixel down the page. */
+.brain .hunt input { flex: 1; }
+.brain .hunt .group-by { flex: none; margin: 0; }
+.brain .hunt .dot { flex: none; height: 38px; width: 38px; }
+.brain .hunt .dot .icon, .brain .group-by .icon { width: 15px; height: 15px; }
+.brain-group { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+.brain-list { margin: 0; padding: 0; list-style: none; }
+.brain-list > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) 112px 84px 62px; align-items: baseline; column-gap: 14px;
+  min-height: 42px; padding: 7px 10px 7px 14px; font-size: 13px; cursor: pointer;
+}
+.brain-list > li > :is(span, .brain-fact) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brain-fact { padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.brain-list > li.open > :is(.brain-fact, .brain-by) { white-space: normal; overflow-wrap: break-word; }
+.brain-by, .brain-at { font-size: 12px; color: var(--ink2); }
+.brain-at { text-align: right; }
+.brain-list .pill { justify-self: end; opacity: 0; transition: opacity 0.16s var(--ease), color 0.18s var(--ease), border-color 0.18s var(--ease); }
+.brain-list > li:hover .pill, .brain-list > li:focus-within .pill { opacity: 1; }
+@media (hover: none) { .brain-list .pill { opacity: 1; } }
+/* Narrow, the fact takes the whole first line and the grey columns sit under it. */
+@media (max-width: 620px) {
+  .brain-list > li { grid-template-columns: 112px minmax(0, 1fr) 62px; grid-template-areas: "fact fact forget" "by at forget"; row-gap: 2px; padding: 8px 10px 8px 14px; }
+  .brain-fact { grid-area: fact; }
+  .brain-by { grid-area: by; }
+  .brain-at { grid-area: at; text-align: left; }
+  .brain-list .pill { grid-area: forget; align-self: center; }
+}
+.brain-sheet .scroll section + section { margin-top: 22px; }
+.brain-sheet h2 { font-size: 12.5px; font-weight: 600; color: var(--ink2); margin: 0 0 8px 2px; }
+.brain-sheet .line { font-size: 12px; color: var(--ink2); margin: 0 0 10px 2px; }
+.brain-sheet .set .sel { width: 140px; flex: none; }
+.brain-sheet .sched-num { width: 88px; }
+.brain-dollar { font-size: 13px; color: var(--ink2); margin-right: -6px; }
+.brain-sheet .set .changed.brain-refused { color: var(--warn); }
+.brain-cmd { white-space: nowrap; }

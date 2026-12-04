@@ -14,6 +14,7 @@ export const PAGES: readonly { key: string | null; label: string; icon: string; 
   { key: "skills", label: "Skills", icon: "skills", count: "skills" },
   { key: "built", label: "Built tools", icon: "tools" },
   { key: "activity", label: "Activity", icon: "activity" },
+  { key: "brain", label: "Brain", icon: "layers" },
   { key: "trust", label: "Permissions", icon: "trust", also: "trust" },
 ];
 export const LOW_PAGES: readonly { key: string; label: string; icon: string }[] = [

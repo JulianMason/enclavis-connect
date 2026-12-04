@@ -7,6 +7,7 @@ import type { UsageShare } from "../product-control/types";
 import type { ToolCallReader } from "./Activity";
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
+import type { MemoryControl } from "./Brain";
 import type { PackageCatalogueItem } from "./PackageList";
 import type { AccountNote } from "./Account";
 import type { RoomWakeCommit } from "./account-live";
@@ -34,6 +35,7 @@ export interface ConnectProps {
   onToolCalls?: ToolCallReader;
   builtTools?: BuiltToolControl;
   trust?: TrustControl;
+  memory?: MemoryControl;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
   accountNote?: AccountNote | null;

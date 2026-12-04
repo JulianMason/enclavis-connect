@@ -226,6 +226,7 @@ export const menuFor = (health: Health, signed: SignedState, who?: string): Acti
     : { label: "Stop Connect", icon: "power", run: "Stop Connect", host: true },
   { label: "Restart Connect", icon: "restart", run: "Restart Connect", host: true },
   { label: "Activity", icon: "activity", go: "activity" },
+  { label: "Brain", icon: "layers", go: "brain" },
   { label: "Built tools", icon: "packages", go: "built" },
   { label: "Permissions", icon: "key", go: "trust" },
   { label: "Appearance", icon: "appearance", appearance: true },
