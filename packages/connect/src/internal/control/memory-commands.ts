@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1 } from "../../contracts/memory-types.js";
+import { projectLabelOf } from "../agents/memory-project.js";
 import { memorySpentToday } from "../agents/memory-runner.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -35,7 +36,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   // SAFETY: the named columns of memory_items.
   const rows = database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin FROM memory_items WHERE state = 'active' AND (?1 IS NULL OR instr(lower(text), ?1) > 0 OR instr(lower(topic), ?1) > 0) ORDER BY happened_at DESC, id DESC").all(words) as Row[];
   const items = rows.map((row): MemoryItemV1 => ({
-    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
+    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectLabelOf(row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
     agents: (JSON.parse(row.agent_ids_json) as string[]).map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })), origin: row.origin,
   }));
   const added = counted(items.flatMap((item) => item.agents.map((agent) => agent.agentId)));
