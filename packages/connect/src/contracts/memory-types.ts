@@ -53,15 +53,18 @@ export interface MemoryBackfillGroupV1 {
   readonly folderGone: boolean;
   readonly agentId: string;
   readonly agentLabel: string;
+  /** Sessions and files still waiting to be read. */
   readonly sessions: number;
   readonly files: number;
+  /** Sessions and files Brain already read to the end. */
+  readonly readSessions: number;
+  readonly readFiles: number;
   readonly from: string;
   readonly to: string;
+  /** Rough tokens still waiting to be read. */
   readonly tokens: number;
-  /** Rough cents for the observer to read it all, or null when no model price is known. */
+  /** Rough cents for the observer to read what is still waiting, or null when no model price is known. */
   readonly estimatedCents: number | null;
-  /** Sessions and files read to the end. */
-  readonly done: number;
 }
 
 /** Totals for one set of choices. */

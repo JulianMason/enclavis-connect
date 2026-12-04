@@ -48,22 +48,25 @@
 .brain-past .hunt .icon { width: 15px; height: 15px; }
 .brain-projects { margin: 0; padding: 0; list-style: none; }
 .brain-projects > li > label {
-  display: grid; grid-template-columns: 16px minmax(0, 1fr) 104px 132px 72px; align-items: center; column-gap: 14px;
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) 148px 132px 92px; align-items: center; column-gap: 14px;
   min-height: 48px; padding: 8px 14px; font-size: 13px; cursor: pointer;
 }
 .brain-projects > li > label > span { min-width: 0; }
 .brain-projects > li > label > .num { font-size: 12px; color: var(--ink2); white-space: nowrap; }
 .brain-projects :is(.brain-n, .brain-cost) { text-align: right; }
+.brain-projects > li.learned > label { cursor: default; }
+.brain-projects > li.learned > label > .brain-cost { color: var(--ink3); }
 .brain-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brain-project small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--ink3); white-space: normal; }
 .brain-project small.brain-gone { display: inline; margin: 0 0 0 8px; }
+.brain-project small > span { white-space: nowrap; }
 .brain-past-foot .brain-total { margin: 0 0 4px 2px; font-size: 13px; }
 .brain-past-foot .line { margin-bottom: 14px; }
 .brain-past-foot .line.brain-refused { color: var(--warn); }
 .brain-past-foot .note-acts { justify-content: flex-end; }
 /* Narrow, the counts sit under the name. */
 @media (max-width: 620px) {
-  .brain-projects > li > label { grid-template-columns: 16px minmax(0, 1fr) 96px; grid-template-areas: "box name cost" "box when n"; row-gap: 2px; }
+  .brain-projects > li > label { grid-template-columns: 16px minmax(0, 1fr) 148px; grid-template-areas: "box name cost" "box when n"; row-gap: 2px; }
   .brain-projects .check { grid-area: box; }
   .brain-project { grid-area: name; }
   .brain-projects .brain-n { grid-area: n; }
