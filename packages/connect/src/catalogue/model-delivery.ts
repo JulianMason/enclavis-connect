@@ -1,8 +1,5 @@
-import { closeSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
-import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
+import type { ArtifactStore, StagedArtifact } from "../internal/artifacts/local-owner.js";
 import type { ModelDialectV1 } from "../internal/agents/model-contract.js";
 import type { InvocationArtifactOutputV1, InvocationOutcomeV1, ModelRouteTargetV1 } from "../contracts/types.js";
 import { admitModelInvocation, currentModelAttempt, markModelOutputStarted, retryModelInvocation, settleModelInvocation, type ModelAttemptSettlement, type ModelInvocationAdmissionInput, type ModelUsageV1 } from "../internal/persistence/invocation-store.js";
@@ -63,8 +60,7 @@ interface EmittedModelOutput {
   started: boolean;
   json?: string;
   stream?: string;
-  artifact?: InvocationArtifactOutputV1;
-  spool: { readonly directory: string; readonly path: string; handle: number };
+  staged?: StagedArtifact;
   size: number;
 }
 export type ModelPhysicalResultV1 =
@@ -122,10 +118,6 @@ const resultFor = (value: ModelPhysicalResultV1, observedOutputStarted = false):
   return result;
 };
 
-const reportSpoolCleanupFailure = (invocationId: string, attemptId: string): void => {
-  console.error(JSON.stringify({ event: "model_spool_cleanup_failed", invocationId, attemptId, resource: "ephemeral_model_spool" }));
-};
-
 export interface ModelDeliveryOwnerV1 { readonly deliver: (request: ModelDeliveryRequestV1) => Promise<InvocationOutcomeV1>; }
 
 export const createModelDelivery = ({ database, artifacts, eligibility }: { readonly database: DatabaseSync; readonly artifacts?: ArtifactStore; readonly eligibility: ModelTargetEligibilityOwnerV1 }): ModelDeliveryOwnerV1 => {
@@ -147,40 +139,14 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
         const state = eligibility.read(current.connectionId, current.connectionGeneration, new Date().toISOString());
         if (state.status !== "eligible" && state.status !== "expired_fence") throw new ModelDispatchabilityError("target_stale_before_send");
       } };
-      let directory: string | undefined;
-      let handle = -1;
-      try {
-        directory = mkdtempSync(join(tmpdir(), "enclavis-model-"));
-        handle = openSync(join(directory, "stream"), "wx", 0o600);
-      } catch (error) {
-        let cleanupFailed = false;
-        if (handle >= 0) try { closeSync(handle); } catch { cleanupFailed = true; }
-        if (directory !== undefined) try { rmSync(directory, { recursive: true, force: true }); } catch { cleanupFailed = true; }
-        if (cleanupFailed) reportSpoolCleanupFailure(admission.invocationId, attempt.attemptId);
-        throw error;
-      }
-      const spoolPath = join(directory, "stream");
-      const emitted: EmittedModelOutput = { started: false, spool: { directory, path: spoolPath, handle }, size: 0 };
-      const closeSpool = (): void => {
-        let cleanupFailed = false;
-        if (emitted.spool.handle >= 0) {
-          try { closeSync(emitted.spool.handle); } catch { cleanupFailed = true; }
-          emitted.spool.handle = -1;
-        }
-        try { rmSync(emitted.spool.directory, { recursive: true, force: true }); } catch { cleanupFailed = true; }
-        if (cleanupFailed) reportSpoolCleanupFailure(admission.invocationId, attempt.attemptId);
-      };
+      const emitted: EmittedModelOutput = { started: false, size: 0 };
       const output: ModelOutputObserverV1 = {
         emit: (bytes, downstream) => {
           if (bytes.byteLength === 0) return true;
           emitted.size += bytes.byteLength;
           if (emitted.size > 64 * 1024 * 1024) throw new Error("model stream exceeds the replay limit");
-          let offset = 0;
-          while (offset < bytes.byteLength) {
-            const written = writeSync(emitted.spool.handle, bytes, offset, bytes.byteLength - offset);
-            if (!Number.isSafeInteger(written) || written <= 0) throw new Error("model stream made no write progress");
-            offset += written;
-          }
+          // The answer is written once, straight into the artifact store; it becomes the stored answer only when the call settles.
+          if (artifacts !== undefined) (emitted.staged ??= artifacts.stage()).write(bytes);
           if (!emitted.started) {
             if (!markModelOutputStarted(database, admission.invocationId, attempt.attemptId, new Date().toISOString())) throw new Error("model output boundary could not be recorded");
             emitted.started = true;
@@ -200,8 +166,7 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
         },
         finishStream: (mediaType) => {
           if (emitted.size === 0 || emitted.size > 64 * 1024 * 1024) throw new Error("model stream is not replayable");
-          if (artifacts === undefined) throw new Error("model stream artifact owner is unavailable");
-          emitted.artifact = artifacts.putFile(emitted.spool.path, mediaType, "Model stream result", new Date().toISOString());
+          if (emitted.staged === undefined) throw new Error("model stream artifact owner is unavailable");
           emitted.stream = mediaType;
         },
       };
@@ -210,17 +175,25 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
         try { physical = await withCall(admission.invocationId, () => request.transport(lease, output)); }
         catch { physical = { outcome: "effect_unknown", reason: "connection_lost", outputStarted: emitted.started }; }
         if (physical.outcome === "completed") {
-          if (physical.completion === "json" && emitted.json === undefined || physical.completion === "stream" && emitted.stream === undefined) physical = { outcome: "effect_unknown", reason: "process_crash", outputStarted: emitted.started };
+          if (physical.completion === "json" && emitted.json === undefined || physical.completion === "stream" && (emitted.stream === undefined || emitted.staged === undefined)) physical = { outcome: "effect_unknown", reason: "process_crash", outputStarted: emitted.started };
           else {
             const outputStarted = emitted.started || currentModelAttempt(database, admission.invocationId)?.outputStarted === true;
-            if (physical.completion === "stream" && emitted.artifact === undefined) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, { outputStarted, terminalClass: "effect_unknown", effectReason: "process_crash" }, new Date().toISOString(), artifacts);
             const settlement: PhysicalSettlementDraft = { outputStarted, terminalClass: "success" };
             if (emitted.json !== undefined) settlement.result = { canonicalJson: emitted.json, mediaType: "application/json" };
-            if (emitted.artifact !== undefined) settlement.artifact = emitted.artifact;
             if (physical.providerRequestId !== undefined) settlement.providerRequestId = physical.providerRequestId;
             if (physical.usage !== undefined) settlement.usage = physical.usage;
-            const settled = settleModelInvocation(database, admission.invocationId, attempt.attemptId, settlement, new Date().toISOString(), artifacts);
-            return settled;
+            const at = new Date().toISOString();
+            if (emitted.stream === undefined || emitted.staged === undefined) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, settlement, at, artifacts);
+            // The staged answer and the settled call commit together, so a stored answer never outlives an unsettled call.
+            let settled: InvocationOutcomeV1 | undefined;
+            try {
+              emitted.staged.seal(emitted.stream, "Model stream result", at, (artifact) => {
+                settled = settleModelInvocation(database, admission.invocationId, attempt.attemptId, { ...settlement, artifact }, at, artifacts);
+                return settled.status === "completed" && settled.output.kind === "artifact" && settled.output.artifactId === artifact.artifactId;
+              });
+            } catch { settled = undefined; }
+            if (settled !== undefined) return settled;
+            physical = { outcome: "effect_unknown", reason: "connection_lost", outputStarted, providerRequestId: physical.providerRequestId, usage: physical.usage };
           }
         }
         const failover = admission.route.policy.failover;
@@ -241,7 +214,7 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
         const observedOutputStarted = currentModelAttempt(database, admission.invocationId)?.outputStarted === true;
         return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical, observedOutputStarted), new Date().toISOString(), artifacts);
       } finally {
-        closeSpool();
+        emitted.staged?.discard();
       }
     }
   },
