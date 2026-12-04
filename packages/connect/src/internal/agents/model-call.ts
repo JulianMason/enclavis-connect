@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { listCatalogueModels, listModelConnections } from "../persistence/model-connection-store.js";
+import { listCatalogueModels, listModelConnections, readModelTargetEligibility } from "../persistence/model-connection-store.js";
+import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
@@ -66,6 +67,18 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
   const refusingStreamUsage = new Set<string>();
   // The calls being answered now, so a clean stop can settle each one rather than leave it dispatching.
   const inFlight = new Set<{ readonly invocationId: string }>();
+
+  /** How long until the first resting target may be asked again; undefined while any target can be asked now. */
+  const soonestRestMs = (targets: readonly ModelRouteTargetV1[]): number | undefined => {
+    const at = new Date().toISOString();
+    let soonest: string | undefined;
+    for (const target of targets) {
+      const state = readModelTargetEligibility(database, target.connectionId, target.connectionGeneration, at);
+      if (state.status === "eligible" || state.status === "expired_fence") return undefined;
+      if (state.status === "active_fence" && (soonest === undefined || state.until < soonest)) soonest = state.until;
+    }
+    return soonest === undefined ? undefined : Math.max(1, Date.parse(soonest) - Date.parse(at));
+  };
 
   const connectedRow = (connectionId: string, generation: number) =>
     listModelConnections(database).find((row) =>
@@ -418,7 +431,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } else if (outcome.status === "failed" && !response.headersSent) {
         const settled = currentModelAttempt(database, outcome.invocationId);
         const status = settled?.providerStatus ?? 503;
-        const retry = settled?.providerRetryAfterMs;
+        const retry = settled?.providerRetryAfterMs ?? (settled?.providerStatus === undefined ? soonestRestMs(route!.targets) : undefined);
         const observed = observedCodexFailure;
         const body = JSON.stringify(observed === undefined ? failure(outcome.message, outcome.reason) : {
           error: {

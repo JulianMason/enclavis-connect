@@ -58,7 +58,7 @@ export interface OAuthMaintenanceRequest {
   readonly grantLocator: CredentialLocator;
   /** A background pass renews this much sooner, so the sign in never runs out before the next pass. A renewal it starts and that fails is said, not hidden. */
   readonly earlyMs?: number;
-  /** The source refused the current token, so a machine to machine sign in fetches a new one whatever its expiry says. */
+  /** The source refused the current token, so a new one is fetched whatever its expiry says. */
   readonly force?: boolean;
 }
 
@@ -582,7 +582,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       if (current === undefined) return { status: "unavailable", reason: "missing_grant" };
       const client = current.grant === "client_credentials" ? validClientCredentials(current) : undefined;
       if (client !== undefined) return force || needsRefresh(current, now(), earlyMs) ? await fetchClientToken(connectionId, grantLocator, client, current, force) : { status: "current" };
-      if (!needsRefresh(current, now(), earlyMs)) return { status: "current" };
+      if (!force && !needsRefresh(current, now(), earlyMs)) return { status: "current" };
       // A sign in that cannot renew still works until it runs out, however early a background pass asks.
       if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return earlyMs !== undefined && !needsRefresh(current, now()) ? { status: "current" } : { status: "unavailable", reason: "refresh_unavailable" };
       const authorization = database.prepare("SELECT provider, subscription_profile FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' AND lifecycle_state = 'succeeded' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { provider?: unknown; subscription_profile?: unknown } | undefined;

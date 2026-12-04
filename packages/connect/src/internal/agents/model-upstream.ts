@@ -127,7 +127,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
   };
 
   /** The settled connection that serves this model, and the model's own name. */
-  const forward = async (
+  const forwardOnce = async (
     call: UpstreamCallV1,
     token: string | undefined,
     principal: AuthenticatedPrincipal,
@@ -310,6 +310,19 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     // the end has to be said, not merely reached.
     if (streamed && !guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
     return answer;
+  };
+
+  /** A subscription whose token the provider refused renews it once and asks again; a refusal says nothing was done, so asking again is safe. */
+  const forward = async (...args: Parameters<typeof forwardOnce>): ReturnType<typeof forwardOnce> => {
+    const answer = await forwardOnce(...args);
+    const [{ connection }, , principal] = args;
+    if (answer.status !== 401 && answer.status !== 403 || oauth === undefined || !isOAuthAccountLabel(connection.accountLabel) || connection.credentialLocator === undefined) return answer;
+    const renewed = await beforeDeadline(
+      oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true }),
+      Math.min(credentialReadMs, principal.budgetMs),
+      new EndpointRefusal(503, "Connect could not refresh this model subscription in time.", "subscription_unavailable", "not_sent"),
+    ).catch(() => undefined);
+    return renewed?.status === "refreshed" ? forwardOnce(...args) : answer;
   };
 
   return forward;

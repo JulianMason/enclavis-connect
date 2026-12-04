@@ -82,7 +82,7 @@ const retryableCode = (evidence: ProviderNoEffectEvidenceV1 | undefined, status:
   if (status !== 429 && status !== 529) return false;
   // Provider identity is exact: compatible endpoints do not inherit another
   // provider's error vocabulary merely because they use the same wire shape.
-  return evidence.provider === "OpenAI" && status === 429 && (evidence.dialect === "openai_chat" || evidence.dialect === "openai_responses") && evidence.code === "rate_limit_exceeded"
+  return evidence.provider === "OpenAI" && status === 429 && (evidence.dialect === "openai_chat" || evidence.dialect === "openai_responses") && ["rate_limit_exceeded", "insufficient_quota", "usage_limit_reached"].includes(evidence.code)
     || evidence.provider === "Claude" && ((status === 429 && evidence.code === "rate_limit_error") || (status === 529 && evidence.code === "overloaded_error")) && evidence.dialect === "anthropic_messages";
 };
 
@@ -124,6 +124,20 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
   const isEligible = (target: ModelRouteTargetV1, at: string): boolean => {
     const state = eligibility.read(target.connectionId, target.connectionGeneration, at);
     return state.status === "eligible" || state.status === "expired_fence";
+  };
+  // In memory: a restart only starts a target's doubling again at 1 s, and its durable fence still holds.
+  const strikes = new Map<string, number>();
+  const keyOf = (target: ModelRouteTargetV1): string => `${target.connectionId}\u0000${target.connectionGeneration}`;
+  /** A target that failed again rests 1 s, doubling to 30 min. Calls already in flight when it began cooling do not add to it. */
+  const backoffMs = (target: ModelRouteTargetV1, at: string): number | undefined => {
+    if (eligibility.read(target.connectionId, target.connectionGeneration, at).status === "active_fence") return undefined;
+    const count = (strikes.get(keyOf(target)) ?? 0) + 1;
+    strikes.set(keyOf(target), count);
+    return Math.min(1_000 * 2 ** (count - 1), 30 * 60_000);
+  };
+  const rest = (target: ModelRouteTargetV1, reason: "cooldown" | "provider_unavailable", restMs: number | undefined, at: string): boolean => {
+    if (restMs === undefined) return true;
+    try { eligibility.fence(target.connectionId, target.connectionGeneration, reason, new Date(Date.parse(at) + restMs).toISOString(), at); return true; } catch { return false; }
   };
   return {
   deliver: async (request) => {
@@ -177,6 +191,7 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
         if (physical.outcome === "completed") {
           if (physical.completion === "json" && emitted.json === undefined || physical.completion === "stream" && (emitted.stream === undefined || emitted.staged === undefined)) physical = { outcome: "effect_unknown", reason: "process_crash", outputStarted: emitted.started };
           else {
+            strikes.delete(keyOf(current));
             const outputStarted = emitted.started || currentModelAttempt(database, admission.invocationId)?.outputStarted === true;
             const settlement: PhysicalSettlementDraft = { outputStarted, terminalClass: "success" };
             if (emitted.json !== undefined) settlement.result = { canonicalJson: emitted.json, mediaType: "application/json" };
@@ -197,18 +212,19 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
           }
         }
         const failover = admission.route.policy.failover;
-        if (physical.outcome === "provider_rejected" && !currentModelAttempt(database, admission.invocationId)?.outputStarted && (retryableCode(physical.noEffectEvidence, physical.status) || failover?.statuses.includes(physical.status) === true)) {
+        // A route with somewhere else to go also leaves an account the provider refused, and rests it.
+        const spread = admission.route.targets.length > 1;
+        if (physical.outcome === "provider_rejected" && !currentModelAttempt(database, admission.invocationId)?.outputStarted && (retryableCode(physical.noEffectEvidence, physical.status) || failover?.statuses.includes(physical.status) === true || spread && (physical.status === 401 || physical.status === 403))) {
           const retryAt = new Date().toISOString();
-          const restMs = physical.retryAfterMs !== undefined && Number.isSafeInteger(physical.retryAfterMs) && physical.retryAfterMs > 0 && physical.retryAfterMs <= 3_600_000 ? physical.retryAfterMs : failover?.cooldownSeconds === undefined ? undefined : failover.cooldownSeconds * 1_000;
-          if (restMs !== undefined) {
-            try { eligibility.fence(current.connectionId, current.connectionGeneration, "cooldown", new Date(Date.parse(retryAt) + restMs).toISOString(), retryAt); }
-            catch { return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts); }
-          }
+          const restMs = physical.retryAfterMs !== undefined && Number.isSafeInteger(physical.retryAfterMs) && physical.retryAfterMs > 0 && physical.retryAfterMs <= 3_600_000 ? physical.retryAfterMs : failover?.cooldownSeconds !== undefined ? failover.cooldownSeconds * 1_000 : spread ? backoffMs(current, retryAt) : undefined;
+          if (!rest(current, "cooldown", restMs, retryAt)) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts);
           const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { providerStatus: physical.status, providerRetryAfterMs: physical.retryAfterMs, providerNoEffect: physical.noEffectEvidence, providerRequestId: physical.providerRequestId, usage: physical.usage, failure: attemptFailure(physical) }, isEligible);
           if (next.status === "accepted") { current = next.target; continue; }
         }
         if (physical.outcome === "proved_not_dispatched" && physical.reason === "transport_not_sent" && !currentModelAttempt(database, admission.invocationId)?.outputStarted) {
-          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, new Date().toISOString(), { terminalClass: "local_failure", failure: attemptFailure(physical) }, isEligible);
+          const retryAt = new Date().toISOString();
+          if (spread && !rest(current, "provider_unavailable", backoffMs(current, retryAt), retryAt)) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts);
+          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { terminalClass: "local_failure", failure: attemptFailure(physical) }, isEligible);
           if (next.status === "accepted") { current = next.target; continue; }
         }
         const observedOutputStarted = currentModelAttempt(database, admission.invocationId)?.outputStarted === true;

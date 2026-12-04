@@ -39,14 +39,15 @@ const providerErrorCode = (connection: ModelConnectionRow, path: string, body: s
       ? "OpenAI"
       : connection.provider === "Claude" && connection.endpoint === "https://api.anthropic.com/v1" && (connection.subscriptionProfile === "claude_subscription" || connection.wireProfile === "anthropic_api")
         ? "Claude"
-        : undefined;
+        : connection.subscriptionProfile === "codex_subscription" && connection.endpoint === "https://chatgpt.com/backend-api/codex" ? "Codex" : undefined;
     if (certified === undefined) return undefined;
     // OpenAI's retry vocabulary is error.code; Anthropic's is error.type.
     // Keep these provider/dialect pairs exact so a compatible endpoint cannot
     // smuggle an arbitrary field into the retry classifier.
-    const code = certified === "Claude" && dialect === "anthropic_messages" ? error?.type : certified === "OpenAI" ? error?.code : undefined;
+    // Codex names its usage limit in error.type, as {"error":{"type":"usage_limit_reached"}}.
+    const code = certified === "Claude" && dialect === "anthropic_messages" ? error?.type : certified === "OpenAI" ? error?.code : certified === "Codex" ? error?.code ?? error?.type : undefined;
     if (!isWireText(code) || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
-    return { schema: "ProviderNoEffectEvidenceV1", provider: certified, dialect, code, source: "structured_error_code" };
+    return { schema: "ProviderNoEffectEvidenceV1", provider: certified === "Codex" ? "OpenAI" : certified, dialect, code, source: "structured_error_code" };
   } catch { return undefined; }
 };
 
@@ -114,7 +115,7 @@ const usageFromBody = (body: string): ModelUsageV1 | undefined => {
 const codexFailureStatus = (failure: ModelConversionFailure | undefined): number => {
   const code = failure?.code?.toLowerCase();
   const type = failure?.type.toLowerCase();
-  if (code === "rate_limit_exceeded" || code === "insufficient_quota" || type === "rate_limit_error") return 429;
+  if (code === "rate_limit_exceeded" || code === "insufficient_quota" || code === "usage_limit_reached" || type === "rate_limit_error" || type === "usage_limit_reached") return 429;
   if (code === "authentication_error" || code === "invalid_api_key" || type === "authentication_error") return 401;
   if (code === "permission_denied" || type === "permission_error") return 403;
   if (code === "invalid_request_error" || type === "invalid_request_error") return 400;
@@ -123,7 +124,7 @@ const codexFailureStatus = (failure: ModelConversionFailure | undefined): number
 };
 
 const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConversionFailure | undefined): ProviderNoEffectEvidenceV1 | undefined => {
-  const code = failure?.code;
+  const code = failure?.code ?? (failure?.type === "usage_limit_reached" ? failure.type : undefined);
   if (
     connection.subscriptionProfile !== "codex_subscription"
     || connection.endpoint !== "https://chatgpt.com/backend-api/codex"
