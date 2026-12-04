@@ -1,5 +1,5 @@
 import { count, money } from "../../data/say";
-import { ESTIMATED, inOut } from "./words";
+import { againstFee, ESTIMATED, inOut } from "./words";
 
 /* The share card painter. It takes only numbers and draws every word itself, so no
    connection, account, folder, prompt, tool or id can reach a card: there is no field to carry one. */
@@ -134,7 +134,8 @@ function columns(ctx: CanvasRenderingContext2D, days: readonly number[], tone: P
 function planCard(ctx: CanvasRenderingContext2D, card: CardFigures, tone: Palette): void {
   text(ctx, "API value of my plan use", PAD, 196, 26, tone.ink2);
   text(ctx, money(card.apiValue), PAD - 6, 330, 148, tone.accent, 300);
-  const times: readonly (readonly [string, string])[] = card.planFee ? [[`${(card.apiValue / card.planFee).toLocaleString("en-GB", { maximumFractionDigits: 1 })}×`, `the ${money(card.planFee)} plan fee`]] : [];
+  const [figure, link] = card.planFee ? againstFee(card.apiValue, card.planFee) : ["", ""];
+  const times: readonly (readonly [string, string])[] = card.planFee ? [[figure, `${link} ${money(card.planFee)} plan fee`]] : [];
   figures(ctx, [...times, [inOut(card.planInput, card.planOutput), "plan tokens"]], 432, tone);
   estimate(ctx, PAD, 532, tone);
   columns(ctx, card.days, tone);

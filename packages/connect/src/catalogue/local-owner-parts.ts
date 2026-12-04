@@ -8,6 +8,9 @@ import { endedWithoutAnswer } from "../internal/persistence/invocation-store.js"
 import { toolPath } from "./tool-path.js";
 
 /* Naming, failure and search ordering helpers of the local catalogue owner, kept apart so the owner stays under the file line cap. */
+/** The largest answer this build can hand back whole, as canonical JSON. */
+export const maximumInlineBytes = 256 * 1024;
+export const maximumRequestIdLength = 128;
 export const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 

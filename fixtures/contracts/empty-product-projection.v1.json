@@ -159,7 +159,10 @@
           },
           "failures": {
             "providerRefusal": 0,
-            "providerFailure": 0,
+            "rateLimited": 0,
+            "signInExpired": 0,
+            "providerUnavailable": 0,
+            "requestRefused": 0,
             "localFailure": 0,
             "partialStream": 0,
             "effectUnknown": 0
@@ -239,7 +242,10 @@
           },
           "failures": {
             "providerRefusal": 0,
-            "providerFailure": 0,
+            "rateLimited": 0,
+            "signInExpired": 0,
+            "providerUnavailable": 0,
+            "requestRefused": 0,
             "localFailure": 0,
             "partialStream": 0,
             "effectUnknown": 0
@@ -319,7 +325,10 @@
           },
           "failures": {
             "providerRefusal": 0,
-            "providerFailure": 0,
+            "rateLimited": 0,
+            "signInExpired": 0,
+            "providerUnavailable": 0,
+            "requestRefused": 0,
             "localFailure": 0,
             "partialStream": 0,
             "effectUnknown": 0

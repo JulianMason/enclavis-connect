@@ -7,7 +7,7 @@ import type { UsageFaces } from "../usage-faces";
 import type { ProviderLimitV1, ProviderLimitWindowV1, UsageGroupV1, UsageReportV1 } from "../../../../../packages/connect/src/contracts/usage-types";
 import { keepPlanFees, PLANS, PRICES_CHECKED, type PlanFee } from "./plans";
 import { daysIn } from "./report";
-import { ESTIMATED, inOut, number, ratio } from "./words";
+import { againstFee, ESTIMATED, inOut, number } from "./words";
 
 /** How often the screen asks again while it is open. Connect asks each provider no more often than this either. */
 const REFRESH_MS = 5 * 60_000;
@@ -151,7 +151,7 @@ function Value({ group, report, kept, label, onSet }: { readonly group: UsageGro
   const value = group.apiValueUsd.value ?? 0;
   const fee = kept?.fee === undefined ? undefined : feeFor(kept.fee, report.from, report.to);
   return <div className="pv-row">
-    <div className="named"><h4>{label}</h4><span className="s">{inOut(group.inputTokens.value ?? 0, group.outputTokens.value ?? 0)}{fee ? ` · ${ratio(value / fee)}× the plan fee` : ""}</span></div>
+    <div className="named"><h4>{label}</h4><span className="s">{inOut(group.inputTokens.value ?? 0, group.outputTokens.value ?? 0)}{fee ? ` · ${againstFee(value, fee).join(" ")} plan fee` : ""}</span></div>
     <span className="pv-value num">{money(value)}<span className="s">API value</span></span>
     <Select value={kept?.plan ?? ""} onValueChange={(plan) => { const listed = PLANS.find((item) => item.id === plan)?.fee; onSet(listed === undefined ? { plan } : { plan, fee: listed }); }}>
       <SelectTrigger className="pv-plan" aria-label={`Plan for ${label}`}><SelectValue placeholder="Choose plan" /></SelectTrigger>

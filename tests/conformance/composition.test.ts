@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -24,6 +24,17 @@ process.env.PATH = "/usr/bin:/bin";
 // A composed host fetches the catalogue feed from its Enclavis deployment at start. A closed loopback port keeps that off the network.
 process.env.ENCLAVIS_CONNECT_DEPLOYMENT = "http://127.0.0.1:9";
 process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN = "http://127.0.0.1:9";
+// A composed host also asks public hosts, such as the Workbench release feed. A slow network
+// made these tests slow, so a call leaves this machine only for loopback.
+vi.mock("../../packages/connect/src/internal/upstream/http-request.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../packages/connect/src/internal/upstream/http-request.js")>();
+  return {
+    ...actual,
+    sendOutbound: (request: Parameters<typeof actual.sendOutbound>[0]) => ["127.0.0.1", "localhost", "[::1]"].includes(new URL(request.url).hostname)
+      ? actual.sendOutbound(request)
+      : Promise.reject(new actual.OutboundTransportError("the test network reaches only loopback", "not_sent")),
+  };
+});
 
 describe("sole C0 composition path", () => {
   it.each(["malformed JSON", "an invalid product projection"])("rejects a 200 control status response with %s within the timeout", async (kind) => {

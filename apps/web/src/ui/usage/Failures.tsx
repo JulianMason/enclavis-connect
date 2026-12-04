@@ -3,7 +3,7 @@ import type { UsageCallV1, UsageFailuresV1, UsageGroupV1 } from "../../../../../
 import { UsageCallRow } from "./rows";
 import { number, ratio } from "./words";
 
-const ENDINGS: readonly (readonly [keyof UsageFailuresV1, string])[] = [["providerRefusal", "Refused by the provider"], ["providerFailure", "Provider error"], ["localFailure", "Failed in Connect"], ["partialStream", "Reply cut off"], ["effectUnknown", "Result unknown"]];
+const ENDINGS: readonly (readonly [keyof UsageFailuresV1, string])[] = [["providerRefusal", "Refused by the provider"], ["rateLimited", "Rate limited"], ["signInExpired", "Sign in expired"], ["providerUnavailable", "Provider unavailable"], ["requestRefused", "Request refused"], ["localFailure", "Failed in Connect"], ["partialStream", "Reply cut off"], ["effectUnknown", "Result unknown"]];
 
 /** How the calls that went wrong ended, and the latest of them. */
 export function Failures({ totals, calls, faces }: { readonly totals: UsageGroupV1; readonly calls: readonly UsageCallV1[]; readonly faces?: UsageFaces | undefined }) {

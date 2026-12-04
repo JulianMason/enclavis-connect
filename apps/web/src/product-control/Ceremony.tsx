@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
-import type { ApprovalCardV1, ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ConnectionSnapshotV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
@@ -20,252 +20,24 @@ import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
 import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
-import { Box, ClientCredentialsFields, clientCredential, clientDraftOf, type ClientDraft, type SavedClient } from "./ClientCredentials";
+import { Box, ClientCredentialsFields, clientCredential, clientDraftOf, type ClientDraft } from "./ClientCredentials";
 import { OwnClientStep, ownClientChange, ownClientCredential, ownClientOf, type OwnClient } from "./OwnClientStep";
 import { EMPTY_SERVICE_ACCOUNT, ServiceAccountFields, serviceAccountInput } from "./ServiceAccount";
 import { Workspaces } from "./Workspaces";
-import { plain, planRefusal, rolledBack } from "./plain";
-import { policyFor } from "./tool-words";
+import { plain, planRefusal } from "./plain";
 import { mayHaveRun } from "./transport";
-import type { ControlTransport, LifecycleAcceptedV1, ProductControlEnvelope } from "./types";
-import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
+import type { ControlTransport, ProductControlEnvelope } from "./types";
+import type { Limit } from "../data/types";
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
 import { awaitAnswer, unanswered } from "./lost-approval";
 import { openTrust } from "../ui/Trust";
 import { heardRepair } from "./repair-said";
 import { restartWords } from "./running-harness";
-import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
+import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay } from "./skill-readers";
+import { accessCommand, BUSY, disposition, ENDED, envelope, errorText, LOST, packageSourceInput, plannedOf, raisedAccess, record, REPLAN, targetKey } from "./change";
+import { actLabel, afterRelease, AGENT_TESTING, AGENT_WORKING, agentStep, authorityOf, inPlaceId, intentTitle, kindOf, PACKAGE_SAY, readersChange, subjectOf, takesOut, waitingOf, workingLabel, type AuthorityId, type Decision, type Pending, type Planned, type ProductIntent } from "./intent";
 
-type AuthorityId = "local" | "enclavis";
-type Decision = "approve" | "deny";
-type Pending = { readonly label: string; readonly actionId: string; readonly planId: string; readonly planDigest: string; readonly plan: unknown };
-/** A prepared plan with the lines it will write, shown before it is confirmed. */
-type Planned = Pending & { readonly changes: readonly string[]; readonly expiresAtMs: number };
-
-/** A harness a workspace can name: whether it is attached, why it cannot open in a pane if it cannot, and how to attach it. */
-export type WorkspaceHarness = { readonly agentId: string; readonly label: string; readonly thing: Thing; readonly attached: boolean; readonly needsRepair?: true; readonly refusal?: { readonly cause: string; readonly fix: string }; readonly attach: ProductIntent };
-
-/** The only four connection changes the recovered web journeys can ask of ProductControl. */
-export type ProductIntent =
-  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api" | "gemini_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; /** Google Vertex AI also takes a service account key. */ readonly serviceAccount?: true; readonly unavailableReason?: string }
-  | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
-  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly address: string; readonly keyed: boolean; readonly environment?: true; readonly clientCredentials?: true; readonly client?: SavedClient }
-  | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
-  | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string; readonly browser?: true }
-  | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly newPass?: true; readonly unavailableReason?: string; readonly repairWhy?: string; readonly inPlace?: true }
-  | { readonly kind: "access_change"; readonly access: AccessControl }
-  | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string; readonly card?: ApprovalCardV1 }
-  | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
-  | { readonly kind: "workspace"; readonly view: "new" | "all" | "resume"; readonly workspaceId?: string; readonly harnesses: readonly WorkspaceHarness[]; readonly unavailableReason?: string }
-  | { readonly kind: "workbench_update"; readonly operation?: "install" | "update" | "repair"; readonly targetVersion?: string; readonly unavailableReason?: string }
-  | { readonly kind: "skill_import"; readonly unavailableReason?: string }
-  | { readonly kind: "agent_import" }
-  | { readonly kind: "product_update"; readonly unavailableReason?: string }
-  | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
-  | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
-  | { readonly kind: "package_action"; readonly command: PackageCommand; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string; /** Who holds it now, so the plan can say who will see it. */ readonly harnesses?: readonly PackageHarness[]; /** The harness the owner pressed. */ readonly target?: string; /** Every harness that keeps a copy after set_targets. */ readonly agentIds?: readonly string[]; /** Settling an edited copy so the Package can be removed, so the sheet offers the removal once it is done. */ readonly thenRemove?: true };
-type PackageCommand = "install" | "update" | "enable" | "disable" | "recover" | "uninstall" | "set_targets" | "release_copy";
-
-const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
-const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-/* An approval that got no answer may have run, so its sheet never says that nothing changed. */
-const LOST = "Connect stopped before it answered this change. Try again to see what it did.";
-const BUSY = "herdr_update_in_progress";
-/* A plan turned down, or one that ran out, can no longer run. */
-const ENDED = ["owner_denied", "plan_expired", "invalid_or_expired_update_plan"];
-const REPLAN = ["plan_expired", "generation_conflict", "invalid_confirmation", "invalid_or_expired_update_plan"];
-const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
-type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
-const UNCHECKED: ResultDisposition = { kind: "failure", message: "Connect gave an answer it could not check. Refresh, then try again." };
-const lifecycleDisposition = (answer: LifecycleAcceptedV1): ResultDisposition => {
-  if (answer.status === "failed") return { kind: "failure", message: answer.terminal === "stopped" ? "Connect did not come back. Start Connect again. Your setup is safe." : "Connect is still running, but that did not finish. Try again." };
-  switch (answer.terminal) {
-    case "stopped": case "ready": case "settling": return { kind: "success" };
-    default: { const unknown: never = answer.terminal; void unknown; return UNCHECKED; }
-  }
-};
-const disposition = (result: unknown, packageChange = false): ResultDisposition => {
-  const value = record(result);
-  if (value?.schema === "LifecycleAcceptedV1") return lifecycleDisposition(result as LifecycleAcceptedV1);
-  if (value === undefined || typeof value.status !== "string") return UNCHECKED;
-  const status = value.status;
-  if (["applied", "acquired", "updated", "detached", "settled", "opened", "completed", "revoked", "stopped", "scheduled", "focused", "started", "resumed", "fresh_start"].includes(status)) return { kind: "success" };
-  if (status === "authorization_pending" && typeof value.authorizationUrl === "string") return { kind: "pending", url: value.authorizationUrl, message: "Finish signing in in your browser, then come back to Connect." };
-  if (status === "vendor_acquisition_pending" && typeof value.vendorJourneyUrl === "string") return { kind: "pending", url: value.vendorJourneyUrl, message: typeof value.detection === "string" ? value.detection : "Finish the install in your browser, then come back to Connect." };
-  if (status === "external_configuration_pending") return { kind: "pending", message: "Copy these details into the other app. Then open it once so it can find its tools.", detail: value };
-  if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? plain(value.reason) : "Connect is still finishing this change." };
-  if (status === "rolled_back") return { kind: "failure", message: rolledBack(typeof value.reason === "string" ? value.reason : undefined, record(value.canaryStop)) };
-  const reason = typeof value.reason === "string" ? value.reason : status;
-  const detail = typeof value.detail === "string" ? value.detail : undefined;
-  /* An apply failure that says its own cause and fix stands alone; the general words would give a second, wrong fix.
-     One that does not say may have changed part of it, so it never claims nothing changed: the page shows what Connect now holds. */
-  if (reason === "apply_failed") return { kind: "failure", message: detail ?? (packageChange
-    ? "Connect could not finish the change and did not say why. Part of it may have changed. Close this: the page now shows what each harness holds and the one step that makes it whole."
-    : "Connect could not finish the change and did not say why. Part of it may have changed: the page now shows what each harness holds. Try again. If it fails again, restart Connect first.") };
-  /* A plan that ran out, one made before another change, or one Connect no longer holds after a restart, changed nothing and is made again from what is there now. Its own detail says what changed. */
-  if (REPLAN.includes(reason)) return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you opened this. Review it again." : plain(reason)) };
-  /* Another pane change was running, so this one waits, still open, and its own words say so. */
-  if (reason === BUSY) return { kind: "failure", message: detail ?? plain(reason) };
-  /* A refusal that names its own cause and fix says what happened and what to do; the code's general words would not. */
-  if (typeof value.cause === "string" && typeof value.fix === "string") return { kind: "failure", message: `${value.cause} ${value.fix}` };
-  const said = plain(reason);
-  return { kind: "failure", message: `${said} ${detail ?? (/nothing changed|changed nothing/i.test(said) ? "" : "Nothing changed.")}`.trim() };
-};
-const plannedOf = (pending: Pending): Planned => {
-  const value = record(pending.plan);
-  const lines = record(value?.changeSummary)?.redactedChanges;
-  const expiresAt = typeof value?.expiresAt === "string" ? Date.parse(value.expiresAt) : Number.NaN;
-  return { ...pending, changes: Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string") : [], expiresAtMs: Number.isFinite(expiresAt) ? expiresAt : 0 };
-};
-const authorityOf = (intent: ProductIntent): AuthorityId => "authorityId" in intent ? intent.authorityId ?? "local" : "local";
-const safeRuleId = (value: string): string => `access-${value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 110)}`;
-const targetKey = (target: AccessTarget): string => `${target.authorityId}:${target.connectionId}`;
-const packageSourceInput = (source: { readonly kind: string; readonly locator: string }): PackageSourceInputV1 | undefined => {
-  if (source.kind === "local_directory") return { kind: "local_directory", rootPath: source.locator.replace(/^file:\/\//, ""), locator: source.locator };
-  if (source.kind === "claude_plugin_directory") return { kind: "claude_plugin_directory", rootPath: source.locator.replace(/^file:\/\//, ""), locator: source.locator };
-  if (source.kind === "codex_plugin_directory") return { kind: "codex_plugin_directory", rootPath: source.locator.replace(/^file:\/\//, ""), locator: source.locator };
-  if (source.kind === "external_descriptor") return { kind: "external_descriptor", descriptorPath: source.locator.replace(/^file:\/\//, "") };
-  if (source.kind === "generated_descriptor") {
-    const capabilityId = source.locator.split("/").at(-1);
-    return capabilityId ? { kind: "generated_descriptor", capabilityId } : undefined;
-  }
-  return undefined;
-};
-const accessCommand = (access: AccessControl, selected: Readonly<Record<string, boolean>>, limits: Readonly<Record<string, Limit>>) => {
-  const editableTargets = access.targets.filter((target) => target.disabledReason === undefined);
-  const connectionIds = [...new Set(editableTargets.map((target) => target.connectionId))];
-  const authorities = [...new Set(editableTargets.map((target) => target.authorityId))];
-  const retained = access.toolkit.rules.filter((rule) => rule.selector.connectionId === undefined || !connectionIds.includes(rule.selector.connectionId) || rule.selector.authorityId !== undefined && !authorities.includes(rule.selector.authorityId));
-  const generated = [...new Map(editableTargets.map((target) => [targetKey(target), target] as const)).values()].flatMap((target) => {
-    const key = targetKey(target);
-    const limit = limits[key] ?? target.limit;
-    return target.actions.map((action, position) => ({
-      ruleId: safeRuleId(`${target.authorityId}-${target.connectionId}-${action.operationKey}-${position}`),
-      position: access.toolkit.rules.length + position,
-      selector: { schema: "ToolkitSelectorV1" as const, authorityId: target.authorityId, connectionId: target.connectionId, resourceKind: "tool" as const, operationKey: { kind: "exact" as const, value: action.operationKey } },
-      action: selected[key] === false ? "block" as const : policyFor(limit, action),
-    }));
-  });
-  return { kind: "update" as const, toolkitId: access.toolkit.toolkitId, generation: access.toolkit.generation, slug: access.toolkit.slug, label: access.toolkit.label, defaultAction: access.toolkit.defaultAction, capabilities: access.toolkit.capabilities, rules: [...retained, ...generated] };
-};
-
-/* Turning off a Package that is already off only takes out the copies it left, so it is named for that, the same words as the deed that opens it. */
-const takesOut = (intent: ProductIntent): boolean => intent.kind === "package_action" && intent.command === "disable" && intent.desiredState === "disabled";
-const intentTitle = (intent: ProductIntent): string => {
-  switch (intent.kind) {
-    case "add_model": return intent.provider ? `Add ${intent.provider}` : "Add a model provider";
-    case "add_tool_source": return "Add a connection";
-    case "reauthorize": return `Sign in to ${intent.label} again`;
-    case "edit_connection": return `Change ${intent.label}`;
-    case "finish_sign_in": return `Finish adding ${intent.label}`;
-    case "disconnect": return `Remove ${intent.label}`;
-    case "agent_action": return intent.newPass ? `New pass for ${intent.label}` : `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
-    case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Harness access"}`;
-    case "resume_approval": return "Approval";
-    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Harness Orchestration Pane";
-    case "workspace": return intent.view === "all" ? "All workspaces" : intent.view === "new" ? "New workspace" : "Open a workspace";
-    case "workbench_update": return intent.operation === "install" ? "Install the Harness Orchestration Pane" : intent.operation === "repair" ? "Repair the Harness Orchestration Pane" : "Update the Harness Orchestration Pane";
-    case "skill_import": return "Add a skill";
-    case "agent_import": return "Import from your harnesses";
-    case "product_update": return "Updates";
-    case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
-    case "package_install": return `Install ${intent.label}`;
-    case "package_action": return intent.command === "set_targets" || intent.command === "release_copy" ? targetsTitle(intent) : takesOut(intent) ? `Take ${intent.label} out` : `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
-  }
-};
-
-/* The button says the thing it does. A plan sign in is named for the service
-   people know, not the provider record behind it. */
-const BRAND: Record<keyof typeof OAUTH_SUBSCRIPTIONS, string> = { claude_subscription: "Claude", codex_subscription: "ChatGPT", xai_grok: "Grok", kimi_code: "Kimi Code" };
-const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS | undefined): string => {
-  switch (intent.kind) {
-    case "add_model": return plan ? `Sign in with ${BRAND[plan]}` : "Connect";
-    case "add_tool_source": return "Connect";
-    case "reauthorize": return "Sign in again";
-    case "access_change": case "edit_connection": return "Save";
-    case "resume_approval": return "Allow once";
-    case "workbench_open": return "Open";
-    case "skill_import": return "Choose folder";
-    /* The title already names which sign in, so the button stays short. */
-    case "disconnect": return intent.keeps ? "Remove this sign in" : intentTitle(intent);
-    default: return intentTitle(intent);
-  }
-};
-
-/* What the button says between the press and the answer, so a commit that
-   takes a few seconds reads as work and not as a press that did nothing. */
-/* The kind an address reads as: a spec file is OpenAPI, an /mcp or /sse path is MCP, GraphQL and Google Discovery by their paths, anything else a website. */
-const kindOf = (address: string): ToolProtocolV1 => /googleapis\.com\/discovery|\$discovery/i.test(address) ? "discovery" : /\.(json|ya?ml)([?#]|$)|openapi|swagger/i.test(address) ? "openapi" : /\/(mcp|sse)(\/|[?#]|$)/i.test(address) ? "mcp" : /graphql/i.test(address) ? "graphql" : "website";
-const AGENT_WORKING = { attach: "Attaching…", attach_model: "Attaching…", detach: "Detaching…", update: "Updating…", repair: "Repairing…", new_pass: "Making a new pass…" } as const;
-/* An attach or repair ends with a test through the harness that can take a
-   minute, so the sheet says what it waits on while the button spins. */
-const AGENT_TESTING: Partial<Record<keyof typeof AGENT_WORKING, string>> = {
-  attach: "Connect is adding its settings, then testing that the harness reaches your models and tools. This can take up to a minute.",
-  attach_model: "Connect is adding its settings, then testing that the harness reaches your models. This can take up to a minute.",
-  repair: "Connect is putting its settings back, then testing that the harness still reaches them. This can take up to a minute.",
-  new_pass: "Connect is making a new pass, then testing that the harness reaches Connect with it. This can take up to a minute.",
-};
-/* A new pass runs as a repair, but it says what it does in its own words. */
-const agentStep = (intent: { readonly command: keyof typeof AGENT_WORKING; readonly newPass?: true }): keyof typeof AGENT_WORKING => intent.newPass ? "new_pass" : intent.command;
-/* A change pressed on a row keeps one toast while it runs in place. */
-const inPlaceId = (intent: ProductIntent): string => `in-place-${intent.kind === "agent_action" ? intent.agentId : intent.kind === "add_tool_source" ? intent.source ?? intent.label : intent.kind}`;
-const workingLabel = (intent: ProductIntent): string => {
-  switch (intent.kind) {
-    case "agent_action": return AGENT_WORKING[agentStep(intent)];
-    case "add_model": case "add_tool_source": return "Connecting…";
-    case "reauthorize": return "Opening your browser…";
-    case "disconnect": return "Removing…";
-    case "access_change": case "edit_connection": return "Saving…";
-    case "resume_approval": return "Allowing…";
-    case "workbench_open": return "Opening…";
-    case "workbench_update": return intent.operation === "install" ? "Installing…" : intent.operation === "repair" ? "Repairing…" : "Updating…";
-    case "lifecycle": return { stop: "Stopping…", start: "Starting…", restart: "Restarting…" }[intent.action];
-    case "package_install": return "Installing…";
-    case "package_action": return takesOut(intent) ? "Taking it out…" : { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…", set_targets: "Changing…", release_copy: "Letting go…" }[intent.command];
-    default: return "Working…";
-  }
-};
-
-/* Giving an agent more reach is the one access change worth a second look,
-   so it is said back in plain words before it is saved. Narrowing access is not. */
-const RANK: Record<Limit, number> = { read: 0, ask: 1, write: 2 };
-const raisedAccess = (access: AccessControl, selected: Readonly<Record<string, boolean>>, limits: Readonly<Record<string, Limit>>): string[] => [...new Set(access.targets.filter((target) => target.disabledReason === undefined).flatMap((target) => {
-  const key = targetKey(target);
-  const on = selected[key] ?? target.selected;
-  const limit = limits[key] ?? target.limit;
-  if (!on || (target.selected && RANK[limit] <= RANK[target.limit])) return [];
-  const [who, what] = access.kind === "agent" ? [access.ownerLabel, target.label] : [target.label, access.ownerLabel];
-  return [limit === "read" ? `${who} can read ${what}.` : limit === "ask" ? `${who} can make changes in ${what} after you approve each one.` : `${who} can make changes in ${what} without asking.`];
-}))];
-
-const PACKAGE_SAY: Record<Exclude<PackageCommand, "set_targets" | "release_copy">, (label: string) => string> = {
-  install: (label) => `Connect installs ${label} on this Mac. Your harnesses can use it once it is on.`,
-  update: (label) => `Connect updates ${label} to its newest version.`,
-  enable: (label) => `Your harnesses can use ${label} again.`,
-  disable: (label) => `Your harnesses stop using ${label}. It stays installed, so you can turn it on again.`,
-  recover: (label) => `A change to ${label} stopped part way. Choose whether Connect finishes it or puts it back as it was.`,
-  uninstall: (label) => `Connect removes ${label} from this Mac. Your harnesses can no longer use it.`,
-};
-/* Turning a Skill on or off, or choosing which harnesses have it, changes who sees it, so the sheet shows who and where before the owner confirms. */
-/* A disable that let go of the edited copies and then stopped is finished by the same disable, or by Recover when the change was left part way. */
-const afterRelease = (intent: Extract<ProductIntent, { kind: "package_action" }>, lifecycle: string | undefined): { readonly label: string; readonly intent: ProductIntent } => {
-  const next = lifecycle === "recovery_required" ? { ...intent, command: "recover" as const, desiredState: undefined } : { ...intent };
-  return { label: lifecycle === "recovery_required" ? intentTitle(next) : `${intentTitle(next)} again`, intent: next };
-};
-const readersChange = (intent: ProductIntent): intent is Extract<ProductIntent, { kind: "package_action" }> => intent.kind === "package_action" && (intent.command === "enable" || intent.command === "disable" || intent.command === "set_targets" || intent.command === "release_copy");
-
-/* The change an approval with no answer belongs to, so the sheet opened again sends that approval, not a new plan. A recovery is left out: its choice is not in the plan, and a sheet opened again could send another one. */
-const subjectOf = (intent: ProductIntent): string | undefined => {
-  switch (intent.kind) {
-    case "agent_action": return `agent:${intent.agentId}:${intent.command}`;
-    case "package_action": return intent.command === "recover" ? undefined : `package:${intent.packageId}:${intent.command}:${intent.agentIds?.join(",") ?? intent.target ?? ""}`;
-    case "workbench_update": return `workbench:${intent.operation}`;
-    case "disconnect": case "reauthorize": return `${intent.kind}:${intent.connectionId}`;
-    default: return undefined;
-  }
-};
-const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
+export type { ProductIntent, WorkspaceHarness } from "./intent";
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
 export function Ceremony({ intent, transport, connections, account, heldCalls, keychain, refresh, onClose, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; /** Whether the owner has an Enclavis account to keep things on. */ account?: boolean; /** Calls waiting out their hold before sending. */ heldCalls?: readonly string[] | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onSwitch?: (intent: ProductIntent) => void }) {

@@ -7,6 +7,12 @@ import { partsOf, partsWords } from "./parts";
 export const number = (value: number | undefined): string => value === undefined ? "Not reported" : Math.round(value).toLocaleString("en-GB");
 /** A share or a ratio, to one place. */
 export const ratio = (value: number): string => value.toLocaleString("en-GB", { maximumFractionDigits: 1 });
+/** API value set against a plan fee: times the fee once it reaches it, else the share of it, so a small value never reads as 0×. */
+export const againstFee = (value: number, fee: number): readonly [string, string] => {
+  if (value >= fee) return [`${ratio(value / fee)}×`, "the"];
+  const share = value / fee * 100;
+  return [share > 0 && share < 0.05 ? "under 0.1%" : `${ratio(share)}%`, "of the"];
+};
 const SOURCE: Record<UsageAmountV1["provenance"], string> = { provider_reported: "Reported by the provider", derived_sum: "Sum of figures the provider reported", measured: "Measured by Connect", estimate: "Estimated by Connect", unavailable: "Not reported" };
 export const STATE: Record<UsageCallV1["lifecycle"], { word: string; tone: string }> = { in_flight: { word: "Running", tone: " idle" }, succeeded: { word: "Done", tone: "" }, failed: { word: "Failed", tone: " warn" }, effect_unknown: { word: "Result unknown", tone: " warn" } };
 /** Each way to read the calls, in the order the tabs show them. */
