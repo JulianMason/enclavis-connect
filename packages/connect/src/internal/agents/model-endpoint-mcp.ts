@@ -180,8 +180,9 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
         stream.elicit,
         async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped),
         mcpSessionOf(request.headers["mcp-session-id"]),
-        // Code mode only, when the person chose it for this harness. Attaching keeps every tool, since its check calls invoke.
-        attachment?.lifecycleState !== "staging" && codeSurfaceOn(database, { agentId: principal.agentId }) ? "code" : "full",
+        // Code mode unless the person turned it off for this harness. An attach check keeps every tool, since it calls invoke
+        // with the staged credential or with the pass the canary watches.
+        attachment?.lifecycleState !== "staging" && !watchedStagingCredential && codeSurfaceOn(database, { agentId: principal.agentId }) ? "code" : "full",
       );
     } catch {
       // A malformed source result or a local implementation fault must not
