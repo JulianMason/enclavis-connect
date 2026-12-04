@@ -1,7 +1,9 @@
 import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import type { PlanReportV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
-import { isPlanSignIn } from "../credentials/oauth-profile.js";
+import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { planOf } from "../credentials/oauth-profile.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue, type WireValue } from "./wire-value.js";
 
 type Headers = Readonly<Record<string, string>>;
@@ -23,8 +25,9 @@ const span = (text: string | undefined): number | undefined => {
   const [hours, minutes, seconds, millis] = parts.slice(1).map((part) => Number(part ?? 0)) as [number, number, number, number];
   return ((hours * 60 + minutes) * 60 + seconds) * second + millis;
 };
-const limitWindow = (measure: ProviderLimitWindowV1["measure"], usedShare: number | undefined, reset: string | undefined, windowMinutes?: number, name?: string): readonly ProviderLimitWindowV1[] =>
-  usedShare === undefined ? [] : [{ measure, usedShare, ...(windowMinutes === undefined ? {} : { windowMinutes }), ...(reset === undefined ? {} : { resetAt: reset }), ...(name === undefined ? {} : { name }) }];
+type Named = Pick<ProviderLimitWindowV1, "name" | "limitId">;
+const limitWindow = (measure: ProviderLimitWindowV1["measure"], usedShare: number | undefined, reset: string | undefined, windowMinutes?: number, named: Named = {}): readonly ProviderLimitWindowV1[] =>
+  usedShare === undefined ? [] : [{ measure, usedShare, ...(windowMinutes === undefined ? {} : { windowMinutes }), ...(reset === undefined ? {} : { resetAt: reset }), ...named }];
 const planMinutes = (minutes: number | undefined): number | undefined => minutes !== undefined && Number.isSafeInteger(minutes) && minutes > 0 && minutes <= longestLimitWindowMinutes ? minutes : undefined;
 /** Used share from a limit and what remains of it; a limit of nothing is no reading. */
 const usedOf = (limit: number | undefined, remaining: number | undefined): number | undefined => limit === undefined || remaining === undefined || limit <= 0 || remaining > limit ? undefined : share((limit - remaining) / limit);
@@ -63,78 +66,151 @@ export const providerLimitsFrom = (connection: ModelConnectionRow, headers: Head
 
 /* Plan use read without a model call, as each provider's own client reads it with the same sign in. */
 
-/** Where Codex reads plan use: the ChatGPT backend's usage route beside its Codex route (openai/codex, backend-client). */
-const codexUsageUrl = (endpoint: string): string | undefined => /\/codex\/?$/.test(endpoint) ? endpoint.replace(/\/codex\/?$/, "/wham/usage") : undefined;
-const kimiCodePath = new URL(OAUTH_SUBSCRIPTIONS.kimi_code.modelEndpoint).pathname;
-/** Where Kimi Code reads plan use: the usages route under its coding address (MoonshotAI/kimi-cli, /usage). */
-const kimiUsageUrl = (endpoint: string): string | undefined => { try { return new URL(endpoint).pathname.replace(/\/+$/, "") === kimiCodePath ? `${endpoint.replace(/\/+$/, "")}/usages` : undefined; } catch { return undefined; } };
-type PlanConnection = Parameters<typeof isPlanSignIn>[0];
+type PlanConnection = Parameters<typeof planOf>[0];
+/** OpenCode Go is a plan bought by the month and used with a key, on its Go address. */
+const goAddress = /^https:\/\/opencode\.ai\/(?:zen|inference)\/go\/v1\/?$/;
+const isGoKey = (connection: PlanConnection): boolean => !isOAuthAccountLabel(connection.accountLabel) && goAddress.test(connection.endpoint);
 
-/** Where a plan connection's use can be read without a model call, if its provider offers that. */
-export const planUsageUrl = (connection: PlanConnection): string | undefined =>
-  !isPlanSignIn(connection) ? undefined
-    : connection.subscriptionProfile === "codex_subscription" ? codexUsageUrl(connection.endpoint) : kimiUsageUrl(connection.endpoint);
+/** The product a plan connection was bought as, such as "ChatGPT" or "OpenCode Go"; nothing for a key that pays per token. */
+export const planProductOf = (connection: PlanConnection): string | undefined => planOf(connection)?.product ?? (isGoKey(connection) ? "OpenCode Go" : undefined);
 
-/** How a plan connection's provider reports plan use; nothing for a key, which has rate limits and no plan. */
-export const planReportOf = (connection: PlanConnection): PlanReportV1 | undefined =>
-  !isPlanSignIn(connection) ? undefined : planUsageUrl(connection) !== undefined ? "read" : connection.subscriptionProfile === "generic_oauth" ? "none" : "answers";
+/** The least time between two plan use reads of one connection, however often the Usage screen asks. */
+export const planReadGapMs = 5 * 60_000;
 
 export interface PlanUsageReading { readonly plan?: string; readonly windows: readonly ProviderLimitWindowV1[] }
+
+/**
+ * How one plan's use is read: the address and the headers its provider's own client sends there beside the bearer
+ * sign in, the header that names the sign in's own account, an account the read must name that is read first from
+ * another route, and how the answer reads.
+ */
+export interface PlanRead {
+  readonly url: string;
+  readonly headers: Headers;
+  readonly signInAccount?: string;
+  readonly account?: { readonly url: string; readonly field: string; readonly header: string };
+  readonly answer: (body: WireValue, readAt: number) => PlanUsageReading | undefined;
+}
+
 const field = (value: WireValue | undefined): number | undefined => isWireNumber(value) ? value : isWireText(value) ? figure(value) : undefined;
 const label = (value: WireValue | undefined): string | undefined => isWireText(value) && value.trim().length > 0 ? value.trim().slice(0, 128) : undefined;
 const clamped = (used: number, limit: number): number => Math.min(1, Math.max(0, used / limit));
+const isoReset = (value: WireValue | undefined, readAt: number): string | undefined => isWireText(value) ? resetAt(Date.parse(value), readAt) : undefined;
+/** A share said as a percent, 0 to 100. */
+const percentShare = (value: WireValue | undefined): number | undefined => { const percent = field(value); return percent === undefined ? undefined : clamped(percent, 100); };
+const week = 10_080;
+/** A month, as the screen names it; each provider's month ends on its own reset. */
+const month = 30 * 1440;
 
 /** One Codex window: RateLimitWindowSnapshot, with used_percent, limit_window_seconds, reset_at and reset_after_seconds. */
-const codexReadWindow = (value: WireValue | undefined, readAt: number, name?: string): readonly ProviderLimitWindowV1[] => {
+const codexReadWindow = (value: WireValue | undefined, readAt: number, named?: Named): readonly ProviderLimitWindowV1[] => {
   if (!isWireObject(value)) return [];
-  const percent = field(value.used_percent);
   const seconds = field(value.limit_window_seconds);
   const at = field(value.reset_at);
   const after = field(value.reset_after_seconds);
   const reset = resetAt(at !== undefined ? at * second : after === undefined ? undefined : readAt + after * second, readAt);
-  return limitWindow("plan", percent === undefined ? undefined : clamped(percent, 100), reset, planMinutes(seconds === undefined || seconds % 60 !== 0 ? undefined : seconds / 60), name);
+  return limitWindow("plan", percentShare(value.used_percent), reset, planMinutes(seconds === undefined || seconds % 60 !== 0 ? undefined : seconds / 60), named);
 };
-const codexReadDetails = (value: WireValue | undefined, readAt: number, name?: string): readonly ProviderLimitWindowV1[] =>
-  isWireObject(value) ? [...codexReadWindow(value.primary_window, readAt, name), ...codexReadWindow(value.secondary_window, readAt, name)] : [];
+const codexReadDetails = (value: WireValue | undefined, readAt: number, named?: Named): readonly ProviderLimitWindowV1[] =>
+  isWireObject(value) ? [...codexReadWindow(value.primary_window, readAt, named), ...codexReadWindow(value.secondary_window, readAt, named)] : [];
+/** The names Codex shows for a limit it names by model (openai/codex, tui model_catalog model_display_name); any other shows as sent. */
+const codexLimitNames: Readonly<Record<string, string>> = { "gpt-reserve": "Luna Reserve" };
+const codexNamed = (limitId: string | undefined): Named | undefined => {
+  if (limitId === undefined) return undefined;
+  const name = codexLimitNames[limitId.toLowerCase()];
+  return name === undefined ? { name: limitId } : { name, limitId };
+};
 
 /** Codex's RateLimitStatusPayload: plan_type, rate_limit, and additional_rate_limits each named by limit_name. */
 const codexUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
   if (!isWireObject(body)) return undefined;
-  const extra = isWireArray(body.additional_rate_limits) ? body.additional_rate_limits.flatMap((item) => isWireObject(item) ? codexReadDetails(item.rate_limit, readAt, label(item.limit_name) ?? label(item.metered_feature)) : []) : [];
+  const extra = isWireArray(body.additional_rate_limits) ? body.additional_rate_limits.flatMap((item) => isWireObject(item) ? codexReadDetails(item.rate_limit, readAt, codexNamed(label(item.limit_name) ?? label(item.metered_feature))) : []) : [];
   const plan = label(body.plan_type);
   return { ...(plan === undefined || plan === "unknown" ? {} : { plan }), windows: [...codexReadDetails(body.rate_limit, readAt), ...extra] };
 };
 
-const kimiUnits: Readonly<Record<string, number>> = { MINUTE: 1, HOUR: 60, DAY: 1440 };
-/** One Kimi Code row: limit with used or remaining, and a reset as a time or as seconds from now. */
-const kimiRow = (detail: WireValue | undefined, readAt: number, windowMinutes: number | undefined, name: string | undefined): readonly ProviderLimitWindowV1[] => {
-  if (!isWireObject(detail)) return [];
-  const limit = field(detail.limit);
-  const remaining = field(detail.remaining);
-  const used = field(detail.used) ?? (limit === undefined || remaining === undefined ? undefined : limit - remaining);
-  const at = ["reset_at", "resetAt", "reset_time", "resetTime"].map((key) => detail[key]).find(isWireText);
-  const after = ["reset_in", "resetIn", "ttl"].map((key) => field(detail[key])).find((value) => value !== undefined);
-  const reset = resetAt(at !== undefined ? Date.parse(at) : after === undefined ? undefined : readAt + after * second, readAt);
-  return limitWindow("plan", limit === undefined || used === undefined || limit <= 0 ? undefined : clamped(used, limit), reset, windowMinutes, label(detail.name) ?? label(detail.title) ?? name);
+/**
+ * Claude's oauth usage answer, as Claude Code's /usage reads it: five_hour and seven_day, seven_day_sonnet, and the
+ * limits rows of kind weekly_scoped each named for one model. Utilization is a percent; a null one is not shown.
+ */
+const claudeUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
+  if (!isWireObject(body) || !["five_hour", "seven_day", "limits"].some((key) => key in body)) return undefined;
+  const window = (value: WireValue | undefined, minutes: number, named?: Named) => isWireObject(value) ? limitWindow("plan", percentShare(value.utilization), isoReset(value.resets_at, readAt), minutes, named) : [];
+  const scoped = isWireArray(body.limits) ? body.limits.flatMap((item) => {
+    if (!isWireObject(item) || item.kind !== "weekly_scoped" || !isWireObject(item.scope) || !isWireObject(item.scope.model)) return [];
+    const name = label(item.scope.model.display_name);
+    return name === undefined ? [] : limitWindow("plan", percentShare(item.percent), isoReset(item.resets_at, readAt), week, { name });
+  }) : [];
+  const sonnet = scoped.some((item) => item.name?.toLowerCase() === "sonnet") ? [] : window(body.seven_day_sonnet, week, { name: "Sonnet" });
+  return { windows: [...window(body.five_hour, 300), ...window(body.seven_day, week), ...sonnet, ...scoped] };
 };
 
-/** Kimi Code's usages answer: a summary its client calls the weekly limit, and limits that each name a window. */
+/** Kimi Code's usages answer (MoonshotAI/kimi-code, managed-usage): limit_5h, limit_7d and limit_month_total, each a used_ratio from 0 to 1 and a reset_time. */
 const kimiUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
-  if (!isWireObject(body)) return undefined;
-  const limits = isWireArray(body.limits) ? body.limits.flatMap((item) => {
-    if (!isWireObject(item)) return [];
-    const window = isWireObject(item.window) ? item.window : item;
-    const duration = field(window.duration);
-    const unit = isWireText(window.timeUnit) ? Object.entries(kimiUnits).find(([name]) => (window.timeUnit as string).includes(name))?.[1] : undefined;
-    return kimiRow(isWireObject(item.detail) ? item.detail : item, readAt, planMinutes(duration === undefined || unit === undefined ? undefined : duration * unit), label(item.name) ?? label(item.title) ?? label(item.scope));
-  }) : [];
-  return { windows: [...kimiRow(body.usage, readAt, 10_080, undefined), ...limits] };
+  if (!isWireObject(body) || !isWireObject(body.usages)) return undefined;
+  const usages = body.usages;
+  return { windows: ([["limit_5h", 300], ["limit_7d", week], ["limit_month_total", month]] as const).flatMap(([key, minutes]) => {
+    const entry = usages[key];
+    const ratio = isWireObject(entry) ? field(entry.used_ratio) : undefined;
+    return isWireObject(entry) ? limitWindow("plan", ratio === undefined ? undefined : clamped(ratio, 1), isoReset(entry.reset_time, readAt), minutes) : [];
+  }) };
 };
+
+/** OpenCode Go's usage answer (opencode.ai docs, Go, Usage): rolling for the five hour limit, weekly and monthly, each a percent and resetsAt. */
+const goUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
+  if (!isWireObject(body) || !isWireObject(body.usage)) return undefined;
+  const usage = body.usage;
+  return { windows: ([["rolling", 300], ["weekly", week], ["monthly", month]] as const).flatMap(([key, minutes]) => {
+    const meter = usage[key];
+    return isWireObject(meter) ? limitWindow("plan", percentShare(meter.percent), isoReset(meter.resetsAt, readAt), minutes) : [];
+  }) };
+};
+
+/**
+ * Grok's billing answer (xai-org/grok-build, shell billing): config.creditUsagePercent over config.currentPeriod, a week or
+ * a month, or the older used over monthlyLimit to billingPeriodEnd; subscription_tier names the plan.
+ */
+const grokUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
+  if (!isWireObject(body) || !isWireObject(body.config)) return undefined;
+  const config = body.config;
+  const period = isWireObject(config.currentPeriod) ? config.currentPeriod : {};
+  const cents = (value: WireValue | undefined) => isWireObject(value) ? field(value.val) ?? 0 : undefined;
+  const limit = cents(config.monthlyLimit);
+  const used = cents(config.used);
+  const share = percentShare(config.creditUsagePercent) ?? (limit === undefined || used === undefined || limit <= 0 ? undefined : clamped(used, limit));
+  const kind = isWireText(period.type) ? period.type : "";
+  const minutes = kind.includes("WEEKLY") ? week : kind.includes("MONTHLY") || config.creditUsagePercent === undefined ? month : undefined;
+  const plan = label(body.subscription_tier);
+  return { ...(plan === undefined ? {} : { plan }), windows: limitWindow("plan", share, isoReset(period.end ?? config.billingPeriodEnd, readAt), minutes) };
+};
+
+/** Where Codex reads plan use: the ChatGPT backend's usage route beside its Codex route (openai/codex, backend-client). */
+const codexUsageUrl = (endpoint: string): string | undefined => /\/codex\/?$/.test(endpoint) ? endpoint.replace(/\/codex\/?$/, "/wham/usage") : undefined;
+/** Where Claude Code reads plan use for /usage, with the headers it sends there. */
+const claudeUsageUrl = new URL("/api/oauth/usage", OAUTH_SUBSCRIPTIONS.claude_subscription.modelEndpoint).href;
+/** Grok's own client reads billing through its CLI proxy, naming the account it reads first from the proxy's user route. */
+const grokProxy = "https://cli-chat-proxy.grok.com/v1";
+/** The Grok client version the read names itself as (xai-org/grok-build, xai-grok-version). */
+const grokClient = { "x-xai-token-auth": "xai-grok-cli", "x-grok-client-version": "1.0.45", "x-grok-client-mode": "interactive" } as const;
+
+/** How a plan connection's use is read without a model call, if its provider offers that. */
+export const planReadOf = (connection: PlanConnection): PlanRead | undefined => {
+  const plan = planOf(connection);
+  if (plan === undefined) return isGoKey(connection) ? { url: `${connection.endpoint.replace(/\/+$/, "")}/usage`, headers: {}, answer: goUsageRead } : undefined;
+  if (plan === OAUTH_SUBSCRIPTIONS.codex_subscription) { const url = codexUsageUrl(connection.endpoint); return url === undefined ? undefined : { url, headers: { "user-agent": codexUserAgent() }, signInAccount: "chatgpt-account-id", answer: codexUsageRead }; }
+  if (plan === OAUTH_SUBSCRIPTIONS.claude_subscription) return { url: claudeUsageUrl, answer: claudeUsageRead, headers: { "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json", "user-agent": claudeOAuthIdentity["user-agent"] } };
+  if (plan === OAUTH_SUBSCRIPTIONS.kimi_code) return { url: `${plan.modelEndpoint}/usages`, headers: {}, answer: kimiUsageRead };
+  if (plan === OAUTH_SUBSCRIPTIONS.xai_grok) return { url: `${grokProxy}/billing?format=credits`, headers: grokClient, account: { url: `${grokProxy}/user`, field: "userId", header: "x-userid" }, answer: grokUsageRead };
+  return undefined;
+};
+
+/** How a plan connection's provider reports plan use; nothing for a key, which has rate limits and no plan. */
+export const planReportOf = (connection: PlanConnection): PlanReportV1 | undefined =>
+  planProductOf(connection) === undefined ? undefined : planReadOf(connection) !== undefined ? "read" : connection.subscriptionProfile === "generic_oauth" ? "none" : "answers";
 
 /** What a plan use read answered, or nothing for a body that is not the provider's documented shape. */
-export const planUsageFrom = (connection: PlanConnection, body: string, readAt: number): PlanUsageReading | undefined => {
+export const planUsageFrom = (read: PlanRead, body: string, readAt: number): PlanUsageReading | undefined => {
   let value: WireValue | undefined;
   try { value = parseWireValue(JSON.parse(body)); } catch { return undefined; }
-  if (value === undefined) return undefined;
-  return connection.subscriptionProfile === "codex_subscription" ? codexUsageRead(value, readAt) : kimiUsageRead(value, readAt);
+  return value === undefined ? undefined : read.answer(value, readAt);
 };

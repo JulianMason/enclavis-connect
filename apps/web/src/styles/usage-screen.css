@@ -67,7 +67,8 @@
 
 /* A plan is a small block, two to a row, set apart by space alone. Each limit is one line on fixed tracks every block shares,
    so every bar on the screen starts and ends on the same edges within its block: the window, what is left as a bar and a
-   figure, the reset. A long limit name is cut short; the line's title says it whole. */
+   figure, the reset. A limit the provider names for one model heads its own lines when it has more than one window. A
+   long name is cut short; the line's title says it whole, with the provider's own id for it. */
 .plan-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px 44px; margin: 0 0 26px; padding: 0; }
 .plan-grid > li { min-width: 0; }
 .plan-top { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 5px; }
@@ -87,7 +88,9 @@
 .plan-limits li.spent .pl-left { color: var(--ink3); }
 .pl-reset { text-align: right; white-space: nowrap; color: var(--ink3); }
 .pl-reset .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.plan-none { margin: 4px 0 5px; font-size: 12px; color: var(--ink3); }
+.plan-limits > li.pl-group { display: block; padding: 7px 0 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); }
+.plan-limits > li.quiet .pl-name, .pl-note { color: var(--ink3); }
+.pl-note { grid-column: 2 / -1; }
 .pv-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto 176px 150px; gap: 6px 18px; align-items: center;
   margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line);
