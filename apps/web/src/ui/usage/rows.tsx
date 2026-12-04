@@ -4,7 +4,8 @@ import { Read } from "../charts";
 import { ICONS, markIn } from "../icons";
 import type { UsageFaces } from "../usage-faces";
 import type { UsageCallV1, UsageDimensionV1, UsageGroupV1 } from "../../../../../packages/connect/src/contracts/usage-types";
-import { callWords, cost, FOLDED, hitRate, ICON, number, priced, reportedBy, split, STATE, trouble, UNKEYED, when } from "./words";
+import { partsOf } from "./parts";
+import { callWords, cost, FOLDED, hitRate, ICON, number, priced, ratio, reportedBy, split, STATE, trouble, UNKEYED, when } from "./words";
 
 /** One model or tool call: what it called, for whom, how it ended and when. */
 export const UsageCallRow = ({ call, faces }: { readonly call: UsageCallV1; readonly faces?: UsageFaces | undefined }) => {
@@ -12,7 +13,7 @@ export const UsageCallRow = ({ call, faces }: { readonly call: UsageCallV1; read
   return <li>
     <span className="row-face"><span className="ava solo">{markIn(faces?.call(call) ?? { icon: call.kind === "model" ? "models" : "connections" })}</span>
       <span className="named"><h4>{call.kind === "model" ? call.model.upstreamModelId : call.tool.label}</h4><span className="s"><span className="kind">{ICONS[call.kind === "model" ? "models" : "connections"]}{call.kind === "model" ? "Model call" : "Tool call"}</span> · {call.agent.label}{call.connection ? ` · ${call.connection.label}` : ""}</span>{why === undefined ? null : <span className="s">{why}</span>}</span></span>
-    <span className="end"><span className={`state${STATE[call.lifecycle].tone}`}>{STATE[call.lifecycle].word}</span><span className="s num">{when(call.occurredAt)} · {call.kind === "model" ? split(call.tokens.input.value, call.tokens.cacheRead.value, call.tokens.output.value, call.tokens.reasoning.value) : call.latencyMs.value === undefined ? "Still running" : secs(call.latencyMs.value)}</span></span>
+    <span className="end"><span className={`state${STATE[call.lifecycle].tone}`}>{STATE[call.lifecycle].word}</span><span className="s num">{when(call.occurredAt)} · {call.kind === "model" ? split(call.tokens.input.value, call.tokens.cacheRead.value, call.tokens.cacheWrite.value, call.tokens.output.value, call.tokens.reasoning.value) : call.latencyMs.value === undefined ? "Still running" : secs(call.latencyMs.value)}</span></span>
   </li>;
 };
 
@@ -26,7 +27,7 @@ export const groupTitle = (group: UsageGroupV1, dimension: UsageDimensionV1, fac
  *  the remainder row sums every group past the busiest and names how many. */
 export const UsageGroupRow = ({ group, dimension, faces, onPick }: { readonly group: UsageGroupV1; readonly dimension: UsageDimensionV1; readonly faces?: UsageFaces | undefined; readonly onPick?: (group: UsageGroupV1) => void }) => {
   const { face } = faces?.group(dimension, group) ?? {};
-  const words = [callWords(group), group.modelCalls ? split(group.inputTokens.value, group.cachedInputTokens.value, group.outputTokens.value, group.reasoningTokens.value) : "", trouble(group)].filter(Boolean).join(" · ");
+  const words = [callWords(group), group.modelCalls ? split(group.inputTokens.value, group.cachedInputTokens.value, group.cacheWriteTokens.value, group.outputTokens.value, group.reasoningTokens.value) : "", trouble(group)].filter(Boolean).join(" · ");
   const body = <>
     <span className="row-face"><span className="ava solo">{markIn(face ?? { icon: ICON[dimension] })}</span><span className="named"><h4>{groupTitle(group, dimension, faces)}</h4><span className="s">{words}</span></span></span>
     {group.costUsd.value === undefined ? null : <span className="end"><span className="s num">{money(group.costUsd.value)}</span></span>}
@@ -38,25 +39,25 @@ export const UsageGroupRow = ({ group, dimension, faces, onPick }: { readonly gr
 const CallReads = ({ totals }: { readonly totals: UsageGroupV1 }) => {
   const calls = totals.modelCalls + totals.toolCalls;
   return <div className="reads">
-    {totals.modelCalls ? <>
-      <Read label="Spend" value={cost(totals.costUsd)} under={priced(totals.costUsd, totals.modelCalls)} />
-      <Read label="Tokens" value={number(totals.totalTokens.value)} under={reportedBy(totals.totalTokens, totals.modelCalls)} />
-    </> : null}
+    {totals.modelCalls ? <Read label="Spend" value={cost(totals.costUsd)} under={priced(totals.costUsd, totals.modelCalls)} /> : null}
     <Read label="Calls" value={calls.toLocaleString("en-GB")} under={callWords(totals) || "None"} />
-    <Read label="Failed" value={totals.failed.toLocaleString("en-GB")} under={calls === 0 ? "No calls" : `${number(totals.failed / calls * 100)}% of calls`} />
+    <Read label="Failed" value={totals.failed.toLocaleString("en-GB")} under={calls === 0 ? "No calls" : `${ratio(totals.failed / calls * 100)}% of calls`} />
     {totals.effectUnknown ? <Read label="Result unknown" value={totals.effectUnknown.toLocaleString("en-GB")} under="Sent, no answer back" /> : null}
   </div>;
 };
 
-/** Where the tokens of the model calls went: in, from cache, out and on reasoning. */
-export const TokenReads = ({ totals }: { readonly totals: UsageGroupV1 }) => totals.modelCalls ? <div className="reads">
-  <Read label="Input" value={number(totals.inputTokens.value)} under={reportedBy(totals.inputTokens, totals.modelCalls)} />
-  <Read label="Cached input" value={number(totals.cachedInputTokens.value)} under={reportedBy(totals.cachedInputTokens, totals.modelCalls)} />
-  <Read label="Cache hit rate" value={hitRate(totals)} under="Share of input read from cache" />
-  <Read label="Cache writes" value={number(totals.cacheWriteTokens.value)} under={reportedBy(totals.cacheWriteTokens, totals.modelCalls)} />
-  <Read label="Output" value={number(totals.outputTokens.value)} under={reportedBy(totals.outputTokens, totals.modelCalls)} />
-  <Read label="Reasoning" value={number(totals.reasoningTokens.value)} under={reportedBy(totals.reasoningTokens, totals.modelCalls)} />
-</div> : null;
+/** Where the tokens of the model calls went, part by part as each is priced. Reasoning shows when a provider reported it. */
+export const TokenReads = ({ totals }: { readonly totals: UsageGroupV1 }) => {
+  if (!totals.modelCalls) return null;
+  const { inputTokens: input, cachedInputTokens: cached, cacheWriteTokens: writes, outputTokens: output, reasoningTokens: reasoning } = totals;
+  return <div className={`reads${reasoning.value ? " five" : ""}`}>
+    <Read label="Fresh input" value={input.value === undefined ? "Not reported" : number(partsOf(input.value, cached.value, writes.value).fresh)} under={input.value === undefined ? reportedBy(input, totals.modelCalls) : "Input not read from or written to cache"} />
+    <Read label="Cached input" value={number(cached.value)} under={cached.value ? `${hitRate(totals)} of input` : reportedBy(cached, totals.modelCalls)} />
+    <Read label="Cache writes" value={number(writes.value)} under={reportedBy(writes, totals.modelCalls)} />
+    <Read label="Output" value={number(output.value)} under={reportedBy(output, totals.modelCalls)} />
+    {reasoning.value ? <Read label="Reasoning" value={number(reasoning.value)} under="Part of output for most providers" /> : null}
+  </div>;
+};
 
 /** The readings of a report's totals: what its model calls cost and used, how many calls and how many went wrong. */
 export const UsageTotals = ({ totals }: { readonly totals: UsageGroupV1 }) => <><CallReads totals={totals} /><TokenReads totals={totals} /></>;

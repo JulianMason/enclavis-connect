@@ -12,33 +12,35 @@ import { levelOf, streaks } from "./Year";
 
 const KINDS: readonly CardKind[] = ["plan", "month", "streak"];
 const REPO_URL = `https://${REPO}`;
+/** What plan use was worth, its input and output tokens apart, and the plan fee for the same days when known. */
+export interface PlanFigures { readonly value: number; readonly input: number; readonly output: number; readonly fee?: number | undefined }
 /** Just the numbers of a report a card draws; never a label, a key or an id. */
-const figuresOf = (report: UsageReportV1, year: UsageReportV1, plan: { readonly value: number; readonly tokens: number; readonly fee?: number | undefined }): CardFigures => {
+const figuresOf = (report: UsageReportV1, year: UsageReportV1, plan: PlanFigures): CardFigures => {
   const days = report.series?.buckets ?? [];
   const yearDays = year.series?.buckets ?? [];
   const top = Math.max(...yearDays.map((day) => day.inputTokens + day.outputTokens), 1);
   const { current, longest } = streaks(yearDays);
   return {
     from: Date.parse(report.from), to: Date.parse(report.to),
-    tokens: report.totals.totalTokens.value ?? 0, calls: report.totals.modelCalls + report.totals.toolCalls,
+    input: report.totals.inputTokens.value ?? 0, output: report.totals.outputTokens.value ?? 0, calls: report.totals.modelCalls + report.totals.toolCalls,
     spent: report.totals.costUsd.value ?? 0, estimated: report.totals.estimatedCostUsd.value ?? 0,
-    apiValue: plan.value, planTokens: plan.tokens, ...(plan.fee ? { planFee: plan.fee } : {}),
+    apiValue: plan.value, planInput: plan.input, planOutput: plan.output, ...(plan.fee ? { planFee: plan.fee } : {}),
     activeDays: days.filter((day) => day.calls > 0).length, days: days.map((day) => day.inputTokens + day.outputTokens),
     year: yearDays.map((day) => levelOf(day, top)), current, longest,
-    yearTokens: year.totals.totalTokens.value ?? 0, yearSpent: year.totals.costUsd.value ?? 0, yearEstimated: year.totals.estimatedCostUsd.value ?? 0,
+    yearInput: year.totals.inputTokens.value ?? 0, yearOutput: year.totals.outputTokens.value ?? 0, yearSpent: year.totals.costUsd.value ?? 0, yearEstimated: year.totals.estimatedCostUsd.value ?? 0,
   };
 };
 /** The words of the post, made from the card's numbers only. */
 const postText = (kind: CardKind, card: CardFigures): string => kind === "plan"
   ? `My plan use through Enclavis Connect was worth ${money(card.apiValue)} in API calls${card.planFee ? `, ${(card.apiValue / card.planFee).toLocaleString("en-GB", { maximumFractionDigits: 1 })}x the plan fee` : ""}. Estimated at public API prices.`
-  : kind === "month" ? `${tokens(card.tokens)} tokens and ${card.calls.toLocaleString("en-GB")} calls through Enclavis Connect in the last 30 days.`
+  : kind === "month" ? `${tokens(card.input)} tokens in, ${tokens(card.output)} out and ${card.calls.toLocaleString("en-GB")} calls through Enclavis Connect in the last 30 days.`
     : `${card.current} days in a row with Enclavis Connect. Longest run ${card.longest} days.`;
 
 /** Paints a usage card and hands it on: copied, saved, or copied for a post on X. */
 export function ShareSheet({ range, year, plan, onQuery, onShare, onClose }: {
   readonly range: UsageReportV1;
   readonly year: UsageReportV1;
-  readonly plan: { readonly value: number; readonly tokens: number; readonly fee?: number | undefined };
+  readonly plan: PlanFigures;
   readonly onQuery: UsageQuery;
   readonly onShare: (share: UsageShare) => Promise<void>;
   readonly onClose: () => void;

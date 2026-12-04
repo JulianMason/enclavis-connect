@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import type { UsageReportV1 } from "../../../../../packages/connect/src/contracts/usage-types";
 import { keepPlanFees, PLANS, PRICES_CHECKED, type PlanFee } from "./plans";
 import { daysIn } from "./report";
-import { ESTIMATED, number } from "./words";
+import { ESTIMATED, number, ratio, split } from "./words";
 
 /** A plan's fee for a period: the monthly fee spread over the days, a month counted as 30. */
 export const feeFor = (monthly: number, from: string, to: string): number => monthly * daysIn(from, to) / 30;
@@ -25,7 +25,7 @@ export function PlanValue({ report, fees, onFees }: { readonly report: UsageRepo
         const value = group.apiValueUsd.value ?? 0;
         const fee = kept?.fee === undefined ? undefined : feeFor(kept.fee, report.from, report.to);
         return <li key={id}>
-          <div className="named"><h4>{group.label ?? "Plan connection"}</h4><span className="s">{fee ? `${number(value / fee)}× the plan fee for these days` : "Pick the plan to compare"}</span></div>
+          <div className="named"><h4>{group.label ?? "Plan connection"}</h4><span className="s">{split(group.inputTokens.value, group.cachedInputTokens.value, group.cacheWriteTokens.value, group.outputTokens.value, group.reasoningTokens.value)}</span><span className="s">{fee ? `${ratio(value / fee)}× the plan fee for these days` : "Pick the plan to compare"}</span></div>
           <span className="pv-value num">{money(value)}<span className="s">API value</span></span>
           <Select value={kept?.plan ?? ""} onValueChange={(plan) => { const listed = PLANS.find((item) => item.id === plan)?.fee; set(id, listed === undefined ? { plan } : { plan, fee: listed }); }}>
             <SelectTrigger className="pv-plan" aria-label={`Plan for ${group.label ?? "this connection"}`}><SelectValue placeholder="Choose plan" /></SelectTrigger>

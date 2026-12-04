@@ -1,7 +1,7 @@
 import type { UsageFaces } from "../usage-faces";
 import type { UsageCallV1, UsageFailuresV1, UsageGroupV1 } from "../../../../../packages/connect/src/contracts/usage-types";
 import { UsageCallRow } from "./rows";
-import { number } from "./words";
+import { number, ratio } from "./words";
 
 const ENDINGS: readonly (readonly [keyof UsageFailuresV1, string])[] = [["providerRefusal", "Refused by the provider"], ["providerFailure", "Provider error"], ["localFailure", "Failed in Connect"], ["partialStream", "Reply cut off"], ["effectUnknown", "Result unknown"]];
 
@@ -16,7 +16,7 @@ export function Failures({ totals, calls, faces }: { readonly totals: UsageGroup
       {endings.length ? <ul className="rows bars">{endings.map(([key, label]) => <li key={key}>
         <div className="row-face"><div className="named"><h4>{label}</h4></div></div>
         <span className="gauge"><span className="hot" style={{ width: `${totals.failures[key] / top * 100}%` }} /></span>
-        <span className="val num">{number(totals.failures[key])}<span className="s">{all ? `${(totals.failures[key] / all * 100).toLocaleString("en-GB", { maximumFractionDigits: 1 })}% of calls` : ""}</span></span>
+        <span className="val num">{number(totals.failures[key])}<span className="s">{all ? `${ratio(totals.failures[key] / all * 100)}% of calls` : ""}</span></span>
       </li>)}</ul> : null}
       {calls.length ? <><p className="a-sub">Latest failed calls</p><ul className="rows activity">{calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul></> : null}
     </>}

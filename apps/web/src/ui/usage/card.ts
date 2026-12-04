@@ -9,14 +9,17 @@ export interface CardFigures {
   /** The period the card covers, as epoch milliseconds from its first instant to just past its last. */
   readonly from: number;
   readonly to: number;
-  readonly tokens: number;
+  /** Input and output tokens, apart, as they are priced apart. Input counts every prompt token, cached or not. */
+  readonly input: number;
+  readonly output: number;
   readonly calls: number;
   readonly spent: number;
   readonly estimated: number;
   /** Plan use at API prices, and the plan fee for the same days when the person named one. */
   readonly apiValue: number;
   readonly planFee?: number;
-  readonly planTokens: number;
+  readonly planInput: number;
+  readonly planOutput: number;
   readonly activeDays: number;
   /** Tokens a day across the period, oldest first. */
   readonly days: readonly number[];
@@ -24,7 +27,8 @@ export interface CardFigures {
   readonly year: readonly number[];
   readonly current: number;
   readonly longest: number;
-  readonly yearTokens: number;
+  readonly yearInput: number;
+  readonly yearOutput: number;
   readonly yearSpent: number;
   readonly yearEstimated: number;
 }
@@ -108,33 +112,19 @@ function frame(ctx: CanvasRenderingContext2D, kind: CardKind, period: string, to
   text(ctx, REPO, CARD_WIDTH - PAD, CARD_HEIGHT - PAD + 4, 20, tone.ink3, 400, "right");
 }
 
+/** Input and output said apart, never summed into one blended count. */
+export const inOut = (input: number, output: number): string => `${tokens(input)} in · ${tokens(output)} out`;
 const spend = (spent: number, estimated: number): string => [spent ? `${money(spent)} spent` : "", estimated ? `${money(estimated)} estimated` : ""].filter(Boolean).join(" and ") || "No spend";
 
-function planCard(ctx: CanvasRenderingContext2D, card: CardFigures, tone: Palette): void {
-  text(ctx, "API value of my plan use", PAD, 196, 26, tone.ink2);
-  const wide = text(ctx, money(card.apiValue), PAD - 6, 330, 148, tone.accent, 300);
-  if (card.planFee) {
-    text(ctx, `${(card.apiValue / card.planFee).toLocaleString("en-GB", { maximumFractionDigits: 1 })}×`, PAD + wide + 40, 330, 80, tone.ink, 300);
-    text(ctx, `the plan fee of ${money(card.planFee)}`, PAD + wide + 44, 268, 22, tone.ink3);
-  }
-  figures(ctx, [[tokens(card.planTokens), "plan tokens"], [tokens(card.tokens), "tokens in all"], [card.calls.toLocaleString("en-GB"), card.calls === 1 ? "call" : "calls"]], 432, tone);
-  estimate(ctx, PAD, 532, tone);
-}
-
-function monthCard(ctx: CanvasRenderingContext2D, card: CardFigures, tone: Palette): void {
-  text(ctx, "Tokens through Connect", PAD, 196, 26, tone.ink2);
-  text(ctx, tokens(card.tokens), PAD - 6, 320, 136, tone.accent, 300);
-  figures(ctx, [[card.calls.toLocaleString("en-GB"), card.calls === 1 ? "call" : "calls"], [String(card.activeDays), card.activeDays === 1 ? "active day" : "active days"]], 400, tone);
-  text(ctx, spend(card.spent, card.estimated), PAD, 506, 26, tone.ink);
-  if (card.estimated) estimate(ctx, PAD, 556, tone);
-  /* The days stand at the right as rounded columns, the tallest the busiest day. */
-  const left = 640;
+/** The period's days stand at the right as rounded columns, the tallest the busiest day, as on the screen. */
+function columns(ctx: CanvasRenderingContext2D, days: readonly number[], tone: Palette): void {
+  const left = 660;
   const right = CARD_WIDTH - PAD;
   const base = 520;
   const high = 300;
-  const top = Math.max(...card.days, 1);
-  const step = (right - left) / Math.max(card.days.length, 1);
-  card.days.forEach((day, index) => {
+  const top = Math.max(...days, 1);
+  const step = (right - left) / Math.max(days.length, 1);
+  days.forEach((day, index) => {
     const height = day ? Math.max(10, day / top * high) : 6;
     ctx.fillStyle = day ? tone.accent : mix(tone.accent, tone.bg, 0.18);
     ctx.beginPath();
@@ -143,18 +133,42 @@ function monthCard(ctx: CanvasRenderingContext2D, card: CardFigures, tone: Palet
   });
 }
 
+function planCard(ctx: CanvasRenderingContext2D, card: CardFigures, tone: Palette): void {
+  text(ctx, "API value of my plan use", PAD, 196, 26, tone.ink2);
+  text(ctx, money(card.apiValue), PAD - 6, 330, 148, tone.accent, 300);
+  const times: readonly (readonly [string, string])[] = card.planFee ? [[`${(card.apiValue / card.planFee).toLocaleString("en-GB", { maximumFractionDigits: 1 })}×`, `the ${money(card.planFee)} plan fee`]] : [];
+  figures(ctx, [...times, [inOut(card.planInput, card.planOutput), "plan tokens"]], 432, tone);
+  estimate(ctx, PAD, 532, tone);
+  columns(ctx, card.days, tone);
+}
+
+function monthCard(ctx: CanvasRenderingContext2D, card: CardFigures, tone: Palette): void {
+  text(ctx, "Tokens through Connect", PAD, 196, 26, tone.ink2);
+  /* The two counts share the big line, set as large as fits the left half. */
+  const said = inOut(card.input, card.output);
+  ctx.font = font(100, 300);
+  text(ctx, said, PAD - 4, 310, Math.min(100, Math.floor(100 * 540 / ctx.measureText(said).width)), tone.accent, 300);
+  figures(ctx, [[card.calls.toLocaleString("en-GB"), card.calls === 1 ? "call" : "calls"], [String(card.activeDays), card.activeDays === 1 ? "active day" : "active days"]], 400, tone);
+  text(ctx, spend(card.spent, card.estimated), PAD, 506, 26, tone.ink);
+  if (card.estimated) estimate(ctx, PAD, 556, tone);
+  columns(ctx, card.days, tone);
+}
+
 function streakCard(ctx: CanvasRenderingContext2D, card: CardFigures, tone: Palette): void {
   text(ctx, "Days in a row with Connect", PAD, 196, 26, tone.ink2);
   const wide = text(ctx, String(card.current), PAD - 6, 330, 148, tone.accent, 300);
   text(ctx, card.current === 1 ? "day" : "days", PAD + wide + 14, 330, 40, tone.ink, 300);
-  figures(ctx, [[count(card.longest, "day"), "longest run"], [tokens(card.yearTokens), "tokens this year"]], 410, tone);
-  text(ctx, spend(card.yearSpent, card.yearEstimated), PAD, 506, 26, tone.ink);
+  figures(ctx, [[count(card.longest, "day"), "longest run"]], 396, tone);
+  /* The year's tokens take a line of their own, so the left half stays clear of the weeks. */
+  text(ctx, `${inOut(card.yearInput, card.yearOutput)} tokens this year`, PAD, 478, 26, tone.ink);
+  text(ctx, spend(card.yearSpent, card.yearEstimated), PAD, 514, 26, tone.ink);
   if (card.yearEstimated) estimate(ctx, PAD, 556, tone);
-  /* The year as a map of weeks, a column a week from Monday, like the screen. */
-  const cell = 9;
+  /* The year as a map of weeks, a column a week from Monday, like the screen, set in the middle of the right half. */
+  const cell = 10;
   const gap = 2;
   const left = CARD_WIDTH - PAD - 52 * (cell + gap) + gap;
-  const top = 196;
+  const top = 316;
+  text(ctx, "The last 52 weeks", left, top - 18, 19, tone.ink3);
   const levels = [0.1, 0.32, 0.55, 0.78, 1];
   card.year.forEach((level, index) => {
     ctx.fillStyle = mix(tone.accent, tone.bg, levels[Math.min(Math.max(level, 0), 4)]!);

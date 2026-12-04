@@ -1,8 +1,12 @@
-import { clock, count, dayName, money, secs } from "../../data/say";
+import { clock, count, dayName, money, secs, tokens } from "../../data/say";
 import type { UsageAmountV1, UsageCallV1, UsageDimensionV1, UsageGroupV1 } from "../../../../../packages/connect/src/contracts/usage-types";
+import { partsOf, partsWords } from "./parts";
 
 /* How the Usage screen says its figures, in one place so every part of it says them alike. */
-export const number = (value: number | undefined): string => value === undefined ? "Not reported" : value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+/** A count, said whole: a provider that reports part of a token still reads as whole tokens. */
+export const number = (value: number | undefined): string => value === undefined ? "Not reported" : Math.round(value).toLocaleString("en-GB");
+/** A share or a ratio, to one place. */
+export const ratio = (value: number): string => value.toLocaleString("en-GB", { maximumFractionDigits: 1 });
 const SOURCE: Record<UsageAmountV1["provenance"], string> = { provider_reported: "Reported by the provider", derived_sum: "Sum of figures the provider reported", measured: "Measured by Connect", estimate: "Estimated by Connect", unavailable: "Not reported" };
 export const STATE: Record<UsageCallV1["lifecycle"], { word: string; tone: string }> = { in_flight: { word: "Running", tone: " idle" }, succeeded: { word: "Done", tone: "" }, failed: { word: "Failed", tone: " warn" }, effect_unknown: { word: "Result unknown", tone: " warn" } };
 /** Each way to read the calls, in the order the tabs show them. */
@@ -21,10 +25,9 @@ export const ESTIMATED = "Estimated at public API prices";
 export const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent it" : amount.provenance === "derived_sum" && amount.reportedCalls !== undefined ? amount.reportedCalls < calls ? `Reported for ${amount.reportedCalls} of ${count(calls, "call")}` : "Sum of provider figures" : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
 export const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
 export const priced = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent a price" : reportedBy(amount, calls);
-const tokenCount = (value: number | undefined): string => value === undefined ? "Tokens not reported" : count(value, "token");
-/** Tokens split the way the provider reported them; a part nobody reported is left out. */
-export const split = (input?: number, cached?: number, output?: number, reasoning?: number): string => input === undefined && output === undefined ? tokenCount(undefined)
-  : [input === undefined ? "" : `${number(input)} in`, cached ? `${number(cached)} cached` : "", output === undefined ? "" : `${number(output)} out`, reasoning ? `${number(reasoning)} reasoning` : ""].filter(Boolean).join(" · ");
+/** Tokens in their parts the way the provider reported them, with reasoning after them when it was reported. */
+export const split = (input?: number, cached?: number, writes?: number, output?: number, reasoning?: number): string => input === undefined && output === undefined ? "Tokens not reported"
+  : [partsWords(partsOf(input, cached, writes, output)), reasoning ? `${tokens(reasoning)} reasoning` : ""].filter(Boolean).join(" · ");
 /** How much of the input the provider read from its cache. */
 export const hitRate = (group: UsageGroupV1): string => group.cachedInputTokens.value === undefined || !group.inputTokens.value ? "Not reported" : `${Math.round(group.cachedInputTokens.value / group.inputTokens.value * 100)}%`;
 export const took = (amount: UsageAmountV1): string => amount.value === undefined ? "None yet" : secs(amount.value);

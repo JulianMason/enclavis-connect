@@ -16,6 +16,7 @@ interface UsageExportCallV1 {
   readonly terminalClass?: string;
   readonly inputTokens?: number;
   readonly cachedInputTokens?: number;
+  readonly cacheWriteTokens?: number;
   readonly outputTokens?: number;
   readonly reasoningTokens?: number;
   readonly totalTokens?: number;
@@ -23,20 +24,22 @@ interface UsageExportCallV1 {
   readonly latencyMs?: number;
   readonly timeToFirstTokenMs?: number;
 }
+/** A token count, whole, as the screen says it. */
+const whole = (value: number | undefined): number | undefined => value === undefined ? undefined : Math.round(value);
 const exportCall = (call: UsageCallV1): UsageExportCallV1 => {
   const shared = { kind: call.kind, occurredAt: call.occurredAt, attempt: call.attempt, agent: call.agent.label, connection: call.connection?.label, connectionGeneration: call.connection?.generation, lifecycle: call.lifecycle, latencyMs: call.latencyMs.value };
   if (call.kind === "tool") return { ...shared, tool: call.tool.label };
   return {
     ...shared, model: call.model.upstreamModelId, terminalClass: call.terminalClass,
-    inputTokens: call.tokens.input.value, cachedInputTokens: call.tokens.cacheRead.value, outputTokens: call.tokens.output.value, reasoningTokens: call.tokens.reasoning.value, totalTokens: call.tokens.total.value,
+    inputTokens: whole(call.tokens.input.value), cachedInputTokens: whole(call.tokens.cacheRead.value), cacheWriteTokens: whole(call.tokens.cacheWrite.value), outputTokens: whole(call.tokens.output.value), reasoningTokens: whole(call.tokens.reasoning.value), totalTokens: whole(call.tokens.total.value),
     costUsd: call.costUsd.value, timeToFirstTokenMs: call.timeToFirstTokenMs.value,
   };
 };
 const csv = (report: UsageReportV1): string => {
-  const header = ["window_from", "window_to", "kind", "occurred_at", "attempt", "agent", "model", "tool", "connection", "connection_generation", "lifecycle", "terminal_class", "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens", "total_tokens", "cost_usd", "latency_ms", "ttft_ms"];
+  const header = ["window_from", "window_to", "kind", "occurred_at", "attempt", "agent", "model", "tool", "connection", "connection_generation", "lifecycle", "terminal_class", "input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens", "total_tokens", "cost_usd", "latency_ms", "ttft_ms"];
   const quote = (value: unknown): string => `"${String(value ?? "").replaceAll('"', '""')}"`;
   const calls = report.calls.map(exportCall);
-  const rows = calls.length === 0 ? [[report.from, report.to]] : calls.map((call) => [report.from, report.to, call.kind, call.occurredAt, call.attempt, call.agent, call.model, call.tool, call.connection, call.connectionGeneration, call.lifecycle, call.terminalClass, call.inputTokens, call.cachedInputTokens, call.outputTokens, call.reasoningTokens, call.totalTokens, call.costUsd, call.latencyMs, call.timeToFirstTokenMs]);
+  const rows = calls.length === 0 ? [[report.from, report.to]] : calls.map((call) => [report.from, report.to, call.kind, call.occurredAt, call.attempt, call.agent, call.model, call.tool, call.connection, call.connectionGeneration, call.lifecycle, call.terminalClass, call.inputTokens, call.cachedInputTokens, call.cacheWriteTokens, call.outputTokens, call.reasoningTokens, call.totalTokens, call.costUsd, call.latencyMs, call.timeToFirstTokenMs]);
   return [header.join(","), ...rows.map((row) => row.map(quote).join(","))].join("\n");
 };
 export const exportLimit = 10_000;

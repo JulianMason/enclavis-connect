@@ -59,3 +59,28 @@
 .rows.bars > li.go > .go-btn { display: grid; grid-template-columns: 186px 1fr 128px; gap: 18px; align-items: center; }
 .usage-acts { display: flex; gap: 8px; }
 .rows.plan-value + .a-note { margin-top: 12px; }
+
+/* The usage chart's goo is poured in the accent and its columns stand apart; the top of the scale says what it stands for. */
+.ridge-peak {
+  position: absolute; left: 0; right: 0; bottom: 104px; z-index: 2; margin: 0; padding-bottom: 3px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--ink) 16%, transparent);
+  font-size: 11px; color: var(--ink3); pointer-events: none;
+}
+/* While a column says its own numbers, over the scale, the scale label steps back so the two never overprint. */
+.ridge-plot:has(.ridge-tip) .ridge-peak { opacity: 0; }
+.over-time .ridge-tip { padding: 3px 8px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--line); }
+/* A column keeps a column's width when there are only a few, so a week reads as seven columns, not seven cushions. */
+.over-time .col { max-width: 44px; }
+/* Speed and the latest calls wait behind one word, below the picture of the period. */
+.a-more.usage-more { margin: 28px 0 14px; }
+/* Under a column's calls and cost, its parts on one line, each with the swatch it wears in the column. */
+.ridge-tip .tip-parts { display: flex; gap: 10px; margin-top: 2px; }
+.ridge-tip .tip-parts > span { display: inline-flex; align-items: center; gap: 5px; }
+.ridge-tip .tip-parts i { width: 8px; height: 8px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--line); }
+.token-sum { margin-top: -8px; }
+/* A breakdown bar is cut into the same parts as the chart's columns, with the parts said under it. */
+.bars .bar-parts { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.bars .bar-parts .gauge { height: 6px; border-radius: 3px; }
+.bars .bar-parts .gauge > span { display: flex; border-radius: 3px; }
+.bars .bar-parts .gauge > span > i { flex: none; height: 100%; }
+.bars .bar-parts .s { font-size: 11px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -2,18 +2,21 @@ import { count, dayName, money, tokens } from "../../data/say";
 import type { Bucket } from "../../data/types";
 import { Ridge } from "../charts";
 import type { UsageBucketV1, UsageSeriesV1 } from "../../../../../packages/connect/src/contracts/usage-types";
+import { PARTS, partsOf, partsSum, type Parts } from "./parts";
 import type { Step } from "./report";
 
 export type SplitBy = "none" | "model" | "harness";
 const SPLIT_TABS: readonly (readonly [SplitBy, string])[] = [["none", "All"], ["model", "By model"], ["harness", "By harness"]];
-/* The busiest split wears the accent itself; each one after it a lighter wash of it, and the remainder a wash of ink. */
-const TONES = [100, 72, 50, 32, 18].map((part) => part === 100 ? "var(--accent)" : `color-mix(in srgb, var(--accent) ${part}%, var(--liquid))`);
-const OTHER = "color-mix(in srgb, var(--ink) 20%, var(--liquid))";
+/* The busiest split wears the accent itself. The ones after it step away from it, lighter and darker by turns,
+   so two layers that touch never share a shade in either theme. The remainder is grey. */
+const TONES = ["var(--accent)", ...[["liquid", 58], ["ink", 62], ["liquid", 30], ["ink", 34]].map(([toward, part]) => `color-mix(in srgb, var(--accent) ${part}%, var(--${toward}))`)];
+const OTHER = "color-mix(in srgb, var(--ink) 32%, var(--liquid))";
 const OTHER_KEY = "other";
 const tokensOf = (figures: { readonly inputTokens: number; readonly outputTokens: number }): number => figures.inputTokens + figures.outputTokens;
+const kindsOf = (figures: UsageBucketV1): Parts => partsOf(figures.inputTokens, figures.cachedInputTokens, figures.cacheWriteTokens, figures.outputTokens);
 const monthName = (at: number): string => new Date(at).toLocaleDateString("en-GB", { month: "short", year: "numeric" });
 
-/** Tokens over the period, a column of goo a day or a month, optionally layered by the five busiest models or harnesses. */
+/** Tokens over the period, a column of goo a day or a month, layered by kind of token, or by the five busiest models or harnesses. */
 export function OverTime({ series, step, split, onSplit, shadow, onPick }: {
   readonly series: UsageSeriesV1;
   readonly step: Step;
@@ -33,25 +36,43 @@ export function OverTime({ series, step, split, onSplit, shadow, onPick }: {
   }
   const order = [...sums.entries()].sort(([leftKey, left], [rightKey, right]) => Number(leftKey === OTHER_KEY) - Number(rightKey === OTHER_KEY) || right.tokens - left.tokens);
   const tone = new Map(order.map(([key], index) => [key, key === OTHER_KEY ? OTHER : TONES[Math.min(index, TONES.length - 1)]!]));
+  const peak = Math.max(...days.map((day) => day.tokens), 0);
   const layered = split !== "none" && series.splitBy !== undefined;
   const name = step === "day" ? dayName : monthName;
+  const kinds = PARTS.map((kind) => ({ ...kind, tokens: series.buckets.reduce((sum, bucket) => sum + kindsOf(bucket)[kind.key], 0) }));
+  const reasoning = series.buckets.reduce((sum, bucket) => sum + bucket.reasoningTokens, 0);
+  /* A column says its parts, each with its count, then its calls and its cost. The daemon keeps one cost per call, not one per part. */
   const say = (day: Bucket) => {
     const bucket = byStart.get(day.at);
-    const estimated = bucket?.estimatedCostUsd ?? 0;
-    return [`${tokens(day.tokens)} tokens`, count(day.calls, "call"), bucket?.costUsd ? `${money(bucket.costUsd)} spent` : "", estimated ? `${money(estimated)} estimated` : ""].filter(Boolean).join(" · ");
+    if (!bucket) return null;
+    const estimated = bucket.estimatedCostUsd;
+    const cost = [bucket.costUsd ? `${money(bucket.costUsd)} spent` : "", estimated ? `${money(estimated)} estimated` : ""].filter(Boolean).join(" · ") || "No cost reported";
+    const parts = kindsOf(bucket);
+    return <>{count(day.calls, "call")} · {cost}
+      {day.tokens ? <span className="tip-parts">{PARTS.filter((kind) => parts[kind.key]).map((kind) => <span key={kind.key}><i style={{ background: kind.tone }} />{kind.label} <b className="num">{tokens(parts[kind.key])}</b></span>)}
+        {bucket.reasoningTokens ? <span><i />Reasoning <b className="num">{tokens(bucket.reasoningTokens)}</b></span> : null}</span> : null}
+    </>;
   };
   const strata = (day: Bucket) => {
-    const parts = byStart.get(day.at)?.splits ?? [];
-    return day.tokens === 0 ? [] : parts.map((part) => ({ key: part.key ?? OTHER_KEY, part: tokensOf(part) / day.tokens, tone: tone.get(part.key ?? OTHER_KEY) ?? OTHER }))
+    const bucket = byStart.get(day.at);
+    if (!bucket || day.tokens === 0) return [];
+    if (!layered) {
+      const parts = kindsOf(bucket), whole = partsSum(parts) || 1;
+      return PARTS.map((kind) => ({ key: kind.key, part: parts[kind.key] / whole, tone: kind.tone }));
+    }
+    return (bucket.splits ?? []).map((part) => ({ key: part.key ?? OTHER_KEY, part: tokensOf(part) / day.tokens, tone: tone.get(part.key ?? OTHER_KEY) ?? OTHER }))
       .sort((left, right) => order.findIndex(([key]) => key === left.key) - order.findIndex(([key]) => key === right.key));
   };
   return <section className="over-time" aria-label="Tokens over time">
     <div className="a-head row"><span>Tokens over time</span>
       <div className="seg small" role="tablist" aria-label="Split the columns">{SPLIT_TABS.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={split === key} onClick={() => onSplit(key)}>{label}</button>)}</div>
     </div>
-    <Ridge days={days} name={name} shadow={shadow} onPick={(day) => { const bucket = byStart.get(day.at); if (bucket) onPick(bucket); }} say={say} {...(layered ? { strata } : {})} />
-    {layered && order.length ? <ul className="legend" aria-label={split === "model" ? "Models" : "Harnesses"}>
+    <Ridge days={days} name={name} shadow={shadow} fill="var(--accent)" apart {...(peak ? { peak: `${tokens(peak)} tokens` } : {})} onPick={(day) => { const bucket = byStart.get(day.at); if (bucket) onPick(bucket); }} say={say} strata={strata} />
+    {layered ? order.length ? <ul className="legend" aria-label={split === "model" ? "Models" : "Harnesses"}>
       {order.map(([key, sum]) => <li key={key}><i style={{ background: tone.get(key) }} />{sum.label}<span className="num">{tokens(sum.tokens)}</span></li>)}
+    </ul> : null : peak ? <ul className="legend" aria-label="Kinds of token">
+      {kinds.filter((kind) => kind.tokens).map((kind) => <li key={kind.key}><i style={{ background: kind.tone }} />{kind.label}<span className="num">{tokens(kind.tokens)}</span></li>)}
+      {reasoning ? <li>Reasoning<span className="num">{tokens(reasoning)}, inside output for most providers</span></li> : null}
     </ul> : null}
     <p className="a-note">{step === "day" ? "A column a day, in your time zone." : "A column a month, in your time zone."} Pick a column to read just that {step}.</p>
   </section>;

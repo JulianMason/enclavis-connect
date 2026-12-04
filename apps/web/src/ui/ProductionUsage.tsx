@@ -14,7 +14,7 @@ import { OverTime, type SplitBy } from "./usage/OverTime";
 import { readPlanFees, type PlanFee } from "./usage/plans";
 import { feeFor, PlanValue } from "./usage/PlanValue";
 import { daysIn, filtersOf, ledgerStamp, localDay, midnight, presetSpan, RANGES, spanOf, useUsageReport, yearSpan, type Filter, type RangeKey, type Span, type UsageQuery } from "./usage/report";
-import { TokenReads, UsageCallRow } from "./usage/rows";
+import { UsageCallRow } from "./usage/rows";
 import { ShareSheet } from "./usage/ShareSheet";
 import { DIMENSIONS, SPLITS, took } from "./usage/words";
 import { Year } from "./usage/Year";
@@ -42,6 +42,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
   const [filters, setFilters] = useState<readonly Filter[]>([]);
   const [fees, setFees] = useState<Record<string, PlanFee>>(readPlanFees);
   const [sharing, setSharing] = useState(false);
+  const [details, setDetails] = useState(false);
   const [exportState, setExportState] = useState<string | null>(null);
   const span = key === "custom" ? custom : presetSpan(key);
   const narrowing = filtersOf(filters);
@@ -86,7 +87,8 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
   const planFees = valued.map((group) => fees[group.key!]?.fee);
   const planCard = {
     value: valued.reduce((sum, group) => sum + (group.apiValueUsd.value ?? 0), 0),
-    tokens: valued.reduce((sum, group) => sum + (group.totalTokens.value ?? 0), 0),
+    input: valued.reduce((sum, group) => sum + (group.inputTokens.value ?? 0), 0),
+    output: valued.reduce((sum, group) => sum + (group.outputTokens.value ?? 0), 0),
     fee: plan && valued.length && planFees.every((fee) => fee !== undefined) ? planFees.reduce<number>((sum, fee) => sum + feeFor(fee!, plan.from, plan.to), 0) : undefined,
   };
   return <div className="panel" key="usage">
@@ -112,20 +114,22 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
         <Breakdown report={report} groupBy={groupBy} onGroupBy={setGroupBy} faces={faces} onPick={narrow} />
         {plan ? <PlanValue report={plan} fees={fees} onFees={setFees} /> : null}
         {totals.failed + totals.effectUnknown ? <Failures totals={totals} calls={failed?.calls ?? []} faces={faces} /> : null}
-        {totals.modelCalls ? <><p className="a-head">Tokens</p><TokenReads totals={totals} /></> : null}
         {report.running.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{report.running.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul></> : null}
-        {totals.modelCalls + totals.toolCalls ? <><p className="a-head">Speed</p>
-        <div className="reads">
-          {totals.modelCalls ? <>
-            <Read label="First reply, typical" value={took(totals.firstReplyMs.typical)} under="Half the model calls are faster" />
-            <Read label="First reply, slowest" value={took(totals.firstReplyMs.slowest)} under="1 model call in 20 is slower" />
-            <Read label="Full reply, typical" value={took(totals.replyMs.typical)} under="Half the model calls are faster" />
-          </> : null}
-          {totals.toolCalls ? <Read label="Tool call, typical" value={took(totals.toolMs.typical)} under="Half the tool calls are faster" /> : null}
-        </div></> : null}
         <ProviderLimits limits={usage.providerLimits} faces={faces} />
-        <p className="a-sub">Latest calls</p>
-        {report.calls.length === 0 ? <p className="a-none">No calls in this window.</p> : <ul className="rows activity">{report.calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul>}
+        <button type="button" className="a-more usage-more" aria-expanded={details} aria-controls="usage-details" onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
+        {details ? <div id="usage-details">
+          {totals.modelCalls + totals.toolCalls ? <><p className="a-head">Speed</p>
+          <div className="reads">
+            {totals.modelCalls ? <>
+              <Read label="First reply, typical" value={took(totals.firstReplyMs.typical)} under="Half the model calls are faster" />
+              <Read label="First reply, slowest" value={took(totals.firstReplyMs.slowest)} under="1 model call in 20 is slower" />
+              <Read label="Full reply, typical" value={took(totals.replyMs.typical)} under="Half the model calls are faster" />
+            </> : null}
+            {totals.toolCalls ? <Read label="Tool call, typical" value={took(totals.toolMs.typical)} under="Half the tool calls are faster" /> : null}
+          </div></> : null}
+          <p className="a-sub">Latest calls</p>
+          {report.calls.length === 0 ? <p className="a-none">No calls in this window.</p> : <ul className="rows activity">{report.calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul>}
+        </div> : null}
         <p className="a-note">Connect counts only calls that go through Connect.</p>
         <p className="a-note foot">Exports hold counts, times and costs. They never hold prompts or keys.</p>
       </>}
