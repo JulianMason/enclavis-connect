@@ -1,6 +1,6 @@
 import { composeProductionHost, isProductionStartupCleanupError } from "../../../packages/connect/src/internal/composition/compose.js";
 import { runLifecycleCommand } from "./lifecycle.js";
-import { createDaemonStopController } from "./stop-controller.js";
+import { createDaemonStopController, endOwnProcessGroup } from "./stop-controller.js";
 import { runDaemon } from "./daemon-runner.js";
 import { requestAttachmentCredential } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runAgentCommand } from "../../../packages/connect/src/internal/cli/run-command.js";
@@ -43,7 +43,7 @@ void runDaemon({
   createStop: (host) => createDaemonStopController({
     close: () => host.close(),
     stopped: (stoppedSignal) => { console.log(`connectd stopped signal=${stoppedSignal}`); },
-    exit: (code) => process.exit(code),
+    exit: (code) => { endOwnProcessGroup(); process.exit(code); },
   }),
 }).catch((error: Error) => {
   console.error("connectd failed to start", error);

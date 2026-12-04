@@ -68,7 +68,7 @@ import { applySignedInApp } from "./signed-in-app-access.js";
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, changedWhileChecking, changedWhileDetaching, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, applyFailureOf, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, changedWhileDetaching, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, applyFailureOf, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, untilStopped, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -207,7 +207,16 @@ export const createLocalAgentAccess = ({
   let attachmentLeaf: NonNullable<AgentAccess["attachmentLeaf"]>;
   return {
     // Recovery takes the first place in the change queue when called, so no change runs before it, and there it waits for the version checks of harnesses with a record alone.
-    recover: async () => { await serialize(async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await recoverStaged(); await rehydrateAttachmentCredentials(); }); void initialDiscovery.then(() => serialize(clearUnrecorded)).catch(() => undefined); },
+    // A stop ends that wait. Undoing a change the last run left is finished once begun, because it changes a harness's file and its row together.
+    recover: async (stopping) => {
+      await serialize(async () => {
+        await untilStopped(Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })), stopping);
+        if (stopping?.aborted === true) return;
+        await recoverStaged();
+        await rehydrateAttachmentCredentials(stopping);
+      });
+      void initialDiscovery.then(() => stopping?.aborted === true ? undefined : serialize(clearUnrecorded)).catch(() => undefined);
+    },
     packageProjectionTargets,
     packageTargetRefusal,
     agentDisplayName: (agentId: string) => byId.get(agentId)?.displayName,

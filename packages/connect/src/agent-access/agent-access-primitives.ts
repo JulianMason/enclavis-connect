@@ -113,6 +113,17 @@ const within = async <T>(work: Promise<T>, budgetMs: number): Promise<T | undefi
   finally { if (timer !== undefined) clearTimeout(timer); }
 };
 
+/** Settles with the work, or with nothing once the daemon stops: work that only looks is not worth a slower stop. */
+const untilStopped = <T>(work: Promise<T>, stopping?: AbortSignal): Promise<T | undefined> => {
+  if (stopping === undefined) return work;
+  if (stopping.aborted) return Promise.resolve(undefined);
+  return new Promise((resolve, reject) => {
+    const stop = (): void => resolve(undefined);
+    stopping.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => stopping.removeEventListener("abort", stop));
+  });
+};
+
 /** Elapsed time no clock change can move. A plan's five minutes are five real minutes. */
 const elapsedMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
 
@@ -159,8 +170,8 @@ interface PendingPlan extends PreparedPlan {
  * daemon owes the last one, so it is offered here and nowhere else.
  */
 export interface LocalAgentAccess extends AgentAccess {
-  /** Undoes any change the last run of this daemon did not finish. */
-  recover(): Promise<void>;
+  /** Undoes any change the last run of this daemon did not finish. After `stopping`, only a change to files and rows already begun is finished. */
+  recover(stopping?: AbortSignal): Promise<void>;
   /** Daemon-private current attachment material for the local credential helper. */
   readAttachmentCredential(agentId: string, generation: number): Promise<string | undefined>;
   /** Daemon-private handshake settlement for the fixed external MCP attachment. */
@@ -275,6 +286,7 @@ export {
   rollbackReason,
   sourceDigest,
   sweepIntervalMs,
+  untilStopped,
   within,
 };
 export type { PendingPlan, PreparedPlan };

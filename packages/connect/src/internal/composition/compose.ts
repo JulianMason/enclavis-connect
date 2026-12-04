@@ -331,7 +331,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // change runs: recovery takes the first place in that queue now and waits
     // there for attached harnesses' version checks, so serving does not wait for
     // them. No owner has to ask for it to happen.
-    const agentsRecovered = agentAccess.recover().catch((error: unknown) => console.error(JSON.stringify({ event: "agent_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
+    const stopping = new AbortController();
+    const agentsRecovered = agentAccess.recover(stopping.signal).catch((error: unknown) => console.error(JSON.stringify({ event: "agent_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
     await channels.recover();
     const { programs: strandedPrograms, interrupted } = recoverInvocationsAfterRestart(database.database, daemonStartedAt, new Date().toISOString());
     if (strandedPrograms > 0) console.error(`Connect stopped ${strandedPrograms === 1 ? "one program" : `${strandedPrograms} programs`} left waiting by an older version. Run ${strandedPrograms === 1 ? "it" : "them"} again if still needed.`);
@@ -359,17 +360,22 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
     lifetime.own("control server", () => startedControl.close());
     lifetime.own("grants", () => grants.revokeAll());
-    const settledAfterStart = packagesReconciled
+    // After a stop no further step starts.
+    const unlessStopped = <T>(step: () => Promise<T>) => (): Promise<T> | undefined => stopping.signal.aborted ? undefined : step();
+    void packagesReconciled
       .catch((error: unknown) => console.error(JSON.stringify({ event: "package_reconcile_failed", message: error instanceof Error ? error.message : String(error) })))
       // A change the look settled can turn on a Package's tool.
-      .then(() => createdPackageHost.rehydrate())
+      .then(unlessStopped(() => createdPackageHost.rehydrate()))
       .catch(() => undefined)
       // An attach approved before the stop still owes its harness the Skills it named.
-      .then(() => recoverAttachSkills(ownerAgentAccess, packages, database.database))
+      .then(unlessStopped(() => recoverAttachSkills(ownerAgentAccess, packages, database.database)))
       .catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })))
-      .then(() => registrationsChanged())
+      .then(unlessStopped(registrationsChanged))
       .catch(() => undefined);
-    lifetime.own("start recovery", () => settledAfterStart);
+    // A stop waits only for agent recovery's change to files and rows already begun. The rest is left as a crash
+    // would leave it, which the next start finishes: Package copies by their recorded intents, Skills owed by their
+    // follow up records, registrations by sending them again. The Package host's own stop joins its rehydrate.
+    lifetime.own("start recovery", () => { stopping.abort(); return agentsRecovered; });
     lifetime.started();
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
     void herdr.settleOpenCode().catch(() => undefined);
