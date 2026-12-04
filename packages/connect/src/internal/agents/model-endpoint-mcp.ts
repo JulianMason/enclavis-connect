@@ -146,7 +146,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
     // A tool call holds a socket to the source while it runs, exactly as a
     // model call does, so the same bound answers both.
     if (slots.carrying >= maximumCallsAtOnce) {
-      send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } });
+      send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }, { "retry-after": "1" });
       return;
     }
     slots.carrying += 1;

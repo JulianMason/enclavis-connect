@@ -12,6 +12,7 @@ import { insertStagedAttachment, settleStagedAttachment } from "../../packages/c
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { maximumRequestsAtOnce } from "../../packages/connect/src/internal/agents/model-endpoint-primitives.js";
 import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
 import { createModelDelivery, type ModelDispatchLeaseV1, type ModelOutputObserverV1 } from "../../packages/connect/src/catalogue/model-delivery.js";
 import { createHttpOAuthExchange } from "../../packages/connect/src/internal/credentials/oauth-http-exchange.js";
@@ -299,7 +300,7 @@ describe("endpoint admission and provider wire behavior", () => {
       request.write('{"model":"small","messages":[{"role":"user","content":"');
       request.write(overflow);
     });
-    const slow = await Promise.all(Array.from({ length: 32 }, openOverflow));
+    const slow = await Promise.all(Array.from({ length: maximumRequestsAtOnce }, openOverflow));
     const refused = await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } });
     expect(refused.status).toBe(503);
     await Promise.all(slow.map((request) => new Promise<void>((resolve) => { request.once("finish", resolve); request.end('"}]}'); })));

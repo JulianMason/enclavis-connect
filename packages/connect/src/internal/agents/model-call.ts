@@ -112,7 +112,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         send(response, 400, failure("Hosted token counting is not available through this contract.", "unsupported_model_dialect"));
         return;
       }
-      if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, busy()); return; }
+      if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, busy(), { "retry-after": "1" }); return; }
       const idempotencyKeyHeader = request.headers["idempotency-key"];
       const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
       const stop = new AbortController();
@@ -182,7 +182,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       path = "/v1/chat/completions";
       geminiCall = undefined;
     }
-    if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, busy()); return; }
+    if (slots.carrying >= maximumCallsAtOnce) { send(response, 503, busy(), { "retry-after": "1" }); return; }
     // An agent that walks away must not leave a call running upstream in
     // its name, so its going stops the call it started.
     const stop = new AbortController();

@@ -109,15 +109,17 @@ const grantWatchMs = 250;
  * the upstream and memory here. A bound means a careless or hostile agent
  * slows itself down rather than the daemon.
  */
-const maximumCallsAtOnce = 8;
+// Measured with 64 slow streamed calls at once: each added about 1 MiB and none failed, but past 32 the p99 SQLite write wait rose from 13 ms to 56 ms.
+const maximumCallsAtOnce = 32;
 /**
  * How many requests this endpoint reads at once.
  *
  * A request is counted before its body is read, because a model request may
  * be 32 MiB and the cost of holding it starts long before the call it asks for
- * is admitted.
+ * is admitted. A call holds its count until its answer ends, so the bodies
+ * being read keep 32 places beside the calls being carried.
  */
-const maximumRequestsAtOnce = 32;
+const maximumRequestsAtOnce = maximumCallsAtOnce + 32;
 /** A read from the credential store that takes longer than this is a read that has stalled. */
 const credentialReadMs = 10_000;
 /** Claude Code validates this name locally before it ever calls a gateway. */
@@ -130,9 +132,9 @@ const headers = {
   "x-content-type-options": "nosniff",
 };
 
-const send = (response: ServerResponse, status: number, value: unknown): void => {
+const send = (response: ServerResponse, status: number, value: unknown, extra: Readonly<Record<string, string>> = {}): void => {
   const body = JSON.stringify(value);
-  response.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body) });
+  response.writeHead(status, { ...headers, ...extra, "content-length": Buffer.byteLength(body) });
   response.end(body);
 };
 

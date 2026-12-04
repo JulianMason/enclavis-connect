@@ -8,6 +8,7 @@ import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelC
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { maximumCallsAtOnce } from "../../packages/connect/src/internal/agents/model-endpoint-primitives.js";
 import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createModelDelivery } from "../../packages/connect/src/catalogue/model-delivery.js";
@@ -348,13 +349,14 @@ describe("what Connect refuses to pass on", () => {
       method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify(ask),
     });
 
-    const waiting = Array.from({ length: 8 }, () => call().catch(() => undefined));
-    while (server.seen.length < 8) await new Promise((resolve) => setTimeout(resolve, 20));
+    const waiting = Array.from({ length: maximumCallsAtOnce }, () => call().catch(() => undefined));
+    while (server.seen.length < maximumCallsAtOnce) await new Promise((resolve) => setTimeout(resolve, 20));
     const refused = await call();
     for (const response of held.splice(0)) response.destroy();
     await Promise.all(waiting);
 
     expect(refused.status).toBe(503);
+    expect(refused.headers.get("retry-after")).toBe("1");
     expect(await refused.json()).toEqual({ error: { message: "Connect is carrying as many model calls as it can. Ask again in a moment.", type: "too_many_calls" } });
   });
 });
