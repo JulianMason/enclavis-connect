@@ -79,7 +79,7 @@ export const geminiToChatRequest = (asked: WireObject): WireObject => {
   if (isWireArray(config.stopSequences) && config.stopSequences.length > 0) chat.stop = config.stopSequences;
   const schema = config.responseJsonSchema ?? (config.responseSchema === undefined ? undefined : lowerTypes(config.responseSchema));
   if (config.responseMimeType === "application/json") chat.response_format = schema === undefined ? { type: "json_object" } : { type: "json_schema", json_schema: { name: "answer", schema } };
-  // Thinking and safety settings tune how Gemini works, not what the answer is, so they stay out.
+  // Safety settings tune how Gemini works, not what the answer is, so they stay out; the dialect registry carries thinking.
   return chat;
 };
 

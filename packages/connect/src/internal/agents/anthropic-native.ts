@@ -149,10 +149,20 @@ export const chatToAnthropic = (asked: WireObject, longCache = false): WireObjec
   // Parts that change what the answer is and that the Messages API has no field for.
   if (asked.n !== undefined && asked.n !== null && asked.n !== 1 || asked.logprobs === true || isWireNumber(asked.top_logprobs) && asked.top_logprobs > 0) return undefined;
   if (isWireObject(asked.logit_bias) && Object.keys(asked.logit_bias).length > 0 || isWireObject(asked.audio) || isWireArray(asked.modalities) && asked.modalities.some((kind) => kind !== "text")) return undefined;
-  if (isWireArray(asked.functions) && asked.functions.length > 0 || isWireObject(asked.web_search_options)) return undefined;
+  if (isWireArray(asked.functions) && asked.functions.length > 0) return undefined;
   keepCacheWarm(isWireArray(request.tools) ? request.tools.filter(isWireObject) : [], system, messages, longCache);
+  // Chat's web search is Anthropic's basic web search tool, which Anthropic runs and answers in text.
+  // It goes after the cache marks, so the marked prefix stays the client's own tools.
+  const search = asked.web_search_options;
+  if (isWireObject(search)) {
+    const place = isWireObject(search.user_location) && isWireObject(search.user_location.approximate) ? search.user_location.approximate : undefined;
+    request.tools = [...(isWireArray(request.tools) ? request.tools : []), { type: "web_search_20250305", name: "web_search", ...(place === undefined ? {} : { user_location: { ...place, type: "approximate" } }) }];
+  }
   return request;
 };
+
+/** Blocks Chat has no field for: thinking, and the search Anthropic ran, whose findings the text after it cites. */
+const quietBlocks = new Set(["thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result"]);
 
 const finishReason = (stop: WireValue | undefined): string =>
   stop === "max_tokens" ? "length" : stop === "tool_use" ? "tool_calls" : stop === "refusal" ? "content_filter" : "stop";
@@ -182,7 +192,7 @@ export const anthropicToChatCompletion = (body: string, model: string): WireObje
       if (!isWireObject(block)) return undefined;
       if (block.type === "text" && isWireText(block.text)) text.push(block.text);
       else if (block.type === "tool_use" && isWireText(block.id) && isWireText(block.name) && isWireObject(block.input)) toolCalls.push({ id: block.id, type: "function", function: { name: block.name, arguments: JSON.stringify(block.input) } });
-      else if (block.type !== "thinking" && block.type !== "redacted_thinking") return undefined;
+      else if (!quietBlocks.has(String(block.type))) return undefined;
     }
     const message: WireObject = { role: "assistant", content: text.length === 0 && toolCalls.length > 0 ? null : text.join("") };
     if (toolCalls.length > 0) message.tool_calls = toolCalls;
@@ -195,13 +205,14 @@ export const anthropicToChatCompletion = (body: string, model: string): WireObje
 
 /**
  * Rewrites an Anthropic Messages stream to a Chat Completion stream as it arrives. Thinking
- * blocks are dropped, as the whole answer drops them. With `withUsage`, the usage follows the
+ * and search blocks are dropped, as the whole answer drops them. With `withUsage`, the usage follows the
  * finish as its own chunk.
  */
 export const createAnthropicToChatStreamRewriter = (model: string, withUsage: boolean): ModelStreamRewriter => {
   const state: RewriterState = { finished: false, succeeded: false };
   const created = Math.floor(Date.now() / 1_000);
   const calls = new Map<number, number>();
+  const quiet = new Set<number>();
   let id = `chatcmpl-${randomBytes(12).toString("hex")}`;
   let usage: WireObject = {};
   let stop: WireValue | undefined;
@@ -230,17 +241,20 @@ export const createAnthropicToChatStreamRewriter = (model: string, withUsage: bo
         return delta({ tool_calls: [{ index: calls.get(index)!, id: block.id, type: "function", function: { name: block.name, arguments: "" } }] });
       }
       if (block.type === "text") return isWireText(block.text) && block.text.length > 0 ? delta({ content: block.text }) : "";
-      return block.type === "thinking" || block.type === "redacted_thinking" ? "" : fail();
+      if (!quietBlocks.has(String(block.type))) return fail();
+      quiet.add(index);
+      return "";
     }
     if (payload.type === "content_block_delta" && isWireObject(payload.delta)) {
       const change = payload.delta;
+      if (quiet.has(index) || change.type === "thinking_delta" || change.type === "signature_delta" || change.type === "citations_delta") return "";
       if (change.type === "text_delta" && isWireText(change.text)) return change.text.length > 0 ? delta({ content: change.text }) : "";
       if (change.type === "input_json_delta" && isWireText(change.partial_json)) {
         const call = calls.get(index);
         if (call === undefined) return fail();
         return change.partial_json.length > 0 ? delta({ tool_calls: [{ index: call, function: { arguments: change.partial_json } }] }) : "";
       }
-      return change.type === "thinking_delta" || change.type === "signature_delta" ? "" : fail();
+      return fail();
     }
     if (payload.type === "message_delta") {
       if (isWireObject(payload.delta) && payload.delta.stop_reason !== undefined) stop = payload.delta.stop_reason;

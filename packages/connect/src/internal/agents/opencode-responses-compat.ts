@@ -2,6 +2,9 @@ import { randomBytes } from "node:crypto";
 import { createIncrementalModelEventParser, normalizeSseEvents, type IncrementalModelEventV1 } from "./model-contract.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireInput, type WireObject, type WireValue } from "./wire-value.js";
 
+/** A part of the request the upstream cannot take as it was asked. The message names it for the owner to read. */
+export class DialectRefusal extends Error {}
+
 /**
  * Whether this approved provider needs the explicit Chat Completions seam.
  *
@@ -244,8 +247,7 @@ export const responsesToChat = (asked: WireObject): WireObject => {
   // upstream, and dropping it can silently serialize a valid multi-tool turn.
   if (isWireBoolean(asked.parallel_tool_calls)) converted.parallel_tool_calls = asked.parallel_tool_calls;
   // The answer format and the sampling the harness asked for go in their Chat fields, and a Gemini or
-  // Messages target reads them from there. The reasoning effort is left out: it tunes the call, not the
-  // answer, and a Chat provider that does not know the field refuses the whole call.
+  // Messages target reads them from there. The reasoning effort is the dialect registry's to carry.
   const format = isWireObject(asked.text) ? asked.text.format : undefined;
   if (isWireObject(format) && format.type === "json_schema" && isWireObject(format.schema)) converted.response_format = { type: "json_schema", json_schema: { name: isWireText(format.name) ? format.name : "answer", schema: format.schema, ...(isWireBoolean(format.strict) ? { strict: format.strict } : {}) } };
   else if (isWireObject(format) && format.type === "json_object") converted.response_format = { type: "json_object" };
@@ -316,7 +318,7 @@ export const rewriteWhole = (rewriter: ModelStreamRewriter, body: string): strin
 const chatIndex = (value: WireValue | undefined): number => isWireNumber(value) && Number.isInteger(value) && value >= 0 ? value : 0;
 
 /** Convert the interoperable Anthropic Messages subset Claude Code sends into Chat Completions. */
-export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMarks = false): WireObject => {
+export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMarks = false, keepSearch = false): WireObject => {
   const messages: WireValue[] = [];
   // A cache mark rides on the Chat part made from its block; where Chat has no part for the block, the mark goes.
   const marked = (part: WireObject, block: WireObject): WireObject => keepCacheMarks && block.cache_control !== undefined ? { ...part, cache_control: block.cache_control } : part;
@@ -373,14 +375,16 @@ export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMar
   const converted: WireObject = { model: asked.model, stream: true, messages };
   if (keepCacheMarks && asked.cache_control !== undefined) converted.cache_control = asked.cache_control;
   if (isWireNumber(asked.max_tokens)) converted.max_tokens = asked.max_tokens;
-  if (isWireArray(asked.tools)) converted.tools = asked.tools.map((value) => {
+  if (isWireArray(asked.tools)) converted.tools = asked.tools.flatMap((value) => {
     if (!isWireObject(value)) throw new Error("invalid Anthropic tool declaration");
     const tool = value;
-    if (tool.type !== undefined) throw new Error("Anthropic server tools are not supported by this model connection");
+    // Anthropic's web search becomes Chat's, for an upstream that runs a search of its own.
+    if (keepSearch && isWireText(tool.type) && tool.type.startsWith("web_search_")) { converted.web_search_options = {}; return []; }
+    if (tool.type !== undefined) throw new DialectRefusal(`the Anthropic tool ${String(tool.name ?? tool.type).slice(0, 80)}, which only Anthropic runs`);
     if (!isWireText(tool.name)) throw new Error("Anthropic tool declaration has no name");
     const functionValue: WireObject = { name: tool.name, parameters: tool.input_schema ?? { type: "object", properties: {} } };
     if (isWireText(tool.description)) functionValue.description = tool.description;
-    return { type: "function", function: functionValue };
+    return [{ type: "function", function: functionValue }];
   });
   const choice = asked.tool_choice;
   if (isWireObject(choice) && choice.type === "any") converted.tool_choice = "required";
@@ -394,7 +398,6 @@ export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMar
   if (isWireNumber(asked.top_p)) converted.top_p = asked.top_p;
   if (isWireArray(asked.stop_sequences) && asked.stop_sequences.length > 0 && asked.stop_sequences.every(isWireText)) converted.stop = asked.stop_sequences;
   // Only Gemini takes top_k; an OpenAI compatible Chat target may refuse a field it does not know.
-  // Thinking and effort tune how the model works, not what the answer is, so they stay out.
   if (keepTopK && isWireNumber(asked.top_k)) converted.top_k = asked.top_k;
   return converted;
 };

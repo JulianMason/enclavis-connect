@@ -6,7 +6,7 @@ import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
-import { takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
+import { DialectRefusal, takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
 import type { WireObject } from "./wire-value.js";
 import { GeminiDialectRefusal, geminiNativeUpstream, geminiTokenCount, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { canonicalJson } from "../canonical-json.js";
@@ -250,9 +250,10 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           else {
             let translated: ReturnType<typeof translateRequest>;
             try {
-              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription", cacheMarks: takesCacheMarks(targetConnection.endpoint) });
+              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription", cacheMarks: takesCacheMarks(targetConnection.endpoint), endpoint: targetConnection.endpoint });
             } catch (error) {
-              if (!plan.upstream.native) throw error;
+              if (error instanceof DialectRefusal) refusedDialect = `The connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
+              else if (!plan.upstream.native) throw error;
               if (error instanceof GeminiDialectRefusal) {
                 refusedDialect = `The Gemini connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
               }
