@@ -110,5 +110,5 @@ export interface ProviderLimitWindowV1 { readonly measure: "plan" | "requests" |
 export type PlanReportV1 = "read" | "answers" | "none";
 /** A connected model connection and the latest limits its provider reported,
  *  from a plan use read or from an answer that passed through Connect.
- *  `planReport` is set for a plan sign in and absent for a key. */
-export interface ProviderLimitV1 { readonly connectionId: string; readonly label: string; readonly provider: string; readonly planReport?: PlanReportV1; readonly reading?: { readonly readAt: string; readonly source: "read" | "answer"; readonly plan?: string; readonly windows: readonly ProviderLimitWindowV1[] } }
+ *  `planReport` and `product`, the plan's own product name, are set for a plan sign in and absent for a key. */
+export interface ProviderLimitV1 { readonly connectionId: string; readonly label: string; readonly provider: string; readonly planReport?: PlanReportV1; readonly product?: string; readonly reading?: { readonly readAt: string; readonly source: "read" | "answer"; readonly plan?: string; readonly windows: readonly ProviderLimitWindowV1[] } }

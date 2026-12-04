@@ -16,6 +16,10 @@ export const oauthSubscriptionDefinition = (profile: OAuthSubscriptionProfile): 
  * own sign in to one of the plans Connect offers. Its profile names the plan, or, for a plan
  * that signs in as plain OAuth, its model address does. A key or a machine sign in pays per token.
  */
-export const isPlanSignIn = (connection: { readonly subscriptionProfile: string; readonly endpoint: string; readonly accountLabel: string | undefined }): boolean =>
+type PlanCandidate = { readonly subscriptionProfile: string; readonly endpoint: string; readonly accountLabel: string | undefined };
+export const planOf = (connection: PlanCandidate): OAuthSubscriptionDefinition | undefined =>
   isOAuthAccountLabel(connection.accountLabel) && !isClientCredentialsAccountLabel(connection.accountLabel)
-  && Object.values(OAUTH_SUBSCRIPTIONS).some((plan) => plan.profile === connection.subscriptionProfile && (plan.profile !== "generic_oauth" || plan.modelEndpoint === connection.endpoint));
+    ? Object.values(OAUTH_SUBSCRIPTIONS).find((plan) => plan.profile === connection.subscriptionProfile && (plan.profile !== "generic_oauth" || plan.modelEndpoint === connection.endpoint))
+    : undefined;
+
+export const isPlanSignIn = (connection: PlanCandidate): boolean => planOf(connection) !== undefined;
