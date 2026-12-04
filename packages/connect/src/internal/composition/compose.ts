@@ -41,6 +41,7 @@ import { createHttpOAuthExchange } from "../credentials/oauth-http-exchange.js";
 import { startOAuthCallbackServer, type OAuthCallbackServer } from "../credentials/oauth-callback-server.js";
 import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
+import { startMemoryRunner } from "../agents/memory-runner.js";
 import { startModelEndpoint } from "../agents/model-endpoint.js";
 import { answerInsideExecute } from "../agents/mcp-resource.js";
 import { waitForOwner } from "../agents/approval-wait.js";
@@ -351,6 +352,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     if (hosted !== undefined) startCatalogueFeed(clock, hosted.deployment);
     console.error(JSON.stringify({ event: "go_plan_billing_backfill", billed: billEarlierGoAttemptsAsPlan(database.database) }));
     startModelPriceFeed(clock, database.database);
+    startMemoryRunner(clock, database.database, () => startedAgent.origin, grants);
     startEventSender(clock, database.database, credentials);
     await startTelemetryExport(clock, database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.

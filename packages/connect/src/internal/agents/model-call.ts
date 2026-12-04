@@ -34,6 +34,9 @@ import {
 import { providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import { modelSessionFor } from "./model-session.js";
+import { captureMemoryTurn } from "./memory-capture.js";
+import { memoryCallFor } from "./memory-mode.js";
+import { injectMemory, withoutMemoryOnRefusal } from "./memory-inject.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
@@ -181,21 +184,23 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const stop = new AbortController();
     const halt = (): void => { if (!response.writableEnded) stop.abort(); };
     response.once("close", halt);
+    const attachmentId = principal.kind === "attachment"
+      ? principal.attachmentId
+      : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId)
+        ?? `grant:${principal.agentId ?? "local"}`;
+    const session = modelSessionFor(request, asked, attachmentId);
+    const memory = memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
+    const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
     if (!counted) {
       let observedCodexFailure: ModelConversionFailure | undefined;
       let refusedDialect: string | undefined;
       let credentialLate = false;
       const idempotencyKeyHeader = request.headers["idempotency-key"];
-      const attachmentId = principal.kind === "attachment"
-        ? principal.attachmentId
-        : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId)
-          ?? `grant:${principal.agentId ?? "local"}`;
       const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
       const invocationSeed = idempotencyKey.length > 0
         ? `${attachmentId}:${idempotencyKey}`
         : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`;
       const invocationId = createHash("sha256").update(invocationSeed).digest("hex");
-      const session = modelSessionFor(request, asked, attachmentId);
       const delivery: Parameters<ModelDeliveryOwnerV1["deliver"]>[0] = {
         identity: {
           invocationId,
@@ -221,7 +226,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         attachmentId,
         attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
         affinityKey: affinityKey ?? session.key,
-        transport: async (lease, output): Promise<ModelPhysicalResultV1> => {
+        transport: (lease, output) => withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
           const targetConnection = connectedRow(lease.target.connectionId, lease.target.connectionGeneration);
           if (targetConnection === undefined) return { outcome: "proved_not_dispatched", reason: "target_stale_before_send" };
@@ -232,7 +237,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             lease.assertDispatchable();
           };
           const upstreamModelId = lease.target.upstreamModelId;
-          const outboundAsked = { ...asked, model: upstreamModelId };
+          const outboundAsked = { ...(withMemory ? remembered! : asked), model: upstreamModelId };
           const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
           const streaming = geminiAnswer === undefined ? asked.stream === true : geminiAnswer.method === "streamGenerateContent";
           const plan = translationFor(targetConnection, path, principal.agentId, geminiCall !== undefined, geminiAnswer !== undefined, outboundAsked);
@@ -411,7 +416,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
           }
-        },
+        }),
       };
       const held = { invocationId };
       inFlight.add(held);
@@ -444,6 +449,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } else if (outcome.status === "effect_unknown" && !response.headersSent) {
         send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
       }
+      if (outcome.status === "completed" && memory !== undefined) captureMemoryTurn({ database, artifacts, path, answeredGemini: geminiCall !== undefined || geminiAnswer !== undefined, output: outcome.output, memory });
     } else if (connection !== undefined) {
       let call: UpstreamCallV1;
       if (geminiCall !== undefined) {
@@ -475,7 +481,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           requestPath: path,
           path: upstreamPath,
           search: search,
-          body: JSON.stringify({ ...asked, model: countModel }),
+          body: JSON.stringify({ ...(remembered ?? asked), model: countModel }),
           carried: carriedFrom(request),
           anthropic: anthropicDialect(path),
         };

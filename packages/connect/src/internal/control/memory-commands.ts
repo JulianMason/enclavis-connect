@@ -1,0 +1,84 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { AgentAccess } from "../../agent-access/index.js";
+import type { MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1 } from "../../contracts/memory-types.js";
+import { memorySpentToday } from "../agents/memory-runner.js";
+import { memoryAgentId } from "../persistence/memory-store.js";
+import { projectionChanged } from "../persistence/projection-changes.js";
+import { agentLabelFor } from "../projection/agent-label.js";
+import { setTrust, trustAmount, trustOn } from "../trust/trust-settings.js";
+import type { CommandResponse } from "./connection-commands.js";
+
+type Row = { id: number; text: string; topic: string; priority: MemoryItemV1["priority"]; project: string | null; happened_at: string; learned_at: string; agent_ids_json: string; origin: MemoryItemV1["origin"] };
+
+const two = (value: number): string => String(value).padStart(2, "0");
+const localDay = (iso: string): string => { const at = new Date(iso); return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`; };
+const modeOf = (database: DatabaseSync, agentId: string): MemoryModeV1 => !trustOn(database, "memory_learn", { agentId }) ? "private" : trustOn(database, "memory_use", { agentId }) ? "on" : "learn_only";
+const counted = (keys: readonly string[]): { key: string; count: number }[] => {
+  const counts = new Map<string, number>();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return [...counts].map(([key, count]) => ({ key, count }));
+};
+const problems: Readonly<Record<string, string>> = { unreadable_notes: "Brain's model gave notes Connect could not read.", no_model: "No model with a known price passed Brain's check.", unreachable: "Brain could not reach its model." };
+
+const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined): Promise<MemoryReadV1> => {
+  const snapshot = await agents.snapshot({});
+  const words = search?.trim().toLowerCase() || null;
+  // SAFETY: the named columns of memory_items.
+  const rows = database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin FROM memory_items WHERE state = 'active' AND (?1 IS NULL OR instr(lower(text), ?1) > 0 OR instr(lower(topic), ?1) > 0) ORDER BY happened_at DESC, id DESC").all(words) as Row[];
+  const items = rows.map((row): MemoryItemV1 => ({
+    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
+    agents: (JSON.parse(row.agent_ids_json) as string[]).map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })), origin: row.origin,
+  }));
+  const added = counted(items.flatMap((item) => item.agents.map((agent) => agent.agentId)));
+  const attached = (database.prepare("SELECT DISTINCT agent_id FROM attachments WHERE lifecycle_state = 'attached'").all() as { agent_id: string }[]).map((row) => row.agent_id);
+  // SAFETY: the one row of memory_state.
+  const state = database.prepare("SELECT observer_model, reflector_model, backoff_until, last_error_kind FROM memory_state WHERE singleton = 1").get() as { observer_model: string | null; reflector_model: string | null; backoff_until: string | null; last_error_kind: string | null };
+  const now = new Date();
+  return {
+    schema: "MemoryReadV1",
+    items,
+    days: counted(items.map((item) => item.day)).map(({ key, count }) => ({ day: key, count })),
+    topics: counted(items.map((item) => item.topic)).map(({ key, count }) => ({ topic: key, count })).sort((left, right) => right.count - left.count || left.topic.localeCompare(right.topic)),
+    agents: [...new Set([...attached, ...added.map((entry) => entry.key)])].filter((agentId) => agentId !== memoryAgentId).sort()
+      .map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId), mode: modeOf(database, agentId), added: added.find((entry) => entry.key === agentId)?.count ?? 0 })),
+    spend: { limitCents: trustAmount(database, "memory_spend") ?? null, spentTodayCents: memorySpentToday(database, now) },
+    learning: {
+      observer: state.observer_model, reflector: state.reflector_model,
+      pausedUntil: state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null,
+      problem: state.last_error_kind === null ? null : problems[state.last_error_kind] ?? "Brain's model call failed.",
+    },
+  };
+};
+
+/* Forgetting keeps only the hash, so the same fact is not learned again, and unpins every session's notes so the next call already goes without it. */
+const forget = (database: DatabaseSync, itemId: number | undefined): number => {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const changed = itemId === undefined
+      ? database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten' WHERE state = 'active'").run().changes
+      : database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten' WHERE state = 'active' AND id = ?").run(itemId).changes;
+    if (itemId === undefined) database.prepare("DELETE FROM memory_turns").run();
+    database.prepare("UPDATE memory_sessions SET snapshot_text = NULL").run();
+    database.exec("COMMIT");
+    return Number(changed);
+  } catch (error) { database.exec("ROLLBACK"); throw error; }
+};
+
+/** Brain's page: what it knows, and the owner's forget and mode choices. The spend limit is a Trust change. */
+export const handleMemory = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess): Promise<CommandResponse | undefined> => {
+  if (path !== "/memory/read" && path !== "/memory/change") return undefined;
+  if (database === undefined) return { status: 503, body: JSON.stringify({ error: "memory_unavailable" }) };
+  if (path === "/memory/read") return { status: 200, body: JSON.stringify(await readMemory(database, agents, (JSON.parse(raw) as MemoryReadQueryV1).search)) };
+  // The spend limit arrives as a Trust change, so raising it takes the Connect window as any looser Trust choice does.
+  const change = JSON.parse(raw) as Exclude<MemoryChangeV1, { readonly op: "spend" }>;
+  if (change.op === "mode") {
+    const at = new Date().toISOString();
+    setTrust(database, `harness:${change.agentId}`, "memory_learn", change.mode !== "private", at);
+    setTrust(database, `harness:${change.agentId}`, "memory_use", change.mode === "on", at);
+    projectionChanged(database);
+    return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
+  }
+  const forgotten = forget(database, change.op === "forget" ? change.itemId : undefined);
+  if (change.op === "forget" && forgotten === 0) return { status: 404, body: JSON.stringify({ error: "not_found" }) };
+  return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1", forgotten }) };
+};

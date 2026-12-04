@@ -1,9 +1,14 @@
 import { spawn } from "node:child_process";
 import { holdGrant } from "../control/control-client.js";
+import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
 
 /** `enclavis-connect run <harness> [arguments]`, also served by connectd so Connect can start a harness in a Terminal window. */
-export const runAgentCommand = async (args: readonly string[]): Promise<void> => {
+export const runAgentCommand = async (given: readonly string[]): Promise<void> => {
+  // `--memory private|learn-only` before the harness name keeps this session out of Brain.
+  const memoryFlag = given[0] === "--memory" ? given[1] : given[0]?.startsWith("--memory=") === true ? given[0].slice("--memory=".length) : undefined;
+  const args = given[0] === "--memory" ? given.slice(2) : memoryFlag === undefined ? given : given.slice(1);
+  if ((given[0] === "--memory" || memoryFlag !== undefined) && memoryModeNamed(memoryFlag) === undefined) { console.error("Usage: enclavis-connect run --memory private|learn-only <harness> [arguments]"); process.exitCode = 2; return; }
   // Starts an attached agent. An agent that reads a credential from a named
   // environment variable and has no way to ask for one gets the pass in its
   // environment; an agent with Connect's credential helper never sees it there.
@@ -12,12 +17,12 @@ export const runAgentCommand = async (args: readonly string[]): Promise<void> =>
   const agentId = args[0] === undefined ? undefined : agentIdNamed(args[0]);
   const displayName = agentId === undefined ? undefined : agentDisplayName(agentId);
   if (displayName === undefined || agentId === undefined) {
-    console.error(`Usage: enclavis-connect run <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([, name]) => name).join(", ")}`);
+    console.error(`Usage: enclavis-connect run [--memory private|learn-only] <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([, name]) => name).join(", ")}`);
     process.exitCode = 2;
   } else {
       try {
         const supplied = args.slice(1);
-        const held = await holdGrant(agentId, supplied);
+        const held = await holdGrant(agentId, supplied, memoryFlag);
         // A pass this command issued and did not hand over is a pass nobody is
         // using, so it goes back at once rather than sitting live until it runs
         // out. Only a started agent keeps it, and only until that agent ends.

@@ -7,6 +7,7 @@ import type { UsageQueryV1, UsageSnapshotV1 } from "../../contracts/usage-types.
 import type { ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import type { EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { TrustChangeV1 } from "./trust-commands.js";
+import type { MemoryChangeV1 } from "../../contracts/memory-types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
@@ -108,7 +109,7 @@ type BrowserActionV1 = { readonly kind: "browser_status" | "browser_store" | "br
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type TrustActionV1 = { readonly kind: "trust_read" } | { readonly kind: "trust_preview" | "trust_change"; readonly change: TrustChangeV1 };
+type TrustActionV1 = { readonly kind: "trust_read" } | { readonly kind: "trust_preview" | "trust_change"; readonly change: TrustChangeV1 } | { readonly kind: "memory_read"; readonly search?: string } | { readonly kind: "memory_change"; readonly change: Exclude<MemoryChangeV1, { readonly op: "spend" }> };
 type BuiltToolActionV1 = TrustActionV1 | { readonly kind: "built_tools_data"; readonly name: string; readonly table?: string } | { readonly kind: "built_tools_data_change"; readonly name: string; readonly change: "export" | "clear" } | { readonly kind: "built_tools_screen"; readonly name: string } | { readonly kind: "schedules_change"; readonly change: ScheduleChangeV1 } | { readonly kind: "built_tools_read"; readonly start?: number; readonly show?: string } | { readonly kind: "built_tools_files"; readonly name: string; readonly version: number; readonly texts?: "all" | "skills" | readonly string[]; readonly against?: number } | { readonly kind: "built_tools_rename"; readonly name: string; readonly to: string } | { readonly kind: "built_tools_add"; readonly copy?: { readonly name: string; readonly version: number; readonly to: string }; readonly file?: { readonly text: string; readonly agentId: string } } | { readonly kind: "connection_rename"; readonly connectionId: string; readonly label: string; readonly description: string } | { readonly kind: "events_read" } | { readonly kind: "tokens_read"; readonly agentId: string } | { readonly kind: "tokens_change"; readonly change: { readonly op: "make" | "revoke" | "link_command" | "allow_sign_in" | "deny_sign_in"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string; readonly requestId?: string } } | { readonly kind: "events_change"; readonly change: EventHookChangeV1 } | { readonly kind: "built_tools_trial"; readonly name: string; readonly version: number; readonly action?: string; readonly input: Readonly<Record<string, unknown>> } | { readonly kind: "built_tools_run"; readonly name: string; readonly action?: string; readonly input: Readonly<Record<string, unknown>> } | { readonly kind: "built_tools_restore"; readonly name: string; readonly version: number } | { readonly kind: "built_tools_skill"; readonly name: string; readonly version: number; readonly skill: string; readonly text?: string } | { readonly kind: "built_tools_decide"; readonly name: string; readonly version: number; readonly decision: "make_live" | "decline" | "rollback" | "retire" };
 type HostedActionV1 = { readonly kind: "community_read"; readonly q?: string; readonly offset?: number } | { readonly kind: "community_change"; readonly change: CommunityChangeV1 } | { readonly kind: "feedback_preview"; readonly text?: string } | { readonly kind: "feedback_send"; readonly note: FeedbackNoteV1 };
 export type ProductControlActionV1 = BuiltToolActionV1 | HostedActionV1 | ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | AgentTerminalStartRequestV1 | ConnectionRecheckRequestV1 | WorkspaceActionV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | HoldActionV1 | ProductStatusV1 | OutboundProxyActionV1 | CommandLineActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageQueryActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | BrowserActionV1 | SurfacePresentationActionV1;
@@ -134,6 +135,8 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "trust.read", version: 1, effect: "owner.query", owner: "Trust", legalOperations: ["query"], inputContract: "TrustQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
   { actionId: "trust.preview", version: 1, effect: "owner.query", owner: "Trust", legalOperations: ["query"], inputContract: "TrustChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
   { actionId: "trust.change", version: 1, effect: "owner.command", owner: "Trust", legalOperations: ["commit"], inputContract: "TrustChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
+  { actionId: "memory.read", version: 1, effect: "owner.query", owner: "Trust", legalOperations: ["query"], inputContract: "MemoryReadQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/memory" },
+  { actionId: "memory.change", version: 1, effect: "owner.command", owner: "Trust", legalOperations: ["commit"], inputContract: "MemoryChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/memory" },
   { actionId: "events.read", version: 1, effect: "owner.query", owner: "BuiltTools", legalOperations: ["query"], inputContract: "EventHooksQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "events.change", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "EventHookChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "tokens.read", version: 1, effect: "owner.query", owner: "BuiltTools", legalOperations: ["query"], inputContract: "HarnessTokensQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tokens" },
@@ -387,6 +390,16 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
       || exact(item, ["scope", "key", "value"]) && isWireText(item.scope) && item.scope.length <= 300 && isWireText(item.key) && item.key.length <= 64 && (item.value === null || item.value === "inherit" || typeof item.value === "boolean" || Number.isSafeInteger(item.value)));
     return fits ? { kind: id === "trust.preview" ? "trust_preview" : "trust_change", change: item as unknown as TrustChangeV1 } : undefined;
   }
+  if (id === "memory.read" && operation === "query") { const item = object(value); return item !== undefined && exact(item, ["search"]) && (item.search === undefined || isWireText(item.search) && item.search.length <= 200) ? { kind: "memory_read", ...(item.search === undefined ? {} : { search: item.search }) } : undefined; }
+  if (id === "memory.change" && operation === "commit") {
+    const item = object(value);
+    if (item === undefined) return undefined;
+    if (exact(item, ["op", "itemId"]) && item.op === "forget" && Number.isSafeInteger(item.itemId) && Number(item.itemId) >= 1) return { kind: "memory_change", change: { op: "forget", itemId: Number(item.itemId) } };
+    if (exact(item, ["op"]) && item.op === "forget_all") return { kind: "memory_change", change: { op: "forget_all" } };
+    if (exact(item, ["op", "agentId", "mode"]) && item.op === "mode" && boundedId(item.agentId) && (item.mode === "on" || item.mode === "learn_only" || item.mode === "private")) return { kind: "memory_change", change: { op: "mode", agentId: item.agentId, mode: item.mode } };
+    // A higher limit lets Brain spend more, so it is a Trust change and takes the Connect window as other looser choices do.
+    return exact(item, ["op", "cents"]) && item.op === "spend" && Number.isSafeInteger(item.cents) ? { kind: "trust_change", change: { scope: "home", key: "memory_spend", value: Number(item.cents) } } : undefined;
+  }
   if (id === "events.read" && operation === "query") { const item = object(value); return item !== undefined && exact(item, []) ? { kind: "events_read" } : undefined; }
   if (id === "events.change" && operation === "commit") {
     const item = object(value);
@@ -572,6 +585,11 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (typed.kind === "trust_preview" || preview === undefined || preview.status !== 200) return preview ?? error(404, "not_found");
     if ((JSON.parse(preview.body) as { loosens: boolean }).loosens && !seat) return error(403, "connect_window_required");
     return (await execute("/trust/change", JSON.stringify(typed.change))) ?? error(404, "not_found");
+  }
+  if (typed.kind === "memory_read" || typed.kind === "memory_change") {
+    // What Brain knows is the person's own; a harness neither reads nor changes it here.
+    if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
+    return (await execute(typed.kind === "memory_read" ? "/memory/read" : "/memory/change", JSON.stringify(typed.kind === "memory_read" ? { search: typed.search } : typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "schedules_change") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");

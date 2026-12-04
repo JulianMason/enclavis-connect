@@ -70,6 +70,7 @@ const WINDOW: { readonly [key: string]: string } = {
   "product.command_line commit": "For link and shell.",
   "product.api commit": "For on and replace, which answer the new key once. Off works from any caller on this Mac.",
   "trust.change commit": "For a change that gives less protection.",
+  "memory.change commit": "For a higher spend limit.",
   "schedules.change commit": "For everything but pause, decline, remove and stop, unless the person lets schedules and events change outside the window.",
   "events.change commit": "For everything but pause and remove, unless the person lets schedules and events change outside the window.",
 };
