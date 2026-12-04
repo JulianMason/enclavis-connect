@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BackgroundClock } from "../background-clock.js";
 import { memoryAgentId, roughTokens, sha256 } from "../persistence/memory-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
+import { OutboundTransportError } from "../upstream/http-request.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import type { GrantRegister } from "./grants.js";
 import { brainAsk, BrainCallFailed, memoryProbe, pickMemoryModels, type BrainAsk } from "./memory-models.js";
@@ -129,12 +130,13 @@ export const runMemoryOnce = async (database: DatabaseSync, ask: BrainAsk, now =
     database.prepare("UPDATE memory_state SET failures = 0, backoff_until = NULL, last_error_kind = NULL WHERE singleton = 1").run();
   } catch (error) {
     const failures = state.failures + 1;
-    const kind = error instanceof BrainCallFailed ? `status_${error.status}` : error instanceof UnreadableNotes ? "unreadable_notes" : error instanceof NoMemoryModel ? "no_model" : "unreachable";
+    const kind = error instanceof BrainCallFailed ? `status_${error.status}` : error instanceof UnreadableNotes ? "unreadable_notes" : error instanceof NoMemoryModel ? "no_model" : error instanceof OutboundTransportError ? "unreachable" : "internal";
     // After three failures in a row the batch that kept failing is let go, so one bad session cannot stop Brain for good.
     const skip = failures >= 3 && doing === "observe" && ready !== undefined;
     if (skip) database.prepare("DELETE FROM memory_turns WHERE session_hash = ?").run(ready.session_hash);
     database.prepare("UPDATE memory_state SET failures = ?, backoff_until = ?, last_error_kind = ? WHERE singleton = 1").run(skip ? 0 : failures, new Date(now.getTime() + Math.min(2 ** failures * 60_000, 6 * 60 * 60_000)).toISOString(), kind);
-    console.error(JSON.stringify({ event: "memory_runner_failed", doing, kind, failures, skipped: skip }));
+    // The error's name and a platform or clock code only: never its message, which may hold a prompt or an address.
+    console.error(JSON.stringify({ event: "memory_runner_failed", doing, kind, error: error instanceof Error ? error.name : typeof error, ...(error instanceof OutboundTransportError && error.code !== undefined ? { cause: error.code } : {}), failures, skipped: skip }));
   }
 };
 

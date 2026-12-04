@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { memoryAgentId, readMemorySession, setMemorySessionMode, sha256, touchMemorySession, type MemorySessionMode } from "../persistence/memory-store.js";
 import { trustOn } from "../trust/trust-settings.js";
+import { projectKeyOf } from "./memory-project.js";
 import { isWireArray, isWireObject, isWireText, type WireObject, type WireValue } from "./wire-value.js";
 
 /** on: Brain gives notes and learns. learn_only: no notes, still learns. private: neither. */
@@ -22,7 +23,7 @@ const textOf = (content: WireValue | undefined): string => isWireText(content) ?
   : isWireArray(content) ? content.flatMap((part) => isWireObject(part) && (part.type === undefined || part.type === "text" || part.type === "input_text") && part.thought !== true && isWireText(part.text) ? [part.text] : []).join("\n")
   : "";
 
-/** The person's words in order and the project folder the harness names, read straight from any of the four dialects. */
+/** The person's words in order and the project of the folder the harness names, read straight from any of the four dialects. */
 const promptOf = (asked: WireObject): { readonly humans: readonly string[]; readonly project: string | null } => {
   const listed: readonly WireValue[] = isWireArray(asked.messages) ? asked.messages : isWireArray(asked.input) ? asked.input : isWireText(asked.input) ? [{ role: "user", content: asked.input }] : isWireArray(asked.contents) ? asked.contents : [];
   const turns = listed.filter(isWireObject);
@@ -30,7 +31,7 @@ const promptOf = (asked: WireObject): { readonly humans: readonly string[]; read
   const said = turns.filter((turn) => turn.role === "user").map((turn) => textOf(contentOf(turn)));
   const setting = [asked.system, asked.instructions, isWireObject(asked.systemInstruction) ? asked.systemInstruction.parts : undefined, ...turns.filter((turn) => turn.role === "system" || turn.role === "developer").map(contentOf)].map(textOf);
   const folder = [...setting, ...said].map((text) => folderNamed.exec(text)?.[1]).find((found) => found !== undefined)?.replace(/\/+$/, "");
-  return { humans: said.map((text) => text.replace(harnessNotes, "").trim()).filter((text) => text.length > 0), project: folder === undefined || folder.length === 0 ? null : folder };
+  return { humans: said.map((text) => text.replace(harnessNotes, "").trim()).filter((text) => text.length > 0), project: folder === undefined || folder.length === 0 ? null : projectKeyOf(folder) };
 };
 
 /** What Brain may do with one model call, worked out before it goes out. */

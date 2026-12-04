@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1 } from "../../contracts/memory-types.js";
+import { projectLabelOf } from "../agents/memory-project.js";
 import { memorySpentToday } from "../agents/memory-runner.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -18,7 +19,16 @@ const counted = (keys: readonly string[]): { key: string; count: number }[] => {
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
   return [...counts].map(([key, count]) => ({ key, count }));
 };
-const problems: Readonly<Record<string, string>> = { unreadable_notes: "Brain's model gave notes Connect could not read.", no_model: "No model with a known price passed Brain's check.", unreachable: "Brain could not reach its model." };
+const problems: Readonly<Record<string, string>> = {
+  unreadable_notes: "Brain's model gave notes Connect could not read. Brain will try again.",
+  no_model: "No model with a known price passed Brain's check. Connect a model with a known price.",
+  unreachable: "Brain could not reach its model. Brain will try again.",
+  internal: "Brain hit a problem inside Connect. Brain will try again.",
+  status_401: "Brain's model needs you to sign in again.",
+  status_403: "Connect did not let Brain's call through. Check Pause and your limits.",
+  status_429: "Brain's model is busy or past its limit. Brain will try again later.",
+};
+const problemOf = (kind: string): string => problems[kind] ?? (kind.startsWith("status_5") ? "Brain's model provider did not answer. Brain will try again later." : "Brain's model refused the call. Brain will try again later.");
 
 const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined): Promise<MemoryReadV1> => {
   const snapshot = await agents.snapshot({});
@@ -26,7 +36,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   // SAFETY: the named columns of memory_items.
   const rows = database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin FROM memory_items WHERE state = 'active' AND (?1 IS NULL OR instr(lower(text), ?1) > 0 OR instr(lower(topic), ?1) > 0) ORDER BY happened_at DESC, id DESC").all(words) as Row[];
   const items = rows.map((row): MemoryItemV1 => ({
-    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
+    id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectLabelOf(row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
     agents: (JSON.parse(row.agent_ids_json) as string[]).map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })), origin: row.origin,
   }));
   const added = counted(items.flatMap((item) => item.agents.map((agent) => agent.agentId)));
@@ -45,7 +55,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
     learning: {
       observer: state.observer_model, reflector: state.reflector_model,
       pausedUntil: state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null,
-      problem: state.last_error_kind === null ? null : problems[state.last_error_kind] ?? "Brain's model call failed.",
+      problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind),
     },
   };
 };
