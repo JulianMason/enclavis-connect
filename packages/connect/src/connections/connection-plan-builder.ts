@@ -10,6 +10,7 @@ import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connect
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
 import { isStdioEnvironment, parseStdioSource, stdioSource } from "../internal/upstream/stdio-source.js";
+import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
 
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
@@ -29,6 +30,8 @@ export type PlannedChange =
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft }
+  /** The proxy one model connection uses: an address, "direct", or undefined to follow the owner's. */
+  | { readonly kind: "proxy"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly proxy: string | undefined }
   | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: EditedClientCredentialsV1 };
 
 type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" | "edit_connection" }>;
@@ -109,6 +112,16 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const targets = immutableTargets(command.targets);
     const policy = immutablePolicy(command.policy);
     return { change: { kind: "model_route", routeId, generation, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`, ...(command.policy.failover === undefined ? [] : [`move to the next target when the upstream answers ${command.policy.failover.statuses.join(", ")}${command.policy.failover.cooldownSeconds === undefined ? "" : ` and rest that target ${command.policy.failover.cooldownSeconds} seconds`}`])] };
+  }
+  if (command.kind === "edit_connection" && command.proxy !== undefined) {
+    const model = state.models.find((row) => row.connectionId === command.connectionId);
+    const proxy = command.proxy === null ? undefined : parseConnectionProxy(command.proxy.trim());
+    if (model === undefined || command.proxy !== null && (proxy === undefined || proxy.length > maximumEndpointLength) || proxy === model.outboundProxy) return { reason: "invalid_command" };
+    return {
+      change: { kind: "proxy", connectionId: model.connectionId, generation: model.generation, revision: model.revision, proxy },
+      command: { kind: "edit_connection", connectionId: model.connectionId, proxy: proxy ?? null },
+      changes: [`change ${model.label} in place`, proxy === undefined ? "use the proxy set for all of Connect again" : proxy === "direct" ? "call its provider directly, never through a proxy" : `send its calls, model reads and sign in renewals through ${proxy}`, "check its provider answers that way before saving anything"],
+    };
   }
   if (command.kind === "edit_connection") {
     const model = state.models.find((row) => row.connectionId === command.connectionId);

@@ -156,7 +156,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     if (isOAuthAccountLabel(connection.accountLabel) && connection.credentialLocator !== undefined) {
       if (oauth === undefined) throw new EndpointRefusal(502, "This model subscription cannot be maintained in this Connect runtime, so Connect did not call it.", "subscription_unavailable", "not_sent");
       const maintained = await beforeDeadline(
-        oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }),
+        oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }) }),
         Math.min(credentialReadMs, lease),
         subscriptionUnavailable,
       );
@@ -195,6 +195,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     try {
       const outboundBase = {
         url: upstreamUrl(connection.endpoint, call.path, call.search),
+        ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }),
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -318,7 +319,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     const [{ connection }, , principal] = args;
     if (answer.status !== 401 && answer.status !== 403 || oauth === undefined || !isOAuthAccountLabel(connection.accountLabel) || connection.credentialLocator === undefined) return answer;
     const renewed = await beforeDeadline(
-      oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true }),
+      oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true, ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }) }),
       Math.min(credentialReadMs, principal.budgetMs),
       new EndpointRefusal(503, "Connect could not refresh this model subscription in time.", "subscription_unavailable", "not_sent"),
     ).catch(() => undefined);

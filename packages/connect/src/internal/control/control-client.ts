@@ -49,7 +49,7 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
   });
 
 /** One Product Control action over the owner's socket, answered as parsed JSON. */
-export const requestControl = (actionId: string, operation: "query" | "commit", input: object, socketPath = controlSocketPath(), timeoutMs = 120_000): Promise<unknown> => new Promise((resolve, reject) => {
+export const requestControl = (actionId: string, operation: "query" | "prepare" | "commit", input: object, socketPath = controlSocketPath(), timeoutMs = 120_000): Promise<unknown> => new Promise((resolve, reject) => {
   const envelope = JSON.stringify({ schema: "connect.control.v1", actionId, operation, input });
   const req = request({ socketPath, path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope) } }, (res) => {
     let body = "";

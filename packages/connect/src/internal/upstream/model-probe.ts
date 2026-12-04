@@ -23,6 +23,8 @@ export interface ModelProbeIdentity {
   readonly accountId?: string;
   readonly subscriptionProfile?: OAuthSubscriptionProfile;
   readonly wireProfile?: ModelWireProfile;
+  /** The connection's own proxy, or "direct". Unset follows the owner's proxy. */
+  readonly proxy?: string;
 }
 
 const probeTimeoutMs = 8_000;
@@ -146,6 +148,7 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
         headers: Object.fromEntries(headers),
         timeoutMs: probeTimeoutMs,
         maximumBytes: maximumProbeBytes,
+        ...(identity?.proxy === undefined ? {} : { proxy: identity.proxy }),
       });
       // A redirect is a refusal here, not something to follow: it would send the
       // owner's key to an address they never approved.

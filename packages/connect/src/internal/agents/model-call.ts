@@ -396,7 +396,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 reason: "transport_not_sent",
                 ...(error.phase === undefined || error.code === "stopped"
                   ? {}
-                  : { message: `Connect could not reach ${targetConnection.label}. Check the network connection.` }),
+                  : { message: error.message.startsWith("the proxy ") ? `Connect could not reach ${targetConnection.label}: ${error.message}.` : `Connect could not reach ${targetConnection.label}. Check the network connection.` }),
               };
             }
             if (error instanceof ModelDispatchabilityError) return { outcome: "proved_not_dispatched", reason: error.reason };

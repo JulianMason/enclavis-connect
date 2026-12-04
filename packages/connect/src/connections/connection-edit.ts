@@ -6,11 +6,15 @@ import { isClientCredentialsAccountLabel } from "../internal/credentials/oauth-a
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
+import { setModelConnectionProxy } from "../internal/persistence/model-connection-store.js";
+import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { rebuildCanaryCandidateProjection } from "../internal/persistence/tool-connection-store.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
 import type { PlannedChange } from "./connection-plan-builder.js";
 import { authorityDigest, authorityRevision, connectionWrite, readAuthorityState } from "./connection-writes.js";
+import { checkModelConnection } from "./model-catalogue-maintenance.js";
+import { checkAlone } from "./tool-source-maintenance.js";
 
 type Edit = Extract<PlannedChange, { readonly kind: "edit" }>;
 export type EditParts = { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly oauth?: OAuthOperations; readonly probe: UpstreamProbe; readonly protocols: ProtocolRegistry; readonly artifacts?: ArtifactStore; readonly recheck: (connectionId: string) => Promise<unknown> };
@@ -38,7 +42,7 @@ export const editConnectionInPlace = async ({ database, credentials, oauth, prob
   const kept = change.secret === undefined ? await readConnectionCredential(credentials, row).then((read) => read.secret, () => undefined) : undefined;
   const secret = change.secret ?? kept;
   if (locator !== undefined && secret === undefined) return refused("apply_failed");
-  const write = connectionWrite(change.draft, { database, models: probe, protocols, artifacts, planId: plan.planId, planDigest: plan.planDigest, connectionId: row.connectionId, generation: row.generation, revision: row.revision, credentialKind: row.credentialKind, credentialLocator: row.credentialLocator, ...(model === undefined ? {} : { subscriptionProfile: model.subscriptionProfile, wireProfile: model.wireProfile }) });
+  const write = connectionWrite(change.draft, { database, models: probe, protocols, artifacts, planId: plan.planId, planDigest: plan.planDigest, connectionId: row.connectionId, generation: row.generation, revision: row.revision, credentialKind: row.credentialKind, credentialLocator: row.credentialLocator, ...(model === undefined ? {} : { subscriptionProfile: model.subscriptionProfile, wireProfile: model.wireProfile, ...(model.outboundProxy === undefined ? {} : { outboundProxy: model.outboundProxy }) }) });
   const verified = await write.verify(secret).catch(() => false as const);
   const failed = verified === "credential_rejected" ? refused(verified) : typeof verified === "object" ? refused("source_refused", verified.refusal) : verified !== true ? refused("verification_failed") : undefined;
   if (failed !== undefined) { await restore(); return failed; }
@@ -65,6 +69,38 @@ export const editConnectionInPlace = async ({ database, credentials, oauth, prob
   }
   // Its tools or models are read again from the new details, under the same connection.
   await recheck(row.connectionId).catch(() => undefined);
+  const applied = readAuthorityState(database);
+  return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+};
+
+/**
+ * Sets which proxy one model connection uses. Its provider is asked through
+ * that proxy first, with a renewal of its sign in where it has one; nothing is
+ * saved unless it answers.
+ */
+export const changeConnectionProxy = async (parts: Parameters<typeof checkModelConnection>[0], plan: { readonly planId: string; readonly planDigest: string }, change: Extract<PlannedChange, { readonly kind: "proxy" }>, at: Date): Promise<ConnectionResultV1> => {
+  const refused = (reason: ResultRejectReasonV1, detail?: string): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId: plan.planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) });
+  const { database } = parts;
+  const current = () => readAuthorityState(database).models.find((row) => row.connectionId === change.connectionId && row.generation === change.generation);
+  const row = current();
+  if (row === undefined || row.revision !== change.revision) return refused("generation_conflict");
+  const { outboundProxy: _, ...rest } = row;
+  const candidate = change.proxy === undefined ? rest : { ...rest, outboundProxy: change.proxy };
+  const outcome = await checkAlone(database, row.connectionId, () => checkModelConnection(parts, candidate, undefined, false)).catch(() => "no_answer" as const);
+  const way = change.proxy === undefined ? "through the proxy set for all of Connect" : change.proxy === "direct" ? "directly" : `through ${change.proxy}`;
+  if (outcome !== "answered") return refused(outcome === "credential_rejected" ? outcome : "verification_failed", `${row.label} did not answer ${way}${outcome === "credential_rejected" ? ": it refused the saved credential" : ""}. Nothing was changed.`);
+  // A check that read a changed model list moved the revision on, so the write is bound to the row as it is now.
+  const checked = current();
+  if (checked === undefined) return refused("generation_conflict");
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    setModelConnectionProxy(database, { connectionId: checked.connectionId, generation: checked.generation, currentRevision: checked.revision, revision: nextAuthorityRevision(database), proxy: change.proxy }, at.toISOString());
+    database.exec("COMMIT");
+  } catch {
+    try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
+    return refused("apply_failed");
+  }
+  projectionChanged(database);
   const applied = readAuthorityState(database);
   return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
 };

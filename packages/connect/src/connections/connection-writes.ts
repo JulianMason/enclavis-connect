@@ -73,6 +73,7 @@ export const authorityDigest = (state: AuthorityState): string =>
     state.models.map((row) => [
       row.connectionId, row.provider, row.endpoint, row.label, row.enabled,
       row.generation, row.revision, row.lifecycleState, row.credentialKind, row.credentialLocator ?? null, row.modelKey ?? null, row.subscriptionProfile, row.wireProfile,
+      ...(row.outboundProxy === undefined ? [] : [row.outboundProxy]),
     ]),
     state.toolSources.map((row) => [
       row.connectionId, row.protocol, row.source, row.label, row.enabled,
@@ -129,6 +130,8 @@ export interface ConnectionWriteOptions {
   readonly accountLabel?: string;
   readonly subscriptionProfile?: OAuthSubscriptionProfile;
   readonly wireProfile?: ModelWireProfile;
+  /** The connection's own proxy, so a changed address is asked the way its calls will go. */
+  readonly outboundProxy?: string;
   /** The one immutable owner for source-provided MCP App resources. */
   readonly artifacts?: ArtifactStore;
 }
@@ -156,7 +159,7 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
   return {
     stage: (at) => insertStagedModelConnection(options.database, row, at),
     verify: async (secret, accountId) => {
-      const listed = await options.models.listModels(draft.endpoint, secret, { credentialKind: options.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile });
+      const listed = await options.models.listModels(draft.endpoint, secret, { credentialKind: options.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile, ...(options.outboundProxy === undefined ? {} : { proxy: options.outboundProxy }) });
       if (listed === undefined) return false;
       if (listed === "credential_rejected") return listed;
       // An endpoint that serves nothing is not a connection the owner can use,

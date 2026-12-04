@@ -103,6 +103,7 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
     timeoutMs: 15_000,
     overallTimeoutMs: 30_000,
     maximumBytes: 128 * 1024,
+    ...(request.proxy === undefined ? {} : { proxy: request.proxy }),
   });
   // Providers commonly serve an HTML error document for a rejected or expired
   // code.  Classify the definite HTTP rejection before parsing a success

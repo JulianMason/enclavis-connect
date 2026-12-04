@@ -22,7 +22,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * owner's normal agent login.
    */
   if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp", "reset"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|reset [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|service set port <number>|uninstall --preserve|--remove]");
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|reset [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
     process.exitCode = 2;
   } else if (command === "log") {
     try { process.exitCode = await runLogCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
@@ -183,16 +183,30 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
       process.exitCode = 1;
     }
   } else if (command === "service") {
-    // The port harnesses reach Connect at. A new port takes effect at the next restart.
+    // The port harnesses reach Connect at, which takes effect at the next restart, and the proxy outbound calls use.
     const [verb, key, value] = args.slice(1);
     const port = Number(value);
-    if (key !== "port" || !(verb === "get" || (verb === "set" && Number.isInteger(port) && port >= 1024 && port <= 65_535))) {
-      console.error("Usage: enclavis-connect service get port | service set port <number from 1024 to 65535>");
+    const connectionId = args[4] === "--connection" ? args[5] : undefined;
+    const proxyUsage = key === "proxy" && (verb === "get" ? args.length === 3 : verb === "set" && value !== undefined && (args.length === 4 || (args.length === 6 && connectionId !== undefined)));
+    if (!proxyUsage && (key !== "port" || !(verb === "get" || (verb === "set" && Number.isInteger(port) && port >= 1024 && port <= 65_535)))) {
+      console.error("Usage: enclavis-connect service get port | service set port <number from 1024 to 65535> | service get proxy | service set proxy <http, https, socks5 or socks5h address | none> | service set proxy <address | direct | none> --connection <connection id>");
       process.exitCode = 2;
     } else {
       try {
-        const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { port }) as { readonly harnessPort?: number };
-        process.stdout.write(verb === "get" ? `${network.harnessPort ?? "Connect picks a free port at its next start."}\n` : `Harnesses reach Connect at port ${network.harnessPort} after you restart Connect. Then repair each attached harness.\n`);
+        if (key === "proxy" && connectionId !== undefined) {
+          const plan = await requestControl("connections.edit", "prepare", { kind: "edit_connection", connectionId, proxy: value === "none" ? null : value }) as { status: string; planId: string; planDigest?: string; reason?: string; changeSummary?: { redactedChanges: readonly string[] } };
+          if (plan.status !== "ready" || plan.planDigest === undefined) throw new Error(`Connect did not plan the change: ${plan.reason ?? plan.status}`);
+          process.stdout.write(`${plan.changeSummary?.redactedChanges.join("\n") ?? ""}\n`);
+          const result = await requestControl("connections.edit", "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }) as { status: string; reason?: string; detail?: string };
+          if (result.status !== "applied") throw new Error(`Connect did not save it: ${result.detail ?? result.reason ?? result.status}`);
+          process.stdout.write("Saved.\n");
+        } else if (key === "proxy") {
+          const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { setting: value === "none" ? null : { proxy: value } });
+          process.stdout.write(`${JSON.stringify(network, null, 2)}\n`);
+        } else {
+          const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { port }) as { readonly harnessPort?: number };
+          process.stdout.write(verb === "get" ? `${network.harnessPort ?? "Connect picks a free port at its next start."}\n` : `Harnesses reach Connect at port ${network.harnessPort} after you restart Connect. Then repair each attached harness.\n`);
+        }
       } catch (error) {
         console.error(error instanceof Error ? error.message : "connectd service failed");
         process.exitCode = 1;

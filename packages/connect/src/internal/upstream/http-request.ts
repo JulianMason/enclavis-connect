@@ -6,7 +6,7 @@ import { isIP, type Socket } from "node:net";
 import { performance } from "node:perf_hooks";
 import { TLSSocket } from "node:tls";
 import { upstreamMark } from "./call-trace.js";
-import { outboundAgent } from "./outbound-proxy.js";
+import { outboundAgent, outboundProxyName } from "./outbound-proxy.js";
 import { literalAddressIsPublic, publicLookup } from "./public-address.js";
 
 export type OutboundDispatchState = "not_sent" | "possibly_sent";
@@ -155,6 +155,8 @@ export interface OutboundRequest {
   readonly requireCheckedAddress?: true | "when_direct";
   /** A request whose answer decides nothing, such as Connect's own telemetry export or the close of an MCP session: no failure line, and not counted as a call's upstream request. */
   readonly quiet?: true;
+  /** The connection's own proxy, or "direct" to skip the owner's. Unset follows the owner's proxy. */
+  readonly proxy?: string;
 }
 
 /**
@@ -163,10 +165,10 @@ export interface OutboundRequest {
  * Behind a proxy it cannot tell whether the bypass list sends the call direct,
  * so a `when_direct` call is checked then, when it connects.
  */
-export const checkedAddressRefusal = (url: URL, mode: true | "when_direct"): Promise<OutboundRefusal | undefined> => {
+export const checkedAddressRefusal = (url: URL, mode: true | "when_direct", proxy?: string): Promise<OutboundRefusal | undefined> => {
   const literal = literalAddressIsPublic(url.hostname);
   if (literal !== undefined) return Promise.resolve(literal ? undefined : "address_not_public");
-  if (outboundAgent(url.protocol === "https:" ? "https:" : "http:") !== undefined) return Promise.resolve(mode === true ? "proxy_cannot_check" : undefined);
+  if (outboundAgent(url.protocol === "https:" ? "https:" : "http:", proxy) !== undefined) return Promise.resolve(mode === true ? "proxy_cannot_check" : undefined);
   return new Promise((resolve) => publicLookup(url.hostname, undefined, (error) => resolve(error?.code === "ENOTPUBLIC" ? "address_not_public" : undefined)));
 };
 
@@ -185,7 +187,7 @@ export const sendOutbound = (request: OutboundRequest): Promise<OutboundResponse
   });
 };
 
-const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress, quiet }: OutboundRequest): Promise<OutboundResponse> =>
+const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress, quiet, proxy }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
@@ -212,7 +214,7 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
       : { "user-agent": "Enclavis-Connect/0.1", ...headers };
     const outboundHeaders = { ...requestHeaders };
     if (body !== undefined) outboundHeaders["content-length"] = String(Buffer.byteLength(body));
-    const agent = outboundAgent(target.protocol);
+    const agent = outboundAgent(target.protocol, proxy);
     if (requireCheckedAddress === true && agent !== undefined) { reject(new OutboundTransportError("Connect cannot check this address through your proxy", "not_sent", undefined, "proxy_cannot_check")); return; }
     let request: ClientRequest;
     try {
@@ -337,7 +339,10 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
       const { phase } = steps;
       const sent = phase === "request_written" || phase === "response_head";
       const notPublic = (error as NodeJS.ErrnoException).code === "ENOTPUBLIC";
-      const failed = new OutboundTransportError(error.message, sent ? "possibly_sent" : "not_sent", error, notPublic ? "address_not_public" : undefined, phase);
+      // Before the tunnel opens, a failure is the proxy's, so the message names it.
+      const via = phase === "lookup" || phase === "connect" ? outboundProxyName(target.protocol === "https:" ? "https:" : "http:", host, Number(target.port || (target.protocol === "https:" ? 443 : 80)), proxy) : undefined;
+      const message = via === undefined || error.message.startsWith("the proxy ") ? error.message : `the proxy ${via} could not be used: ${error.message}`;
+      const failed = new OutboundTransportError(message, sent ? "possibly_sent" : "not_sent", error, notPublic ? "address_not_public" : undefined, phase);
       traced?.({ code: failed.code ?? "none", phase });
       steps.noteSlow("failed");
       if (!quiet) console.error(JSON.stringify({ event: "outbound_transport_failed", host, phase, code: failed.code ?? "none", dispatch: failed.dispatch, elapsedMs: Date.now() - started }));
