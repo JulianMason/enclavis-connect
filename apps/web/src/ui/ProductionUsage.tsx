@@ -53,13 +53,13 @@ const WINDOWS = [["today", "Today"], ["days7", "7 days"], ["days30", "30 days"]]
 /** Each way to read the calls, in the order the tabs show them. */
 const DIMENSIONS: readonly (readonly [UsageDimensionV1, string])[] = [["harness", "Harness"], ["model", "Model"], ["provider", "Provider"], ["connection", "Connection"], ["skill", "Skill"], ["tool", "Tool"]];
 /** What a picked group splits into next: a provider into its models, a connection into its tools. */
-const SPLITS: Record<UsageDimensionV1, UsageDimensionV1> = { provider: "model", model: "harness", harness: "model", connection: "tool", skill: "tool", tool: "harness" };
+const SPLITS: Record<UsageDimensionV1, UsageDimensionV1> = { provider: "model", model: "harness", harness: "model", connection: "tool", skill: "tool", tool: "harness", billing: "model" };
 /** What a group with no key holds: calls that carry no key for the dimension. */
-const UNKEYED: Record<UsageDimensionV1, string> = { harness: "Unknown harness", model: "Unknown model", provider: "Unknown provider", connection: "No connection", skill: "Not from a skill", tool: "Unknown tool" };
+const UNKEYED: Record<UsageDimensionV1, string> = { harness: "Unknown harness", model: "Unknown model", provider: "Unknown provider", connection: "No connection", skill: "Not from a skill", tool: "Unknown tool", billing: "Unknown billing" };
 /** What the remainder row folds, in the plural. */
-const FOLDED: Record<UsageDimensionV1, string> = { harness: "harnesses", model: "models", provider: "providers", connection: "connections", skill: "skills", tool: "tools" };
+const FOLDED: Record<UsageDimensionV1, string> = { harness: "harnesses", model: "models", provider: "providers", connection: "connections", skill: "skills", tool: "tools", billing: "billings" };
 /** The section icon a row wears when its thing has no mark of its own. */
-const ICON: Record<UsageDimensionV1, string> = { harness: "agents", model: "models", provider: "models", connection: "connections", skill: "skills", tool: "connections" };
+const ICON: Record<UsageDimensionV1, string> = { harness: "agents", model: "models", provider: "models", connection: "connections", skill: "skills", tool: "connections", billing: "models" };
 const exportLimit = 10_000;
 /** How many calls carried a figure, said when only some of them did. */
 const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent it" : amount.provenance === "derived_sum" && amount.reportedCalls !== undefined ? amount.reportedCalls < calls ? `Reported for ${amount.reportedCalls} of ${count(calls, "call")}` : "Sum of provider figures" : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];

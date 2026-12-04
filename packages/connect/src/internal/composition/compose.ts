@@ -93,6 +93,7 @@ import { projectToolCallLog } from "../projection/tool-call-log.js";
 import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { createHostLifetime } from "./host-lifetime.js";
 import { createBackgroundClock } from "../background-clock.js";
+import { startModelPriceFeed } from "../upstream/model-price-feed.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -343,6 +344,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     clock.every({ name: "service_logs_failed", everyMs: 60 * 60_000, run: boundServiceLogs });
     startScheduleRunner(clock, database.database, localCatalogue);
     if (hosted !== undefined) startCatalogueFeed(clock, hosted.deployment);
+    startModelPriceFeed(clock, database.database);
     startEventSender(clock, database.database, credentials);
     await startTelemetryExport(clock, database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.

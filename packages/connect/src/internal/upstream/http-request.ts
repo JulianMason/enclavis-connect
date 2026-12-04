@@ -365,16 +365,19 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
     // time still ends. Each failure names its clock.
     // The socket's own clock is the agent's while the socket connects: five
     // seconds for Node's shared agent.
-    const expire = (): void => { request.destroy(coded("the address did not answer in time", "quiet_timeout")); };
+    // A proxy tunnel still opening may swallow the destroy without an error event, so each clock
+    // also settles the call itself.
+    const abandon = (error: Error): void => { request.destroy(error); fail(error); };
+    const expire = (): void => { abandon(coded("the address did not answer in time", "quiet_timeout")); };
     let deadline = setTimeout(expire, timeoutMs);
-    const ceiling = overallTimeoutMs === undefined ? undefined : setTimeout(() => { request.destroy(coded("the call reached the longest time allowed", "call_timeout")); }, overallTimeoutMs);
-    request.setTimeout(timeoutMs, () => { request.destroy(coded("the address did not answer in time", "socket_timeout")); });
+    const ceiling = overallTimeoutMs === undefined ? undefined : setTimeout(() => { abandon(coded("the call reached the longest time allowed", "call_timeout")); }, overallTimeoutMs);
+    request.setTimeout(timeoutMs, () => { abandon(coded("the address did not answer in time", "socket_timeout")); });
     // The quiet clock alone would let one dead TLS handshake hold the call for
     // all of it, which may be a minute; opening gets its own shorter clock.
-    setTimeout(() => { if (steps.phase !== "request_written" && steps.phase !== "response_head") request.destroy(coded("the address did not open a connection in time", "open_timeout")); }, Math.min(timeoutMs, openAttemptMs)).unref();
+    setTimeout(() => { if (steps.phase !== "request_written" && steps.phase !== "response_head") abandon(coded("the address did not open a connection in time", "open_timeout")); }, Math.min(timeoutMs, openAttemptMs)).unref();
     request.on("error", fail);
     request.once("socket", steps.watch);
-    stop?.addEventListener("abort", () => { request.destroy(coded("the call was stopped", "stopped")); }, { once: true });
+    stop?.addEventListener("abort", () => { abandon(coded("the call was stopped", "stopped")); }, { once: true });
 
     try { request.end(body ?? undefined); } catch (error) { fail(error instanceof Error ? error : new Error("the outbound call failed")); }
   });

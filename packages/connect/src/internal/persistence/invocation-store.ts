@@ -13,6 +13,7 @@ import { durationWords, trustAmount, trustValue } from "../trust/trust-settings.
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { parseStoredHostedProviderEffect, type HostedProviderEffectV1 } from "../../connections/hosted-provider-effect.js";
 import type { ModelDialectV1 } from "../agents/model-contract.js";
+import { priceAttempt, type AttemptPriceV1 } from "./model-prices.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
@@ -53,6 +54,8 @@ export interface ModelAttemptFactV1 {
   readonly terminalClass?: ModelAttemptSettlement["terminalClass"];
   readonly providerRequestId?: string;
   readonly usage?: ModelUsageV1;
+  /** The price the attempt's cost was estimated from when it settled; it never changes after. */
+  readonly price?: AttemptPriceV1;
   readonly providerStatus?: number;
   readonly providerRetryAfterMs?: number;
   readonly providerNoEffect?: ProviderNoEffectFactV1;
@@ -69,7 +72,7 @@ export interface ProviderNoEffectFactV1 {
   readonly source: "structured_error_code";
 }
 export interface ModelAttemptFailureV1 { readonly reason: string; readonly message: string }
-export interface ModelUsageV1 { readonly inputTokens?: number; readonly outputTokens?: number; readonly totalTokens?: number; readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number; readonly reasoningTokens?: number; readonly costUsd?: number }
+export interface ModelUsageV1 { readonly inputTokens?: number; readonly outputTokens?: number; readonly totalTokens?: number; readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number; readonly cacheWriteLongTokens?: number; readonly reasoningTokens?: number; readonly costUsd?: number }
 export type ModelAdmissionResult =
   | Exclude<BeginInvocation, { readonly status: "accepted" }>
   | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
@@ -220,7 +223,7 @@ type MutableModelUsageFact = { -readonly [Key in keyof ModelUsageV1]: ModelUsage
 type MutableModelAttemptFact = { -readonly [Key in keyof ModelAttemptFactV1]: ModelAttemptFactV1[Key] };
 
 const parseModelUsage = (value: WireObject): ModelUsageV1 | undefined => {
-  const fields = ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens", "costUsd"] as const;
+  const fields = ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens", "cacheWriteTokens", "cacheWriteLongTokens", "reasoningTokens", "costUsd"] as const;
   const result: MutableModelUsageFact = {};
   for (const field of fields) {
     const next = value[field];
@@ -234,6 +237,13 @@ const parseProviderNoEffect = (value: WireValue): ProviderNoEffectFactV1 | undef
   if (!isWireObject(value) || value.schema !== "ProviderNoEffectEvidenceV1" || !isWireText(value.provider) || !isWireText(value.dialect) || !isWireText(value.code) || value.code.length < 1 || value.code.length > 64 || !/^[\x21-\x7e]+$/.test(value.code) || value.source !== "structured_error_code") return undefined;
   const dialect: ModelDialectV1 | undefined = value.dialect === "openai_chat" || value.dialect === "openai_responses" || value.dialect === "anthropic_messages" ? value.dialect : undefined;
   return dialect === undefined ? undefined : { schema: "ProviderNoEffectEvidenceV1", provider: value.provider, dialect, code: value.code, source: "structured_error_code" };
+};
+
+const parseAttemptPrice = (value: WireValue): AttemptPriceV1 | undefined => {
+  if (!isWireObject(value) || (value.source !== "feed" && value.source !== "built_in") || !isWireText(value.revision) || value.revision.length < 1 || value.revision.length > 256) return undefined;
+  const cost = value.estimatedCostUsd, savings = value.cacheSavingsUsd;
+  if ((cost !== undefined && !(isWireNumber(cost) && Number.isFinite(cost) && cost >= 0)) || (savings !== undefined && !(isWireNumber(savings) && Number.isFinite(savings)))) return undefined;
+  return { source: value.source, revision: value.revision, ...(isWireNumber(cost) ? { estimatedCostUsd: cost } : {}), ...(isWireNumber(savings) ? { cacheSavingsUsd: savings } : {}) };
 };
 
 const parseAttemptFailure = (value: WireValue): ModelAttemptFailureV1 | undefined =>
@@ -256,6 +266,8 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       if (value.terminalClass !== undefined && terminalClass === undefined) throw new Error("invalid model attempt terminal class");
       const usage = value.usage === undefined ? undefined : isWireObject(value.usage) ? parseModelUsage(value.usage) : undefined;
       if (value.usage !== undefined && usage === undefined) throw new Error("invalid model usage");
+      const price = value.price === undefined ? undefined : parseAttemptPrice(value.price);
+      if (value.price !== undefined && price === undefined) throw new Error("invalid model attempt price");
       const providerNoEffect = value.providerNoEffect === undefined ? undefined : parseProviderNoEffect(value.providerNoEffect);
       if (value.providerNoEffect !== undefined && providerNoEffect === undefined) throw new Error("invalid provider no-effect fact");
       const failure = value.failure === undefined ? undefined : parseAttemptFailure(value.failure);
@@ -273,7 +285,7 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       if (value.outputStartedAt !== undefined && outputStartedAt === undefined) throw new Error("invalid model attempt output timestamp");
       if (value.providerRequestId !== undefined && providerRequestId === undefined) throw new Error("invalid provider request id");
       if ((value.affinityDigest !== undefined || value.affinityExpiresAt !== undefined) && (affinityDigest === undefined || affinityExpiresAt === undefined)) throw new Error("invalid model attempt affinity");
-      if (status === "admitted" && (settledAt !== undefined || terminalClass !== undefined || providerRequestId !== undefined || usage !== undefined || providerStatus !== undefined || providerRetryAfterMs !== undefined || providerNoEffect !== undefined)) throw new Error("invalid admitted model attempt");
+      if (status === "admitted" && (settledAt !== undefined || terminalClass !== undefined || providerRequestId !== undefined || usage !== undefined || price !== undefined || providerStatus !== undefined || providerRetryAfterMs !== undefined || providerNoEffect !== undefined)) throw new Error("invalid admitted model attempt");
       if (status === "settled" && (settledAt === undefined || terminalClass === undefined)) throw new Error("invalid settled model attempt");
       if (value.outputStarted !== (outputStartedAt !== undefined)) throw new Error("invalid model attempt output boundary");
       if (index > 0 && (value.affinityDigest !== undefined || value.affinityExpiresAt !== undefined)) throw new Error("invalid model attempt affinity position");
@@ -283,6 +295,7 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       if (terminalClass !== undefined) result.terminalClass = terminalClass;
       if (providerRequestId !== undefined) result.providerRequestId = providerRequestId;
       if (usage !== undefined) result.usage = usage;
+      if (price !== undefined) result.price = price;
       if (isWireNumber(providerStatus)) result.providerStatus = providerStatus;
       if (isWireNumber(providerRetryAfterMs)) result.providerRetryAfterMs = providerRetryAfterMs;
       if (providerNoEffect !== undefined) result.providerNoEffect = providerNoEffect;
@@ -312,11 +325,15 @@ const requireLeaseAttempts = (value: Pick<InvocationRow, "invocation_id" | "mode
   if (attempts === undefined) throw new Error("connectd found invalid lease model attempt history");
   return attempts;
 };
-const settleAttemptFact = (attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure">): ModelAttemptFactV1 => {
+const settleAttemptFact = (db: DatabaseSync, attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure">): ModelAttemptFactV1 => {
   const settled: MutableModelAttemptFact = { ...attempt, status: "settled", settledAt: at, terminalClass, outputStarted: attempt.outputStarted || settlement?.outputStarted === true };
   if (settled.outputStarted && settled.outputStartedAt === undefined) settled.outputStartedAt = at;
   if (settlement?.providerRequestId !== undefined) settled.providerRequestId = settlement.providerRequestId;
   if (settlement?.usage !== undefined) settled.usage = settlement.usage;
+  // A price that cannot be read never stops a call from settling.
+  let price: AttemptPriceV1 | undefined;
+  try { price = priceAttempt(db, attempt.connectionId, attempt.upstreamModelId, settled.usage); } catch { price = undefined; }
+  if (price !== undefined) settled.price = price;
   if (settlement?.providerStatus !== undefined) settled.providerStatus = settlement.providerStatus;
   if (settlement?.providerRetryAfterMs !== undefined) settled.providerRetryAfterMs = settlement.providerRetryAfterMs;
   if (settlement?.providerNoEffect !== undefined) settled.providerNoEffect = settlement.providerNoEffect;
@@ -387,7 +404,7 @@ export const retryModelInvocation = (db: DatabaseSync, invocationId: string, exp
     const excluded = new Set(attempts.map((attempt) => `${attempt.connectionId}\u0000${attempt.connectionGeneration}\u0000${attempt.upstreamModelId}`));
     const selected = selectModelRouteTarget(db, route, true, at, excluded, isEligible);
     if (selected === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
-    const settled = settleAttemptFact(last, at, settlement?.terminalClass ?? "provider_failure", settlement);
+    const settled = settleAttemptFact(db, last, at, settlement?.terminalClass ?? "provider_failure", settlement);
     const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false };
     const updated = [...attempts.slice(0, -1), settled, next];
     const digest = attempts[0]?.affinityDigest, seconds = affinitySeconds(route);
@@ -427,7 +444,7 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
   const failureMessage = lifecycle === "failed" ? settlement.failureMessage?.slice(0, 2048) || "The model did not answer." : null;
   const reconciliationId = lifecycle === "effect_unknown" ? invocationId : null;
   const effectReason = lifecycle === "effect_unknown" ? settlement.effectReason ?? "connection_lost" : null;
-  const settledAttempt = settleAttemptFact(attempt, at, settlement.terminalClass, { ...settlement, outputStarted });
+  const settledAttempt = settleAttemptFact(db, attempt, at, settlement.terminalClass, { ...settlement, outputStarted });
   move(db, "settle", ["dispatching"], lifecycle, "model_attempts_json = ?, result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'lease_v1' AND model_attempts_json = ?", JSON.stringify([...attempts.slice(0, -1), settledAttempt]), inline?.canonicalJson ?? null, artifact?.artifactId ?? null, outputDigest, inline?.mediaType ?? artifact?.mediaType ?? null, inline === undefined ? artifact?.size ?? null : Buffer.byteLength(inline.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId, stored.model_attempts_json);
   return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
 };

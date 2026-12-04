@@ -94,6 +94,7 @@ export const plannedTableNames = [
   "webhook_routes",
   "webhook_deliveries",
   "model_route_affinity",
+  "model_prices",
 ] as const;
 
 const defaultDataDirectory = (): string =>

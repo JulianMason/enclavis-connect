@@ -81,9 +81,14 @@ const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined
   copy(usage.total_tokens ?? usage.totalTokenCount, "totalTokens");
   // DeepSeek names its cache reads prompt_cache_hit_tokens and Kimi a top level cached_tokens.
   copy(cacheRead ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cachedContentTokenCount, "cacheReadTokens");
-  copy(cacheWrite ?? detail("prompt_tokens_details", "cache_write_tokens"), "cacheWriteTokens");
+  copy(cacheWrite ?? detail("prompt_tokens_details", "cache_write_tokens") ?? detail("input_tokens_details", "cache_write_tokens"), "cacheWriteTokens");
+  // The part of the writes held longer, which costs more: Anthropic's 1 hour and OpenAI's 12 hour cache.
+  const writes = detail("input_tokens_details", "cache_write_tokens_details");
+  copy(detail("cache_creation", "ephemeral_1h_input_tokens") ?? (isWireObject(writes) ? writes.ttl_12h_tokens : undefined), "cacheWriteLongTokens");
   copy(detail("output_tokens_details", "reasoning_tokens") ?? detail("completion_tokens_details", "reasoning_tokens") ?? usage.thoughtsTokenCount, "reasoningTokens");
-  copy(usage.cost_usd, "costUsd");
+  // OpenRouter and OpenCode report dollars as cost; xAI reports ticks, 10^10 to the dollar, or nano dollars.
+  const scaled = (source: WireValue | undefined, perDollar: number): number | undefined => isWireNumber(source) ? source / perDollar : undefined;
+  copy(usage.cost_usd ?? usage.cost ?? scaled(usage.cost_in_usd_ticks, 1e10) ?? scaled(usage.cost_in_nano_usd, 1e9), "costUsd");
   return Object.keys(result).length === 0 ? undefined : result;
 };
 
