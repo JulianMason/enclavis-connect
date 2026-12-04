@@ -9,6 +9,7 @@ import { ensureEnclavisChatCaller, releaseEnclavisChatCaller } from "../../agent
 import { trustOn } from "../../trust/trust-settings.js";
 import { policyForToolRecipe } from "../../catalogue/tool-policy.js";
 import { listCatalogueTools } from "../../persistence/tool-connection-store.js";
+import type { BackgroundClock } from "../../background-clock.js";
 import type { CatalogueServeHandlerV1, RemoteChannel } from "./remote-channel.js";
 
 /**
@@ -23,6 +24,7 @@ export interface CatalogueServeOptions {
   readonly artifacts: ArtifactStore;
   readonly channel: RemoteChannel;
   readonly accountReady: () => boolean;
+  readonly clock: BackgroundClock;
 }
 
 const defaultBudgetMs = 60_000;
@@ -157,7 +159,6 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
     if (!on) { lease?.(); lease = undefined; return; }
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); }
   };
-  const ticker = setInterval(tick, tickMs); ticker.unref();
-  tick();
-  return { serve, close: () => { closed = true; clearInterval(ticker); lease?.(); lease = undefined; } };
+  options.clock.every({ name: "catalogue_serve_tick_failed", everyMs: tickMs, now: true, run: tick });
+  return { serve, close: () => { closed = true; lease?.(); lease = undefined; } };
 };

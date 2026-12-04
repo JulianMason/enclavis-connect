@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import type { BackgroundClock } from "../background-clock.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { forgetInherited, inheritTrust } from "./trust-settings.js";
 
@@ -120,10 +121,6 @@ export const followHarnessSettings = (db: DatabaseSync): void => {
 };
 
 /** Follows at start, then checks every two seconds, which also catches a new attach. */
-export const startFollowingHarnessSettings = (db: DatabaseSync): (() => void) => {
-  const follow = (): void => { try { followHarnessSettings(db); } catch (error) { console.error(JSON.stringify({ event: "harness_settings_unread", message: error instanceof Error ? error.message : String(error) })); } };
-  follow();
-  const timer = setInterval(follow, 2_000);
-  timer.unref();
-  return () => clearInterval(timer);
+export const startFollowingHarnessSettings = (clock: BackgroundClock, db: DatabaseSync): void => {
+  clock.every({ name: "harness_settings_unread", everyMs: 2_000, now: true, run: () => followHarnessSettings(db) });
 };

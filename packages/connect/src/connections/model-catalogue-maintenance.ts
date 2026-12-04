@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { BackgroundClock } from "../internal/background-clock.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
@@ -78,25 +79,21 @@ const whyNotChecked = async (label: string, on: boolean): Promise<Pick<Connectio
  * Rereads what each connected model upstream serves, so a model the provider adds or retires shows up without the owner removing and adding it again.
  * A pass that recorded any check tells a waiting window once, at its end, since each check moves the time the window shows.
  */
-const startModelCatalogueMaintenance = (parts: ModelCheckParts, intervalMs: number): void => {
-  let running = false;
+const startModelCatalogueMaintenance = (clock: BackgroundClock, parts: ModelCheckParts, intervalMs: number): void => {
   const run = async (): Promise<void> => {
-    if (running) return;
-    running = true;
     let recorded = false;
     try {
       for (const row of listModelConnections(parts.database)) {
         if (!row.enabled || row.lifecycleState !== "connected" || checkRunning(parts.database, row.connectionId)) continue;
         try { if (await checkAlone(parts.database, row.connectionId, () => checkModelConnection(parts, row)) !== "not_checked") recorded = true; } catch { /* this connection keeps its last complete list until the next pass */ }
       }
-    } finally { running = false; if (recorded) projectionChanged(parts.database); }
+    } finally { if (recorded) projectionChanged(parts.database); }
   };
-  void run().catch(() => undefined);
-  setInterval(() => { void run().catch(() => undefined); }, intervalMs).unref();
+  clock.every({ name: "model_catalogue_refresh_failed", everyMs: intervalMs, now: true, quiet: true, run });
 };
 
 /** Starts both upkeep passes for accepted connections at the same cadence. */
-export const startConnectionMaintenance = (options: Parameters<typeof startToolSourceMaintenance>[0] & Parameters<typeof startModelCatalogueMaintenance>[0], intervalMs: number): void => {
-  startToolSourceMaintenance(options, intervalMs);
-  startModelCatalogueMaintenance(options, intervalMs);
+export const startConnectionMaintenance = (clock: BackgroundClock, options: Parameters<typeof startToolSourceMaintenance>[1] & Parameters<typeof startModelCatalogueMaintenance>[1], intervalMs: number): void => {
+  startToolSourceMaintenance(clock, options, intervalMs);
+  startModelCatalogueMaintenance(clock, options, intervalMs);
 };

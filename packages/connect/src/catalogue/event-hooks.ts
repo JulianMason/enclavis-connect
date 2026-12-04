@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { BackgroundClock } from "../internal/background-clock.js";
 import type { EventDeliveryV1, EventHookChangeV1, EventHookNameV1, EventHooksReadV1 } from "../contracts/built-tool-types.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { addDelivery, addEventHook, dueDeliveries, moveEventHook, removeEventHook, settleDelivery, waitingFloor, type DueDelivery } from "../internal/persistence/event-hook-store.js";
@@ -73,7 +74,7 @@ export const changeEventHook = async (database: DatabaseSync, credentials: Crede
  * Connect's own go to harness subscriptions the same way, with the
  * subscription's id in x-mcp-subscription-id as Executor sends it.
  */
-export const startEventSender = (database: DatabaseSync, credentials: CredentialStore): (() => Promise<void>) => {
+export const startEventSender = (clock: BackgroundClock, database: DatabaseSync, credentials: CredentialStore): void => {
   let since = new Date(Date.now() - 300_000).toISOString();
   const sending = new Map<number, Promise<void>>();
   let floor = 0;
@@ -118,20 +119,16 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
     if (settleDelivery(database, row, error === undefined ? "delivered" : gaveUp ? "failed" : "waiting", status ?? null, error ?? null, next, at())) projectionChanged(database);
   };
   const tick = (): void => {
-    try {
-      const now = Date.now();
-      queue(now);
-      router.tick(now);
-      ending ??= endExpiredSubscriptions(database, credentials, now).catch((cause: unknown) => console.error(JSON.stringify({ event: "subscription_end_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => { ending = undefined; });
-      const iso = new Date(now).toISOString();
-      floor = waitingFloor(database, floor);
-      const due = dueDeliveries(database, floor, iso);
-      for (const row of due.filter((item) => !sending.has(item.delivery_id))) {
-        sending.set(row.delivery_id, send(row).catch((cause: unknown) => console.error(JSON.stringify({ event: "event_delivery_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => sending.delete(row.delivery_id)));
-      }
-    } catch (error) { console.error(JSON.stringify({ event: "event_tick_failed", message: error instanceof Error ? error.message : String(error) })); }
+    const now = Date.now();
+    queue(now);
+    router.tick(now);
+    ending ??= endExpiredSubscriptions(database, credentials, now).catch((cause: unknown) => console.error(JSON.stringify({ event: "subscription_end_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => { ending = undefined; });
+    const iso = new Date(now).toISOString();
+    floor = waitingFloor(database, floor);
+    const due = dueDeliveries(database, floor, iso);
+    for (const row of due.filter((item) => !sending.has(item.delivery_id))) {
+      sending.set(row.delivery_id, send(row).catch((cause: unknown) => console.error(JSON.stringify({ event: "event_delivery_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => sending.delete(row.delivery_id)));
+    }
   };
-  const timer = setInterval(tick, 1_000);
-  timer.unref();
-  return async () => { clearInterval(timer); router.stop(); await Promise.all([ending, ...sending.values()]); };
+  clock.every({ name: "event_tick_failed", everyMs: 1_000, run: tick, stop: () => { router.stop(); return Promise.all([ending, ...sending.values()]); } });
 };

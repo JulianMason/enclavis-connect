@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { BackgroundClock } from "../internal/background-clock.js";
 import { EMPTY_CONNECTIONS } from "../contracts/empty.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { Connections } from "./index.js";
@@ -146,8 +147,8 @@ export interface LocalConnectionsOptions {
   readonly executableIntegrations?: ExecutableIntegrationRegistrationMap;
   /** Throws when the open database is no longer the file at the configured path. */
   readonly verifyDatabaseIdentity?: () => void;
-  /** Private cadence for full source revalidation; production uses five minutes. */
-  readonly sourceRefreshMs?: number;
+  /** Private cadence for full source revalidation on the host's clock; production uses five minutes. */
+  readonly sourceRefresh?: { readonly clock: BackgroundClock; readonly everyMs: number };
   /** Immutable local owner for MCP App resources discovered from a source. */
   readonly artifacts?: ArtifactStore;
   readonly now?: () => Date;
@@ -180,7 +181,7 @@ export const createLocalConnections = ({
   protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() }),
   executableIntegrations,
   verifyDatabaseIdentity = () => undefined,
-  sourceRefreshMs,
+  sourceRefresh,
   artifacts,
   now = () => new Date(),
   newId = randomUUID,
@@ -189,7 +190,7 @@ export const createLocalConnections = ({
   // even once the plan is closed. Kept a while and only so many, like the answers of closed plans.
   const reauthorizations = createExpiringMap<string>(30 * 60_000, 512);
   const maintenanceParts = { database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now };
-  if (sourceRefreshMs !== undefined) startConnectionMaintenance(maintenanceParts, sourceRefreshMs);
+  if (sourceRefresh !== undefined) startConnectionMaintenance(sourceRefresh.clock, maintenanceParts, sourceRefresh.everyMs);
   const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : profile === "claude_subscription" ? "http://localhost:54545/callback" : oauthRedirectUri ?? "";
 
   const currentState = (): AuthorityState => readAuthorityState(database);
