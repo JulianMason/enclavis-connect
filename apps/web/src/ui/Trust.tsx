@@ -115,7 +115,7 @@ export function Amount({ setting, value, label, said, onSave, act, quiet }: { se
 const SECTIONS: readonly (readonly [string, readonly string[]])[] = [
   ["Approvals", ["ask_changes", "ask_deletes", "touch_id", "press_for_yes", "approve_from_notification"]],
   ["Sending", ["hold_sends", "hold_time"]],
-  ["Built tools", ["review_built_tools", "end_allow_on_change", "ask_scheduled_runs", "confirm_triggers", "window_for_power", "webhooks_from_internet", "code_mode_changes"]],
+  ["Built tools", ["review_built_tools", "end_allow_on_change", "ask_scheduled_runs", "confirm_triggers", "window_for_power", "webhooks_from_internet", "code_mode_changes", "code_surface"]],
   ["Connections", ["ask_to_connect"]],
   ["Enclavis chat", ["enclavis_chat_reads"]],
   ["Limits", []],
@@ -170,7 +170,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
     const from = !choice.mine && scope !== "home" && choice.said !== "Same as every harness." ? choice.said : undefined;
     return (
       <div key={setting.key} className="set wrap" data-find={`trust:${setting.key}`}>
-        <span>{setting.label}</span>
+        <span>{setting.label}{setting.help === undefined ? null : <small>{setting.help}</small>}</span>
         {setting.kind === "switch"
           ? <Switch
             checked={choice.value === true} aria-label={`${setting.label} for ${label}`}
