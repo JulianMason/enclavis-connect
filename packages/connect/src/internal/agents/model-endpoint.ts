@@ -40,7 +40,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // Counted here, before a single byte of the body is read. A caller who
     // opens more requests than this endpoint will serve is told so straight
     // away rather than after Connect has held a megabyte for each of them.
-    if (reading >= maximumRequestsAtOnce) { send(response, 503, failure("Connect is reading as many requests as it can. Ask again in a moment.", "too_many_calls")); return; }
+    if (reading >= maximumRequestsAtOnce) { send(response, 503, failure("Connect is reading as many requests as it can. Ask again in a moment.", "too_many_calls"), { "retry-after": "1" }); return; }
     reading += 1;
     let requestFinished = false;
     let responseFinished = false;

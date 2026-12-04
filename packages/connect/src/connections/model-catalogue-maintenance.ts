@@ -19,11 +19,11 @@ type ModelCheckParts = { readonly database: DatabaseSync; readonly credentials: 
  * changed list as one revisioned write, and records when Connect asked. A
  * provider that does not answer keeps its last complete list.
  */
-export const checkModelConnection = async ({ database, credentials, oauth, probe, now }: ModelCheckParts, row: ModelConnectionRow): Promise<ConnectionCheckOutcome> => {
+export const checkModelConnection = async ({ database, credentials, oauth, probe, now }: ModelCheckParts, row: ModelConnectionRow, earlyMs?: number): Promise<ConnectionCheckOutcome> => {
   const checked = (outcome: ConnectionCheckOutcome): ConnectionCheckOutcome => { if (outcome !== "not_checked") recordConnectionCheck(database, row.connectionId, now().toISOString(), outcome); return outcome; };
   if (isOAuthAccountLabel(row.accountLabel) && row.credentialLocator !== undefined) {
     if (oauth === undefined) return "not_checked";
-    const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator } }).catch(() => undefined);
+    const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator }, ...(earlyMs === undefined ? {} : { earlyMs }) }).catch(() => undefined);
     // Only a refresh the provider refused says the sign in is gone. A refresh sent with no answer
     // is a provider that did not answer; a grant Connect could not read sent nothing.
     if (maintained === undefined) return "not_checked";
@@ -80,12 +80,14 @@ const whyNotChecked = async (label: string, on: boolean): Promise<Pick<Connectio
  * A pass that recorded any check tells a waiting window once, at its end, since each check moves the time the window shows.
  */
 const startModelCatalogueMaintenance = (clock: BackgroundClock, parts: ModelCheckParts, intervalMs: number): void => {
+  // Two passes ahead, so a renewal that fails once is tried again before the sign in runs out and no call waits on it.
+  const earlyMs = 2 * intervalMs;
   const run = async (): Promise<void> => {
     let recorded = false;
     try {
       for (const row of listModelConnections(parts.database)) {
         if (!row.enabled || row.lifecycleState !== "connected" || checkRunning(parts.database, row.connectionId)) continue;
-        try { if (await checkAlone(parts.database, row.connectionId, () => checkModelConnection(parts, row)) !== "not_checked") recorded = true; } catch { /* this connection keeps its last complete list until the next pass */ }
+        try { if (await checkAlone(parts.database, row.connectionId, () => checkModelConnection(parts, row, earlyMs)) !== "not_checked") recorded = true; } catch { /* this connection keeps its last complete list until the next pass */ }
       }
     } finally { if (recorded) projectionChanged(parts.database); }
   };
