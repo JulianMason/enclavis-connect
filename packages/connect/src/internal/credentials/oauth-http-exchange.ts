@@ -4,7 +4,7 @@ import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operations.js";
 
 /** The error codes with which a provider says this grant has ended (RFC 6749 5.2 invalid_grant, and the aliases some services use). */
-const grantEndedCodes = new Set(["invalid_grant", "refresh_token_already_used", "bad_refresh_token", "invalid_refresh_token", "token_expired"]);
+const grantEndedCodes = new Set(["invalid_grant", "refresh_token_already_used", "bad_refresh_token", "invalid_refresh_token", "token_expired", "token_revoked"]);
 
 /** An OAuth endpoint answered, so the request's effect is known even if it failed. Only a grant ended answer below 500 ends the grant. */
 export class KnownOAuthExchangeFailure extends Error {
@@ -112,9 +112,13 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
     const words = providerWords(response.body);
     throw new KnownOAuthExchangeFailure(words === undefined ? `The token address refused the ${request.clientAuthentication === "jwt_bearer" ? "service account key" : "client ID and secret"} (HTTP ${response.status}).` : `The token address said ${words.replace(/[.!]?$/, ".")}`);
   }
-  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(`OAuth token endpoint rejected the ${request.kind === "authorization_code" ? "authorization code" : request.kind === "device_code" ? "device code" : "refresh token"}`, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""), errorCode(response.body));
+  const rejected = `OAuth token endpoint rejected the ${request.kind === "authorization_code" ? "authorization code" : request.kind === "device_code" ? "device code" : "refresh token"}`;
+  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(rejected, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""), errorCode(response.body));
   let body: Record<string, unknown>;
   try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("OAuth token endpoint returned invalid JSON"); }
+  // Slack answers a refusal with HTTP 200, "ok": false and its error code, so that answer is read as the refusal it is.
+  const refused = body.ok === false && typeof body.error === "string" ? body.error.toLowerCase() : undefined;
+  if (refused !== undefined) throw new KnownOAuthExchangeFailure(rejected, grantEndedCodes.has(refused), refused);
   const accessToken = body[accessField];
   const refreshToken = body[refreshField];
   if (typeof accessToken !== "string" || accessToken.length === 0) throw new KnownOAuthExchangeFailure("OAuth token endpoint did not return an access token");

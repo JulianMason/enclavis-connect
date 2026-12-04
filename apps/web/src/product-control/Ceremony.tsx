@@ -299,7 +299,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [keyFile, setKeyFile] = useState(EMPTY_SERVICE_ACCOUNT);
   const [own, setOwn] = useState<OwnClient | null>(null);
   const savedApp = intent.kind === "reauthorize" ? connections?.toolSources.find((row) => row.connectionId === intent.connectionId)?.detail?.ownClient?.clientId : undefined;
-  useEffect(() => setOwn(savedApp ? { saved: savedApp, clientId: savedApp, clientSecret: "" } : null), [intent, savedApp]);
+  useEffect(() => setOwn(savedApp ? { clientId: savedApp, clientSecret: "" } : null), [intent, savedApp]);
   const [more, setMore] = useState(false);
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});

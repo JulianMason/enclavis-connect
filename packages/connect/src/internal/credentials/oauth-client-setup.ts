@@ -1,22 +1,28 @@
 import type { OAuthClientSetupV1 } from "../../contracts/types.js";
 
-/** The user scopes Slack's hosted MCP server serves, as in the app manifest Slack documents for it. */
-const slackMcpUserScopes = ["search:read.public", "search:read.private", "search:read.mpim", "search:read.im", "search:read.files", "search:read.users", "chat:write", "channels:history", "groups:history", "mpim:history", "im:history", "canvases:read", "canvases:write", "users:read", "users:read.email", "reactions:write", "reactions:read", "emoji:read", "files:read", "channels:write", "groups:write", "im:write", "mpim:write", "channels:read", "groups:read", "mpim:read"];
+/**
+ * The user scopes Slack's hosted MCP server lists in its metadata, as read on 2026-12-04. The manifest takes the
+ * scopes the server lists when Connect has read them; this list stands in only when it has not.
+ */
+const slackMcpUserScopes = ["canvases:read", "canvases:write", "channels:history", "channels:read", "channels:write", "chat:write", "emoji:read", "files:read", "files:write", "groups:history", "groups:read", "groups:write", "im:history", "im:read", "im:write", "lists:read", "lists:write", "mpim:history", "mpim:read", "mpim:write", "reactions:read", "reactions:write", "search:read.files", "search:read.im", "search:read.mpim", "search:read.private", "search:read.public", "search:read.users", "users:read", "users:read.email"];
 
-/** Slack makes a ready app from a manifest in the link: this callback, these user scopes, and MCP access on. */
-export const slackAppAddress = (callback: string): string => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({
+/**
+ * Slack makes a ready app from a manifest in the link: this callback, these user scopes, MCP access on, and PKCE on,
+ * which Slack needs before it takes a callback on localhost. PKCE makes the app a public client for good.
+ */
+export const slackAppAddress = (callback: string, scopes: readonly string[] = []): string => `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify({
   display_information: { name: "Enclavis Connect" },
-  oauth_config: { redirect_urls: [callback], scopes: { user: slackMcpUserScopes } },
+  oauth_config: { redirect_urls: [callback], scopes: { user: scopes.length > 0 ? scopes : slackMcpUserScopes }, pkce_enabled: true },
   settings: { org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false, is_mcp_enabled: true },
 }))}`;
 
 const hostOf = (address: string | undefined): string | undefined => { try { return address === undefined ? undefined : new URL(address).hostname.toLowerCase(); } catch { return undefined; } };
 const under = (host: string, domain: string): boolean => host === domain || host.endsWith(`.${domain}`);
 
-/** What the owner needs to register their own app, picked by the provider any of these addresses belongs to. */
-export const clientSetupFor = (addresses: readonly (string | undefined)[], host: string, callback: string): OAuthClientSetupV1 => {
+/** What the owner needs to register their own app, picked by the provider any of these addresses belongs to, with the scopes the sign in asks for. */
+export const clientSetupFor = (addresses: readonly (string | undefined)[], host: string, callback: string, scopes: readonly string[]): OAuthClientSetupV1 => {
   const hosts = addresses.map(hostOf).filter((value): value is string => value !== undefined);
-  if (hosts.some((value) => under(value, "slack.com"))) return { guide: "slack", host, callback, createAddress: slackAppAddress(callback) };
+  if (hosts.some((value) => under(value, "slack.com"))) return { guide: "slack", host, callback, createAddress: slackAppAddress(callback, scopes) };
   if (hosts.some((value) => under(value, "google.com") || under(value, "googleapis.com"))) return { guide: "google", host, callback, createAddress: "https://console.cloud.google.com/apis/credentials/oauthclient" };
   return { guide: "other", host, callback };
 };
