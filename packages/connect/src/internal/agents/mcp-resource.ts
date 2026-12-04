@@ -7,7 +7,7 @@ import { proposalFrom } from "../../catalogue/built-tools.js";
 import { missingText, type LocatedToolV1 } from "../../catalogue/tool-path.js";
 import { TOOL_API, TOOL_APPS } from "./tool-apps-guidance.js";
 import { supportedProtocolVersions } from "../upstream/mcp-client.js";
-import { connectNotice } from "./connect-notice.js";
+import { connectNotice, type ToolSurface } from "./connect-notice.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -186,6 +186,21 @@ const catalogueTools = [
   { name: "artifact_delete", description: "Tombstone an artifact so its link stops serving bytes.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
 ] as const;
 
+/**
+ * The `code` surface: the five tools a harness sees when the person chose code
+ * mode only for it. Every other Connect tool runs inside an execute program:
+ * a tool call as catalogue.invoke, the rest as catalogue.tool({ name, input }).
+ */
+const codeSurface: ReadonlySet<string> = new Set(["search", "describe", "execute", "whoami", "ask_to_connect"]);
+const runsAsInvoke: ReadonlySet<string> = new Set(["invoke", "call"]);
+const insideExecute = catalogueTools.filter((tool) => !codeSurface.has(tool.name) && !runsAsInvoke.has(tool.name));
+const hiddenHere = (name: string): string =>
+  `${name} is not offered here. Do this work inside one execute program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
+const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool runs again on a resume, as credentials and fetch do.`;
+const listed = (surface: ToolSurface, searchKinds: string) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name)))
+  .map((tool) => tool.name === "search" ? { ...tool, description: `${surface === "code" ? tool.description.replace("that describe, invoke and call take.", "that describe and catalogue.invoke inside execute take.") : tool.description} ${searchKinds}` }
+    : surface === "code" && tool.name === "execute" ? { ...tool, description: `${tool.description} ${codeExecute}` } : tool);
+
 const asAddress = (value: unknown): ResourceAddressV1 | undefined => {
   const address = asRecord(value);
   if (address === undefined || address.schema !== "ResourceAddressV1" || (address.authorityId !== "local" && address.authorityId !== "enclavis") || typeof address.connectionId !== "string" || typeof address.connectionGeneration !== "number" || !Number.isSafeInteger(address.connectionGeneration) || (address.resourceKind !== "model" && address.resourceKind !== "tool") || typeof address.operationKey !== "string") return undefined;
@@ -261,7 +276,7 @@ const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { rea
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, surface: ToolSurface = "full"): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -274,7 +289,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     const asked = params.protocolVersion;
     const protocolVersion = negotiatedVersion(asked);
     // Connect holds no stream open, so it cannot send tools/list_changed; a new session reads what changed.
-    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? []);
+    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface);
     return result(id, { protocolVersion, capabilities: { tools: { listChanged: false }, events: {} }, serverInfo: { name: serverName, version: serverVersion }, instructions });
   }
   // A notification carries no identifier and expects no answer.
@@ -299,8 +314,8 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
   }
 
   if (method === "tools/list") {
-    const { searchKinds } = connectNotice(await catalogue.reach?.(attachmentId) ?? []);
-    return result(id, { tools: catalogueTools.map((tool) => tool.name === "search" ? { ...tool, description: `${tool.description} ${searchKinds}` } : tool), nextCursor: undefined });
+    const { searchKinds } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface);
+    return result(id, { tools: listed(surface, searchKinds), nextCursor: undefined });
   }
 
   // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
@@ -365,6 +380,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
     if (given === undefined) return error(id, -32602, "The arguments must be an object.");
     const arguments_ = withoutEmptyOptionals(asked, given);
+    if (surface === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked));
     if (asked.startsWith("artifact_")) {
       const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;
       const bytes = artifactBytes(arguments_);
@@ -451,6 +467,8 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
           missing: read.flatMap(({ path, found }) => found?.status === "missing" ? [{ path, ...notFound(found) }] : []),
         });
       }
+      const own = surface === "code" ? insideExecute.find((tool) => tool.name === arguments_.path) : undefined;
+      if (own !== undefined) return content(id, { name: own.name, description: own.description, inputSchema: own.inputSchema, callAs: `catalogue.tool({ name: "${own.name}", input }) inside execute` });
       const found = await locate(arguments_.path, arguments_.address, arguments_.catalogueRevision);
       if (found === undefined) return error(id, -32602, "Name a tool by its path from search.");
       return found.status === "found" ? content(id, await catalogue.describe(found.address, found.catalogueRevision, attachmentId)) : content(id, notFound(found), true);
@@ -475,4 +493,22 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
   }
 
   return error(id, -32601, `Connect does not answer ${method}.`);
+};
+
+/**
+ * catalogue.tool({ name, input }) inside an execute program: one of Connect's
+ * own tools, answered exactly as a direct call to it is. A tool call runs as
+ * catalogue.invoke instead, so it stays a child of the program it belongs to.
+ */
+export const answerInsideExecute = async (catalogue: Catalogue, artifacts: ArtifactStore | undefined, attachmentId: string, asked: unknown, budgetMs: number): Promise<unknown> => {
+  const refusal = (text: string): Error => Object.assign(new Error(text), { name: "ConnectRefusal" });
+  const given = asRecord(asked);
+  const name = given?.name;
+  if (typeof name !== "string" || !insideExecute.some((tool) => tool.name === name)) throw refusal(`catalogue.tool takes { name, input }, where name is one of ${insideExecute.map((tool) => tool.name).join(", ")}. Call a tool with catalogue.invoke({ path, input }).`);
+  const answer = await answerMcpMessage(catalogue, new Map(), attachmentId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: given?.input ?? {} } }, budgetMs, undefined, artifacts);
+  const value = asRecord(answer.value);
+  const answered = asRecord(value?.result);
+  if (answered === undefined) throw refusal(String(asRecord(value?.error)?.message ?? `${name} did not answer.`));
+  if (answered.structuredContent !== undefined) return answered.structuredContent;
+  throw refusal(String(asRecord(Array.isArray(answered.content) ? answered.content[0] : undefined)?.text ?? `${name} did not answer.`));
 };

@@ -7,6 +7,7 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { markConnectionCheck } from "../persistence/invocation-store.js";
 import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
+import { trustOn } from "../trust/trust-settings.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
@@ -188,6 +189,10 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
         stream.elicit,
         async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped),
         mcpSessionOf(request.headers["mcp-session-id"]),
+        // Code mode only, when the person chose it for this harness. Attaching keeps every tool, since its check calls invoke,
+        // and so does a harness whose code mode may only read: the changes it may make directly must stay reachable.
+        attachment?.lifecycleState !== "staging" && trustOn(database, "code_surface", { agentId: principal.agentId })
+          && trustOn(database, "code_mode_changes", { agentId: principal.agentId }) ? "code" : "full",
       );
     } catch {
       // A malformed source result or a local implementation fault must not

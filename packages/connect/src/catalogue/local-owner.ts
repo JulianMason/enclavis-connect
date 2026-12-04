@@ -84,6 +84,8 @@ export interface LocalCatalogueOptions {
   readonly egress?: CredentialEgress;
   /** Late-bound aggregate used only by Conductor callbacks after composition completes. */
   readonly authorityCatalogue?: () => Catalogue;
+  /** Behind code mode's `catalogue.tool({ name, input })`: one of Connect's own tools, answered as a direct call; absent means it is not offered. */
+  readonly connectTool?: (attachmentId: string, input: unknown, budgetMs: number) => Promise<unknown>;
 }
 
 /** The largest answer this build can hand back whole, as canonical JSON. */
@@ -95,7 +97,7 @@ const searchPageSize = 50;
 
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
 const loadConductor = (): Promise<ConductorRuntime> => loadConductorRuntime();
-export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue, connectTool }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
@@ -583,6 +585,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         ...http,
         propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
         proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),
+        ...(connectTool === undefined ? {} : { tool: async (input: unknown) => await connectTool(request.attachmentId, input, Math.max(1, deadline - Date.now())) }),
         search: async (input) => {
           const record = asRecord(input);
           const query = decodeConductorSearchQuery(record);
