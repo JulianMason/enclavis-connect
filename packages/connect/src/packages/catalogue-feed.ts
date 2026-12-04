@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isSea } from "node:sea";
 import type { PackageSourceCandidateDescriptorV1 } from "../contracts/types.js";
+import type { BackgroundClock } from "../internal/background-clock.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { writePrivateFile } from "../internal/persistence/private-file.js";
 import { sendOutbound } from "../internal/upstream/http-request.js";
@@ -120,7 +121,7 @@ export const catalogueFeed = (now = Date.now()): { readonly sequence: number; re
 };
 
 /** Fetches the feed now and then every 5 minutes. A refusal, 404, 503 or a lost network keeps the last good document. */
-export const startCatalogueFeed = (deployment: string): (() => void) => {
+export const startCatalogueFeed = (clock: BackgroundClock, deployment: string): void => {
   const fetchOnce = async (): Promise<void> => {
     const etag = heldFeed()?.etag;
     let outcome: string;
@@ -130,7 +131,5 @@ export const startCatalogueFeed = (deployment: string): (() => void) => {
     } catch { outcome = "unreachable"; }
     console.error(JSON.stringify({ event: "catalogue_feed", outcome, sequence: heldFeed()?.feed.sequence ?? 0 }));
   };
-  void fetchOnce();
-  const timer = setInterval(() => void fetchOnce(), 5 * 60_000).unref();
-  return () => clearInterval(timer);
+  clock.every({ name: "catalogue_feed_failed", everyMs: 5 * 60_000, now: true, run: fetchOnce });
 };

@@ -91,6 +91,7 @@ import { recoverAttachSkills } from "../control/attach-skills.js";
 import { projectToolCallLog } from "../projection/tool-call-log.js";
 import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { createHostLifetime } from "./host-lifetime.js";
+import { createBackgroundClock } from "../background-clock.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -162,9 +163,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
   const lifetime = createHostLifetime();
+  const clock = createBackgroundClock();
   boundServiceLogs();
-  const serviceLogs = setInterval(boundServiceLogs, 60 * 60_000).unref();
-  lifetime.own("service logs", () => clearInterval(serviceLogs));
   let agent: ModelEndpoint | undefined;
   let enclavis: EnclavisAuthorityAdapter | undefined;
   try {
@@ -218,7 +218,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       protocolRegistry,
       artifacts,
       verifyDatabaseIdentity: () => database.verifyIdentity(),
-      sourceRefreshMs: 5 * 60 * 1000,
+      sourceRefresh: { clock, everyMs: 5 * 60 * 1000 },
     });
     let authorityCatalogue: Catalogue | undefined;
     const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
@@ -334,12 +334,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     if (interrupted > 0) console.error(`Connect stopped while ${interrupted === 1 ? "one call was" : `${interrupted} calls were`} running. Check whether ${interrupted === 1 ? "it" : "they"} finished before running ${interrupted === 1 ? "it" : "them"} again.`);
     // Schedules start after the restart settled, so a run never meets a call the restart is still closing.
     relabelBuiltTools(database.database, new Date().toISOString());
-    lifetime.own("schedules", startScheduleRunner(database.database, localCatalogue));
-    if (hosted !== undefined) lifetime.own("catalogue feed", startCatalogueFeed(hosted.deployment));
-    lifetime.own("event sender", startEventSender(database.database, credentials));
-    lifetime.own("telemetry export", await startTelemetryExport(database.database, credentials));
+    lifetime.own("background jobs", clock.stop);
+    clock.every({ name: "service_logs_failed", everyMs: 60 * 60_000, run: boundServiceLogs });
+    startScheduleRunner(clock, database.database, localCatalogue);
+    if (hosted !== undefined) startCatalogueFeed(clock, hosted.deployment);
+    startEventSender(clock, database.database, credentials);
+    await startTelemetryExport(clock, database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.
-    lifetime.own("harness settings", startFollowingHarnessSettings(database.database));
+    startFollowingHarnessSettings(clock, database.database);
     await packages.reconcile?.();
     // An attach approved before the stop still owes its harness the Skills it named.
     await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
@@ -349,9 +351,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue);
     lifetime.own("browser server", () => startedBrowser.close());
-    enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
-    enclavis?.startCatalogueServe({ database: database.database, catalogue: localCatalogue, artifacts });
-    enclavis?.startWebhooks({ database: database.database, credentials });
+    enclavis?.startRoomWake({ clock, installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
+    enclavis?.startCatalogueServe({ clock, database: database.database, catalogue: localCatalogue, artifacts });
+    enclavis?.startWebhooks({ clock, database: database.database, credentials });
     const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
     lifetime.own("control server", () => startedControl.close());
     lifetime.own("grants", () => grants.revokeAll());

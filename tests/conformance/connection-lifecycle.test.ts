@@ -12,6 +12,7 @@ import { createProtocolRegistry } from "../../packages/connect/src/internal/prot
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createToolSourceMaintenance } from "../../packages/connect/src/connections/tool-source-maintenance.js";
 import { currentAuthorityRevision } from "../../packages/connect/src/internal/persistence/authority-revision.js";
+import { createBackgroundClock } from "../../packages/connect/src/internal/background-clock.js";
 import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
 import { readMcpAppArtifact } from "../../packages/connect/src/internal/artifacts/mcp-app.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -665,15 +666,16 @@ describe("the injected protocol registry", () => {
       }
       throw new Error(message);
     };
+    const clock = createBackgroundClock();
     try {
       const first = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols });
       const plan = readyPlan(await first.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://api.example/openapi.json", credential: { kind: "none" } }));
       await expect(first.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
       reachable = false;
-      restarted = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols, sourceRefreshMs: 60_000 });
+      restarted = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols, sourceRefresh: { clock, everyMs: 60_000 } });
       await eventually("a persisted unreachable source was not revalidated promptly after restart");
       expect(listCatalogueTools(database.database).map((tool) => tool.operationKey)).toEqual(["read"]);
-    } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+    } finally { await clock.stop(); database.close(); rmSync(directory, { recursive: true, force: true }); }
   });
 
   it("keeps the last complete source while unavailable, then atomically publishes a changed revision", async () => {
@@ -693,8 +695,9 @@ describe("the injected protocol registry", () => {
       while (Date.now() < deadline) { const found = await action(); if (found !== undefined) return found; await new Promise((resolve) => setTimeout(resolve, 5)); }
       throw new Error(message);
     };
+    const clock = createBackgroundClock();
     try {
-      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols, sourceRefreshMs: 5 });
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols, sourceRefresh: { clock, everyMs: 5 } });
       const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://api.example/openapi.json", credential: { kind: "none" } }));
       await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
       const originalRevision = currentAuthorityRevision(database.database);
@@ -712,7 +715,7 @@ describe("the injected protocol registry", () => {
       expect(listToolConnections(database.database)[0]).toMatchObject({ connectionId: source.connectionId, generation: source.generation, lifecycleState: "connected" });
       expect(listCatalogueTools(database.database).map((tool) => tool.operationKey)).toEqual(["after"]);
       await expect(catalogue.search({ resourceKind: "tool" })).resolves.toMatchObject({ status: "ready", items: [{ address: { operationKey: "after" } }] });
-    } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+    } finally { await clock.stop(); database.close(); rmSync(directory, { recursive: true, force: true }); }
   });
 
   it("lets Connections own an OpenAPI-shaped source lifecycle while the adapter only discovers operations", async () => {

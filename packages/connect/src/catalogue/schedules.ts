@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { BackgroundClock } from "../internal/background-clock.js";
 import type { ScheduleChangeV1, ScheduleTimetableV1 } from "../contracts/built-tool-types.js";
 import { actionWords, refusalForPerson, toolWords, type RunFixV1 } from "../contracts/operation-label.js";
 import { agentDisplayName } from "../internal/agents/agent-adapter.js";
@@ -85,7 +86,7 @@ const withdrawWaiting = (database: DatabaseSync, run: OpenScheduleRun, invocatio
  * to: scope, Toolkit, approval, Always allow and Hold all apply unchanged.
  * Run state is read back from the invocation ledger, so a restart loses none.
  */
-export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogue, "invoke">): (() => Promise<void>) => {
+export const startScheduleRunner = (clock: BackgroundClock, database: DatabaseSync, owner: Pick<Catalogue, "invoke">): void => {
   const runs = new Set<Promise<void>>();
   // A run that began before this runner did and never reached the ledger cannot reach it now.
   const runnerStartedAt = Date.now();
@@ -172,40 +173,36 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
   };
   const openState = (): string => openScheduleRuns(database).map((run) => `${run.runId}:${run.result}`).join(",");
   const tick = (): void => {
-    try {
-      const now = Date.now();
-      const at = new Date(now).toISOString();
-      const before = openState();
-      for (const run of openScheduleRuns(database)) reconcile(run, now, at);
-      if (expireApprovals(database, at) > 0) projectionChanged(database);
-      let started = false;
-      for (const schedule of dueSchedules(database, at)) {
-        const slot = schedule.nextAt!;
-        if (schedule.when.kind === "webhook" || schedule.when.kind === "event") {
-          // One call at a time, oldest first; the rest wait for the run before them to finish.
-          if (openScheduleRuns(database).some((run) => run.scheduleId === schedule.scheduleId)) continue;
-          // Events start at most the Trust setting's runs an hour; the rest wait for the hour to move on.
-          const most = schedule.when.kind === "event" ? trustAmount(database, "event_trigger_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }) : undefined;
-          const hour = most === undefined ? [] : database.prepare("SELECT started_at FROM schedule_runs WHERE schedule_id = ? AND started_at > ? AND result <> 'skipped' ORDER BY started_at").all(schedule.scheduleId, new Date(now - 3_600_000).toISOString()) as Array<{ started_at: string }>;
-          if (most !== undefined && hour.length >= most) { claimSlot(database, schedule.scheduleId, slot, new Date(Date.parse(hour[0]!.started_at) + 3_600_000).toISOString(), at); continue; }
-          const { call, more } = nextWebhookCall(database, schedule.scheduleId);
-          if (!claimSlot(database, schedule.scheduleId, slot, more ? at : null, at)) continue;
-          start(schedule, call?.receivedAt ?? slot, at, call);
-          started = true;
-          continue;
-        }
-        const next = typeof parseTimetable(schedule.when) === "string" ? Number.NaN : nextAfterDue(schedule.when, Date.parse(slot), now);
-        if (!Number.isFinite(next)) { invalid(schedule.scheduleId, undefined, "Its timetable names no time Connect can run it.", at); started = true; continue; }
-        if (!claimSlot(database, schedule.scheduleId, slot, new Date(next).toISOString(), at)) continue;
-        start(schedule, slot, at);
+    const now = Date.now();
+    const at = new Date(now).toISOString();
+    const before = openState();
+    for (const run of openScheduleRuns(database)) reconcile(run, now, at);
+    if (expireApprovals(database, at) > 0) projectionChanged(database);
+    let started = false;
+    for (const schedule of dueSchedules(database, at)) {
+      const slot = schedule.nextAt!;
+      if (schedule.when.kind === "webhook" || schedule.when.kind === "event") {
+        // One call at a time, oldest first; the rest wait for the run before them to finish.
+        if (openScheduleRuns(database).some((run) => run.scheduleId === schedule.scheduleId)) continue;
+        // Events start at most the Trust setting's runs an hour; the rest wait for the hour to move on.
+        const most = schedule.when.kind === "event" ? trustAmount(database, "event_trigger_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }) : undefined;
+        const hour = most === undefined ? [] : database.prepare("SELECT started_at FROM schedule_runs WHERE schedule_id = ? AND started_at > ? AND result <> 'skipped' ORDER BY started_at").all(schedule.scheduleId, new Date(now - 3_600_000).toISOString()) as Array<{ started_at: string }>;
+        if (most !== undefined && hour.length >= most) { claimSlot(database, schedule.scheduleId, slot, new Date(Date.parse(hour[0]!.started_at) + 3_600_000).toISOString(), at); continue; }
+        const { call, more } = nextWebhookCall(database, schedule.scheduleId);
+        if (!claimSlot(database, schedule.scheduleId, slot, more ? at : null, at)) continue;
+        start(schedule, call?.receivedAt ?? slot, at, call);
         started = true;
+        continue;
       }
-      if (started || openState() !== before) projectionChanged(database);
-    } catch (error) { console.error(JSON.stringify({ event: "schedule_tick_failed", message: error instanceof Error ? error.message : String(error) })); }
+      const next = typeof parseTimetable(schedule.when) === "string" ? Number.NaN : nextAfterDue(schedule.when, Date.parse(slot), now);
+      if (!Number.isFinite(next)) { invalid(schedule.scheduleId, undefined, "Its timetable names no time Connect can run it.", at); started = true; continue; }
+      if (!claimSlot(database, schedule.scheduleId, slot, new Date(next).toISOString(), at)) continue;
+      start(schedule, slot, at);
+      started = true;
+    }
+    if (started || openState() !== before) projectionChanged(database);
   };
-  const timer = setInterval(tick, 1_000);
-  timer.unref();
-  return async () => { clearInterval(timer); await Promise.allSettled(runs); };
+  clock.every({ name: "schedule_tick_failed", everyMs: 1_000, run: tick, stop: () => Promise.allSettled(runs) });
 };
 
 /**

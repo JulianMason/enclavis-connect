@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import type { BackgroundClock } from "../background-clock.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { connectVersion } from "../host/runtime-identity.js";
 import { dataDirectory } from "../persistence/owner-database.js";
@@ -198,7 +199,7 @@ export const sendTelemetryTest = async (): Promise<{ readonly sent: boolean; rea
 };
 
 /** Starts reading settled calls and stderr into the queues and sending them each second while an address is set. */
-export const startTelemetryExport = async (database: DatabaseSync, credentials: CredentialStore): Promise<() => void> => {
+export const startTelemetryExport = async (clock: BackgroundClock, database: DatabaseSync, credentials: CredentialStore): Promise<void> => {
   credentialStore = credentials;
   try { saved = existsSync(settingPath()) ? parseTelemetryEndpoint((JSON.parse(readFileSync(settingPath(), "utf8")) as { endpoint?: unknown }).endpoint) : undefined; } catch { saved = undefined; }
   if (saved !== undefined) {
@@ -219,11 +220,9 @@ export const startTelemetryExport = async (database: DatabaseSync, credentials: 
     return (write as (...args: unknown[]) => boolean)(chunk, ...rest);
   }) as typeof process.stderr.write;
   const read = database.prepare("SELECT invocation_id, parent_invocation_id, resource_address, lifecycle_state, created_at, updated_at, upstream_ms, failure_reason, effect_reason, model_attempt_format, model_attempts_json, selected_connection_id, selected_upstream_model_id FROM invocations WHERE invocation_id = ?");
-  let busy = false;
   let answering = true;
   const tick = async (): Promise<void> => {
-    if (busy) return;
-    busy = true;
+    // A failure is written around the stderr reader, so it does not queue itself for export.
     try {
       for (const [id, marks] of [...tracedCalls()]) {
         const row = read.get(id) as Row | undefined;
@@ -245,9 +244,7 @@ export const startTelemetryExport = async (database: DatabaseSync, credentials: 
       }
     } catch (error) {
       quietWrite?.(JSON.stringify({ event: "otlp_export_failed", message: error instanceof Error ? error.message.slice(0, 200) : "unknown" }));
-    } finally { busy = false; }
+    }
   };
-  const timer = setInterval(() => { void tick(); }, 1_000);
-  timer.unref();
-  return () => { clearInterval(timer); process.stderr.write = write as typeof process.stderr.write; };
+  clock.every({ name: "otlp_export_failed", everyMs: 1_000, run: tick, stop: () => { process.stderr.write = write as typeof process.stderr.write; } });
 };

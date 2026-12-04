@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { BackgroundClock } from "../internal/background-clock.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
@@ -111,14 +112,10 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
 export const createToolSourceMaintenance = (given: ToolCheckParts, longestWaitMs = 5 * 60_000): ToolSourceMaintenance => {
   // Each pass renews a sign in that would run out before the next one.
   const parts = { ...given, renewEarlyMs: longestWaitMs };
-  let running = false;
-  let retrying = false;
   const waits = retryWaits.get(given.database) ?? new Map<string, { readonly at: number; readonly wait: number }>();
   retryWaits.set(given.database, waits);
   return {
     retry: async () => {
-      if (retrying) return;
-      retrying = true;
       let recorded = false;
       try {
         const unanswered = listToolConnections(parts.database).filter((source) => source.enabled && source.lifecycleState === "verification_required");
@@ -132,11 +129,9 @@ export const createToolSourceMaintenance = (given: ToolCheckParts, longestWaitMs
           const wait = Math.min(waited.wait * 2, longestWaitMs);
           if (outcome === "answered") waits.delete(source.connectionId); else waits.set(source.connectionId, { at: Date.now() + wait, wait });
         }
-      } finally { retrying = false; if (recorded) projectionChanged(parts.database); }
+      } finally { if (recorded) projectionChanged(parts.database); }
     },
     run: async () => {
-      if (running) return;
-      running = true;
       // A pass that recorded any check tells a waiting window once, at its end, since each check moves the time the window shows.
       let recorded = false;
       try {
@@ -145,21 +140,18 @@ export const createToolSourceMaintenance = (given: ToolCheckParts, longestWaitMs
           if (!source.enabled || source.lifecycleState !== "connected" || checkRunning(parts.database, source.connectionId)) continue;
           if (await checkAlone(parts.database, source.connectionId, () => checkToolSource(parts, source)) !== "not_checked") recorded = true;
         }
-      } finally { running = false; if (recorded) projectionChanged(parts.database); }
+      } finally { if (recorded) projectionChanged(parts.database); }
     },
   };
 };
 
-export const startToolSourceMaintenance = (options: Parameters<typeof createToolSourceMaintenance>[0], intervalMs: number): void => {
+export const startToolSourceMaintenance = (clock: BackgroundClock, options: Parameters<typeof createToolSourceMaintenance>[0], intervalMs: number): void => {
   const maintenance = createToolSourceMaintenance(options, intervalMs);
   // Restart is a fresh opportunity to discover that an upstream changed or is
   // unavailable.  Waiting a whole cadence leaves an honest but stale
   // projection in front of the owner when the daemon already has everything
-  // needed to check it now.  The coalescing guard in `run` makes this safe if
-  // the first interval lands while the initial check is still in flight.
-  void maintenance.run().catch(() => undefined);
-  const timer = setInterval(() => { void maintenance.run().catch(() => undefined); }, intervalMs);
-  timer.unref();
+  // needed to check it now.
+  clock.every({ name: "tool_source_refresh_failed", everyMs: intervalMs, now: true, quiet: true, run: maintenance.run });
   // A source that stopped answering is asked again soon, and less often each time it still does not answer.
-  setInterval(() => { void maintenance.retry().catch(() => undefined); }, Math.min(RETRY_FIRST_MS, intervalMs)).unref();
+  clock.every({ name: "tool_source_retry_failed", everyMs: Math.min(RETRY_FIRST_MS, intervalMs), quiet: true, run: maintenance.retry });
 };

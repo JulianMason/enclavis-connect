@@ -8,6 +8,7 @@ import type { WebhookProvider } from "../../../catalogue/webhook-signatures.js";
 import type { CredentialStore } from "../../credentials/os-credential-store.js";
 import { allRoutes, markRoutesRemake, movedRoute, recoverSetups, routesToRemake } from "../../persistence/webhook-route-store.js";
 import { trustOn } from "../../trust/trust-settings.js";
+import type { BackgroundClock } from "../../background-clock.js";
 import type { RemoteChannel } from "./remote-channel.js";
 
 const tickMs = 5_000;
@@ -23,7 +24,7 @@ export interface WebhookRoutes {
   create(label: string, provider: WebhookProvider): Promise<{ readonly routeId: string; readonly publicUrl: string } | string>;
   remove(routeId: string): Promise<string | undefined>;
 }
-export type WebhookRoutesOptions = { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly database: DatabaseSync; readonly credentials: CredentialStore };
+export type WebhookRoutesOptions = { readonly clock: BackgroundClock; readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly database: DatabaseSync; readonly credentials: CredentialStore };
 
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => typeof value === "object" && value !== null && !Array.isArray(value);
 type RouteAnswer = { readonly status: string; readonly routeId?: string; readonly publicUrl?: string; readonly code?: string };
@@ -46,7 +47,7 @@ const routeMade = (answer: RouteAnswer): answer is RouteAnswer & { readonly rout
  * call is checked and answered by deliverWebhook.
  */
 export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes & { deliver(payload: JsonV1): Promise<void>; signedIn(): void; close(): void } => {
-  const { channel, accountReady, database, credentials } = options;
+  const { clock, channel, accountReady, database, credentials } = options;
   let lease: (() => void) | undefined; let closed = false;
   let remaking = false; let reconciling = false;
   // A route belongs to the sign in that made it, so routes are made again only on a socket opened after the sign in.
@@ -83,8 +84,7 @@ export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes
     } catch { return "Connect could not reach Enclavis. Try again when this Mac is online."; }
   };
   recoverSetups(database);
-  const ticker = setInterval(tick, tickMs); ticker.unref();
-  tick();
+  clock.every({ name: "webhook_tick_failed", everyMs: tickMs, now: true, run: tick });
   return {
     unavailable,
     create: async (label, provider) => {
@@ -107,6 +107,6 @@ export const startWebhookRoutes = (options: WebhookRoutesOptions): WebhookRoutes
       await channel.request("webhook.result", result as unknown as JsonV1);
     },
     signedIn: () => { remakeFrom = channel.snapshot().socketGeneration + 1; markRoutesRemake(database); tick(); },
-    close: () => { closed = true; clearInterval(ticker); lease?.(); lease = undefined; },
+    close: () => { closed = true; lease?.(); lease = undefined; },
   };
 };

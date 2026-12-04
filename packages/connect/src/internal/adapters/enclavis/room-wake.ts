@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLandedCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeWorksCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeStageV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
+import type { BackgroundClock } from "../../background-clock.js";
 import type { RemoteChannel } from "./remote-channel.js";
 import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
 import { commitMessage, decideProposal, finishCheckout, landChange, linkFolder, prepareCheckout, roomWakeProjectId, sweepCheckouts, undoLanding, type RoomWakeChangeV1, type RoomWakeCheckoutV1, type RoomWakeLinkV1, type RoomWakeProposalV1 } from "./room-wake-project.js";
@@ -112,7 +113,7 @@ const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
-export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined>; readonly paused?: () => boolean; readonly removed?: (projectId: string) => string | undefined }): RoomWakeOwner => {
+export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined>; readonly paused?: () => boolean; readonly removed?: (projectId: string) => string | undefined }): RoomWakeOwner => {
   const { channel, root } = options;
   const statePath = join(root, "state.json");
   const timeoutMs = Math.min(roomWakeLimitsV1.timeoutMs, Number(process.env.ENCLAVIS_CONNECT_ROOM_WAKE_TIMEOUT_MS) || roomWakeLimitsV1.timeoutMs);
@@ -477,8 +478,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     },
     lower: (payload) => { if (!closed) lower(payload); },
   });
-  const poller = setInterval(() => { void tick().catch(() => undefined); }, pollMs); poller.unref();
-  void tick().catch(() => undefined);
+  options.clock.every({ name: "room_wake_tick_failed", everyMs: pollMs, now: true, quiet: true, run: tick });
 
   return {
     snapshot: () => {
@@ -490,6 +490,6 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       }) };
     },
     change: applyChange,
-    close: () => { closed = true; clearInterval(poller); for (const controller of running.values()) controller.abort(); lease?.(); lease = undefined; },
+    close: () => { closed = true; for (const controller of running.values()) controller.abort(); lease?.(); lease = undefined; },
   };
 };
