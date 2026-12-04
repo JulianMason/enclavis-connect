@@ -52,7 +52,7 @@ import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
-import { recoverInvocationsAfterRestart } from "../persistence/invocation-store.js";
+import { billEarlierGoAttemptsAsPlan, recoverInvocationsAfterRestart } from "../persistence/invocation-store.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
 import type { Packages } from "../../packages/index.js";
 import { createLocalPackages } from "../../packages/local-owner.js";
@@ -349,6 +349,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     clock.every({ name: "service_logs_failed", everyMs: 60 * 60_000, run: boundServiceLogs });
     startScheduleRunner(clock, database.database, localCatalogue);
     if (hosted !== undefined) startCatalogueFeed(clock, hosted.deployment);
+    console.error(JSON.stringify({ event: "go_plan_billing_backfill", billed: billEarlierGoAttemptsAsPlan(database.database) }));
     startModelPriceFeed(clock, database.database);
     startEventSender(clock, database.database, credentials);
     await startTelemetryExport(clock, database.database, credentials);

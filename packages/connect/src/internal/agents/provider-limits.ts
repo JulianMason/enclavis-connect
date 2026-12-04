@@ -1,7 +1,6 @@
 import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import type { PlanReportV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
-import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
-import { planOf } from "../credentials/oauth-profile.js";
+import { isGoKey, isPlan, planOf } from "../credentials/oauth-profile.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue, type WireValue } from "./wire-value.js";
@@ -67,12 +66,6 @@ export const providerLimitsFrom = (connection: ModelConnectionRow, headers: Head
 /* Plan use read without a model call, as each provider's own client reads it with the same sign in. */
 
 type PlanConnection = Parameters<typeof planOf>[0];
-/** OpenCode Go is a plan bought by the month and used with a key, on its Go address. */
-const goAddress = /^https:\/\/opencode\.ai\/(?:zen|inference)\/go\/v1\/?$/;
-const isGoKey = (connection: PlanConnection): boolean => !isOAuthAccountLabel(connection.accountLabel) && goAddress.test(connection.endpoint);
-
-/** The product a plan connection was bought as, such as "ChatGPT" or "OpenCode Go"; nothing for a key that pays per token. */
-export const planProductOf = (connection: PlanConnection): string | undefined => planOf(connection)?.product ?? (isGoKey(connection) ? "OpenCode Go" : undefined);
 
 /** The least time between two plan use reads of one connection, however often the Usage screen asks. */
 export const planReadGapMs = 5 * 60_000;
@@ -206,7 +199,7 @@ export const planReadOf = (connection: PlanConnection): PlanRead | undefined => 
 
 /** How a plan connection's provider reports plan use; nothing for a key, which has rate limits and no plan. */
 export const planReportOf = (connection: PlanConnection): PlanReportV1 | undefined =>
-  planProductOf(connection) === undefined ? undefined : planReadOf(connection) !== undefined ? "read" : connection.subscriptionProfile === "generic_oauth" ? "none" : "answers";
+  !isPlan(connection) ? undefined : planReadOf(connection) !== undefined ? "read" : connection.subscriptionProfile === "generic_oauth" ? "none" : "answers";
 
 /** What a plan use read answered, or nothing for a body that is not the provider's documented shape. */
 export const planUsageFrom = (read: PlanRead, body: string, readAt: number): PlanUsageReading | undefined => {

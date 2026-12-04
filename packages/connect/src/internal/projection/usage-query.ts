@@ -3,7 +3,7 @@ import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/type
 import type { UsageAmountV1, UsageBucketV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageModelCallV1, UsageQueryV1, UsageReportV1, UsageSeriesFiguresV1, UsageSeriesQueryV1, UsageSeriesSplitV1, UsageTimingV1 } from "../../contracts/usage-types.js";
 import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { writeCounter } from "../persistence/write-counter.js";
-import { isPlanSignIn } from "../credentials/oauth-profile.js";
+import { isPlan } from "../credentials/oauth-profile.js";
 import { agentLabelFor, agentLabelResolver } from "./agent-label.js";
 import { isToolCall } from "./tool-call-log.js";
 
@@ -233,7 +233,7 @@ const ledgerRows = <Row>(database: DatabaseSync, sql: string, parameters: Record
 /* The connections paid for by plan now, read for an attempt that was admitted before attempts recorded it. */
 const plansOf = (database: DatabaseSync): readonly string[] =>
   (database.prepare("SELECT connection_id, subscription_profile, endpoint, account_label FROM model_connections").all() as Array<{ connection_id: string; subscription_profile: string; endpoint: string; account_label: string | null }>)
-    .filter((row) => isPlanSignIn({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined })).map((row) => row.connection_id);
+    .filter((row) => isPlan({ subscriptionProfile: row.subscription_profile, endpoint: row.endpoint, accountLabel: row.account_label ?? undefined })).map((row) => row.connection_id);
 
 /**
  * Answers one usage query from the invocation ledger. SQLite does the

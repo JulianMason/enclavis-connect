@@ -10,6 +10,8 @@ export const PLANS: readonly PlanChoice[] = [
   { id: "chatgpt-pro-200", name: "ChatGPT Pro 200", fee: 200, source: "help.openai.com/en/articles/9793128" },
   { id: "chatgpt-pro-500", name: "ChatGPT Pro 500", fee: 500, source: "help.openai.com/en/articles/9793128" },
   { id: "chatgpt-go", name: "ChatGPT Go" },
+  { id: "opencode-go", name: "OpenCode Go", fee: 10, source: "opencode.ai/docs/console/go" },
+  { id: "opencode-go-plus", name: "OpenCode Go Plus", fee: 40, source: "opencode.ai/docs/console/go" },
   { id: "other", name: "Other plan" },
 ];
 export const PRICES_CHECKED = "4 Dec 2026";
