@@ -53,6 +53,14 @@ export interface DialectCallV1 {
   readonly oneCall: boolean;
 }
 
+/** What writing one request for its upstream reads besides the request. */
+export interface RequestCallV1 extends Pick<DialectCallV1, "usageKey" | "streaming"> {
+  /** The conversation's stable session value, named to upstreams that cache by it. */
+  readonly session?: string;
+  /** The upstream keeps a cached prefix for an hour when asked. */
+  readonly longCache?: boolean;
+}
+
 /** A whole upstream answer read as one Chat stream. */
 export type WholeChatV1 =
   | { readonly kind: "chat"; readonly sse: string; readonly completion?: () => unknown }
@@ -69,7 +77,7 @@ export interface ModelDialectV1 {
   /** A request asked in this dialect, as Chat for the upstream it goes to. */
   readonly toChat: (request: WireObject, upstream?: ModelDialectV1) => WireObject;
   /** A Chat request as this upstream takes it, or undefined when it has no field for a part of it. */
-  readonly fromChat: (chat: WireObject, call: Pick<DialectCallV1, "usageKey" | "streaming">) => WireObject | undefined;
+  readonly fromChat: (chat: WireObject, call: RequestCallV1) => WireObject | undefined;
   /** This upstream's stream rewritten as Chat, when it is not Chat already. */
   readonly decoder: (call: DialectCallV1) => ModelStreamRewriter | undefined;
   /** A Chat stream rewritten in this client dialect, when it is not Chat already. */
@@ -139,14 +147,19 @@ const codexResponsesUnsupportedFields = [
   "prompt_cache_options",
   "context_management",
   "user",
+  // The subscription stores no response (store is false), so there is none to continue from.
+  "previous_response_id",
+  "prompt_cache_retention",
 ] as const;
 
 const hasModelTools = (value: WireObject): boolean =>
   isWireArray(value.tools) && value.tools.length > 0
   || isWireArray(value.input) && value.input.some((item) => isWireObject(item) && item.type === "additional_tools" && isWireArray(item.tools) && item.tools.length > 0);
 
-const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
+const normalizeCodexSubscriptionRequest = (asked: WireObject, session: string | undefined): WireObject => {
   const normalized = { ...asked };
+  // The subscription keeps a conversation's prefix cached under this key; the client's own key wins.
+  if (!isWireText(normalized.prompt_cache_key) && session !== undefined) normalized.prompt_cache_key = session;
   for (const field of codexResponsesUnsupportedFields) delete normalized[field];
   if (normalized.service_tier !== "priority") delete normalized.service_tier;
   if (normalized.instructions === undefined || normalized.instructions === null) normalized.instructions = "";
@@ -186,7 +199,7 @@ const chat: ModelDialectV1 = {
 const messages: ModelDialectV1 = {
   toChat: (request, upstream) => messagesToChat(request, upstream?.takesTopK),
   fromChat: (request, call) => {
-    const anthropic = chatToAnthropic(request);
+    const anthropic = chatToAnthropic(request, call.longCache);
     return anthropic !== undefined && call.streaming ? { ...anthropic, stream: true } : anthropic;
   },
   decoder: (call) => createAnthropicToChatStreamRewriter(call.model, call.withUsage),
@@ -209,7 +222,7 @@ const messages: ModelDialectV1 = {
 
 const responses: ModelDialectV1 = {
   toChat: (request) => responsesToChat(request),
-  fromChat: (request) => normalizeCodexSubscriptionRequest(chatRequestToResponses(request)),
+  fromChat: (request, call) => normalizeCodexSubscriptionRequest(chatRequestToResponses(request), call.session),
   decoder: (call) => createResponsesToChatCompletionsStreamRewriter(call.asked, call.withUsage),
   encoder: (call) => createChatToResponsesStreamRewriter(call.asked),
   decodeWhole: (body, call) => {
@@ -311,7 +324,7 @@ export const dialectCallFor = (
 export const translateRequest = (
   plan: DialectPlanV1,
   outbound: WireObject,
-  call: Pick<DialectCallV1, "usageKey" | "streaming">,
+  call: RequestCallV1,
 ) => {
   const asChat = plan.askedIn.toChat(outbound, plan.upstream);
   return { request: plan.upstream.fromChat(asChat, call), oneCall: asChat.parallel_tool_calls === false };
@@ -332,12 +345,13 @@ export const passthroughFor = (
   path: string,
   asked: WireObject,
   outbound: WireObject,
+  session: string | undefined,
 ): PassthroughV1 => {
   const directCodexResponses = connection.subscriptionProfile === "codex_subscription" && path === "/v1/responses";
   const ollama = connection.provider === "ollama";
   return {
     request: directCodexResponses
-      ? normalizeCodexSubscriptionRequest(outbound)
+      ? normalizeCodexSubscriptionRequest(outbound, session)
       : ollama ? lowerOllamaAdditionalTools(outbound) : outbound,
     asksStreamUsage: dialectOfPath(path).asksStreamUsage,
     rewriter: () => ollama && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined,

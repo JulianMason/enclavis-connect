@@ -33,6 +33,7 @@ import {
 } from "./model-endpoint-primitives.js";
 import { providerErrorCode, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
+import { modelSessionFor } from "./model-session.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
@@ -194,6 +195,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         ? `${attachmentId}:${idempotencyKey}`
         : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`;
       const invocationId = createHash("sha256").update(invocationSeed).digest("hex");
+      const session = modelSessionFor(request, asked, attachmentId);
       const delivery: Parameters<ModelDeliveryOwnerV1["deliver"]>[0] = {
         identity: {
           invocationId,
@@ -218,7 +220,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         routeGeneration: route!.generation,
         attachmentId,
         attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
-        affinityKey,
+        affinityKey: affinityKey ?? session.key,
         transport: async (lease, output): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
           const targetConnection = connectedRow(lease.target.connectionId, lease.target.connectionGeneration);
@@ -234,14 +236,14 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
           const streaming = geminiAnswer === undefined ? asked.stream === true : geminiAnswer.method === "streamGenerateContent";
           const plan = translationFor(targetConnection, path, principal.agentId, geminiCall !== undefined, geminiAnswer !== undefined, outboundAsked);
-          const passthrough = plan === undefined ? passthroughFor(targetConnection, path, asked, outboundAsked) : undefined;
+          const passthrough = plan === undefined ? passthroughFor(targetConnection, path, asked, outboundAsked, session.key) : undefined;
           let upstreamRequest: WireObject;
           let oneCall = false;
           if (plan === undefined) upstreamRequest = passthrough!.request;
           else {
             let translated: ReturnType<typeof translateRequest>;
             try {
-              translated = translateRequest(plan, outboundAsked, { usageKey, streaming });
+              translated = translateRequest(plan, outboundAsked, { usageKey, streaming, session: session.key, longCache: targetConnection.subscriptionProfile === "claude_subscription" });
             } catch (error) {
               if (!plan.upstream.native) throw error;
               if (error instanceof GeminiDialectRefusal) {
@@ -281,8 +283,9 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 path: plan.upstream.upstreamPath(upstreamModelId, streaming),
                 search: plan.upstream.search?.(streaming) ?? (plan.answeredIn.carriesSearch ? search : ""),
                 body,
-                carried: plan.upstream.native ? {} : openCodeSessionHeaders(targetConnection, request, invocationId),
+                carried: plan.upstream.native ? {} : openCodeSessionHeaders(targetConnection, session),
                 anthropic: plan.upstream.anthropic,
+                session,
               }
               : {
                 connection: targetConnection,
@@ -290,8 +293,9 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 path: upstreamPath,
                 search,
                 body,
-                carried: { ...carriedFrom(request), ...openCodeSessionHeaders(targetConnection, request, invocationId) },
+                carried: { ...carriedFrom(request), ...openCodeSessionHeaders(targetConnection, session) },
                 anthropic: anthropicDialect(path),
+                session,
               };
           // Sent once more without the usage Connect added, and only when the
           // provider named that field in a refusal before any byte went out.
