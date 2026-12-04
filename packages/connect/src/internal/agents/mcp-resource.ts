@@ -325,11 +325,9 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
   // when the server advertises tools only.  An empty, well-formed answer says
   // exactly that Connect has no resources; a method-not-found answer makes
   // Codex retain the connection but drop its otherwise usable tool catalogue.
-  // Every skill's SKILL.md is a resource too; a screen's ui:// document is read by its address alone.
-  if (method === "resources/list") {
-    const page = pageOf(await servedSkills(catalogue, attachmentId, surface), params.cursor);
-    return page === undefined ? error(id, -32602, "That cursor is not one Connect gave. List again from the start.") : result(id, { resources: page.items.map((skill) => ({ uri: skill.uri, name: skill.frontmatter.name, description: skill.frontmatter.description, mimeType: "text/markdown", size: skill.resources[0]!.size })), nextCursor: page.nextCursor });
-  }
+  // Skills are found by skills/list, which the skills extension makes their record, so this list stays empty;
+  // each SKILL.md and a screen's ui:// document is read by its address alone.
+  if (method === "resources/list") return result(id, { resources: [], nextCursor: undefined });
   if (method === "resources/read") {
     const uri = typeof params.uri === "string" ? params.uri : "";
     const screen = appNameOf(uri);
