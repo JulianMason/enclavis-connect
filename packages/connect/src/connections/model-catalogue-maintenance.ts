@@ -95,6 +95,17 @@ const startModelCatalogueMaintenance = (clock: BackgroundClock, parts: ModelChec
   clock.every({ name: "model_catalogue_refresh_failed", everyMs: intervalMs, now: true, quiet: true, run });
 };
 
+/**
+ * Reads each connected model's credential once after start, so the first call
+ * finds it in memory. One at a time, because parallel cold reads contend and all
+ * finish late. A call that asks meanwhile shares the read for its connection.
+ */
+export const warmModelCredentials = async (database: DatabaseSync, credentials: CredentialStore): Promise<void> => {
+  for (const row of listModelConnections(database)) {
+    if (row.enabled && row.lifecycleState === "connected") await readConnectionCredential(credentials, row).catch(() => undefined);
+  }
+};
+
 /** Starts both upkeep passes for accepted connections at the same cadence. */
 export const startConnectionMaintenance = (clock: BackgroundClock, options: Parameters<typeof startToolSourceMaintenance>[1] & Parameters<typeof startModelCatalogueMaintenance>[1], intervalMs: number): void => {
   startToolSourceMaintenance(clock, options, intervalMs);

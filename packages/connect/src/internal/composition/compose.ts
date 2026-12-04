@@ -19,6 +19,7 @@ import { startTelemetryExport, telemetryStatus } from "../upstream/otlp-export.j
 import { environmentInUse } from "../lifecycle/connect-environment.js";
 import { controlApiStatus } from "../control/control-api-port.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
+import { warmModelCredentials } from "../../connections/model-catalogue-maintenance.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
 import { controlSocketPath } from "../control/control-client.js";
@@ -320,6 +321,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     agent = startedAgent;
     lifetime.own("harness endpoint", () => startedAgent.close());
+    const credentialsWarmed = warmModelCredentials(database.database, credentials);
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.
@@ -365,7 +367,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       .then(() => recoverAttachSkills(ownerAgentAccess, packages, database.database))
       .catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })))
       .then(() => registrationsChanged())
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .then(() => credentialsWarmed);
     lifetime.own("start recovery", () => settledAfterStart);
     lifetime.started();
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
