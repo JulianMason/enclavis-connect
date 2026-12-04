@@ -40,6 +40,10 @@ const dayTitle = (day: string): string => {
   return year === today.getFullYear() ? said : `${said} ${year}`;
 };
 const agentsOf = (item: MemoryItemV1): string => listed(item.agents.map((agent) => agent.label)) || "Brain";
+/* One name fits the narrow column; the opened row lists them all. */
+const firstAgent = (item: MemoryItemV1): string => item.agents.length > 1 ? `${item.agents[0]!.label} +${item.agents.length - 1}` : agentsOf(item);
+/* Under a day heading the day is said already, so the row tells the time, in the owner's own clock. */
+const timeOf = (iso: string): string => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 const topicOf = (item: MemoryItemV1): string => item.topic || "Other";
 
@@ -67,6 +71,7 @@ export function Brain({ control }: { control?: MemoryControl }) {
   const [seek, setSeek] = useState("");
   const [gone, setGone] = useState<ReadonlySet<number>>(new Set());
   const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSeek(text.trim()), 250);
@@ -91,13 +96,19 @@ export function Brain({ control }: { control?: MemoryControl }) {
   const forget = (item: MemoryItemV1, event: MouseEvent<HTMLButtonElement>) => {
     /* The row leaves at once, so focus moves to the next Forget rather than to nowhere. */
     const row = event.currentTarget.closest("li");
-    const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector("button");
+    const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLButtonElement>(".pill");
     setGone((was) => new Set(was).add(item.id));
     requestAnimationFrame(() => next?.focus());
     change({ op: "forget", itemId: item.id }).then(() => toast("Forgotten."), (error: unknown) => {
       setGone((was) => { const left = new Set(was); left.delete(item.id); return left; });
       toast(said(error));
     });
+  };
+
+  /* A click anywhere on the row, or Enter on its fact, opens the fact in full; a click while selecting text leaves it be. */
+  const toggle = (item: MemoryItemV1, event: MouseEvent<HTMLLIElement>) => {
+    if (event.target instanceof Element && event.target.closest(".pill") || window.getSelection()?.toString()) return;
+    setOpened((was) => { const next = new Set(was); if (!next.delete(item.id)) next.add(item.id); return next; });
   };
 
   const now = Date.now();
@@ -136,14 +147,18 @@ export function Brain({ control }: { control?: MemoryControl }) {
                 <section key={title} className="brain-group">
                   <h2>{title}</h2>
                   <ul className="list brain-list">
-                    {items.map((item) => (
-                      <li key={item.id}>
-                        <span className="brain-fact" title={item.text}>{item.text}</span>
-                        <span className="brain-by" title={view === "agents" ? topicOf(item) : agentsOf(item)}>{view === "agents" ? topicOf(item) : agentsOf(item)}</span>
-                        <span className="brain-at num" title={new Date(item.happenedAt).toLocaleString("en-GB")}>{ago(item.happenedAt, now)}</span>
-                        <button type="button" className="pill" aria-label={`Forget: ${item.text}`} onClick={(event) => forget(item, event)}>Forget</button>
-                      </li>
-                    ))}
+                    {items.map((item) => {
+                      const whole = opened.has(item.id);
+                      const by = view === "agents" ? topicOf(item) : whole ? agentsOf(item) : firstAgent(item);
+                      return (
+                        <li key={item.id} className={whole ? "open" : undefined} onClick={(event) => toggle(item, event)}>
+                          <button type="button" className="brain-fact" aria-expanded={whole}>{item.text}</button>
+                          <span className="brain-by">{by}</span>
+                          <span className="brain-at num" title={new Date(item.happenedAt).toLocaleString()}>{view === "timeline" ? timeOf(item.happenedAt) : ago(item.happenedAt, now)}</span>
+                          <button type="button" className="pill" aria-label={`Forget: ${item.text}`} onClick={(event) => forget(item, event)}>Forget</button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
               ))}

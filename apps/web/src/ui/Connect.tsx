@@ -498,7 +498,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
           </>}
           <Bell list={wants} open={worries} onOpen={() => openList("attention")} />
         </header>
-      <div className={`page-body${wantsShop || wantsPlaces ? " wide" : ""}`}>
+      <div className={`page-body${wantsShop || wantsPlaces || brain ? " wide" : ""}`}>
         {flow && !sheet ? (
           <FlowPanel flow={flow} onSet={setFlow} onOut={outFlow} onShut={() => setFlow(null)} onQuit={quitFlow} onEnd={endFlow}
             onGo={(key) => start(addFlow(key as SectionKey))} shadow={shadow} />

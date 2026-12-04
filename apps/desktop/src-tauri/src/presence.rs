@@ -61,9 +61,16 @@ pub(crate) fn yes_of(envelope: &serde_json::Value) -> Option<(String, bool)> {
         }
         return Some((format!("run {name} on a schedule"), true));
     }
-    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("trust.change") {
+    // Brain's daily limit is the trust setting memory_spend, and connectd checks it as one. Forget and an agent's mode give nothing away.
+    let trust = match envelope.get("actionId").and_then(serde_json::Value::as_str) {
+        Some("trust.change") => Some(input.clone()),
+        Some("memory.change") if input.get("op").and_then(serde_json::Value::as_str) == Some("spend") => Some(serde_json::json!({ "scope": "home", "key": "memory_spend", "value": input.get("cents") })),
+        Some("memory.change") => return None,
+        _ => None,
+    };
+    if let Some(change) = trust {
         // Connect says whether this change gives less protection. An answer it cannot read counts as one that does.
-        let preview = ask_connect("trust.preview", input.clone());
+        let preview = ask_connect("trust.preview", change);
         if preview.as_ref().and_then(|preview| preview.get("loosens")?.as_bool()) == Some(false) { return None; }
         let label = preview.as_ref().and_then(|preview| preview.get("label")?.as_str().map(str::to_string)).unwrap_or_else(|| "a permission".to_string());
         return Some((format!("change {label}"), true));
