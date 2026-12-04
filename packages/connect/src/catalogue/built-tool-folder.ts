@@ -1,4 +1,3 @@
-import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolProposalRequestV1, BuiltToolV1 } from "../contracts/built-tool-types.js";
 import { TRUST, trustAmount } from "../internal/trust/trust-settings.js";
@@ -8,8 +7,10 @@ import { connectVersion } from "../internal/host/runtime-identity.js";
 
 /**
  * A built tool is a folder. main.js is its source and runs as the tool; any
- * other .js or .ts file is a module the source loads with use("lib/x.js"),
- * TypeScript with its types taken out; operations.json names its actions,
+ * other .js or .ts file is a module the source loads with use("lib/x.js").
+ * The source and its modules may be TypeScript: the runtime takes the types
+ * out of the whole program with TypeScript's own transpiler, which needs no
+ * WebAssembly, so it works in the daemon under --jitless. operations.json names its actions,
  * each called by its own path; needs.json names the services the person
  * connects for it; any other file is data that use returns as
  * text, or parsed for .json; skills/*.md
@@ -56,7 +57,7 @@ export const checkedFolder = (database: DatabaseSync, agentId: string, source: s
   let size = bytes(source);
   if (size > MAIN_MOST) return `main.js holds ${Math.ceil(size / 1024)} KiB and may hold ${MAIN_MOST / 1024} KiB. Move code into modules beside it, such as lib/part.js, and load them with use.`;
   for (const [path, text] of entries) {
-    if (path === ENTRY) return "main.js is the source. Send it as source, not in files.";
+    if (path === ENTRY || path === "main.ts") return "main.js is the source, and it may be written in TypeScript. Send it as source, not in files.";
     if (!pathPattern.test(path) || path.length > 200 || path.split("/").some((part) => part === "." || part === "..")) return `${path} is not a path in the folder. Use letters, digits, dot, dash and underscore, with / between folders.`;
     if (typeof text !== "string") return `${path} must be text.`;
     size += bytes(text);
@@ -81,8 +82,8 @@ export const bundled = (tool: Pick<BuiltToolV1, "source" | "files">): string => 
   const parsed = (text: string): unknown => { try { return JSON.parse(text) as unknown; } catch { return text; } };
   const isCode = (path: string): boolean => path.endsWith(".js") || path.endsWith(".ts");
   const data = Object.fromEntries(entries.filter(([path]) => !isCode(path)).map(([path, text]) => [path, path.endsWith(".json") ? parsed(text) : text]));
-  /* Node takes the types out of a .ts module, so one runtime runs both. */
-  const code = entries.filter(([path]) => isCode(path)).map(([path, text]) => [path, path.endsWith(".ts") ? stripTypeScriptTypes(text) : text] as const);
+  /* A .ts module goes in as written: the runtime takes the types out of the whole program. */
+  const code = entries.filter(([path]) => isCode(path));
   const modules = code.map(([path, text]) => `${JSON.stringify(path)}: (module, exports, use) => {\n${text}\n}`).join(",\n");
   /* The interpreter refuses `in` on an object that holds functions, so loaded paths are kept as plain lists. */
   return `const __data = ${JSON.stringify(data)};
