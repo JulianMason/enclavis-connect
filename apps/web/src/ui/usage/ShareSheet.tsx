@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { money, tokens } from "../../data/say";
+import { money } from "../../data/say";
 import { WarnNote } from "../Note";
 import { Sheet } from "../Sheet";
 import { useResolvedTheme } from "../theme";
@@ -8,6 +8,7 @@ import type { UsageShare } from "../../product-control/types";
 import type { UsageReportV1 } from "../../../../../packages/connect/src/contracts/usage-types";
 import { CARD_NAMES, paintCard, REPO, type CardFigures, type CardKind, type CardTheme } from "./card";
 import { useUsageReport, presetSpan, type UsageQuery } from "./report";
+import { inOut } from "./words";
 import { levelOf, streaks } from "./Year";
 
 const KINDS: readonly CardKind[] = ["plan", "month", "streak"];
@@ -33,7 +34,7 @@ const figuresOf = (report: UsageReportV1, year: UsageReportV1, plan: PlanFigures
 /** The words of the post, made from the card's numbers only. */
 const postText = (kind: CardKind, card: CardFigures): string => kind === "plan"
   ? `My plan use through Enclavis Connect was worth ${money(card.apiValue)} in API calls${card.planFee ? `, ${(card.apiValue / card.planFee).toLocaleString("en-GB", { maximumFractionDigits: 1 })}x the plan fee` : ""}. Estimated at public API prices.`
-  : kind === "month" ? `${tokens(card.input)} tokens in, ${tokens(card.output)} out and ${card.calls.toLocaleString("en-GB")} calls through Enclavis Connect in the last 30 days.`
+  : kind === "month" ? `${inOut(card.input, card.output)} tokens and ${card.calls.toLocaleString("en-GB")} calls through Enclavis Connect in the last 30 days.`
     : `${card.current} days in a row with Enclavis Connect. Longest run ${card.longest} days.`;
 
 /** Paints a usage card and hands it on: copied, saved, or copied for a post on X. */

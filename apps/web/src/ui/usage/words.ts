@@ -25,6 +25,8 @@ export const ESTIMATED = "Estimated at public API prices";
 export const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent it" : amount.provenance === "derived_sum" && amount.reportedCalls !== undefined ? amount.reportedCalls < calls ? `Reported for ${amount.reportedCalls} of ${count(calls, "call")}` : "Sum of provider figures" : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
 export const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
 export const priced = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent a price" : reportedBy(amount, calls);
+/** Input and output said apart, never summed into one blended count. Input is all input, cached or not. */
+export const inOut = (input: number, output: number): string => `${tokens(input)} input · ${tokens(output)} output`;
 /** Tokens in their parts the way the provider reported them, with reasoning after them when it was reported. */
 export const split = (input?: number, cached?: number, writes?: number, output?: number, reasoning?: number): string => input === undefined && output === undefined ? "Tokens not reported"
   : [partsWords(partsOf(input, cached, writes, output)), reasoning ? `${tokens(reasoning)} reasoning` : ""].filter(Boolean).join(" · ");

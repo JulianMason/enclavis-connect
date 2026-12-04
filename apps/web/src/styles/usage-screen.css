@@ -30,19 +30,35 @@
 .heat > span[data-level="4"] { background: var(--accent); }
 .year .ridge-axis { margin-bottom: 8px; }
 
-/* A plan row: what it is, what its use was worth, which plan and its fee; the price source sits under. */
-.rows.plan-value li {
+/* A plan block: whose plan it is and how recent its reading, a meter per window the provider
+   reports, then what the plan's use was worth against its fee. */
+.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-list > li { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
+.plan-list > li:first-child { padding-top: 0; }
+.plan-list > li:last-child { border-bottom: 0; }
+.plan-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.plan-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.plan-name h4 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+.plan-list .meters { margin: 6px 0 0; }
+.plan-list .meters li { padding: 10px 0; border-bottom: 0; }
+.m-sub.warn, .m-foot.warn { color: var(--warn); }
+.m-foot { margin: 7px 0 0; font-size: 11.5px; color: var(--ink3); }
+.meters li.m-reset .m-name { color: var(--ink2); }
+.plan-none { margin: 10px 0 0; font-size: 12.5px; color: var(--ink3); }
+.pv-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto 176px 150px; gap: 6px 18px; align-items: center;
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line);
 }
-.plan-value .pv-value { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; }
-.plan-value .pv-value .s { font-size: 11px; color: var(--ink3); }
-.plan-value .pv-fee { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink3); }
-.plan-value .pv-fee input {
+.pv-row .pv-value { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; }
+.pv-row .pv-value .s { font-size: 11px; color: var(--ink3); }
+.pv-row .pv-fee { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink3); }
+.pv-row .pv-fee input {
   width: 64px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
   background: transparent; color: var(--ink); font: inherit; font-variant-numeric: tabular-nums;
 }
-.plan-value .pv-fee input:focus-visible { outline: none; border-color: var(--accent); }
-.plan-value .pv-source { grid-column: 1 / -1; font-size: 11px; color: var(--ink3); }
+.pv-row .pv-fee input:focus-visible { outline: none; border-color: var(--accent); }
+.pv-row .pv-source { grid-column: 1 / -1; font-size: 11px; color: var(--ink3); }
+.plan-list + .a-note { margin-top: 12px; }
 
 /* The share sheet: the card as it will be posted, then how it looks, then what to do with it. */
 .share-sheet { display: flex; flex-direction: column; gap: 14px; overflow: auto; }
@@ -58,7 +74,6 @@
 .rows.bars > li.go { display: flex; }
 .rows.bars > li.go > .go-btn { display: grid; grid-template-columns: 186px 1fr 128px; gap: 18px; align-items: center; }
 .usage-acts { display: flex; gap: 8px; }
-.rows.plan-value + .a-note { margin-top: 12px; }
 
 /* The usage chart's goo is poured in the accent and its columns stand apart; the top of the scale says what it stands for. */
 .ridge-peak {

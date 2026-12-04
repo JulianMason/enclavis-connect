@@ -1,5 +1,5 @@
-import { count, money, tokens } from "../../data/say";
-import { ESTIMATED } from "./words";
+import { count, money } from "../../data/say";
+import { ESTIMATED, inOut } from "./words";
 
 /* The share card painter. It takes only numbers and draws every word itself, so no
    connection, account, folder, prompt, tool or id can reach a card: there is no field to carry one. */
@@ -112,8 +112,6 @@ function frame(ctx: CanvasRenderingContext2D, kind: CardKind, period: string, to
   text(ctx, REPO, CARD_WIDTH - PAD, CARD_HEIGHT - PAD + 4, 20, tone.ink3, 400, "right");
 }
 
-/** Input and output said apart, never summed into one blended count. */
-export const inOut = (input: number, output: number): string => `${tokens(input)} in · ${tokens(output)} out`;
 const spend = (spent: number, estimated: number): string => [spent ? `${money(spent)} spent` : "", estimated ? `${money(estimated)} estimated` : ""].filter(Boolean).join(" and ") || "No spend";
 
 /** The period's days stand at the right as rounded columns, the tallest the busiest day, as on the screen. */

@@ -2,17 +2,17 @@ import { useEffect, useState } from "react";
 
 import { Read } from "./charts";
 import { WarnNote } from "./Note";
-import { ProviderLimits } from "./ProviderLimits";
+import { RateLimits } from "./ProviderLimits";
 import type { UsageFaces } from "./usage-faces";
 import type { UsageShare } from "../product-control/types";
-import type { UsageBucketV1, UsageDimensionV1, UsageGroupV1, UsageQueryV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
+import type { ProviderLimitV1, UsageBucketV1, UsageDimensionV1, UsageGroupV1, UsageQueryV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { Breakdown } from "./usage/Breakdown";
 import { exportFile, exportLimit } from "./usage/export";
 import { Failures } from "./usage/Failures";
 import { Headline } from "./usage/Headline";
 import { OverTime, type SplitBy } from "./usage/OverTime";
 import { readPlanFees, type PlanFee } from "./usage/plans";
-import { feeFor, PlanValue } from "./usage/PlanValue";
+import { feeFor, Plans, usePlanLimits } from "./usage/PlansSection";
 import { daysIn, filtersOf, ledgerStamp, localDay, midnight, presetSpan, RANGES, spanOf, useUsageReport, yearSpan, type Filter, type RangeKey, type Span, type UsageQuery } from "./usage/report";
 import { UsageCallRow } from "./usage/rows";
 import { ShareSheet } from "./usage/ShareSheet";
@@ -21,7 +21,7 @@ import { Year } from "./usage/Year";
 
 /** Production usage is aggregated by the daemon from the canonical invocation
  * ledger. The page only asks: which days, grouped how, narrowed to what. */
-export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, onQuery, onExport, onShare }: {
+export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, onQuery, onPlanLimits, onExport, onShare }: {
   readonly usage: UsageSnapshotV1;
   readonly faces?: UsageFaces;
   readonly has?: { readonly models: boolean; readonly agents: boolean };
@@ -29,6 +29,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
   readonly offline?: boolean;
   readonly shadow: string;
   readonly onQuery?: UsageQuery;
+  readonly onPlanLimits?: (() => Promise<readonly ProviderLimitV1[]>) | undefined;
   readonly onExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved">;
   readonly onShare?: (share: UsageShare) => Promise<void>;
 }) {
@@ -55,6 +56,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
   const [year] = useState(yearSpan);
   const yearReport = useUsageReport(onQuery, { from: year.from, to: year.to, groupBy: "billing", calls: 1, series: { boundaries: year.boundaries } }, stamp).report;
   const report = asked.report;
+  const limits = usePlanLimits(usage.providerLimits, onPlanLimits);
   useEffect(() => setExportState(null), [report?.from, report?.to, groupBy, filters]);
   const narrow = (group: UsageGroupV1) => {
     if (group.key === undefined) return;
@@ -109,13 +111,12 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
       {filters.length ? <div className="whom" aria-label="Narrowed to">{filters.map((item, index) => <button key={`${item.dimension}:${item.key}`} type="button" className="chip on" aria-label={`Stop narrowing to ${item.label}`} onClick={() => setFilters(filters.filter((_, at) => at !== index))}>{item.label}</button>)}<button type="button" className="pill" onClick={() => { setFilters([]); setGroupBy("model"); }}>Show all</button></div> : null}
       {span === null ? <p className="a-none">Choose the first and last day, then show them.</p> : report === undefined || totals === undefined ? <p className="a-none">{asked.error ? "Usage is not available for this choice." : onQuery ? "Reading usage…" : "Usage is not available here."}</p> : <>
         <Headline totals={totals} />
+        <Plans limits={limits} report={plan} fees={fees} onFees={setFees} faces={faces} />
         {report.series ? <OverTime series={report.series} step={span.step} split={split} onSplit={setSplit} shadow={shadow} onPick={pickColumn} /> : null}
         {yearReport?.series ? <Year days={yearReport.series.buckets} /> : null}
         <Breakdown report={report} groupBy={groupBy} onGroupBy={setGroupBy} faces={faces} onPick={narrow} />
-        {plan ? <PlanValue report={plan} fees={fees} onFees={setFees} /> : null}
         {totals.failed + totals.effectUnknown ? <Failures totals={totals} calls={failed?.calls ?? []} faces={faces} /> : null}
         {report.running.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{report.running.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul></> : null}
-        <ProviderLimits limits={usage.providerLimits} faces={faces} />
         <button type="button" className="a-more usage-more" aria-expanded={details} aria-controls="usage-details" onClick={() => setDetails(!details)}>{details ? "Hide details" : "Details"}</button>
         {details ? <div id="usage-details">
           {totals.modelCalls + totals.toolCalls ? <><p className="a-head">Speed</p>
@@ -127,6 +128,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
             </> : null}
             {totals.toolCalls ? <Read label="Tool call, typical" value={took(totals.toolMs.typical)} under="Half the tool calls are faster" /> : null}
           </div></> : null}
+          <RateLimits limits={limits} faces={faces} />
           <p className="a-sub">Latest calls</p>
           {report.calls.length === 0 ? <p className="a-none">No calls in this window.</p> : <ul className="rows activity">{report.calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul>}
         </div> : null}

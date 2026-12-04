@@ -15,5 +15,5 @@ export const PARTS: readonly { readonly key: PartKey; readonly label: string; re
 ];
 export const partsOf = (input = 0, cached = 0, writes = 0, output = 0): Parts => ({ cached, fresh: Math.max(0, input - cached - writes), writes, output });
 export const partsSum = (parts: Parts): number => parts.cached + parts.fresh + parts.writes + parts.output;
-/** The parts in a line, fresh input first: "12k in · 150k cached · 10k out". A part with nothing in it is left out. */
-export const partsWords = (parts: Parts): string => [parts.fresh ? `${tokens(parts.fresh)} in` : "", parts.cached ? `${tokens(parts.cached)} cached` : "", parts.writes ? `${tokens(parts.writes)} cache writes` : "", parts.output ? `${tokens(parts.output)} out` : ""].filter(Boolean).join(" · ") || "No tokens";
+/** The parts in a line, fresh input first: "12k fresh in · 150k cached · 10k out". A part with nothing in it is left out. */
+export const partsWords = (parts: Parts): string => [parts.fresh ? `${tokens(parts.fresh)} fresh in` : "", parts.cached ? `${tokens(parts.cached)} cached` : "", parts.writes ? `${tokens(parts.writes)} cache writes` : "", parts.output ? `${tokens(parts.output)} out` : ""].filter(Boolean).join(" · ") || "No tokens";
