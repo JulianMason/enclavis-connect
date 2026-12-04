@@ -826,6 +826,58 @@
         "properties": {
           "search": {
             "type": "string"
+          },
+          "backfill": {
+            "type": "object",
+            "required": [
+              "projects",
+              "agents",
+              "from",
+              "to"
+            ],
+            "properties": {
+              "projects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "description": "Project keys as the preview lists them; null picks the notes that hold everywhere."
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "description": "ISO times. A session or notes file is picked by its last message or change."
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            }
           }
         },
         "title": "MemoryReadQueryV1"
@@ -893,6 +945,78 @@
               },
               "cents": {
                 "type": "number"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "enum": [
+                  "backfill_scan",
+                  "backfill_pause",
+                  "backfill_resume",
+                  "backfill_cancel"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "projects",
+              "agents",
+              "from",
+              "to"
+            ],
+            "properties": {
+              "op": {
+                "const": "backfill_start"
+              },
+              "projects": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "description": "Project keys as the preview lists them; null picks the notes that hold everywhere."
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "description": "ISO times. A session or notes file is picked by its last message or change."
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
               }
             }
           }

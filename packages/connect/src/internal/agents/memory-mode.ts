@@ -12,10 +12,10 @@ export const stricterMode = (one: MemoryMode, other: MemoryMode | null | undefin
 export const memoryModeNamed = (value: unknown): MemorySessionMode | undefined => value === "private" ? "private" : value === "learn-only" || value === "learn_only" ? "learn_only" : undefined;
 
 /* Text a harness adds to the person's message for the model, not said by the person. */
-const harnessNotes = /<(system-reminder|environment_context|user_instructions|command-message|local-command-stdout)>[\s\S]*?<\/\1>/g;
+export const harnessNotes = /<(system-reminder|environment_context|user_instructions|command-message|local-command-stdout)>[\s\S]*?<\/\1>/g;
 const folderNamed = /(?:working directory:\s*|<cwd>\s*)(\/[^\s<>"'`]+)/i;
-const sessionMarker = /\[(private|no memory) session\]/i;
-const promptMarker = /^\[(private|no memory)\]|\[(private|no memory)\]$/i;
+export const sessionMarker = /\[(private|no memory) session\]/i;
+export const promptMarker = /^\[(private|no memory)\]|\[(private|no memory)\]$/i;
 const markerMode = (found: RegExpExecArray | null): MemorySessionMode | undefined => found === null ? undefined : /private/i.test(found[0]) ? "private" : "learn_only";
 
 /** Plain text parts only. Tool results, images, files and reasoning have other types and are left out. */

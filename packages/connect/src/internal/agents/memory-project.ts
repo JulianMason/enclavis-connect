@@ -25,6 +25,14 @@ export const remoteKey = (address: string): string | undefined => {
   return host.length === 0 || cleaned.length === 0 ? undefined : `${host.toLowerCase()}/${cleaned}`;
 };
 
+/** The top folder of the worktree holding this folder: the nearest one with a .git. */
+export const worktreeRootOf = (folder: string): string | undefined => {
+  for (let at = folder; ; at = dirname(at)) {
+    try { statSync(join(at, ".git")); return at; } catch { /* no .git here */ }
+    if (dirname(at) === at) return undefined;
+  }
+};
+
 /** The git folder of the repository holding this folder, read from .git as git itself finds it. */
 const gitDirOf = (folder: string): string | undefined => {
   for (let at = folder; ; at = dirname(at)) {
