@@ -6,7 +6,7 @@ import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseFor
 import { ownerLockIsHeld } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { keptRuntimes, linkedRuntime, otherRuntime, releasedVersions, switchRefusal } from "../../../packages/connect/src/internal/lifecycle/runtime-versions.js";
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
-import { requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
+import { readHealth, requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath, type ConnectHealth } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 import { normalizeEnclavisDeployment } from "../../../packages/connect/src/internal/adapters/enclavis/deployment.js";
 import { diagnoseService } from "./diagnose.js";
@@ -195,6 +195,16 @@ const waitForSocket = async (timeout = 5_000): Promise<void> => {
   }
   throw new Error("timed out waiting for connectd control socket");
 };
+// Restart needs only who answers. Health says that at once; status waits for the harness version checks.
+const waitForIdentity = async (timeout: number): Promise<ConnectHealth> => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const health = await readHealth(socketPath());
+    if (health !== undefined) return health;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("timed out waiting for connectd control socket");
+};
 
 const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => {
   assertOwnedDataDirectory();
@@ -321,8 +331,8 @@ const restartRegistered = async (): Promise<void> => {
   if (!existsSync(registration) || !lstatSync(registration).isFile() || lstatSync(registration).isSymbolicLink()) throw new Error("Connect restart requires its owned LaunchAgent registration");
   await runOwnedCommand("plutil", ["-lint", registration], { timeoutMs: 5_000, label: "daemon lifecycle registered plist validation", stdio: "ignore" });
   if (!(await loaded())) throw new Error("Connect restart requires a loaded LaunchAgent registration");
-  const before = await requestStatus(socketPath());
-  const prior = before.product.daemon.diagnostics;
+  const prior = await readHealth(socketPath());
+  if (prior === undefined) throw new Error("connectd is not answering. Start it, then try again.");
 
   // Keep the fixed registration loaded. A graceful successful daemon exit is
   // not relaunched by its crash-only KeepAlive policy, so the socket and owner
@@ -330,9 +340,7 @@ const restartRegistered = async (): Promise<void> => {
   await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`]);
   await waitForSettlement(15_000, false, true);
   await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
-  await waitForSocket(30_000);
-  const after = await requestStatus(socketPath());
-  const current = after.product.daemon.diagnostics;
+  const current = await waitForIdentity(30_000);
   if (current.processId === prior.processId || current.startedAt === prior.startedAt) throw new Error("Connect restart did not establish a new daemon identity");
 };
 

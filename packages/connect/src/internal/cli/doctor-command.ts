@@ -1,23 +1,5 @@
-import { request } from "node:http";
-import { controlSocketPath } from "../control/control-client.js";
+import { controlSocketPath, readHealth } from "../control/control-client.js";
 import { invokePackagedLifecycle } from "../host/sidecar-client.js";
-
-interface Health { readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number; readonly environment?: readonly { readonly name: string; readonly used: boolean }[] }
-
-export const readHealth = (socketPath: string): Promise<Health | undefined> => new Promise((resolve) => {
-  const req = request({ socketPath, path: "/v1/health", method: "GET", timeout: 3_000 }, (res) => {
-    let body = "";
-    res.setEncoding("utf8");
-    res.on("data", (chunk: string) => { body += chunk; if (body.length > 4096) req.destroy(); });
-    res.on("end", () => {
-      try { const value = JSON.parse(body) as Partial<Health>; resolve(res.statusCode === 200 && value.status === "running" && typeof value.startedAt === "string" && typeof value.version === "string" && typeof value.processId === "number" ? value as Health : undefined); }
-      catch { resolve(undefined); }
-    });
-  });
-  req.on("timeout", () => { req.destroy(); });
-  req.on("error", () => { resolve(undefined); });
-  req.end();
-});
 
 /** Asks the daemon's lifecycle module, which owns start at login, without changing anything. */
 const readStartAtLogin = async (): Promise<{ readonly installed: boolean; readonly loaded: boolean } | undefined> => {
