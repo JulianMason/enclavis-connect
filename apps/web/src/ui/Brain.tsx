@@ -1,20 +1,22 @@
 import { type MouseEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import type { MemoryChangeV1, MemoryItemV1, MemoryReadV1 } from "../../../../packages/connect/src/contracts/memory-types";
+import type { MemoryBackfillV1, MemoryChangeV1, MemoryItemV1, MemoryReadQueryV1, MemoryReadV1 } from "../../../../packages/connect/src/contracts/memory-types";
 import { clock, count, dayName, listed } from "../data/say";
+import { ControlTransportFailure } from "../product-control";
+import { BrainBackfill, roughCost } from "./BrainBackfill";
 import { BrainSettings } from "./BrainSettings";
 import { ICONS } from "./icons";
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./Menu";
 import { WarnNote } from "./Note";
 
-/** Reads what Brain knows, with search when given, and makes one change. A refusal throws with Connect's reason and code. */
+/** Reads what Brain knows, with search or backfill choices when given, and makes one change. A refusal throws with Connect's reason and code. */
 export interface MemoryControl {
-  read(search?: string): Promise<MemoryReadV1>;
+  read(query?: MemoryReadQueryV1): Promise<MemoryReadV1>;
   change(change: MemoryChangeV1): Promise<void>;
 }
-type View = "timeline" | "topics" | "agents";
-const VIEWS: readonly (readonly [View, string])[] = [["timeline", "Timeline"], ["topics", "Topics"], ["agents", "Agents"]];
+type View = "timeline" | "topics" | "agents" | "projects";
+const VIEWS: readonly (readonly [View, string])[] = [["timeline", "Timeline"], ["topics", "Topics"], ["agents", "Agents"], ["projects", "Projects"]];
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 
 const HOUR = 3_600_000;
@@ -46,16 +48,27 @@ const firstAgent = (item: MemoryItemV1): string => item.agents.length > 1 ? `${i
 const timeOf = (iso: string): string => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 const topicOf = (item: MemoryItemV1): string => item.topic || "Other";
+const DONE_SEEN = "enclavis.brain.pastDoneSeen";
+const RESUME_REFUSED = "Only the Connect app on this Mac can let Brain go on learning.";
+/* How far a backfill is, in sessions, or in notes files when it picked only those. */
+const sofar = (progress: NonNullable<MemoryBackfillV1["progress"]>): string => {
+  const [done, of, word] = progress.sessions ? [progress.sessionsDone, progress.sessions, "session"] : [progress.filesDone, progress.files, "notes file"];
+  return `${done.toLocaleString("en-GB")} of ${count(of, word)} · ${roughCost(progress.spentCents)} so far`;
+};
 
-/* Timeline keeps Connect's newest first order; topics and agents put the biggest group first. An item taught by two agents shows under each. */
-const groupsOf = (items: readonly MemoryItemV1[], view: View): (readonly [string, MemoryItemV1[]])[] => {
-  const groups = new Map<string, MemoryItemV1[]>();
+/* Timeline keeps Connect's newest first order; topics, agents and projects put the biggest group first. An item taught by two agents shows under each.
+   A project is one folder whichever agent worked in it, so its group shows what Brain carries between agents; notes with no project hold everywhere. */
+type Group = { readonly key: string; readonly title: string; readonly items: MemoryItemV1[] };
+const groupsOf = (items: readonly MemoryItemV1[], view: View): Group[] => {
+  const groups = new Map<string, Group>();
   for (const item of items) {
-    const keys = view === "timeline" ? [dayTitle(item.day)] : view === "topics" ? [topicOf(item)] : item.agents.length ? item.agents.map((agent) => agent.label) : ["Brain"];
-    for (const key of keys) groups.set(key, [...(groups.get(key) ?? []), item]);
+    const keys: (readonly [string, string])[] = view === "timeline" ? [[item.day, dayTitle(item.day)]] : view === "topics" ? [[topicOf(item), topicOf(item)]]
+      : view === "projects" ? [[item.project ?? "", item.projectLabel ?? "Everywhere"]]
+        : item.agents.length ? item.agents.map((agent) => [agent.agentId, agent.label] as const) : [["", "Brain"]];
+    for (const [key, title] of keys) { const group = groups.get(key) ?? { key, title, items: [] }; group.items.push(item); groups.set(key, group); }
   }
-  const list = [...groups];
-  return view === "timeline" ? list : list.sort(([a, one], [b, two]) => two.length - one.length || a.localeCompare(b));
+  const list = [...groups.values()];
+  return view === "timeline" ? list : list.sort((one, two) => two.items.length - one.items.length || one.title.localeCompare(two.title));
 };
 
 /**
@@ -63,15 +76,18 @@ const groupsOf = (items: readonly MemoryItemV1[], view: View): (readonly [string
  * Forget on each line. Forget acts at once; the settings hold each agent's
  * mode, the daily spend limit and Forget everything.
  */
-export function Brain({ control }: { control?: MemoryControl }) {
+export function Brain({ control, modelName }: { control?: MemoryControl; modelName?: (modelId: string) => string | undefined }) {
   const [all, setAll] = useState<MemoryReadV1>();
   const [found, setFound] = useState<MemoryReadV1>();
   const [view, setView] = useState<View>("timeline");
   const [text, setText] = useState("");
   const [seek, setSeek] = useState("");
   const [gone, setGone] = useState<ReadonlySet<number>>(new Set());
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"settings" | "past">();
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
+  const [refused, setRefused] = useState<string>();
+  /* A finished backfill is said once: the next visit to Brain has it gone. */
+  const [doneSeen] = useState(() => { try { return localStorage.getItem(DONE_SEEN); } catch { return null; } });
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSeek(text.trim()), 250);
@@ -80,14 +96,18 @@ export function Brain({ control }: { control?: MemoryControl }) {
   const reread = useCallback(() => {
     if (!control) return;
     void control.read().then(setAll, (error: unknown) => toast(said(error)));
-    if (seek) void control.read(seek).then(setFound, (error: unknown) => toast(said(error)));
+    if (seek) void control.read({ search: seek }).then(setFound, (error: unknown) => toast(said(error)));
   }, [control, seek]);
+  /* While Brain reads past work the Timeline fills as notes arrive, so it looks a little more often then. */
+  const learning = all?.backfill.state === "running";
   useEffect(() => {
     setFound(undefined);
     reread();
-    const timer = window.setInterval(reread, 10_000);
+    const timer = window.setInterval(reread, learning ? 4_000 : 10_000);
     return () => window.clearInterval(timer);
-  }, [reread]);
+  }, [reread, learning]);
+  const finished = all?.backfill.state === "done" ? all.backfill.finishedAt : null;
+  useEffect(() => { if (finished) try { localStorage.setItem(DONE_SEEN, finished); } catch { /* a page with no storage says it every visit */ } }, [finished]);
 
   if (control === undefined) return <div className="panel" key="brain"><div className="body-top"><h3>Brain</h3></div><p className="a-none">Brain shows when Connect is running.</p></div>;
   if (all === undefined) return <div className="panel" key="brain"><div className="body-top"><h3>Brain</h3></div><p className="a-none" role="status">Reading Brain.</p></div>;
@@ -120,12 +140,35 @@ export function Brain({ control }: { control?: MemoryControl }) {
   const paused = pausedUntil ? `Brain paused learning and starts again at ${clock(Date.parse(pausedUntil))}.` : undefined;
   const label = VIEWS.find(([value]) => value === view)![1];
 
+  const past = all.backfill;
+  const going = past.state === "running" || past.state === "paused";
+  const step = (op: "backfill_pause" | "backfill_resume" | "backfill_cancel") => {
+    setRefused(undefined);
+    change({ op }).then(() => { if (op === "backfill_cancel") toast("Stopped. Brain keeps what it learned so far."); }, (error: unknown) =>
+      setRefused(op === "backfill_resume" && error instanceof ControlTransportFailure && error.code === "connect_window_required" ? RESUME_REFUSED : said(error)));
+  };
+  const progress = past.progress;
+  const pastSaid = progress === null ? undefined
+    : past.state === "running" ? full ? `Learning from past work: ${sofar(progress)}. It stopped at today's spend limit and goes on tomorrow, or when you raise the limit.` : `Learning from past work: ${sofar(progress)}`
+      : past.state === "paused" ? `Learning from past work is paused: ${sofar(progress)}`
+        : past.state === "done" && past.finishedAt !== doneSeen ? `Learned from ${progress.sessionsDone || !progress.filesDone ? count(progress.sessionsDone, "past session") : count(progress.filesDone, "notes file")}` : undefined;
+
   return (
     <div className="panel brain" key="brain">
       <div className="body-top"><h3 tabIndex={-1}>Brain</h3></div>
       <p className="line brain-says">
         Brain knows {count(known, "thing")} · <span className="num">{dollars(spentTodayCents)} of {limitCents === null ? "no limit" : dollars(limitCents)}</span> spent today{full ? ", so learning waits for tomorrow" : ""}
       </p>
+      {pastSaid ? (
+        <p className={`line brain-past-line${past.state === "done" ? " done" : ""}`} role="status">
+          <span className="num">{pastSaid}</span>
+          {going ? <>
+            {past.state === "paused" ? <button type="button" className="field-act" onClick={() => step("backfill_resume")}>Resume</button> : <button type="button" className="field-act" onClick={() => step("backfill_pause")}>Pause</button>}
+            <button type="button" className="field-act" onClick={() => step("backfill_cancel")}>Stop</button>
+          </> : null}
+        </p>
+      ) : null}
+      {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
       {problem || paused ? <WarnNote role="status">{[problem, paused].filter(Boolean).join(" ")}</WarnNote> : null}
       <div className="hunt">
         <input type="search" value={text} maxLength={200} placeholder="Search Brain" aria-label="Search what Brain knows" spellCheck={false} autoComplete="off" onChange={(event) => setText(event.target.value)} />
@@ -137,14 +180,18 @@ export function Brain({ control }: { control?: MemoryControl }) {
             </MenuRadioGroup>
           </MenuContent>
         </Menu>
-        <button type="button" className="dot" aria-label="Brain settings" title="Brain settings" onClick={() => setOpen(true)}>{ICONS.gear}</button>
+        <button type="button" className="dot" aria-label="Brain settings" title="Brain settings" onClick={() => setOpen("settings")}>{ICONS.gear}</button>
       </div>
       <div className="scroll">
-        {known === 0 && !seek ? <p className="a-none" role="status">Brain learns from your agents' work. To keep a session private, put [private] or [no memory] in the prompt, or run <span className="brain-cmd">enclavis-connect run --memory private</span>.</p>
-          : seek && found === undefined ? <p className="a-none" role="status">Searching.</p>
+        {known === 0 && !seek ? (
+          <div className="brain-none">
+            <p className="a-none" role="status">Brain learns from your agents' work. To keep a session private, put [private] or [no memory] in the prompt, or run <span className="brain-cmd">enclavis-connect run --memory private</span>.</p>
+            {going ? null : <button type="button" className="btn sm" onClick={() => setOpen("past")}>Learn from past work</button>}
+          </div>
+        ) : seek && found === undefined ? <p className="a-none" role="status">Searching.</p>
             : shown.length === 0 ? <p className="a-none" role="status">Nothing Brain knows matches “{seek}”.</p>
-              : groupsOf(shown, view).map(([title, items]) => (
-                <section key={title} className="brain-group">
+              : groupsOf(shown, view).map(({ key, title, items }) => (
+                <section key={key} className="brain-group">
                   <h2>{title}</h2>
                   <ul className="list brain-list">
                     {items.map((item) => {
@@ -163,7 +210,8 @@ export function Brain({ control }: { control?: MemoryControl }) {
                 </section>
               ))}
       </div>
-      {open ? <BrainSettings read={all} change={change} onClose={() => setOpen(false)} /> : null}
+      {open === "settings" ? <BrainSettings read={all} change={change} onPast={going ? undefined : () => setOpen("past")} onClose={() => setOpen(undefined)} /> : null}
+      {open === "past" ? <BrainBackfill control={control} modelName={past.priceModel ? modelName?.(past.priceModel) : undefined} limitCents={limitCents} onStarted={() => { setOpen(undefined); reread(); }} onClose={() => { setOpen(undefined); reread(); }} /> : null}
     </div>
   );
 }

@@ -547,7 +547,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         ) : trusting ? (
           <Trust control={trust} opens={detail ?? undefined} />
         ) : brain ? (
-          <Brain control={memory} />
+          <Brain control={memory} modelName={(modelId) => listOf(world, "models").find((model) => model.modelControl?.operationKey === modelId)?.name} />
         ) : usage ? (
           usageSnapshot ? <ProductionUsage usage={usageSnapshot} faces={usageFacesOf(world)} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onPlanLimits={onPlanLimits} onExport={onUsageExport} onShare={onUsageShare} shadow={shadow} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}

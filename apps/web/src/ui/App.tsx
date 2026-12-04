@@ -248,7 +248,7 @@ export function App() {
     readOnly: async (agentId, connectionIds) => { for (const connectionId of connectionIds) await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope: "read", names: [] } }); },
   }), [transport]);
   const memory = useMemo<MemoryControl>(() => ({
-    read: async (search) => transport.action<MemoryReadV1>({ schema: "connect.control.v1", actionId: "memory.read", operation: "query", input: search ? { search } : {} }),
+    read: async (query) => transport.action<MemoryReadV1>({ schema: "connect.control.v1", actionId: "memory.read", operation: "query", input: { ...query } }),
     change: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "memory.change", operation: "commit", input: { ...change } }); },
   }), [transport]);
   const exportDiagnostics = useCallback(() => {

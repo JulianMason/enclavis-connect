@@ -12,8 +12,8 @@ const MODES: readonly (readonly [MemoryModeV1, string])[] = [["on", "On"], ["lea
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 const RAISE_REFUSED = "Only the Connect app on this Mac can raise the limit. You can lower it here.";
 
-/** Brain's settings over the page: each agent's mode, the daily spend limit, and Forget everything behind a confirm. */
-export function BrainSettings({ read, change, onClose }: { read: MemoryReadV1; change: (next: MemoryChangeV1) => Promise<void>; onClose: () => void }) {
+/** Brain's settings over the page: each agent's mode, the daily spend limit, learning from past work, and Forget everything behind a confirm. */
+export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryReadV1; change: (next: MemoryChangeV1) => Promise<void>; onPast: (() => void) | undefined; onClose: () => void }) {
   const [wiping, setWiping] = useState(false);
   const limit = read.spend.limitCents;
   const [dollars, setDollars] = useState(limit === null ? "" : (limit / 100).toFixed(2));
@@ -70,6 +70,15 @@ export function BrainSettings({ read, change, onClose }: { read: MemoryReadV1; c
                   {unsaved ? <button type="button" className="btn sm main" onClick={spend}>Save</button> : null}
                 </div>
                 {refused ? <span className="changed brain-refused" role="alert">{refused}</span> : dollars.trim() !== "" && !fits ? <span className="changed quiet" role="status">Choose from $0.01 to $1,000.</span> : null}
+              </div>
+            </div>
+          </section>
+          <section>
+            <h2>Past work</h2>
+            <div className="list">
+              <div className="set">
+                <span>Learn from past work<small>{onPast ? "Brain reads sessions from before it was on. You choose which, and see the cost first." : "Brain is learning from past work now."}</small></span>
+                <button type="button" className="btn sm" disabled={!onPast} onClick={onPast}>Choose</button>
               </div>
             </div>
           </section>

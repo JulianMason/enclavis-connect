@@ -61,6 +61,14 @@ pub(crate) fn yes_of(envelope: &serde_json::Value) -> Option<(String, bool)> {
         }
         return Some((format!("run {name} on a schedule"), true));
     }
+    // Learning from past work sends the chosen sessions to Brain's model and spends money, so it always matters.
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("memory.change") {
+        match input.get("op").and_then(serde_json::Value::as_str) {
+            Some("backfill_start") => return Some(("let Brain learn from past work".to_string(), true)),
+            Some("backfill_resume") => return Some(("let Brain go on learning from past work".to_string(), true)),
+            _ => {}
+        }
+    }
     // Brain's daily limit is the trust setting memory_spend, and connectd checks it as one. Forget and an agent's mode give nothing away.
     let trust = match envelope.get("actionId").and_then(serde_json::Value::as_str) {
         Some("trust.change") => Some(input.clone()),

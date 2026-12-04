@@ -39,3 +39,12 @@ export function MenuRadioItem({ className, children, ...props }: ComponentProps<
     </MenuPrimitive.RadioItem>
   );
 }
+
+export function MenuCheckboxItem({ className, children, ...props }: ComponentProps<typeof MenuPrimitive.CheckboxItem>) {
+  return (
+    <MenuPrimitive.CheckboxItem className={join("menu-item", className)} {...props}>
+      {children}
+      <MenuPrimitive.ItemIndicator className="menu-tick">{ICONS.done}</MenuPrimitive.ItemIndicator>
+    </MenuPrimitive.CheckboxItem>
+  );
+}
