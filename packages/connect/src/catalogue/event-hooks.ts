@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BackgroundClock } from "../internal/background-clock.js";
 import type { EventDeliveryV1, EventHookChangeV1, EventHookNameV1, EventHooksReadV1 } from "../contracts/built-tool-types.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { addDelivery, addEventHook, dueDeliveries, moveEventHook, removeEventHook, settleDelivery, waitingFloor, type DueDelivery } from "../internal/persistence/event-hook-store.js";
+import { addDelivery, addEventHook, dueDeliveries, moveEventHook, removeEventHook, settleDelivery, type DueDelivery } from "../internal/persistence/event-hook-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { sendOutbound } from "../internal/upstream/http-request.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
@@ -77,7 +77,6 @@ export const changeEventHook = async (database: DatabaseSync, credentials: Crede
 export const startEventSender = (clock: BackgroundClock, database: DatabaseSync, credentials: CredentialStore): void => {
   let since = new Date(Date.now() - 300_000).toISOString();
   const sending = new Map<number, Promise<void>>();
-  let floor = 0;
   const router = eventRouter(database, (row) => { if (queueForHarnesses(database, row, new Date().toISOString())) projectionChanged(database); });
   let ending: Promise<void> | undefined;
   const queue = (now: number): void => {
@@ -124,8 +123,7 @@ export const startEventSender = (clock: BackgroundClock, database: DatabaseSync,
     router.tick(now);
     ending ??= endExpiredSubscriptions(database, credentials, now).catch((cause: unknown) => console.error(JSON.stringify({ event: "subscription_end_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => { ending = undefined; });
     const iso = new Date(now).toISOString();
-    floor = waitingFloor(database, floor);
-    const due = dueDeliveries(database, floor, iso);
+    const due = dueDeliveries(database, iso);
     for (const row of due.filter((item) => !sending.has(item.delivery_id))) {
       sending.set(row.delivery_id, send(row).catch((cause: unknown) => console.error(JSON.stringify({ event: "event_delivery_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => sending.delete(row.delivery_id)));
     }
