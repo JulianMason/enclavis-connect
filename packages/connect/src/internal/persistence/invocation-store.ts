@@ -6,7 +6,7 @@ import { durableLifecycle } from "./durable-lifecycle.js";
 import { modelRouteTargetIsEligible, noteModelRouteAdmission, selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
-import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "../agents/wire-value.js";
+import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireValue, type WireObject, type WireValue } from "../agents/wire-value.js";
 import { canonicalJson } from "../canonical-json.js";
 import { traceMark } from "../upstream/call-trace.js";
 import { durationWords, trustAmount, trustValue } from "../trust/trust-settings.js";
@@ -199,22 +199,21 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
 };
 
 const attemptId = (invocationId: string, attempt: number): string => createHash("sha256").update(`${invocationId}:${attempt}`).digest("hex");
-const affinityDigest = (key: string, input: ModelInvocationAdmissionInput, target: ModelRouteTargetV1): string => createHash("sha256").update(JSON.stringify({ key, attachmentId: input.identity.request.attachmentId, attachmentGeneration: input.attachmentGeneration ?? 0, routeId: input.routeId, routeGeneration: input.routeGeneration, target: [target.connectionId, target.connectionGeneration] })).digest("hex");
-const priorAffinityExpiry = (db: DatabaseSync, attachmentId: string, digest: string, at: string): string | undefined => {
-  const rows = db.prepare("SELECT invocation_id, model_attempts_json, model_attempt_format, lifecycle_state FROM invocations WHERE attachment_id = ? AND model_attempt_format = 'lease_v1'").all(attachmentId);
-  return rows.flatMap((raw) => {
-    const value = parseWireObject(raw);
-    if (value === undefined || !isWireText(value.invocation_id) || !isWireText(value.model_attempts_json) || !isWireText(value.model_attempt_format) || !isWireText(value.lifecycle_state) || (value.model_attempt_format !== "lease_v1" && value.model_attempt_format !== "legacy")) throw new Error("connectd found invalid stored model attempt columns");
-    if (!isLifecycleState(value.lifecycle_state)) throw new Error("connectd found invalid stored invocation lifecycle");
-    const attempts = leaseAttempts({
-      invocation_id: value.invocation_id,
-      model_attempt_format: value.model_attempt_format,
-      model_attempts_json: value.model_attempts_json,
-      lifecycle_state: value.lifecycle_state,
-    });
-    if (attempts === undefined) throw new Error("connectd found invalid stored model attempt history");
-    return attempts;
-  }).map((attempt) => attempt.affinityDigest === digest && attempt.affinityExpiresAt !== undefined && attempt.affinityExpiresAt > at ? attempt.affinityExpiresAt : undefined).filter((value): value is string => value !== undefined).sort()[0];
+/** How long a conversation keeps its account when its route names no lifetime. */
+const defaultAffinitySeconds = 3600;
+const affinityDigest = (key: string, input: ModelInvocationAdmissionInput): string => createHash("sha256").update(JSON.stringify({ key, attachmentId: input.identity.request.attachmentId, attachmentGeneration: input.attachmentGeneration ?? 0, routeId: input.routeId, routeGeneration: input.routeGeneration })).digest("hex");
+const affinitySeconds = (route: ModelRouteGenerationRow): number | undefined => route.policy.affinity?.enabled === false ? undefined : route.policy.affinity?.ttlSeconds ?? defaultAffinitySeconds;
+const boundTarget = (db: DatabaseSync, route: ModelRouteGenerationRow, digest: string, at: string): ModelRouteTargetV1 | undefined => {
+  // SAFETY: the query reads one primary-key row and projects three typed columns.
+  const bound = db.prepare("SELECT connection_id, connection_generation, upstream_model_id FROM model_route_affinity WHERE affinity_digest = ? AND expires_at > ?").get(digest, at) as { connection_id: string; connection_generation: number; upstream_model_id: string } | undefined;
+  return bound === undefined ? undefined : route.targets.find((target) => target.connectionId === bound.connection_id && target.connectionGeneration === bound.connection_generation && target.upstreamModelId === bound.upstream_model_id);
+};
+/** Binds the conversation to the account it now uses; every turn pushes the expiry forward. */
+const bindAffinity = (db: DatabaseSync, digest: string, target: ModelRouteTargetV1, at: string, seconds: number): string => {
+  const expiresAt = new Date(Date.parse(at) + seconds * 1000).toISOString();
+  db.prepare("DELETE FROM model_route_affinity WHERE expires_at <= ?").run(at);
+  db.prepare("INSERT INTO model_route_affinity (affinity_digest, connection_id, connection_generation, upstream_model_id, expires_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (affinity_digest) DO UPDATE SET connection_id = excluded.connection_id, connection_generation = excluded.connection_generation, upstream_model_id = excluded.upstream_model_id, expires_at = excluded.expires_at").run(digest, target.connectionId, target.connectionGeneration, target.upstreamModelId, expiresAt);
+  return expiresAt;
 };
 
 type MutableModelUsageFact = { -readonly [Key in keyof ModelUsageV1]: ModelUsageV1[Key] };
@@ -333,9 +332,10 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
     if (begun.status !== "accepted") { db.exec("COMMIT"); return begun; }
     const route = currentModelRoute(db, input.routeId, input.modelId);
     if (route === undefined || input.routeGeneration !== route.generation || route.modelId !== input.modelId) { db.exec("ROLLBACK"); return { status: "refused", reason: "stale_route" }; }
-    const preferred = input.affinityKey !== undefined && route.policy.affinity?.enabled === true
-      ? route.targets.find((candidate) => modelRouteTargetIsEligible(db, candidate, at, isEligible) && priorAffinityExpiry(db, input.identity.request.attachmentId, affinityDigest(input.affinityKey!, input, candidate), at) !== undefined)
-      : undefined;
+    const seconds = affinitySeconds(route);
+    const digest = input.affinityKey === undefined || seconds === undefined ? undefined : affinityDigest(input.affinityKey, input);
+    const bound = digest === undefined ? undefined : boundTarget(db, route, digest, at);
+    const preferred = bound !== undefined && modelRouteTargetIsEligible(db, bound, at, isEligible) ? bound : undefined;
     const target = preferred ?? selectModelRouteTarget(db, route, false, at, undefined, isEligible);
     if (target === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     // SAFETY: this query selects one SQLite row; the only field consumed below is the nullable model_key value.
@@ -343,7 +343,7 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
     const modelKeyMatches = selected?.model_key === target.upstreamModelId;
     const catalogueMatches = db.prepare("SELECT 1 AS present FROM model_catalogue WHERE connection_id = ? AND connection_generation = ? AND operation_key = ?").get(target.connectionId, target.connectionGeneration, target.upstreamModelId) !== undefined;
     if (selected === undefined || (!modelKeyMatches && !catalogueMatches)) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
-    const affinity = input.affinityKey !== undefined && route.policy.affinity?.enabled === true ? (() => { const digest = affinityDigest(input.affinityKey!, input, target); return { affinityDigest: digest, affinityExpiresAt: priorAffinityExpiry(db, input.identity.request.attachmentId, digest, at) ?? new Date(Date.parse(at) + route.policy.affinity!.ttlSeconds * 1000).toISOString() }; })() : {};
+    const affinity = digest === undefined || seconds === undefined ? {} : { affinityDigest: digest, affinityExpiresAt: bindAffinity(db, digest, target, at, seconds) };
     const initial: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: 0, attemptId: attemptId(input.identity.invocationId, 0), status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false, ...affinity };
     const changed = move(db, "claim", ["accepted"], "dispatching", "model_attempt_format = 'lease_v1', route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, updated_at = ?", "invocation_id = ? AND model_attempt_format = 'legacy' AND model_attempts_json = '[]'", route.routeId, route.generation, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([initial]), at, input.identity.invocationId).length;
     if (changed !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
@@ -390,6 +390,8 @@ export const retryModelInvocation = (db: DatabaseSync, invocationId: string, exp
     const settled = settleAttemptFact(last, at, settlement?.terminalClass ?? "provider_failure", settlement);
     const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false };
     const updated = [...attempts.slice(0, -1), settled, next];
+    const digest = attempts[0]?.affinityDigest, seconds = affinitySeconds(route);
+    if (digest !== undefined && seconds !== undefined) bindAffinity(db, digest, selected, at, seconds);
     const changed = db.prepare("UPDATE invocations SET selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'lease_v1' AND lifecycle_state = 'dispatching' AND model_attempts_json = ?").run(selected.connectionId, selected.connectionGeneration, selected.upstreamModelId, JSON.stringify(updated), at, invocationId, existing.model_attempts_json).changes;
     if (changed !== 1) throw new Error(`connectd could not atomically reserve retry for invocation ${invocationId}`);
     db.exec("COMMIT"); return { status: "accepted", invocationId, route, target: selected };
