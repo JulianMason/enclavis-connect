@@ -198,6 +198,22 @@ const insideExecute = catalogueTools.filter((tool) => !codeSurface.has(tool.name
 const hiddenHere = (name: string): string =>
   `${name} is not offered here. Do this work inside one execute program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
 const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool is replayable like invoke, and catalogue.tool({ name: "resume", input: { requestId } }) waits for the person's answer.`;
+/** The named guidance the skills tool gives, in the words of the surface the harness sees. */
+const ownToolsInside = "Here Connect's own tools named below, such as propose_tool, save_tool, tool_files and skills, run inside execute as catalogue.tool({ name, input }).";
+const guidance = {
+  full: {
+    catalogue: "Use search to find a tool's path, describe it when you need its input shape, then invoke it by path, or use call for several at once. For work with many steps or many calls, write one execute program. A path that is gone comes back with the closest paths. When a call pauses for approval, call resume with its requestId; requests lists the ones still open. A failure says retryable true or false and carries a reference; when it says not to retry, do not send the same call again.",
+    composition: "Use execute for work with many steps or many tool calls. One program makes as many calls as the work needs, side by side with Promise.all, until its time runs out. It calls only catalogue.search, catalogue.describe, catalogue.invoke, catalogue.credentials, catalogue.fetch, catalogue.propose and catalogue.proposeSchedule. To keep a program as a tool, send it to propose_tool; the person decides if it goes live. To run a tool on a timetable, send it to propose_schedule. Child calls retain the attached Toolkit and durable parent/ordinal identity; an approval pauses before dispatch.",
+    tool_apps: TOOL_APPS,
+    tool_api: TOOL_API,
+  },
+  code: {
+    catalogue: "Use search to find a tool's path and describe it when you need its input shape. Do all tool work in one execute program: catalogue.invoke({ path, input }) calls a tool, side by side with Promise.all for several. A path that is gone comes back with the closest paths. When a call pauses for approval, the program waits for the person; after execute with wait: false, a later program waits with catalogue.tool({ name: \"resume\", input: { requestId } }), and catalogue.tool({ name: \"requests\", input: {} }) lists the ones still open. A failure says retryable true or false and carries a reference; when it says not to retry, do not send the same call again.",
+    composition: "Do all tool work in execute. One program makes as many calls as the work needs, side by side with Promise.all, until its time runs out. It calls catalogue.search, catalogue.describe, catalogue.invoke, catalogue.credentials, catalogue.fetch, catalogue.propose, catalogue.proposeSchedule and catalogue.tool({ name, input }) for Connect's own tools. To keep a program as a tool, use catalogue.propose; the person decides if it goes live. To run a tool on a timetable, use catalogue.proposeSchedule. Child calls retain the attached Toolkit and durable parent/ordinal identity; an approval pauses before dispatch.",
+    tool_apps: `${ownToolsInside} ${TOOL_APPS}`,
+    tool_api: `${ownToolsInside} ${TOOL_API}`,
+  },
+} as const satisfies Record<ToolSurface, Record<string, string>>;
 const listed = (surface: ToolSurface, searchKinds: string) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name)))
   .map((tool) => tool.name === "search" ? { ...tool, description: `${surface === "code" ? tool.description.replace("that describe, invoke and call take.", "that describe and catalogue.invoke inside execute take.") : tool.description} ${searchKinds}` }
     : surface === "code" && tool.name === "execute" ? { ...tool, description: `${tool.description} ${codeExecute}` } : tool);
@@ -279,7 +295,9 @@ const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { rea
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, surface: ToolSurface = "full"): Promise<McpAnswer> => {
+// "program" is a call from inside an execute program of a harness on the code surface: it sees that surface's words and may reach every tool.
+export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, asking: ToolSurface | "program" = "full"): Promise<McpAnswer> => {
+  const surface: ToolSurface = asking === "program" ? "code" : asking;
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -389,7 +407,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
     if (given === undefined) return error(id, -32602, "The arguments must be an object.");
     const arguments_ = withoutEmptyOptionals(asked, given);
-    if (surface === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked));
+    if (asking === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked));
     if (asked.startsWith("artifact_")) {
       const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;
       const bytes = artifactBytes(arguments_);
@@ -424,12 +442,13 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     if (asked === "skills") {
       const name = arguments_.name;
       if (name !== undefined && typeof name !== "string") return error(id, -32602, "skills arguments are invalid.");
+      const words = guidance[surface];
       const skills = [
-        { name: "catalogue", guidance: "Use search to find a tool's path, describe it when you need its input shape, then invoke it by path, or use call for several at once. For work with many steps or many calls, write one execute program. A path that is gone comes back with the closest paths. When a call pauses for approval, call resume with its requestId; requests lists the ones still open. A failure says retryable true or false and carries a reference; when it says not to retry, do not send the same call again." },
-        { name: "artifacts", guidance: "Use artifact_create, artifact_show, artifact_update, and artifact_delete for durable local artifacts. Updates create immutable lineage versions; deletion tombstones the current version." },
-        { name: "composition", guidance: "Use execute for work with many steps or many tool calls. One program makes as many calls as the work needs, side by side with Promise.all, until its time runs out. It calls only catalogue.search, catalogue.describe, catalogue.invoke, catalogue.credentials, catalogue.fetch, catalogue.propose and catalogue.proposeSchedule. To keep a program as a tool, send it to propose_tool; the person decides if it goes live. To run a tool on a timetable, send it to propose_schedule. Child calls retain the attached Toolkit and durable parent/ordinal identity; an approval pauses before dispatch." },
-        { name: "tool_apps", guidance: TOOL_APPS },
-        { name: "tool_api", guidance: TOOL_API },
+        { name: "catalogue", guidance: words.catalogue },
+        { name: "artifacts", guidance: `Use artifact_create, artifact_show, artifact_update, and artifact_delete for durable local artifacts${surface === "code" ? ", as catalogue.tool({ name, input }) inside execute" : ""}. Updates create immutable lineage versions; deletion tombstones the current version.` },
+        { name: "composition", guidance: words.composition },
+        { name: "tool_apps", guidance: words.tool_apps },
+        { name: "tool_api", guidance: words.tool_api },
         ...await catalogue.toolSkills?.(attachmentId, name) ?? [],
       ];
       if (name !== undefined && !skills.some((skill) => skill.name === name)) return toolTrouble(id, `No skill is named ${name}. Call skills without a name to list them.`);
@@ -515,7 +534,7 @@ export const answerInsideExecute = async (catalogue: Catalogue, artifacts: Artif
   const given = asRecord(asked);
   const name = given?.name;
   if (typeof name !== "string" || !insideExecute.some((tool) => tool.name === name)) throw refusal(`catalogue.tool takes { name, input }, where name is one of ${insideExecute.map((tool) => tool.name).join(", ")}. Call a tool with catalogue.invoke({ path, input }).`);
-  const answer = await answerMcpMessage(catalogue, attachmentId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: given?.input ?? {} } }, budgetMs, undefined, artifacts, undefined, undefined, undefined, waitForOwner);
+  const answer = await answerMcpMessage(catalogue, attachmentId, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: given?.input ?? {} } }, budgetMs, undefined, artifacts, undefined, undefined, undefined, waitForOwner, undefined, "program");
   const value = asRecord(answer.value);
   const answered = asRecord(value?.result);
   if (answered === undefined) throw refusal(String(asRecord(value?.error)?.message ?? `${name} did not answer.`));
