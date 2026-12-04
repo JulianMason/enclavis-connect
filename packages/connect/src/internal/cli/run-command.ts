@@ -38,7 +38,8 @@ export const runAgentCommand = async (given: readonly string[]): Promise<void> =
                 if (!held.isCurrent()) throw new Error("connectd session grant ended before the harness could start");
                 try {
                   const env = launchEnvironmentFor(launch, held.token, { ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }) }, ["ENCLAVIS_CONNECT_PI_EXTENSION"]);
-                  const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "inherit", cwd: launch.cwd, env });
+                  // The harness works in the folder the person ran this from, as if they had started it themselves.
+                  const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "inherit", cwd: process.cwd(), env });
                   handedOver = true;
                   child.on("error", () => { held.release(); console.error(`Connect could not start ${displayName}.`); process.exitCode = 1; });
                   child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
