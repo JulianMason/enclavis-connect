@@ -40,7 +40,7 @@ import { isBrowseSource } from "../internal/upstream/browse-pin.js";
 import { locateTool, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, digest, failed, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
-import { toolFiles, toolSkills } from "./built-tool-folder.js";
+import { toolFiles, toolScreens, toolSkills } from "./built-tool-folder.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
 import { harnessEvents } from "./event-subscriptions.js";
@@ -440,7 +440,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     execute: async (request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => runProgram({ database, credentials, artifacts, egress, connectTool, catalogue: () => authorityCatalogue?.() ?? owner, local: owner, httpGate, checkOnce, reads: (address) => sourcePolicyFor(address, policiesFor(listCatalogueTools(database))) === "allow", lineage: conductorInvocationLineage }, request, budgetMs),
     propose: async (request) => proposeBuiltTool(database, request, httpGate),
     toolFiles: async (_attachmentId, input) => toolFiles(database, input),
-    toolSkills: async (attachmentId, name) => toolSkills(database, attachmentId, name),
+    toolSkills: async (attachmentId, name, withText) => toolSkills(database, attachmentId, name, withText),
+    toolScreens: async (attachmentId, name) => toolScreens(database, attachmentId, name),
     saveTool: async (attachmentId, input) => saveBuiltTool(database, attachmentId, input, httpGate),
     proposeSchedule: async (attachmentId, request) => proposeSchedule(database, attachmentId, request),
     events: async (attachmentId, ask) => harnessEvents(database, credentials, attachmentId, ask),

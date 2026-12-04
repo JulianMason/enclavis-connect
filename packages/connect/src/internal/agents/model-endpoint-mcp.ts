@@ -10,6 +10,7 @@ import { codeSurfaceOn } from "../../catalogue/trust-gates.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
+import { showsApps } from "./mcp-app-screen.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
@@ -37,6 +38,8 @@ export interface McpCallV1 {
   readonly token: string | undefined;
   readonly watchedStagingCredential: boolean;
   readonly stopped: { readonly text: string; readonly code: string } | undefined;
+  /** The harness asked, with ?tools=listed on its address, for each tool it may call listed as its own MCP tool. */
+  readonly listed: boolean;
 }
 
 type McpDoorOptions = Pick<ModelEndpointOptions, "database" | "catalogue" | "artifacts" | "witness" | "observeExternalMcpHandshake"> & {
@@ -48,7 +51,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
   // Tool requests still open, by caller and MCP request id, so a cancellation notice can name one.
   const openRequests = new Map<string, { readonly attachmentId: string; readonly since: string; stopped: boolean }>();
 
-  const answerPost = async ({ request, response, principal, attachment, token, watchedStagingCredential, stopped }: McpCallV1): Promise<void> => {
+  const answerPost = async ({ request, response, principal, attachment, token, watchedStagingCredential, stopped, listed }: McpCallV1): Promise<void> => {
     let message: unknown;
     try { message = JSON.parse(await readBody(request, response)) as unknown; }
     catch (error) {
@@ -183,6 +186,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
         // Code mode unless the person turned it off for this harness. An attach check keeps every tool, since it calls invoke
         // with the staged credential or with the pass the canary watches.
         attachment?.lifecycleState !== "staging" && !watchedStagingCredential && codeSurfaceOn(database, { agentId: principal.agentId }) ? "code" : "full",
+        listed,
       );
     } catch {
       // A malformed source result or a local implementation fault must not
@@ -235,7 +239,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
     if (stream.finish(answer.value)) return;
     if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": version, "content-length": 0 }); response.end(); return; }
     const body = JSON.stringify(answer.value);
-    response.writeHead(answer.status, { ...headers, "mcp-protocol-version": version, ...(asks(message, "initialize") ? { "mcp-session-id": newMcpSession() } : {}), "content-length": Buffer.byteLength(body) });
+    response.writeHead(answer.status, { ...headers, "mcp-protocol-version": version, ...(asks(message, "initialize") ? { "mcp-session-id": `${newMcpSession()}${showsApps((message as { params?: Record<string, unknown> }).params ?? {}) ? ".ui" : ""}` } : {}), "content-length": Buffer.byteLength(body) });
     response.end(body);
     return;
   };
@@ -251,5 +255,43 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
     return;
   };
 
-  return { answerPost, refuseStream };
+  /*
+   * The stream a listing harness opens with GET, where Connect says
+   * notifications/tools/list_changed when the tools it may call change: a
+   * source connected or removed, a Toolkit or trust rule changed. It ends
+   * with the pass the harness opened it with; the harness opens it again.
+   */
+  const holdStream = async (call: McpCallV1): Promise<void> => {
+    const { request, response, principal, attachment, stopped } = call;
+    const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
+    if (!call.listed || stopped !== undefined || !String(request.headers.accept ?? "").includes("text/event-stream") || (principal.kind === "attachment" && callerAttachment?.credentialToolKey !== "invoke")) { refuseStream(request, response); return; }
+    const attachmentId = callerAttachment?.attachmentId ?? "local-agent";
+    const toolsNow = async (): Promise<string | undefined> => {
+      const hash = createHash("sha256");
+      let cursor: string | undefined;
+      do {
+        const page = await catalogue.search({ attachmentId, resourceKind: "tool", ...(cursor === undefined ? {} : { cursor }) });
+        if (page.status === "catalogue_changed") return undefined;
+        for (const item of page.items) hash.update(JSON.stringify([item.path, item.label, item.description]));
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor !== undefined);
+      return hash.digest("hex");
+    };
+    let last = await toolsNow();
+    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", "mcp-protocol-version": negotiatedVersion(request.headers["mcp-protocol-version"]) });
+    response.write(": open\n\n");
+    // ponytail: each open stream reads the tool list every 15 s; hook projection changes if many harnesses hold one.
+    const tick = setInterval(() => void (async () => {
+      if (!principal.isCurrent()) { end(); return; }
+      const now = await toolsNow().catch(() => undefined);
+      if (now === undefined || now === last || response.writableEnded) return;
+      last = now;
+      response.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" })}\n\n`);
+    })(), 15_000);
+    const ending = setTimeout(() => end(), principal.budgetMs);
+    const end = (): void => { clearInterval(tick); clearTimeout(ending); if (!response.writableEnded) response.end(); };
+    response.once("close", end);
+  };
+
+  return { answerPost, refuseStream, holdStream };
 };

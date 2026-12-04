@@ -44,6 +44,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const scopedToolkitMatch = /^\/mcp\/toolkits\/([A-Za-z0-9_-]{1,128})$/.exec(path);
       const scopedToolkitId = scopedToolkitMatch?.[1];
       const isMcpRequest = path === toolPath || scopedToolkitId !== undefined;
+      const listed = isMcpRequest && askedUrl.searchParams.get("tools") === "listed";
 
       if (path === "/healthz" && (request.method === "GET" || request.method === "HEAD")) { send(response, 200, { status: "ok" }); return; }
 
@@ -124,11 +125,15 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
 
       if (isMcpRequest && request.method === "POST") {
-        await mcp.answerPost({ request, response, principal, attachment, token, watchedStagingCredential, stopped });
+        await mcp.answerPost({ request, response, principal, attachment, token, watchedStagingCredential, stopped, listed });
         return;
       }
 
-      if (isMcpRequest && (request.method === "GET" || request.method === "DELETE")) {
+      if (isMcpRequest && request.method === "GET") {
+        await mcp.holdStream({ request, response, principal, attachment, token, watchedStagingCredential, stopped, listed });
+        return;
+      }
+      if (isMcpRequest && request.method === "DELETE") {
         mcp.refuseStream(request, response);
         return;
       }

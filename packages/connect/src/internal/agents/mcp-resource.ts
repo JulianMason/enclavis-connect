@@ -5,7 +5,9 @@ import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { completeInputByElicitation, type Elicit } from "./mcp-elicitation.js";
 import { proposalFrom } from "../../catalogue/built-tools.js";
 import { missingText, type LocatedToolV1 } from "../../catalogue/tool-path.js";
-import { TOOL_API, TOOL_APPS } from "./tool-apps-guidance.js";
+import { ownsKey } from "../persistence/built-tool-store.js";
+import { connectSkills, servedSkills } from "./mcp-skills.js";
+import { appDocument, appMeta, appMimeType, appNameOf, appUri, showsApps } from "./mcp-app-screen.js";
 import { supportedProtocolVersions } from "../upstream/mcp-client.js";
 import { connectNotice, type ToolSurface } from "./connect-notice.js";
 
@@ -32,7 +34,18 @@ export const newMcpSession = (): string => randomBytes(16).toString("hex");
 export const mcpSessionOf = (value: unknown): string | undefined => typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
 const serverName = "Enclavis Connect";
 const serverVersion = "0.1.0";
-const capabilities = { tools: { listChanged: false }, events: {} };
+/* Skills are served to every harness; a harness that asked for its tools listed one by one hears when that list changes. */
+const capabilities = (listing: boolean) => ({ tools: { listChanged: listing }, resources: {}, events: {}, extensions: { "io.modelcontextprotocol/skills": {} } });
+/** The MCP tool names a client may send: 1 to 128 of letters, digits, _, - and . */
+const listable = (name: string | undefined): name is string => name !== undefined && /^[A-Za-z0-9_.-]{1,128}$/.test(name);
+/* One page of a list Connect builds whole each time; the cursor is where the next page starts. */
+const listPageSize = 50;
+const pageOf = <T>(items: readonly T[], cursor: unknown): { readonly items: readonly T[]; readonly nextCursor?: string } | undefined => {
+  const offset = cursor === undefined ? 0 : typeof cursor === "string" && /^p[0-9]{1,9}$/.test(cursor) ? Number(cursor.slice(1)) : -1;
+  if (offset < 0 || offset > items.length) return undefined;
+  const end = offset + listPageSize;
+  return { items: items.slice(offset, end), ...(end < items.length ? { nextCursor: `p${end}` } : {}) };
+};
 const maximumToolNameLength = 128;
 
 /** The closed capability that names one catalogue resource. */
@@ -198,22 +211,6 @@ const insideExecute = catalogueTools.filter((tool) => !codeSurface.has(tool.name
 const hiddenHere = (name: string): string =>
   `${name} is not offered here. Do this work inside one execute program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
 const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool is replayable like invoke, and catalogue.tool({ name: "resume", input: { requestId } }) waits for the person's answer.`;
-/** The named guidance the skills tool gives, in the words of the surface the harness sees. */
-const ownToolsInside = "Here Connect's own tools named below, such as propose_tool, save_tool, tool_files and skills, run inside execute as catalogue.tool({ name, input }).";
-const guidance = {
-  full: {
-    catalogue: "Use search to find a tool's path, describe it when you need its input shape, then invoke it by path, or use call for several at once. For work with many steps or many calls, write one execute program. A path that is gone comes back with the closest paths. When a call pauses for approval, call resume with its requestId; requests lists the ones still open. A failure says retryable true or false and carries a reference; when it says not to retry, do not send the same call again.",
-    composition: "Use execute for work with many steps or many tool calls. One program makes as many calls as the work needs, side by side with Promise.all, until its time runs out. It calls only catalogue.search, catalogue.describe, catalogue.invoke, catalogue.credentials, catalogue.fetch, catalogue.propose and catalogue.proposeSchedule. To keep a program as a tool, send it to propose_tool; the person decides if it goes live. To run a tool on a timetable, send it to propose_schedule. Child calls retain the attached Toolkit and durable parent/ordinal identity; an approval pauses before dispatch.",
-    tool_apps: TOOL_APPS,
-    tool_api: TOOL_API,
-  },
-  code: {
-    catalogue: "Use search to find a tool's path and describe it when you need its input shape. Do all tool work in one execute program: catalogue.invoke({ path, input }) calls a tool, side by side with Promise.all for several. A path that is gone comes back with the closest paths. When a call pauses for approval, the program waits for the person; after execute with wait: false, a later program waits with catalogue.tool({ name: \"resume\", input: { requestId } }), and catalogue.tool({ name: \"requests\", input: {} }) lists the ones still open. A failure says retryable true or false and carries a reference; when it says not to retry, do not send the same call again.",
-    composition: "Do all tool work in execute. One program makes as many calls as the work needs, side by side with Promise.all, until its time runs out. It calls catalogue.search, catalogue.describe, catalogue.invoke, catalogue.credentials, catalogue.fetch, catalogue.propose, catalogue.proposeSchedule and catalogue.tool({ name, input }) for Connect's own tools. To keep a program as a tool, use catalogue.propose; the person decides if it goes live. To run a tool on a timetable, use catalogue.proposeSchedule. Child calls retain the attached Toolkit and durable parent/ordinal identity; an approval pauses before dispatch.",
-    tool_apps: `${ownToolsInside} ${TOOL_APPS}`,
-    tool_api: `${ownToolsInside} ${TOOL_API}`,
-  },
-} as const satisfies Record<ToolSurface, Record<string, string>>;
 const listed = (surface: ToolSurface, searchKinds: string) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name)))
   .map((tool) => tool.name === "search" ? { ...tool, description: `${surface === "code" ? tool.description.replace("that describe, invoke and call take.", "that describe and catalogue.invoke inside execute take.") : tool.description} ${searchKinds}` }
     : surface === "code" && tool.name === "execute" ? { ...tool, description: `${tool.description} ${codeExecute}` } : tool);
@@ -296,7 +293,8 @@ const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { rea
  * pass does, and a call still running upstream is still acting.
  */
 // "program" is a call from inside an execute program of a harness on the code surface: it sees that surface's words and may reach every tool.
-export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, asking: ToolSurface | "program" = "full"): Promise<McpAnswer> => {
+// `listing` is a harness that asked, with ?tools=listed on its address, for each tool it may call listed as its own MCP tool.
+export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, asking: ToolSurface | "program" = "full", listing = false): Promise<McpAnswer> => {
   const surface: ToolSurface = asking === "program" ? "code" : asking;
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
@@ -309,15 +307,15 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     // other is offered the newest, and an agent that cannot speak it stops.
     const asked = params.protocolVersion;
     const protocolVersion = negotiatedVersion(asked);
-    // Connect holds no stream open, so it cannot send tools/list_changed; a new session reads what changed.
+    // Only a listing harness hears tools/list_changed, on the stream it opens with GET; any other reads what changed in a new session.
     const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface);
-    return result(id, { protocolVersion, capabilities, serverInfo: { name: serverName, version: serverVersion }, instructions });
+    return result(id, { protocolVersion, capabilities: capabilities(listing), serverInfo: { name: serverName, version: serverVersion }, instructions });
   }
   // A client of revision 2026-07-28 sends no initialize. It may ask server/discover, and the notice reaches it there.
   // The notice changes as the owner connects things, so nobody keeps it. Connect names only the revisions it speaks.
   if (method === "server/discover") {
     const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface);
-    return result(id, { resultType: "complete", supportedVersions: [...supportedProtocolVersions], capabilities, _meta: { "io.modelcontextprotocol/serverInfo": { name: serverName, version: serverVersion } }, instructions, ttlMs: 0, cacheScope: "private" });
+    return result(id, { resultType: "complete", supportedVersions: [...supportedProtocolVersions], capabilities: capabilities(listing), _meta: { "io.modelcontextprotocol/serverInfo": { name: serverName, version: serverVersion } }, instructions, ttlMs: 0, cacheScope: "private" });
   }
   // A notification carries no identifier and expects no answer.
   if (id === undefined || id === null) return { status: 202 };
@@ -327,7 +325,32 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
   // when the server advertises tools only.  An empty, well-formed answer says
   // exactly that Connect has no resources; a method-not-found answer makes
   // Codex retain the connection but drop its otherwise usable tool catalogue.
-  if (method === "resources/list") return result(id, { resources: [], nextCursor: undefined });
+  // Every skill's SKILL.md is a resource too; a screen's ui:// document is read by its address alone.
+  if (method === "resources/list") {
+    const page = pageOf(await servedSkills(catalogue, attachmentId, surface), params.cursor);
+    return page === undefined ? error(id, -32602, "That cursor is not one Connect gave. List again from the start.") : result(id, { resources: page.items.map((skill) => ({ uri: skill.uri, name: skill.frontmatter.name, description: skill.frontmatter.description, mimeType: "text/markdown", size: skill.resources[0]!.size })), nextCursor: page.nextCursor });
+  }
+  if (method === "resources/read") {
+    const uri = typeof params.uri === "string" ? params.uri : "";
+    const screen = appNameOf(uri);
+    if (screen !== undefined) {
+      const shown = (await catalogue.toolScreens?.(attachmentId, screen))?.[0];
+      return shown?.files === undefined ? error(id, -32602, "No screen of a tool you may call is at that address.") : result(id, { contents: [{ uri, mimeType: appMimeType, text: appDocument(shown.name, shown.path, shown.files), _meta: appMeta }] });
+    }
+    const skill = (await servedSkills(catalogue, attachmentId, surface)).find((each) => each.uri === uri);
+    return skill === undefined ? error(id, -32602, "No resource is at that address.") : result(id, { contents: [{ uri, mimeType: "text/markdown", text: skill.text }] });
+  }
+  // The MCP skills extension: the same skills the skills tool gives, each as its own entry.
+  if (method === "skills/list") {
+    const page = pageOf(await servedSkills(catalogue, attachmentId, surface), params.cursor);
+    return page === undefined ? error(id, -32602, "That cursor is not one Connect gave. List again from the start.") : result(id, { resultType: "complete", skills: page.items.map(({ text: _text, ...entry }) => entry), nextCursor: page.nextCursor, ttlMs: 0, cacheScope: "private" });
+  }
+  if (method === "skills/get") {
+    const found = (await servedSkills(catalogue, attachmentId, surface)).find((each) => each.uri === params.uri);
+    if (found === undefined) return error(id, -32602, "No skill you may read is at that address.");
+    const { text: _text, ...skill } = found;
+    return result(id, { resultType: "complete", skill });
+  }
   if (method === "resources/templates/list") return result(id, { resourceTemplates: [], nextCursor: undefined });
 
   // Events as Executor's MCP server answers them: webhook delivery only, no replay cursor.
@@ -342,7 +365,19 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
 
   if (method === "tools/list") {
     const { searchKinds } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface);
-    return result(id, { tools: listed(surface, searchKinds), nextCursor: undefined });
+    if (!listing) return result(id, { tools: listed(surface, searchKinds), nextCursor: undefined });
+    // Connect's own tools on the first page, then each tool this harness may call, a page of search at a time.
+    if (params.cursor !== undefined && typeof params.cursor !== "string") return error(id, -32602, "The cursor must be the one Connect gave.");
+    const page = await catalogue.search({ attachmentId, resourceKind: "tool", ...(typeof params.cursor === "string" ? { cursor: params.cursor } : {}) });
+    if (page.status === "catalogue_changed") return error(id, -32602, "The tool list changed. List again from the start.");
+    const screens = session?.endsWith(".ui") === true || showsApps(params) ? await catalogue.toolScreens?.(attachmentId) ?? [] : [];
+    const tools = await Promise.all(page.items.filter((item) => item.address.authorityId === "local" && listable(item.path)).map(async (item) => {
+      const described = await catalogue.describe(item.address, page.authorityRevision, attachmentId);
+      if (described.status !== "available") return [];
+      const screen = screens.find((each) => each.connectionId === item.address.connectionId && ownsKey(each.name, item.address.operationKey));
+      return [{ name: item.path!, title: described.label, description: described.description, inputSchema: described.inputSchema.type === "object" ? described.inputSchema : { type: "object" }, ...(screen === undefined ? {} : { _meta: { ui: { resourceUri: appUri(screen.name) } } }) }];
+    }));
+    return result(id, { tools: [...(params.cursor === undefined ? listed(surface, searchKinds) : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
   }
 
   // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
@@ -406,6 +441,11 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     const given = params.arguments === undefined ? {} : asRecord(params.arguments);
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
     if (given === undefined) return error(id, -32602, "The arguments must be an object.");
+    // A listed tool runs exactly as invoke runs it: found by its path, then the same policy, approval, keys and ledger.
+    if (listing && !catalogueTools.some((tool) => tool.name === asked)) {
+      const outcome = await invokeOne({ path: asked, input: given }, true);
+      return typeof outcome === "string" ? (outcome === "invalid" ? error(id, -32602, "The arguments must be an object.") : toolTrouble(id, outcome)) : "ok" in outcome ? error(id, -32602, outcome.message) : answered(outcome, "Tool");
+    }
     const arguments_ = withoutEmptyOptionals(asked, given);
     if (asking === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked));
     if (asked.startsWith("artifact_")) {
@@ -442,15 +482,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     if (asked === "skills") {
       const name = arguments_.name;
       if (name !== undefined && typeof name !== "string") return error(id, -32602, "skills arguments are invalid.");
-      const words = guidance[surface];
-      const skills = [
-        { name: "catalogue", guidance: words.catalogue },
-        { name: "artifacts", guidance: `Use artifact_create, artifact_show, artifact_update, and artifact_delete for durable local artifacts${surface === "code" ? ", as catalogue.tool({ name, input }) inside execute" : ""}. Updates create immutable lineage versions; deletion tombstones the current version.` },
-        { name: "composition", guidance: words.composition },
-        { name: "tool_apps", guidance: words.tool_apps },
-        { name: "tool_api", guidance: words.tool_api },
-        ...await catalogue.toolSkills?.(attachmentId, name) ?? [],
-      ];
+      const skills = await connectSkills(catalogue, attachmentId, surface, name);
       if (name !== undefined && !skills.some((skill) => skill.name === name)) return toolTrouble(id, `No skill is named ${name}. Call skills without a name to list them.`);
       return content(id, { schema: "ConnectSkillsV1", skills: name === undefined ? skills : skills.filter((skill) => skill.name === name) });
     }
