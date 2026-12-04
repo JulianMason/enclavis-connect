@@ -7,10 +7,10 @@ import { attemptNumber, attemptsInsertTrigger, attemptsUpdateTrigger, invocation
 
 const signed = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') IN ('integer', 'real') THEN attempt.value ->> '${path}' END`;
 const text = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') = 'text' THEN attempt.value ->> '${path}' END`;
-const priced = `,
+export const pricedAttemptsExtra = `,
     ${attemptNumber("$.usage.cacheWriteLongTokens")}, ${attemptNumber("$.price.estimatedCostUsd")}, ${signed("$.price.cacheSavingsUsd")}, ${text("$.price.source")}, ${text("$.price.revision")}`;
-export const pricedAttemptsInsertTrigger = attemptsInsertTrigger(priced);
-export const pricedAttemptsUpdateTrigger = attemptsUpdateTrigger(priced);
+export const pricedAttemptsInsertTrigger = attemptsInsertTrigger(pricedAttemptsExtra);
+export const pricedAttemptsUpdateTrigger = attemptsUpdateTrigger(pricedAttemptsExtra);
 export const pricedAttemptsColumns = [...invocationAttemptsColumns, "cache_write_long_tokens", "estimated_cost_usd", "cache_savings_usd", "price_source", "price_revision"] as const;
 export const modelPricesColumns = ["provider_key", "model_id", "input_per_million", "output_per_million", "cache_read_per_million", "cache_write_per_million", "reasoning_per_million", "tiers_json", "fetched_at", "revision"] as const;
 
