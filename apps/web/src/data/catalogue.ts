@@ -18,6 +18,8 @@ export interface Service {
   also?: string;
   aisle?: string;
   note?: string;
+  /** Connect's own door for it stands in front of the one the registry publishes. */
+  preset?: boolean;
 }
 
 /* You cannot connect what you cannot find, and a list of every service is a
@@ -38,18 +40,32 @@ export const service = (
   kind, address, acts: stockActs(things), ...more,
 });
 
+const google = (api: string, version: string): string => `https://www.googleapis.com/discovery/v1/apis/${api}/${version}/rest`;
+
 export const CATALOGUE: Service[] = [
-  service("Gmail", "gmail.svg", "MCP over HTTP", "https://gmail.mcp.google.com",
+  /* Google publishes each API as a Discovery document, and Connect signs in to
+     it with the owner's own Google app. One saved app serves them all. */
+  service("Gmail", "gmail.svg", "Google Discovery", google("gmail", "v1"),
     [["Messages", "a message"], ["Drafts", "a draft"], ["Labels", "a label"]],
-    { sign: true, also: "google mail email" }),
-  service("Google Calendar", "googlecalendar.svg", "MCP over HTTP", "https://calendar.mcp.google.com",
-    [["Events", "an event"], ["Calendars", "a calendar"]], { sign: true, also: "meetings diary" }),
-  service("Google Sheets", "googlesheets.svg", "MCP over HTTP", "https://sheets.mcp.google.com",
-    [["Spreadsheets", "a spreadsheet"], ["Rows", "a row"]], { sign: true, also: "spreadsheet" }),
-  service("Google Drive", "googledrive.svg", "MCP over HTTP", "https://drive.mcp.google.com",
-    [["Files", "a file"], ["Sharing", "a share"]], { sign: true }),
-  service("Slack", "slack.svg", "MCP over HTTP", "https://slack.com/api/mcp",
-    [["Messages", "a message"], ["Channels", "a channel"]], { sign: true }),
+    { sign: true, preset: true, also: "google mail email" }),
+  service("Google Calendar", "googlecalendar.svg", "Google Discovery", google("calendar", "v3"),
+    [["Events", "an event"], ["Calendars", "a calendar"]], { sign: true, preset: true, also: "meetings diary" }),
+  service("Google Sheets", "googlesheets.svg", "Google Discovery", google("sheets", "v4"),
+    [["Spreadsheets", "a spreadsheet"], ["Rows", "a row"]], { sign: true, preset: true, also: "spreadsheet" }),
+  service("Google Drive", "googledrive.svg", "Google Discovery", google("drive", "v3"),
+    [["Files", "a file"], ["Sharing", "a share"]], { sign: true, preset: true }),
+  service("Google Docs", null, "Google Discovery", google("docs", "v1"),
+    [["Documents", "a document"]], { sign: true, preset: true }),
+  service("Google Slides", null, "Google Discovery", google("slides", "v1"),
+    [["Presentations", "a presentation"]], { sign: true, preset: true }),
+  service("Google Forms", null, "Google Discovery", google("forms", "v1"),
+    [["Forms", "a form"], ["Responses", "a response"]], { sign: true, preset: true }),
+  service("Google Tasks", null, "Google Discovery", google("tasks", "v1"),
+    [["Task lists", "a task list"], ["Tasks", "a task"]], { sign: true, preset: true }),
+  service("Google Contacts", null, "Google Discovery", google("people", "v1"),
+    [["Contacts", "a contact"]], { sign: true, preset: true, also: "people" }),
+  service("Slack", "slack.svg", "MCP over HTTP", "https://mcp.slack.com/mcp",
+    [["Messages", "a message"], ["Channels", "a channel"]], { sign: true, preset: true }),
   service("Notion", "notion.svg", "MCP over HTTP", "https://mcp.notion.com/sse",
     [["Pages", "a page"], ["Databases", "a database"]], { sign: true }),
   service("Linear", "linear.svg", "GraphQL", "https://api.linear.app/graphql",

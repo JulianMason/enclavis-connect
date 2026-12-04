@@ -562,6 +562,7 @@ describe("an OAuth connection", () => {
       statusForConnection: async (id) => id === connectionId && complete ? { status: "succeeded", operationId: "oauth-1", provider: "google" } : challenge,
       challengeForConnection: async (id) => id === connectionId && !complete ? challenge : undefined,
       maintain: async () => { maintenance += 1; return { status: "current" as const }; },
+      ownClientId: async () => undefined,
       reconcileExpiredAuthorizations: async () => undefined,
       reconcile: async () => undefined,
     };

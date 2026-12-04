@@ -1746,6 +1746,12 @@
                     "properties": {
                       "kind": {
                         "const": "detect"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
                       }
                     }
                   }
@@ -2071,6 +2077,12 @@
                     "properties": {
                       "kind": {
                         "const": "detect"
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "clientSecret": {
+                        "type": "string"
                       }
                     }
                   }
@@ -2156,6 +2168,12 @@
                 "const": "reauthorize"
               },
               "connectionId": {
+                "type": "string"
+              },
+              "clientId": {
+                "type": "string"
+              },
+              "clientSecret": {
                 "type": "string"
               },
               "authorityId": {
@@ -3308,6 +3326,12 @@
                 "properties": {
                   "kind": {
                     "const": "detect"
+                  },
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "clientSecret": {
+                    "type": "string"
                   }
                 }
               }

@@ -179,3 +179,5 @@ export const boundServiceLogs = (data = dataDirectory()): void => {
 };
 /** The port the control API served on last, kept while it is off so scripts find it at the same place again. */
 export const connectControlApiAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "control-api-endpoint.json");
+/** The port the sign in callback served on last, since apps the owner registers name it. */
+export const connectOAuthCallbackAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "oauth-callback-endpoint.json");

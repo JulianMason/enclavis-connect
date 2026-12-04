@@ -11,6 +11,7 @@ import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegist
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
 import { isStdioEnvironment, parseStdioSource, stdioSource } from "../internal/upstream/stdio-source.js";
 import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
+import type { FoundSignIn } from "../internal/credentials/oauth-discovery.js";
 
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
@@ -25,8 +26,8 @@ const connectedTarget = (target: ModelRouteTargetV1, state: AuthorityState, data
 
 type ClientCredentialsInput = Extract<ConnectionCredentialInputV1, { readonly kind: "client_credentials" }>;
 export type PlannedChange =
-  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> | ClientCredentialsInput }
-  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
+  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: FoundSignIn | ClientCredentialsInput }
+  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string; readonly oauth?: FoundSignIn }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft }
@@ -79,17 +80,19 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   readonly secret: string | undefined;
   readonly executableIntegrations?: ExecutableIntegrationRegistrationMap;
   /** How a tool source signs in today, read from its address as when it was added. */
-  readonly signIn?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }>;
+  readonly signIn?: FoundSignIn;
 }): PlannedOutcome => {
   if (command.kind === "reauthorize") {
+    // The plan keeps the command without the app details the owner typed.
+    const { clientId: _clientId, clientSecret: _clientSecret, ...redacted } = command;
     const source = state.toolSources.find((candidate) => candidate.connectionId === command.connectionId);
     if (source !== undefined) {
       if (signIn === undefined || !isOAuthAccountLabel(source.accountLabel) || isClientCredentialsAccountLabel(source.accountLabel) || source.credentialLocator === undefined) return { reason: "conflict" };
-      return { change: { kind: "reauthorize", connectionId: source.connectionId, generation: source.generation, revision: source.revision, provider: signIn.provider, profile: "generic_oauth", locator: source.credentialLocator, oauth: signIn }, command, changes: [`reauthorize ${source.label}`, "preserve its existing connection, tools and rules", "authorize in your system browser", "replace its existing grant only after success"] };
+      return { change: { kind: "reauthorize", connectionId: source.connectionId, generation: source.generation, revision: source.revision, provider: signIn.provider, profile: "generic_oauth", locator: source.credentialLocator, oauth: signIn }, command: redacted, changes: [`reauthorize ${source.label}`, "preserve its existing connection, tools and rules", "authorize in your system browser", "replace its existing grant only after success"] };
     }
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
     if (row === undefined || !isOAuthAccountLabel(row.accountLabel) || row.credentialLocator === undefined) return { reason: "conflict" };
-    return { change: { kind: "reauthorize", connectionId: row.connectionId, generation: row.generation, revision: row.revision, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };
+    return { change: { kind: "reauthorize", connectionId: row.connectionId, generation: row.generation, revision: row.revision, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command: redacted, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };
   }
   if (command.kind === "select_model") {
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
