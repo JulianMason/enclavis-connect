@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
-import type { MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1 } from "../../contracts/memory-types.js";
+import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryItemV1, MemoryModeV1, MemoryReadQueryV1, MemoryReadV1 } from "../../contracts/memory-types.js";
+import { cancelBackfill, pauseBackfill, resumeBackfill, startBackfill, startBackfillScan } from "../agents/memory-backfill-run.js";
+import { readBackfill } from "../agents/memory-backfill-view.js";
 import { projectLabelOf } from "../agents/memory-project.js";
-import { memorySpentToday } from "../agents/memory-runner.js";
+import { memorySpentToday, observeTokens, reflectTokens } from "../agents/memory-runner.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
@@ -30,7 +32,7 @@ const problems: Readonly<Record<string, string>> = {
 };
 const problemOf = (kind: string): string => problems[kind] ?? (kind.startsWith("status_5") ? "Brain's model provider did not answer. Brain will try again later." : "Brain's model refused the call. Brain will try again later.");
 
-const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined): Promise<MemoryReadV1> => {
+const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: string | undefined, backfill: MemoryBackfillChoicesV1 | undefined): Promise<MemoryReadV1> => {
   const snapshot = await agents.snapshot({});
   const words = search?.trim().toLowerCase() || null;
   // SAFETY: the named columns of memory_items.
@@ -57,6 +59,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
       pausedUntil: state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null,
       problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind),
     },
+    backfill: readBackfill(database, (agentId) => agentLabelFor(snapshot, agentId), reflectTokens, backfill),
   };
 };
 
@@ -78,9 +81,13 @@ const forget = (database: DatabaseSync, itemId: number | undefined): number => {
 export const handleMemory = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess): Promise<CommandResponse | undefined> => {
   if (path !== "/memory/read" && path !== "/memory/change") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "memory_unavailable" }) };
-  if (path === "/memory/read") return { status: 200, body: JSON.stringify(await readMemory(database, agents, (JSON.parse(raw) as MemoryReadQueryV1).search)) };
+  if (path === "/memory/read") { const query = JSON.parse(raw) as MemoryReadQueryV1; return { status: 200, body: JSON.stringify(await readMemory(database, agents, query.search, query.backfill)) }; }
   // The spend limit arrives as a Trust change, so raising it takes the Connect window as any looser Trust choice does.
   const change = JSON.parse(raw) as Exclude<MemoryChangeV1, { readonly op: "spend" }>;
+  // A backfill step asked for in the wrong state, such as pause when nothing runs, changes nothing.
+  const moved = change.op === "backfill_scan" ? startBackfillScan(database, observeTokens) : change.op === "backfill_start" ? startBackfill(database, { projects: change.projects, agents: change.agents, from: change.from, to: change.to })
+    : change.op === "backfill_pause" ? pauseBackfill(database) : change.op === "backfill_resume" ? resumeBackfill(database) : change.op === "backfill_cancel" ? cancelBackfill(database) : undefined;
+  if (moved !== undefined) return moved ? { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) } : { status: 409, body: JSON.stringify({ error: "backfill_state" }) };
   if (change.op === "mode") {
     const at = new Date().toISOString();
     setTrust(database, `harness:${change.agentId}`, "memory_learn", change.mode !== "private", at);

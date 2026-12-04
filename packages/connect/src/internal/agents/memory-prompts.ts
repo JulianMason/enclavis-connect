@@ -39,7 +39,7 @@ const unframed = (text: string): string => text.replace(/<\/?conversation>/gi, "
 
 export const observerPrompt = (existing: string, turns: readonly { readonly at: string; readonly agent: string; readonly user: string; readonly assistant: string }[]): string =>
   `## Existing notes\n\n${existing.length === 0 ? "(none yet)" : existing}\n\n## Conversation to observe\n\n<conversation>\n${turns.map((turn) =>
-    `[${utc(turn.at)}] person to ${turn.agent}: ${unframed(turn.user)}\n[${utc(turn.at)}] ${turn.agent}: ${unframed(turn.assistant)}`).join("\n\n")}\n</conversation>\n\nWrite the new notes.`;
+    `[${utc(turn.at)}] person to ${turn.agent}: ${unframed(turn.user)}${turn.assistant.length === 0 ? "" : `\n[${utc(turn.at)}] ${turn.agent}: ${unframed(turn.assistant)}`}`).join("\n\n")}\n</conversation>\n\nWrite the new notes.`;
 
 export const reflectorSystem = `You rewrite one person's shared memory notes into a shorter set that their coding assistants will read from now on. Keep every fact that is still useful. Merge notes that say the same thing, drop what a later note replaced, and keep the newest time of what you merge.
 

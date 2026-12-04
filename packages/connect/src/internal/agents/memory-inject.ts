@@ -49,7 +49,7 @@ const pinnedNotes = (database: DatabaseSync, memory: MemoryCall, asked: WireObje
   const fingerprint = prefixOf(asked);
   const kept = row !== undefined && row.snapshotText !== null && row.prefixFingerprint === fingerprint && now.getTime() - Date.parse(row.seenAt) <= cacheLifeMs(asked);
   const text = kept ? row.snapshotText! : snapshotOf(database, memory.project ?? row?.project ?? null);
-  database.prepare("INSERT INTO memory_sessions (session_hash, agent_id, project, seen_at, snapshot_text, snapshot_tokens, snapshot_at, prefix_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session_hash) DO UPDATE SET seen_at = excluded.seen_at, project = coalesce(excluded.project, memory_sessions.project), snapshot_text = excluded.snapshot_text, snapshot_tokens = excluded.snapshot_tokens, snapshot_at = coalesce(?, memory_sessions.snapshot_at), prefix_fingerprint = excluded.prefix_fingerprint")
+  database.prepare("INSERT INTO memory_sessions (session_hash, agent_id, project, seen_at, snapshot_text, snapshot_tokens, snapshot_at, prefix_fingerprint, first_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?4) ON CONFLICT (session_hash) DO UPDATE SET seen_at = excluded.seen_at, project = coalesce(excluded.project, memory_sessions.project), snapshot_text = excluded.snapshot_text, snapshot_tokens = excluded.snapshot_tokens, snapshot_at = coalesce(?9, memory_sessions.snapshot_at), prefix_fingerprint = excluded.prefix_fingerprint")
     .run(memory.sessionHash, memory.agentId, memory.project, now.toISOString(), text, roughTokens(text), now.toISOString(), fingerprint, kept ? null : now.toISOString());
   return row?.noInject === true ? "" : text;
 };

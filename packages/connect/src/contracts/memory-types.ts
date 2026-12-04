@@ -32,14 +32,67 @@ export interface MemoryReadV1 {
   /** Cents per day Brain may spend on its own model calls, and what it spent since local midnight. */
   readonly spend: { readonly limitCents: number | null; readonly spentTodayCents: number };
   readonly learning: { readonly observer: string | null; readonly reflector: string | null; readonly pausedUntil: string | null; readonly problem: string | null };
+  readonly backfill: MemoryBackfillV1;
 }
 
-/** Read what Brain knows; search keeps the items whose text or topic holds these words. */
-export interface MemoryReadQueryV1 { readonly search?: string }
+/** What the owner picked to learn from past history. Nothing outside these lists is read. */
+export interface MemoryBackfillChoicesV1 {
+  /** Project keys as the preview lists them; null picks the notes that hold everywhere. */
+  readonly projects: readonly (string | null)[];
+  readonly agents: readonly string[];
+  /** ISO times. A session or notes file is picked by its last message or change. */
+  readonly from: string | null;
+  readonly to: string | null;
+}
 
-/** Forget one item, forget everything, set one harness's mode, or set the daily spend limit in cents. */
+/** Past history found for one project and one agent: counts, times and names only, never any text. */
+export interface MemoryBackfillGroupV1 {
+  readonly project: string | null;
+  readonly projectLabel: string | null;
+  /** The project's folder is no longer on this Mac, so it is named by its old path. */
+  readonly folderGone: boolean;
+  readonly agentId: string;
+  readonly agentLabel: string;
+  readonly sessions: number;
+  readonly files: number;
+  readonly from: string;
+  readonly to: string;
+  readonly tokens: number;
+  /** Rough cents for the observer to read it all, or null when no model price is known. */
+  readonly estimatedCents: number | null;
+  /** Sessions and files read to the end. */
+  readonly done: number;
+}
+
+/** Totals for one set of choices. */
+export interface MemoryBackfillTotalsV1 { readonly sessions: number; readonly files: number; readonly tokens: number; readonly estimatedCents: number | null }
+
+/** Learning from past history: found, previewed, then read in the background once the owner starts it. */
+export interface MemoryBackfillV1 {
+  readonly state: "none" | "scanning" | "ready" | "running" | "paused" | "done";
+  readonly scannedAt: string | null;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+  /** The model whose price the estimates use. */
+  readonly priceModel: string | null;
+  readonly groups: readonly MemoryBackfillGroupV1[];
+  /** Sessions left out whole: the person marked them [private] or [no memory], or Brain already learned them live. */
+  readonly skipped: { readonly marked: number; readonly live: number };
+  readonly choices: MemoryBackfillChoicesV1 | null;
+  /** Totals for the choices asked about in the read, else for the current choices. */
+  readonly selected: MemoryBackfillTotalsV1 | null;
+  /** For the current choices: what is read so far and what it cost. */
+  readonly progress: { readonly sessions: number; readonly sessionsDone: number; readonly files: number; readonly filesDone: number; readonly tokens: number; readonly tokensDone: number; readonly spentCents: number } | null;
+}
+
+/** Read what Brain knows; search keeps the items whose text or topic holds these words. Backfill asks for totals of choices not yet made. */
+export interface MemoryReadQueryV1 { readonly search?: string; readonly backfill?: MemoryBackfillChoicesV1 }
+
+/** Forget one item, forget everything, set one harness's mode, set the daily spend limit in cents, or work the backfill. */
 export type MemoryChangeV1 =
   | { readonly op: "forget"; readonly itemId: number }
   | { readonly op: "forget_all" }
   | { readonly op: "mode"; readonly agentId: string; readonly mode: MemoryModeV1 }
-  | { readonly op: "spend"; readonly cents: number };
+  | { readonly op: "spend"; readonly cents: number }
+  | { readonly op: "backfill_scan" | "backfill_pause" | "backfill_resume" | "backfill_cancel" }
+  | ({ readonly op: "backfill_start" } & MemoryBackfillChoicesV1);

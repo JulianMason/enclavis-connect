@@ -19,6 +19,12 @@ export interface MemorySessionRow {
 }
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+/** Cents Brain's own calls cost since this ISO time, as priced or reported. */
+export const memorySpentSince = (db: DatabaseSync, since: string): number => {
+  // SAFETY: one aggregate row.
+  const row = db.prepare("SELECT coalesce(sum(coalesce(invocation_attempts.cost_usd, invocation_attempts.estimated_cost_usd, 0)), 0) AS usd FROM invocation_attempts JOIN invocations USING (invocation_id) WHERE invocations.attachment_id = ? AND invocations.created_at >= ?").get(`grant:${memoryAgentId}`, since) as { usd: number };
+  return Number(row.usd) * 100;
+};
 /** Text length over four, the usual rough token count. */
 export const roughTokens = (text: string): number => Math.ceil(text.length / 4);
 
@@ -29,9 +35,9 @@ export const readMemorySession = (db: DatabaseSync, sessionHash: string): Memory
   return row === undefined ? undefined : { sessionHash: row.session_hash, agentId: row.agent_id, project: row.project, mode: row.mode, snapshotText: row.snapshot_text, snapshotAt: row.snapshot_at, seenAt: row.seen_at, prefixFingerprint: row.prefix_fingerprint, lastHumanDigest: row.last_human_digest, noInject: row.no_inject === 1 };
 };
 
-/** Makes the session row when it is new and marks it seen now. */
+/** Makes the session row when it is new and marks it seen now. A backfill reads the session only up to when Connect first saw it. */
 export const touchMemorySession = (db: DatabaseSync, sessionHash: string, agentId: string, project: string | null, at: string): void => {
-  db.prepare("INSERT INTO memory_sessions (session_hash, agent_id, project, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (session_hash) DO UPDATE SET seen_at = excluded.seen_at, project = coalesce(excluded.project, memory_sessions.project)").run(sessionHash, agentId, project, at);
+  db.prepare("INSERT INTO memory_sessions (session_hash, agent_id, project, seen_at, first_seen_at) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT (session_hash) DO UPDATE SET seen_at = excluded.seen_at, project = coalesce(excluded.project, memory_sessions.project)").run(sessionHash, agentId, project, at);
 };
 
 /**
