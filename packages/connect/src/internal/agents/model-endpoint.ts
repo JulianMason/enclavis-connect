@@ -219,6 +219,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // not at. A record it cannot read counts the same as one naming another
     // port: neither can be shown to match the address now being served.
     moved: stranded || record.kind === "lost" || (wanted !== undefined && address.port !== wanted),
-    close: () => new Promise<void>((resolve, reject) => { server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }),
+    // A call cut off by the stop settles first, as a restart would settle it, so none is left dispatching.
+    close: () => new Promise<void>((resolve, reject) => {
+      try { modelCall.settleInFlight(); } finally { server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }
+    }),
   };
 };

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { InvocationArtifactOutputV1 } from "../../contracts/types.js";
@@ -7,8 +7,8 @@ import type { InvocationArtifactOutputV1 } from "../../contracts/types.js";
 /** The only owner of artifact metadata and content-addressed bytes. */
 export interface ArtifactStore {
   put(bytes: Buffer, mediaType: string, label: string, at: string): InvocationArtifactOutputV1;
-  /** Admit one caller-owned regular file without retaining its whole contents in RAM. */
-  putFile(path: string, mediaType: string, label: string, at: string): InvocationArtifactOutputV1;
+  /** Open bytes that become an artifact only when `seal` keeps them. */
+  stage(): StagedArtifact;
   putJson(canonicalJson: string, at: string): InvocationArtifactOutputV1;
   read(artifactId: string): { readonly bytes: Buffer; readonly mediaType: string; readonly sha256: string } | undefined;
   /** Resolve the current version of a lineage. Historical versions remain available through read(). */
@@ -18,6 +18,14 @@ export interface ArtifactStore {
   update(artifactId: string, bytes: Buffer, mediaType: string, label: string, at: string): InvocationArtifactOutputV1 | undefined;
   remove(artifactId: string, at: string): boolean;
   reconcile(): void;
+}
+
+export interface StagedArtifact {
+  write(bytes: Buffer): void;
+  /** Stores the staged bytes in the same transaction as `settle`; they stay only when `settle` returns true. */
+  seal(mediaType: string, label: string, at: string, settle: (artifact: InvocationArtifactOutputV1) => boolean): boolean;
+  /** Removes the staged bytes unless `seal` kept them. */
+  discard(): void;
 }
 
 interface Row { readonly artifact_id: string; readonly lineage_id: string; readonly version: number; readonly lifecycle_state: "available" | "tombstoned"; readonly label: string; readonly sha256: string | null; readonly media_type: string | null; readonly size: number | null }
@@ -50,70 +58,44 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
     try { descriptor = openSync(temporary, "wx", 0o600); writeFully(descriptor, bytes); fsyncSync(descriptor); closeSync(descriptor); descriptor = undefined; renameSync(temporary, target); }
     catch (error) { if (descriptor !== undefined) closeSync(descriptor); try { unlinkSync(temporary); } catch {} if (existsSync(target)) { content(sha256); return; } throw error; }
   };
-  const putFile = (sourcePath: string, mediaType: string, label: string, at: string, lineageId: string = randomUUID(), version = 1, priorArtifactId?: string): InvocationArtifactOutputV1 => {
-    if (!validText(mediaType, 128) || !validText(label, 256)) throw new Error("artifact metadata is invalid");
-    const source = openSync(sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
-    let temporary: string | undefined;
-    try {
-      const details = fstatSync(source);
-      if (!details.isFile() || details.size > maximumArtifactBytes) throw new Error("artifact source is invalid or too large");
-      ensure();
-      temporary = join(contentRoot, `.staged-${randomUUID()}.tmp`);
-      const targetHandle = openSync(temporary, "wx", 0o600);
-      const hash = createHash("sha256");
-      const chunk = Buffer.allocUnsafe(1024 * 1024);
-      let size = 0;
-      try {
-        for (;;) {
-          const count = readSync(source, chunk, 0, chunk.byteLength, null);
-          if (count === 0) break;
-          const bytes = chunk.subarray(0, count);
-          if (size + count > maximumArtifactBytes) throw new Error("artifact source grew beyond the maximum size");
-          hash.update(bytes);
-          writeFully(targetHandle, bytes);
-          size += count;
-        }
-        fsyncSync(targetHandle);
-      } finally { closeSync(targetHandle); }
-      const sha256 = hash.digest("hex");
-      const target = pathFor(sha256);
-      if (existsSync(target)) {
-        verifyFile(target, sha256, size);
-        unlinkSync(temporary);
-        temporary = undefined;
-      } else {
-        renameSync(temporary, target);
-        temporary = undefined;
-      }
-      database.exec("BEGIN IMMEDIATE");
-      try {
-        const artifactId = randomUUID();
-        database.prepare("INSERT INTO artifacts (artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, label, sha256, media_type, size, created_at) VALUES (?, ?, ?, ?, 'available', ?, ?, ?, ?, ?)").run(artifactId, lineageId, version, priorArtifactId ?? null, label, sha256, mediaType, size, at);
-        database.exec("COMMIT");
-        return { kind: "artifact", artifactId, sha256, mediaType, size };
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    } finally {
-      closeSync(source);
-      if (temporary !== undefined) try { unlinkSync(temporary); } catch {}
-    }
-  };
-  const verifyFile = (path: string, expected: string, expectedSize?: number): void => {
-    const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const chunk = Buffer.allocUnsafe(1024 * 1024);
-      const hash = createHash("sha256");
-      let size = 0;
-      for (;;) {
-        const count = readSync(handle, chunk, 0, chunk.byteLength, null);
-        if (count === 0) break;
-        hash.update(chunk.subarray(0, count));
-        size += count;
-      }
-      if (hash.digest("hex") !== expected || expectedSize !== undefined && size !== expectedSize) throw new Error(`artifact corruption: digest mismatch for ${expected}`);
-    } finally { closeSync(handle); }
+  const staging = new Set<string>();
+  const stage = (): StagedArtifact => {
+    ensure();
+    const temporary = join(contentRoot, `.staged-${randomUUID()}.tmp`);
+    let handle: number | undefined = openSync(temporary, "wx", 0o600);
+    staging.add(temporary);
+    const hash = createHash("sha256");
+    let size = 0;
+    const release = (): void => {
+      if (handle !== undefined) try { closeSync(handle); } catch {}
+      handle = undefined;
+      if (staging.delete(temporary)) try { unlinkSync(temporary); } catch {}
+    };
+    return {
+      write: (bytes) => {
+        if (handle === undefined || size + bytes.byteLength > maximumArtifactBytes) throw new Error("staged artifact is closed or too large");
+        writeFully(handle, bytes); hash.update(bytes); size += bytes.byteLength;
+      },
+      seal: (mediaType, label, at, settle) => {
+        if (handle === undefined || !validText(mediaType, 128) || !validText(label, 256)) throw new Error("staged artifact is closed or its metadata is invalid");
+        try {
+          fsyncSync(handle); closeSync(handle); handle = undefined;
+          const sha256 = hash.digest("hex");
+          const artifact: InvocationArtifactOutputV1 = { kind: "artifact", artifactId: randomUUID(), sha256, mediaType, size };
+          database.exec("BEGIN IMMEDIATE");
+          try {
+            database.prepare("INSERT INTO artifacts (artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, label, sha256, media_type, size, created_at) VALUES (?, ?, 1, NULL, 'available', ?, ?, ?, ?, ?)").run(artifact.artifactId, randomUUID(), label, sha256, mediaType, size, at);
+            if (!settle(artifact)) { database.exec("ROLLBACK"); return false; }
+            // The bytes are in place before the row commits. A crash between leaves only unreferenced bytes, which reconcile removes.
+            renameSync(temporary, pathFor(sha256));
+            staging.delete(temporary);
+            database.exec("COMMIT");
+          } catch (error) { try { database.exec("ROLLBACK"); } catch {} throw error; }
+          return true;
+        } finally { release(); }
+      },
+      discard: release,
+    };
   };
   const byId = (artifactId: string): Row | undefined => database.prepare("SELECT artifact_id, lineage_id, version, lifecycle_state, label, sha256, media_type, size FROM artifacts WHERE artifact_id = ?").get(artifactId) as Row | undefined;
   // SAFETY: SQLite returns the declared artifact columns; schema migration
@@ -134,7 +116,7 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
   };
   return {
     put: (bytes, mediaType, label, at) => put(bytes, mediaType, label, at),
-    putFile: (path, mediaType, label, at) => putFile(path, mediaType, label, at),
+    stage,
     putJson: (canonicalJson, at) => put(Buffer.from(canonicalJson, "utf8"), "application/json", "Tool result", at),
     read: (artifactId) => {
       const row = byId(artifactId);
@@ -183,7 +165,10 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
       const live = database.prepare("SELECT sha256 FROM artifacts WHERE lifecycle_state = 'available'").all() as Array<{ sha256: string }>;
       const referenced = new Set(live.map((row) => row.sha256));
       for (const sha256 of referenced) content(sha256);
-      for (const name of readdirSync(contentRoot)) if (/^[0-9a-f]{64}$/.test(name) && !referenced.has(name)) unlinkSync(join(contentRoot, name));
+      for (const name of readdirSync(contentRoot)) {
+        const path = join(contentRoot, name);
+        if (/^[0-9a-f]{64}$/.test(name) && !referenced.has(name) || /^\..+\.tmp$/.test(name) && !staging.has(path)) unlinkSync(path);
+      }
     },
   };
 };
