@@ -13,7 +13,7 @@ const NO_FIGURE = { provenance: "unavailable" } as const;
 const NO_TIMING = { typical: NO_FIGURE, slowest: NO_FIGURE } as const;
 const EMPTY_USAGE_REPORT: UsageReportV1 = {
   schema: "UsageReportV1", from: new Date(0).toISOString(), to: new Date(0).toISOString(), groupBy: "harness", filters: {},
-  totals: { modelCalls: 0, toolCalls: 0, succeeded: 0, failed: 0, effectUnknown: 0, running: 0, inputTokens: NO_FIGURE, outputTokens: NO_FIGURE, totalTokens: NO_FIGURE, cachedInputTokens: NO_FIGURE, reasoningTokens: NO_FIGURE, costUsd: NO_FIGURE, firstReplyMs: NO_TIMING, replyMs: NO_TIMING, toolMs: NO_TIMING },
+  totals: { modelCalls: 0, toolCalls: 0, succeeded: 0, failed: 0, effectUnknown: 0, running: 0, inputTokens: NO_FIGURE, outputTokens: NO_FIGURE, totalTokens: NO_FIGURE, cachedInputTokens: NO_FIGURE, cacheWriteTokens: NO_FIGURE, reasoningTokens: NO_FIGURE, costUsd: NO_FIGURE, firstReplyMs: NO_TIMING, replyMs: NO_TIMING, toolMs: NO_TIMING },
   groups: [], running: [], calls: [],
 };
 

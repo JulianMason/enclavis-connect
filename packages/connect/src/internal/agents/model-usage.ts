@@ -63,9 +63,10 @@ const retryAfterMs = (headers: Readonly<Record<string, string>>): number | undef
   return Number.isSafeInteger(seconds) && seconds <= 3600 ? seconds * 1000 : undefined;
 };
 
-/** The figures each dialect reports, copied as sent: OpenAI style input
- *  includes its cached part, Anthropic style input does not, and Gemini counts
- *  thinking apart from the answer. */
+/** The figures each dialect reports. Input counts every prompt token, cached or
+ *  not, as OpenAI style input does; Anthropic style input leaves out the cache
+ *  reads and writes, so they are added back. Gemini counts thinking apart from
+ *  the answer. */
 const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
   const usage = value === undefined ? undefined : isWireObject(value.usage) ? value.usage : isWireObject(value.usageMetadata) ? value.usageMetadata : undefined;
   if (usage === undefined) return undefined;
@@ -73,11 +74,14 @@ const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined
   const result: MutableUsage = {};
   const copy = (source: WireValue | undefined, target: keyof ModelUsageV1): void => { if (isWireNumber(source) && Number.isFinite(source) && source >= 0) result[target] = source; };
   const detail = (key: string, field: string): WireValue | undefined => { const held = usage[key]; return isWireObject(held) ? held[field] : undefined; };
-  copy(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount, "inputTokens");
+  const cacheRead = usage.cache_read_input_tokens, cacheWrite = usage.cache_creation_input_tokens;
+  const anthropic = isWireNumber(usage.input_tokens) && (isWireNumber(cacheRead) || isWireNumber(cacheWrite));
+  copy(anthropic ? Number(usage.input_tokens) + (isWireNumber(cacheRead) ? cacheRead : 0) + (isWireNumber(cacheWrite) ? cacheWrite : 0) : usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount, "inputTokens");
   copy(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount, "outputTokens");
   copy(usage.total_tokens ?? usage.totalTokenCount, "totalTokens");
-  copy(usage.cache_read_input_tokens ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.cachedContentTokenCount, "cacheReadTokens");
-  copy(usage.cache_creation_input_tokens, "cacheWriteTokens");
+  // DeepSeek names its cache reads prompt_cache_hit_tokens and Kimi a top level cached_tokens.
+  copy(cacheRead ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cachedContentTokenCount, "cacheReadTokens");
+  copy(cacheWrite ?? detail("prompt_tokens_details", "cache_write_tokens"), "cacheWriteTokens");
   copy(detail("output_tokens_details", "reasoning_tokens") ?? detail("completion_tokens_details", "reasoning_tokens") ?? usage.thoughtsTokenCount, "reasoningTokens");
   copy(usage.cost_usd, "costUsd");
   return Object.keys(result).length === 0 ? undefined : result;

@@ -138,6 +138,9 @@
           "cachedInputTokens": {
             "provenance": "unavailable"
           },
+          "cacheWriteTokens": {
+            "provenance": "unavailable"
+          },
           "reasoningTokens": {
             "provenance": "unavailable"
           },
@@ -198,6 +201,9 @@
           "cachedInputTokens": {
             "provenance": "unavailable"
           },
+          "cacheWriteTokens": {
+            "provenance": "unavailable"
+          },
           "reasoningTokens": {
             "provenance": "unavailable"
           },
@@ -256,6 +262,9 @@
             "provenance": "unavailable"
           },
           "cachedInputTokens": {
+            "provenance": "unavailable"
+          },
+          "cacheWriteTokens": {
             "provenance": "unavailable"
           },
           "reasoningTokens": {

@@ -108,12 +108,13 @@ const rankedTimes = (name: string): string => `CASE WHEN ${name}_counted > 0 THE
    Only the busiest groups are named; every other group is summed into one
    remainder row, so the groups still add up to the calls they cover. The
    middle and slowest times are ranked in the same pass as the totals. */
-const groupColumns = (dimension: UsageDimensionV1): string => [...new Set([dimension, "kind", "lifecycle", "connection", "connection_label", "skill_label", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "reasoning_tokens", "cost_usd", "reply_ms", "first_reply_ms"])].join(", ");
+const groupColumns = (dimension: UsageDimensionV1): string => [...new Set([dimension, "kind", "lifecycle", "connection", "connection_label", "skill_label", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "cost_usd", "reply_ms", "first_reply_ms"])].join(", ");
 /* The figures of one group. The whole window is one group; a named group or the remainder is another. */
 const groupFigures = (dimension: UsageDimensionV1): string => `count(DISTINCT member) AS members, count(*) FILTER (WHERE kind = 'model') AS model_calls, count(*) FILTER (WHERE kind = 'tool') AS tool_calls,
     count(*) FILTER (WHERE lifecycle = 'succeeded') AS succeeded, count(*) FILTER (WHERE lifecycle = 'failed') AS failed, count(*) FILTER (WHERE lifecycle = 'effect_unknown') AS effect_unknown, count(*) FILTER (WHERE lifecycle = 'in_flight') AS running,
     sum(input_tokens) AS input_tokens, count(input_tokens) AS input_reported, sum(output_tokens) AS output_tokens, count(output_tokens) AS output_reported,
     sum(total_tokens) AS total_tokens, count(total_tokens) AS total_reported, sum(cache_read_tokens) AS cache_read_tokens, count(cache_read_tokens) AS cache_read_reported,
+    sum(cache_write_tokens) AS cache_write_tokens, count(cache_write_tokens) AS cache_write_reported,
     sum(reasoning_tokens) AS reasoning_tokens, count(reasoning_tokens) AS reasoning_reported, sum(cost_usd) AS cost_usd, count(cost_usd) AS cost_reported,
     max(connection_label) AS connection_label, max(skill_label) AS skill_label,
     CASE WHEN grouped IS NOT NULL AND (count(DISTINCT connection) = 1${dimension === "provider" ? " OR 1" : ""}) THEN max(connection) END AS a_connection,
@@ -129,7 +130,7 @@ totals AS (
   ) GROUP BY other, grouped
 )
 SELECT whole, other, grouped, members, model_calls, tool_calls, succeeded, failed, effect_unknown, running, input_tokens, input_reported, output_tokens, output_reported, total_tokens, total_reported,
-  cache_read_tokens, cache_read_reported, reasoning_tokens, reasoning_reported, cost_usd, cost_reported, connection_label, skill_label, a_connection,
+  cache_read_tokens, cache_read_reported, cache_write_tokens, cache_write_reported, reasoning_tokens, reasoning_reported, cost_usd, cost_reported, connection_label, skill_label, a_connection,
   ${rankedTimes("first_reply")}, ${rankedTimes("reply")}, ${rankedTimes("tool")}
 FROM totals ORDER BY whole DESC, other, model_calls + tool_calls DESC, grouped`;
 
@@ -143,7 +144,7 @@ SELECT * FROM (SELECT 1 AS running, ${callColumns} FROM picked WHERE lifecycle =
 UNION ALL SELECT * FROM (SELECT 0, ${callColumns} FROM picked ${newest} LIMIT :limit)`;
 
 type Figure = number | null;
-type GroupRow = { readonly whole: number; readonly other: number; readonly grouped: string | null; readonly members: number; readonly model_calls: number; readonly tool_calls: number; readonly succeeded: number; readonly failed: number; readonly effect_unknown: number; readonly running: number; readonly input_tokens: Figure; readonly input_reported: number; readonly output_tokens: Figure; readonly output_reported: number; readonly total_tokens: Figure; readonly total_reported: number; readonly cache_read_tokens: Figure; readonly cache_read_reported: number; readonly reasoning_tokens: Figure; readonly reasoning_reported: number; readonly cost_usd: Figure; readonly cost_reported: number; readonly connection_label: string | null; readonly skill_label: string | null; readonly a_connection: string | null; readonly first_reply_typical: Figure; readonly first_reply_slowest: Figure; readonly reply_typical: Figure; readonly reply_slowest: Figure; readonly tool_typical: Figure; readonly tool_slowest: Figure };
+type GroupRow = { readonly whole: number; readonly other: number; readonly grouped: string | null; readonly members: number; readonly model_calls: number; readonly tool_calls: number; readonly succeeded: number; readonly failed: number; readonly effect_unknown: number; readonly running: number; readonly input_tokens: Figure; readonly input_reported: number; readonly output_tokens: Figure; readonly output_reported: number; readonly total_tokens: Figure; readonly total_reported: number; readonly cache_read_tokens: Figure; readonly cache_read_reported: number; readonly cache_write_tokens: Figure; readonly cache_write_reported: number; readonly reasoning_tokens: Figure; readonly reasoning_reported: number; readonly cost_usd: Figure; readonly cost_reported: number; readonly connection_label: string | null; readonly skill_label: string | null; readonly a_connection: string | null; readonly first_reply_typical: Figure; readonly first_reply_slowest: Figure; readonly reply_typical: Figure; readonly reply_slowest: Figure; readonly tool_typical: Figure; readonly tool_slowest: Figure };
 type CallRow = { readonly running: number; readonly kind: "model" | "tool"; readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageModelCallV1["terminalClass"] | null; readonly connection: string | null; readonly generation: number | null; readonly model: string | null; readonly tool: string | null; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly reasoning_tokens: Figure; readonly cost_usd: Figure; readonly reply_ms: Figure; readonly first_reply_ms: Figure; readonly failure_reason: string | null; readonly failure_message: string | null };
 
 const reported = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "provider_reported" };
@@ -215,7 +216,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     ...(row.a_connection === null ? {} : { connectionId: row.a_connection }),
     modelCalls: row.model_calls, toolCalls: row.tool_calls, succeeded: row.succeeded, failed: row.failed, effectUnknown: row.effect_unknown, running: row.running,
     inputTokens: summed(row.input_tokens, row.input_reported), outputTokens: summed(row.output_tokens, row.output_reported), totalTokens: summed(row.total_tokens, row.total_reported),
-    cachedInputTokens: summed(row.cache_read_tokens, row.cache_read_reported), reasoningTokens: summed(row.reasoning_tokens, row.reasoning_reported), costUsd: summed(row.cost_usd, row.cost_reported),
+    cachedInputTokens: summed(row.cache_read_tokens, row.cache_read_reported), cacheWriteTokens: summed(row.cache_write_tokens, row.cache_write_reported), reasoningTokens: summed(row.reasoning_tokens, row.reasoning_reported), costUsd: summed(row.cost_usd, row.cost_reported),
     firstReplyMs: timing(row.first_reply_typical, row.first_reply_slowest), replyMs: timing(row.reply_typical, row.reply_slowest), toolMs: timing(row.tool_typical, row.tool_slowest),
   });
   const rows = ledgerRows<GroupRow>(database, groupStatement(query.groupBy, filters, query.failed === true), { ...parameters, groups: usageGroupsMaximum });
@@ -234,7 +235,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     };
   };
   const callRows = ledgerRows<CallRow>(database, callStatement(filters, query.failed === true), { ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) });
-  const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
+  const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, cache_write_tokens: null, cache_write_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
   return {
     schema: "UsageReportV1", from: window.from, to: window.to, groupBy: query.groupBy, filters,
     totals: group(whole ?? empty), groups: rows.filter((row) => row.whole === 0).map(group),

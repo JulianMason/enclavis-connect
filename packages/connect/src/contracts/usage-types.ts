@@ -64,6 +64,7 @@ export interface UsageGroupV1 {
   readonly outputTokens: UsageAmountV1;
   readonly totalTokens: UsageAmountV1;
   readonly cachedInputTokens: UsageAmountV1;
+  readonly cacheWriteTokens: UsageAmountV1;
   readonly reasoningTokens: UsageAmountV1;
   readonly costUsd: UsageAmountV1;
   readonly firstReplyMs: UsageTimingV1;
