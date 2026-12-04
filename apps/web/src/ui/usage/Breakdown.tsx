@@ -11,6 +11,10 @@ import { DIMENSIONS, ICON, split, trouble } from "./words";
  *  Model calls with none of the three have no known price. */
 const worth = (group: UsageGroupV1): string => group.costUsd.value !== undefined ? `${money(group.costUsd.value)} spent` : group.estimatedCostUsd.value !== undefined ? `${money(group.estimatedCostUsd.value)} estimated` : group.apiValueUsd.value !== undefined ? `${money(group.apiValueUsd.value)} API value` : group.modelCalls ? "No known price" : "";
 const by = (label: string): string => `By ${label.toLowerCase()}`;
+/** A row wears the warning mark only when at least this share of its calls failed or ended with no known result.
+ *  Fewer is the usual retry noise of a busy model; the count stays in the row's title either way. */
+const FLAG_SHARE = 0.05;
+const flagged = (group: UsageGroupV1): boolean => { const bad = group.failed + group.effectUnknown; return bad > 0 && bad >= FLAG_SHARE * (group.modelCalls + group.toolCalls); };
 
 /** Where the period went, by one dimension at a time: a name, a bar and one figure a row, the rest on hover.
  *  Picking a row narrows the whole screen to it. */
@@ -44,7 +48,7 @@ export function Breakdown({ report, groupBy, onGroupBy, faces, onPick }: {
         const body = <>
           <span className="row-face"><span className="ava solo">{markIn(face ?? { icon: ICON[report.groupBy] })}</span><span className="named"><h4>{name}</h4></span></span>
           <span className="gauge">{byTokens ? <span className="parts" style={{ width: `${size(group) / top * 100}%` }}>{PARTS.map((kind) => <i key={kind.key} style={{ width: `${parts(group)[kind.key] / (size(group) || 1) * 100}%`, background: kind.tone }} />)}</span> : <span style={{ width: `${size(group) / top * 100}%` }} />}</span>
-          <span className="val num">{byTokens ? tokens(size(group)) : count(calls, "call")}{trouble(group) ? <span className="row-flag" role="img" aria-label={trouble(group)}>{ICONS.warn}</span> : null}</span>
+          <span className="val num">{byTokens ? tokens(size(group)) : count(calls, "call")}{flagged(group) ? <span className="row-flag" role="img" aria-label={trouble(group)}>{ICONS.warn}</span> : null}</span>
         </>;
         const key = group.folded === undefined ? group.key ?? "" : "other";
         return pick ? <li key={key} className="go"><button type="button" className="go-btn" title={tip} onClick={pick}>{body}</button></li> : <li key={key} title={tip}>{body}</li>;
