@@ -137,7 +137,7 @@ export function Brain({ control, modelName }: { control?: MemoryControl; modelNa
   const { limitCents, spentTodayCents } = all.spend;
   const full = limitCents !== null && spentTodayCents >= limitCents;
   const { problem, pausedUntil } = all.learning;
-  const paused = pausedUntil ? `Brain paused learning and starts again at ${clock(Date.parse(pausedUntil))}.` : undefined;
+  const paused = pausedUntil ? `Brain starts learning again at ${clock(Date.parse(pausedUntil))}.` : undefined;
   const label = VIEWS.find(([value]) => value === view)![1];
 
   const past = all.backfill;
@@ -151,7 +151,7 @@ export function Brain({ control, modelName }: { control?: MemoryControl; modelNa
   const pastSaid = progress === null ? undefined
     : past.state === "running" ? full ? `Learning from past work: ${sofar(progress)}. It stopped at today's spend limit and goes on tomorrow, or when you raise the limit.` : `Learning from past work: ${sofar(progress)}`
       : past.state === "paused" ? `Learning from past work is paused: ${sofar(progress)}`
-        : past.state === "done" && past.finishedAt !== doneSeen ? `Learned from ${progress.sessionsDone || !progress.filesDone ? count(progress.sessionsDone, "past session") : count(progress.filesDone, "notes file")}` : undefined;
+        : past.state === "done" && past.finishedAt !== doneSeen ? progress.sessionsDone ? `Learned from ${count(progress.sessionsDone, "past session")}` : progress.filesDone ? `Learned from ${count(progress.filesDone, "notes file")}` : "Nothing new to learn from past work" : undefined;
 
   return (
     <div className="panel brain" key="brain">

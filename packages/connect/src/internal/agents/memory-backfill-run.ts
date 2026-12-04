@@ -49,9 +49,25 @@ export const startBackfillScan = (database: DatabaseSync, batchTokens: number): 
   return true;
 };
 
-/** Starts or restarts learning from the picked history. Parts read before are not read again. */
-export const startBackfill = (database: DatabaseSync, choices: MemoryBackfillChoicesV1): boolean =>
-  moveState(database, ["ready", "done"], "running", ", choices_json = ?, started_at = ?, finished_at = NULL", JSON.stringify(choices), new Date().toISOString());
+/**
+ * Starts or restarts learning from the picked history. Parts read before are not read again, so
+ * the run is the picked parts still waiting, and its count and spend start from nothing. A run
+ * with nothing waiting is done at once.
+ */
+export const startBackfill = (database: DatabaseSync, choices: MemoryBackfillChoicesV1): boolean => {
+  const picked = JSON.stringify(choices);
+  const at = new Date().toISOString();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const moved = moveState(database, ["ready", "done"], "running", ", choices_json = ?, started_at = ?, finished_at = NULL, spent_cents = 0", picked, at);
+    if (moved) {
+      database.prepare(`UPDATE memory_backfill_sources SET in_run = coalesce(state = 'waiting' AND ${pickedWhere}, 0)`).run(picked);
+      if (database.prepare("SELECT 1 FROM memory_backfill_sources WHERE in_run = 1").get() === undefined) moveState(database, ["running"], "done", ", finished_at = ?", at);
+    }
+    database.exec("COMMIT");
+    return moved;
+  } catch (error) { try { database.exec("ROLLBACK"); } catch { /* already ended */ } throw error; }
+};
 export const pauseBackfill = (database: DatabaseSync): boolean => moveState(database, ["running"], "paused");
 export const resumeBackfill = (database: DatabaseSync): boolean => moveState(database, ["paused"], "running");
 /** Stops for good. Everything learned so far stays, and so does how far each part was read. */

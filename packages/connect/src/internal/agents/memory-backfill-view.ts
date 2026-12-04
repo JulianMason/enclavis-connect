@@ -41,8 +41,8 @@ export const readBackfill = (database: DatabaseSync, labelOf: (agentId: string) 
     return { sessions: Number(total.sessions ?? 0), files: Number(total.files ?? 0), tokens: Number(total.tokens ?? 0), estimatedCents: cents(Number(total.tokens ?? 0), Number(total.chunks ?? 0)) };
   };
   const shown = asked ?? choices;
-  // SAFETY: one aggregate row.
-  const progress = choices === null ? null : database.prepare(`SELECT coalesce(sum(kind = 'session'), 0) AS sessions, coalesce(sum(kind = 'session' AND state = 'done'), 0) AS sessionsDone, coalesce(sum(kind = 'notes'), 0) AS files, coalesce(sum(kind = 'notes' AND state = 'done'), 0) AS filesDone, coalesce(sum(tokens), 0) AS tokens, coalesce(sum(done_tokens), 0) AS tokensDone FROM memory_backfill_sources WHERE ${pickedWhere}`).get(row.choices_json) as { sessions: number; sessionsDone: number; files: number; filesDone: number; tokens: number; tokensDone: number };
+  // SAFETY: one aggregate row. Progress is this run's parts only; earlier runs are not counted again.
+  const progress = choices === null ? null : database.prepare(`SELECT coalesce(sum(kind = 'session'), 0) AS sessions, coalesce(sum(kind = 'session' AND state = 'done'), 0) AS sessionsDone, coalesce(sum(kind = 'notes'), 0) AS files, coalesce(sum(kind = 'notes' AND state = 'done'), 0) AS filesDone, coalesce(sum(tokens), 0) AS tokens, coalesce(sum(done_tokens), 0) AS tokensDone FROM memory_backfill_sources WHERE in_run = 1 AND ${pickedWhere}`).get(row.choices_json) as { sessions: number; sessionsDone: number; files: number; filesDone: number; tokens: number; tokensDone: number };
   return {
     state: row.state, scannedAt: row.scanned_at, startedAt: row.started_at, finishedAt: row.finished_at, priceModel: price?.model ?? null,
     groups, skipped: { marked: Number(skipped.marked), live: Number(skipped.live) }, choices,
