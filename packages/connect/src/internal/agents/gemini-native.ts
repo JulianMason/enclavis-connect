@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { IncrementalModelEventV1 } from "./model-contract.js";
-import type { ModelStreamRewriter } from "./opencode-responses-compat.js";
+import { chatCitation, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { chatImage, isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** A part of the request Gemini cannot take as it was asked. The message names it for the owner to read. */
@@ -151,7 +151,8 @@ export const chatToGemini = (asked: WireObject, scope: string): WireObject => {
   if (isWireObject(asked.logit_bias) && Object.keys(asked.logit_bias).length > 0) refuse("a logit bias");
   if (isWireObject(asked.audio) || isWireArray(asked.modalities) && asked.modalities.some((kind) => kind !== "text")) refuse("a request for an answer that is not text");
   if (isWireArray(asked.functions) && asked.functions.length > 0) refuse("tools in the old functions field");
-  // Chat's web search is Gemini's Google Search grounding, which Gemini runs and answers in text.
+  // Chat's web search is Gemini's Google Search grounding, which Gemini runs and answers in text. Its tool takes no place, sites or context size.
+  if (isWireObject(asked.web_search_options) && Object.keys(asked.web_search_options).length > 0) refuse("a web search with a place, sites or a context size");
   if (isWireObject(asked.web_search_options)) request.tools = [...(isWireArray(request.tools) ? request.tools : []), { googleSearch: {} }];
   if (Object.keys(generationConfig).length > 0) request.generationConfig = generationConfig;
   return request;
@@ -175,6 +176,26 @@ const answerParts = (response: WireObject, scope: string): { readonly text: stri
     else if (part.thought !== true) return undefined;
   }
   return { text: text.join(""), toolCalls };
+};
+
+/**
+ * The first candidate's grounding as Chat url citations. Each supported segment is found by its text in the answer,
+ * which also holds for a stream, and cites the web sources its chunk indices name.
+ */
+const groundingCitations = (response: WireObject, said: string): WireObject[] => {
+  const candidate = isWireArray(response.candidates) && isWireObject(response.candidates[0]) ? response.candidates[0] : undefined;
+  const grounding = isWireObject(candidate?.groundingMetadata) ? candidate.groundingMetadata : undefined;
+  const chunks = isWireArray(grounding?.groundingChunks) ? grounding.groundingChunks : [];
+  return (isWireArray(grounding?.groundingSupports) ? grounding.groundingSupports : []).flatMap((support) => {
+    const segment = isWireObject(support) && isWireObject(support.segment) && isWireText(support.segment.text) ? support.segment.text : "";
+    const start = segment.length > 0 ? said.indexOf(segment) : -1;
+    if (!isWireObject(support) || start < 0) return [];
+    return (isWireArray(support.groundingChunkIndices) ? support.groundingChunkIndices : []).flatMap((at) => {
+      const chunk = isWireNumber(at) ? chunks[at] : undefined;
+      const web = isWireObject(chunk) && isWireObject(chunk.web) ? chunk.web : undefined;
+      return isWireText(web?.uri) ? [chatCitation(web.uri, isWireText(web.title) ? web.title : "", start, start + segment.length)] : [];
+    });
+  });
 };
 
 const finishReason = (response: WireObject, calledTools: boolean): string => {
@@ -210,6 +231,8 @@ export const geminiToChatCompletion = (body: string, model: string, scope: strin
     const parts = oneCall ? { ...answered, toolCalls: answered.toolCalls.slice(0, 1) } : answered;
     const message: WireObject = { role: "assistant", content: parts.text.length === 0 && parts.toolCalls.length > 0 ? null : parts.text };
     if (parts.toolCalls.length > 0) message.tool_calls = [...parts.toolCalls];
+    const cited = groundingCitations(response, parts.text);
+    if (cited.length > 0) message.annotations = cited;
     const answer: WireObject = {
       id: `gemini-${randomBytes(12).toString("hex")}`,
       object: "chat.completion",
@@ -234,7 +257,7 @@ export const chatCompletionToSse = (completion: WireObject, withUsage = false): 
   const message = isWireObject(choice.message) ? choice.message : undefined;
   const toolCalls = isWireArray(message?.tool_calls) ? message.tool_calls.map((call, index) => isWireObject(call) ? { index, ...call } : call) : undefined;
   if (message === undefined || (!isWireText(message.content) && toolCalls === undefined) || !isWireText(choice.finish_reason)) return undefined;
-  const delta: WireObject = { role: "assistant", content: isWireText(message.content) ? message.content : null, ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }) };
+  const delta: WireObject = { role: "assistant", content: isWireText(message.content) ? message.content : null, ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }), ...(isWireArray(message.annotations) ? { annotations: message.annotations } : {}) };
   const first: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta, finish_reason: null }] };
   const final: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason }] };
   const usageChunk = withUsage && isWireObject(completion.usage) ? `data: ${JSON.stringify({ id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [], usage: completion.usage })}\n\n` : "";
@@ -253,6 +276,9 @@ export const createGeminiToChatStreamRewriter = (model: string, scope: string, w
   let emittedRole = false;
   let reported: WireObject | undefined;
   let toolCount = 0;
+  // The answer so far, where grounding segments are found, and the citations found, which go out with the finish.
+  let said = "";
+  const cited = new Map<string, WireObject>();
   const id = `gemini-${randomBytes(12).toString("hex")}`;
   const record = (value: WireObject): Buffer => Buffer.from(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1_000), model, ...value })}\n\n`, "utf8");
   const chunk = (choice: WireObject): Buffer => record({ choices: [choice] });
@@ -266,12 +292,15 @@ export const createGeminiToChatStreamRewriter = (model: string, scope: string, w
     const parts: Buffer[] = [];
     const withRole = (delta: WireObject): WireObject => { if (!emittedRole) { emittedRole = true; return { role: "assistant", ...delta }; } return delta; };
     if (answer.text.length > 0) parts.push(chunk({ index: 0, delta: withRole({ content: answer.text }), finish_reason: null }));
+    said += answer.text;
+    for (const note of groundingCitations(event.payload, said)) cited.set(JSON.stringify(note), note);
     for (const call of oneCall && toolCount > 0 ? [] : oneCall ? answer.toolCalls.slice(0, 1) : answer.toolCalls) parts.push(chunk({ index: 0, delta: withRole({ tool_calls: [{ index: toolCount++, ...call }] }), finish_reason: null }));
     const candidate = isWireObject(event.payload.candidates[0]) ? event.payload.candidates[0] : undefined;
     if (candidate?.finishReason !== undefined) {
       const reason = finishReason(event.payload, toolCount > 0);
       finished = true;
       succeeded = reason !== "content_filter";
+      if (cited.size > 0) parts.push(chunk({ index: 0, delta: withRole({ annotations: [...cited.values()] }), finish_reason: null }));
       parts.push(chunk({ index: 0, delta: {}, finish_reason: reason }));
       if (withUsage && reported !== undefined) parts.push(record({ choices: [], usage: reported }));
       parts.push(Buffer.from("data: [DONE]\n\n", "utf8"));

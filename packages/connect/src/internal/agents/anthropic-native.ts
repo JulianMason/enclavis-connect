@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import type { IncrementalModelEventV1 } from "./model-contract.js";
-import { eventRewriter, type ModelStreamRewriter, type RewriterState } from "./opencode-responses-compat.js";
+import { chatCitation, eventRewriter, type ModelConversionFailure, type ModelStreamRewriter, type RewriterState } from "./opencode-responses-compat.js";
 import { chatImage, isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** A connection that only speaks the Messages API takes Chat Completions and Responses through this adapter. */
@@ -155,14 +155,36 @@ export const chatToAnthropic = (asked: WireObject, longCache = false): WireObjec
   // It goes after the cache marks, so the marked prefix stays the client's own tools.
   const search = asked.web_search_options;
   if (isWireObject(search)) {
+    // Anthropic takes sites to keep to or to leave out, one list at a time, and has no field for search_context_size.
+    if (search.search_context_size !== undefined || search.allowed_domains !== undefined && search.blocked_domains !== undefined) return undefined;
     const place = isWireObject(search.user_location) && isWireObject(search.user_location.approximate) ? search.user_location.approximate : undefined;
-    request.tools = [...(isWireArray(request.tools) ? request.tools : []), { type: "web_search_20250305", name: "web_search", ...(place === undefined ? {} : { user_location: { ...place, type: "approximate" } }) }];
+    request.tools = [...(isWireArray(request.tools) ? request.tools : []), {
+      type: "web_search_20250305",
+      name: "web_search",
+      ...(place === undefined ? {} : { user_location: { ...place, type: "approximate" } }),
+      ...(search.allowed_domains === undefined ? {} : { allowed_domains: search.allowed_domains }),
+      ...(search.blocked_domains === undefined ? {} : { blocked_domains: search.blocked_domains }),
+    }];
   }
   return request;
 };
 
 /** Blocks Chat has no field for: thinking, and the search Anthropic ran, whose findings the text after it cites. */
 const quietBlocks = new Set(["thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result"]);
+
+/**
+ * Anthropic pauses a long search turn and waits for the paused message to come back unchanged. A client
+ * answered through Chat cannot send it back, so the call fails in plain words rather than stopping short.
+ */
+export const pausedTurn: ModelConversionFailure = { type: "upstream_invalid", message: "The model paused its web search before it finished its answer. Ask again to go on." };
+
+/** A whole answer Anthropic paused. */
+export const pausedAnswer = (body: string): boolean => { try { return parseWireObject(JSON.parse(body))?.stop_reason === "pause_turn"; } catch { return false; } };
+
+/** A text block's web search citations as Chat url citations over the block's span of the answer. */
+const blockCitations = (citations: WireValue | undefined, start: number, end: number): WireObject[] =>
+  (isWireArray(citations) ? citations : []).flatMap((cited) => isWireObject(cited) && cited.type === "web_search_result_location" && isWireText(cited.url)
+    ? [chatCitation(cited.url, isWireText(cited.title) ? cited.title : "", start, end, isWireText(cited.cited_text) ? cited.cited_text : undefined)] : []);
 
 const finishReason = (stop: WireValue | undefined): string =>
   stop === "max_tokens" ? "length" : stop === "tool_use" ? "tool_calls" : stop === "refusal" ? "content_filter" : "stop";
@@ -188,14 +210,17 @@ export const anthropicToChatCompletion = (body: string, model: string): WireObje
     if (answer === undefined || answer.type !== "message" || !isWireArray(answer.content)) return undefined;
     const text: string[] = [];
     const toolCalls: WireObject[] = [];
+    const cited: WireObject[] = [];
+    let said = 0;
     for (const block of answer.content) {
       if (!isWireObject(block)) return undefined;
-      if (block.type === "text" && isWireText(block.text)) text.push(block.text);
+      if (block.type === "text" && isWireText(block.text)) { text.push(block.text); cited.push(...blockCitations(block.citations, said, said += block.text.length)); }
       else if (block.type === "tool_use" && isWireText(block.id) && isWireText(block.name) && isWireObject(block.input)) toolCalls.push({ id: block.id, type: "function", function: { name: block.name, arguments: JSON.stringify(block.input) } });
       else if (!quietBlocks.has(String(block.type))) return undefined;
     }
     const message: WireObject = { role: "assistant", content: text.length === 0 && toolCalls.length > 0 ? null : text.join("") };
     if (toolCalls.length > 0) message.tool_calls = toolCalls;
+    if (cited.length > 0) message.annotations = cited;
     const completion: WireObject = { id: `chatcmpl-${isWireText(answer.id) ? answer.id : randomBytes(12).toString("hex")}`, object: "chat.completion", created: Math.floor(Date.now() / 1_000), model, choices: [{ index: 0, message, finish_reason: finishReason(answer.stop_reason) }] };
     const usage = chatUsage(answer.usage);
     if (usage !== undefined) completion.usage = usage;
@@ -213,6 +238,9 @@ export const createAnthropicToChatStreamRewriter = (model: string, withUsage: bo
   const created = Math.floor(Date.now() / 1_000);
   const calls = new Map<number, number>();
   const quiet = new Set<number>();
+  // Each text block's citations, with where its text begins in the answer; they go out when the block ends.
+  const cited = new Map<number, { readonly start: number; citations: WireValue[] }>();
+  let said = 0;
   let id = `chatcmpl-${randomBytes(12).toString("hex")}`;
   let usage: WireObject = {};
   let stop: WireValue | undefined;
@@ -223,7 +251,11 @@ export const createAnthropicToChatStreamRewriter = (model: string, withUsage: bo
     role = true;
     return record({ choices: [{ index: 0, delta: shown, finish_reason: finish }] });
   };
-  const fail = (): string => { state.finished = true; return `data: ${JSON.stringify({ error: { message: "The model did not answer.", type: "upstream_invalid" } })}\n\ndata: [DONE]\n\n`; };
+  const fail = (failure?: ModelConversionFailure): string => {
+    state.finished = true;
+    state.failure = failure;
+    return `data: ${JSON.stringify({ error: { message: failure?.message ?? "The model did not answer.", type: failure?.type ?? "upstream_invalid" } })}\n\ndata: [DONE]\n\n`;
+  };
   const process = (event: IncrementalModelEventV1): string => {
     if (state.finished || event.kind === "comment") return "";
     if (event.kind === "malformed") return fail();
@@ -240,15 +272,21 @@ export const createAnthropicToChatStreamRewriter = (model: string, withUsage: bo
         calls.set(index, calls.size);
         return delta({ tool_calls: [{ index: calls.get(index)!, id: block.id, type: "function", function: { name: block.name, arguments: "" } }] });
       }
-      if (block.type === "text") return isWireText(block.text) && block.text.length > 0 ? delta({ content: block.text }) : "";
+      if (block.type === "text") {
+        cited.set(index, { start: said, citations: isWireArray(block.citations) ? [...block.citations] : [] });
+        if (!isWireText(block.text) || block.text.length === 0) return "";
+        said += block.text.length;
+        return delta({ content: block.text });
+      }
       if (!quietBlocks.has(String(block.type))) return fail();
       quiet.add(index);
       return "";
     }
     if (payload.type === "content_block_delta" && isWireObject(payload.delta)) {
       const change = payload.delta;
-      if (quiet.has(index) || change.type === "thinking_delta" || change.type === "signature_delta" || change.type === "citations_delta") return "";
-      if (change.type === "text_delta" && isWireText(change.text)) return change.text.length > 0 ? delta({ content: change.text }) : "";
+      if (change.type === "citations_delta") { if (change.citation !== undefined) cited.get(index)?.citations.push(change.citation); return ""; }
+      if (quiet.has(index) || change.type === "thinking_delta" || change.type === "signature_delta") return "";
+      if (change.type === "text_delta" && isWireText(change.text)) { said += change.text.length; return change.text.length > 0 ? delta({ content: change.text }) : ""; }
       if (change.type === "input_json_delta" && isWireText(change.partial_json)) {
         const call = calls.get(index);
         if (call === undefined) return fail();
@@ -261,7 +299,14 @@ export const createAnthropicToChatStreamRewriter = (model: string, withUsage: bo
       if (isWireObject(payload.usage)) usage = { ...usage, ...Object.fromEntries(Object.entries(payload.usage).filter(([, value]) => value !== null)) };
       return "";
     }
+    if (payload.type === "content_block_stop") {
+      const block = cited.get(index);
+      cited.delete(index);
+      const annotations = block === undefined ? [] : blockCitations(block.citations, block.start, said);
+      return annotations.length === 0 ? "" : delta({ annotations });
+    }
     if (payload.type === "message_stop") {
+      if (stop === "pause_turn") return fail(pausedTurn);
       state.finished = true;
       state.succeeded = true;
       const counted = withUsage ? chatUsage(usage) : undefined;

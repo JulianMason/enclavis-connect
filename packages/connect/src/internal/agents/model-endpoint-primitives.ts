@@ -118,8 +118,19 @@ const headers = {
   "x-content-type-options": "nosniff",
 };
 
+/** Connect's own refusal; `send` writes it in the error shape of the dialect the agent spoke. */
+class OwnFailure {
+  constructor(readonly error: { readonly message: string; readonly type: string }) {}
+}
+
+/** The dialect a request path speaks: Gemini under /v1beta/, Anthropic Messages at /v1/messages, OpenAI otherwise. */
+const spokeOn = (url: string | undefined): "openai" | "messages" | "gemini" => {
+  const path = (url ?? "/").split("?")[0]!;
+  return path.startsWith("/v1beta/") ? "gemini" : path === "/v1/messages" || path === "/v1/messages/count_tokens" ? "messages" : "openai";
+};
+
 const send = (response: ServerResponse, status: number, value: unknown, extra: Readonly<Record<string, string>> = {}): void => {
-  const body = JSON.stringify(value);
+  const body = JSON.stringify(value instanceof OwnFailure ? providerFailure(spokeOn(response.req?.url), status, value.error, undefined) : value);
   response.writeHead(status, { ...headers, ...extra, "content-length": Buffer.byteLength(body) });
   response.end(body);
 };
@@ -139,7 +150,7 @@ const sendArtifact = (response: ServerResponse, artifacts: ArtifactStore | undef
   response.end(stored.bytes);
 };
 
-const failure = (message: string, type: string): { error: { message: string; type: string } } => ({ error: { message, type } });
+const failure = (message: string, type: string): OwnFailure => new OwnFailure({ message, type });
 
 const anthropicErrorTypes: Readonly<Record<number, string>> = { 400: "invalid_request_error", 401: "authentication_error", 402: "billing_error", 403: "permission_error", 404: "not_found_error", 409: "conflict_error", 413: "request_too_large", 429: "rate_limit_error", 500: "api_error", 504: "timeout_error", 529: "overloaded_error" };
 const geminiErrorStatuses: Readonly<Record<number, string>> = { 400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 409: "ABORTED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE", 504: "DEADLINE_EXCEEDED" };
@@ -351,6 +362,7 @@ export {
   sendArtifact,
   failure,
   providerFailure,
+  spokeOn,
   bearer,
   readBody,
   retryLater,

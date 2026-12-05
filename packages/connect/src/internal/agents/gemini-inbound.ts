@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { GeminiDialectRefusal } from "./gemini-native.js";
 import { normalizeSseEvents, type IncrementalModelEventV1 } from "./model-contract.js";
-import { eventRewriter, rewriteWhole, type ModelStreamRewriter, type RewriterState } from "./opencode-responses-compat.js";
+import { chatCitations, eventRewriter, rewriteWhole, type ChatCitation, type ModelStreamRewriter, type RewriterState } from "./opencode-responses-compat.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 // A native Gemini call to a model no Gemini connection serves. Connect asks it as Chat Completions,
@@ -61,7 +61,14 @@ export const geminiToChatRequest = (asked: WireObject): WireObject => {
     if (content.length > 0) messages.push({ role: "user", content: content.every((part) => part.type === "text") ? content.map((part) => part.text).join("") : content });
   });
   const chat: WireObject = { model: asked.model, stream: true, stream_options: { include_usage: true }, messages };
-  const tools = (isWireArray(asked.tools) ? asked.tools : []).filter(isWireObject).flatMap((tool) => Object.entries(tool).flatMap(([kind, value]) => kind !== "functionDeclarations" ? refuse(`the Gemini tool ${kind.slice(0, 80)}, which only Gemini runs`)
+  // Google Search is Chat's web search, which each upstream carries or refuses. Chat has no field for its time range or result kinds.
+  const search = (value: WireValue | undefined): [] => {
+    if (isWireObject(value) && Object.keys(value).length > 0) refuse("a Google Search limited to a time range or a kind of result");
+    chat.web_search_options = {};
+    return [];
+  };
+  const tools = (isWireArray(asked.tools) ? asked.tools : []).filter(isWireObject).flatMap((tool) => Object.entries(tool).flatMap(([kind, value]) => kind === "googleSearch" || kind === "google_search" ? search(value)
+    : kind !== "functionDeclarations" ? refuse(`the Gemini tool ${kind.slice(0, 80)}, which only Gemini runs`)
     : (isWireArray(value) ? value : []).filter(isWireObject).map((declared) => ({ type: "function", function: { name: isWireText(declared.name) ? declared.name : refuse("a tool with no name"), ...(isWireText(declared.description) ? { description: declared.description } : {}), parameters: declared.parametersJsonSchema ?? (declared.parameters === undefined ? { type: "object", properties: {} } : lowerTypes(declared.parameters)) } }))));
   if (tools.length > 0) chat.tools = tools;
   const calling = isWireObject(asked.toolConfig) && isWireObject(asked.toolConfig.functionCallingConfig) ? asked.toolConfig.functionCallingConfig : undefined;
@@ -83,6 +90,18 @@ export const geminiToChatRequest = (asked: WireObject): WireObject => {
   return chat;
 };
 
+/** Chat url citations as Gemini grounding: one chunk per site, one support per cited span, its offsets in bytes as Gemini counts them. */
+const grounding = (notes: readonly ChatCitation[], said: string): WireObject => {
+  const sites: string[] = [];
+  const groundingChunks: WireObject[] = [];
+  const groundingSupports = notes.map((note) => {
+    let at = sites.indexOf(note.url);
+    if (at < 0) { at = sites.push(note.url) - 1; groundingChunks.push({ web: { uri: note.url, title: note.title } }); }
+    return { segment: { startIndex: Buffer.byteLength(said.slice(0, note.start)), endIndex: Buffer.byteLength(said.slice(0, note.end)), text: said.slice(note.start, note.end) }, groundingChunkIndices: [at] };
+  });
+  return { groundingChunks, groundingSupports };
+};
+
 const finishReasons: Readonly<Record<string, string>> = { stop: "STOP", tool_calls: "STOP", function_call: "STOP", length: "MAX_TOKENS", content_filter: "SAFETY" };
 
 /**
@@ -96,6 +115,8 @@ export const createChatToGeminiStreamRewriter = (model: string): ModelStreamRewr
   let id: string | undefined;
   let finish = "stop";
   let usage: WireObject | undefined;
+  let said = "";
+  const cited: ChatCitation[] = [];
   const chunk = (value: WireObject): string => `data: ${JSON.stringify({ ...value, modelVersion: model, responseId: id ??= randomBytes(12).toString("hex") })}\r\n\r\n`;
   const fail = (): string => { state.finished = true; return `data: ${JSON.stringify({ error: { code: 502, message: "The model did not answer.", status: "UNAVAILABLE" } })}\r\n\r\n`; };
   const complete = (): string => {
@@ -112,7 +133,7 @@ export const createChatToGeminiStreamRewriter = (model: string): ModelStreamRewr
     state.finished = true;
     state.succeeded = true;
     return chunk({
-      candidates: [{ content: { role: "model", parts: parts.length === 0 ? [{ text: "" }] : parts }, finishReason: finishReasons[finish] ?? "OTHER", index: 0 }],
+      candidates: [{ content: { role: "model", parts: parts.length === 0 ? [{ text: "" }] : parts }, finishReason: finishReasons[finish] ?? "OTHER", index: 0, ...(cited.length === 0 ? {} : { groundingMetadata: grounding(cited, said) }) }],
       ...(usage === undefined ? {} : { usageMetadata: { promptTokenCount: count(usage.prompt_tokens), candidatesTokenCount: Math.max(0, count(usage.completion_tokens) - reasoned), totalTokenCount: count(usage.total_tokens), ...(reasoned > 0 ? { thoughtsTokenCount: reasoned } : {}), ...(cached > 0 ? { cachedContentTokenCount: cached } : {}) } }),
     });
   };
@@ -129,7 +150,8 @@ export const createChatToGeminiStreamRewriter = (model: string): ModelStreamRewr
       const delta = isWireObject(choice.delta) ? choice.delta : {};
       const reasoning = delta.reasoning_content ?? delta.reasoning;
       if (isWireText(reasoning) && reasoning.length > 0) parts.push({ text: reasoning, thought: true });
-      if (isWireText(delta.content) && delta.content.length > 0) parts.push({ text: delta.content });
+      if (isWireText(delta.content) && delta.content.length > 0) { parts.push({ text: delta.content }); said += delta.content; }
+      cited.push(...chatCitations(delta.annotations));
       for (const call of isWireArray(delta.tool_calls) ? delta.tool_calls : []) {
         if (!isWireObject(call)) continue;
         const index = isWireNumber(call.index) ? call.index : 0;
@@ -164,8 +186,12 @@ export const chatSseToGemini = (body: string, model: string): WireObject | undef
     }
   }
   const final = isWireArray(last.candidates) && isWireObject(last.candidates[0]) ? last.candidates[0] : {};
+  // The grounding's segments sit in the answer's text part, which the whole answer joins into one.
+  const answered = parts.findIndex((part) => isWireText(part.text) && part.thought !== true);
+  const grounded = isWireObject(final.groundingMetadata) && isWireArray(final.groundingMetadata.groundingSupports) ? { groundingMetadata: { ...final.groundingMetadata,
+    groundingSupports: final.groundingMetadata.groundingSupports.map((support) => isWireObject(support) && isWireObject(support.segment) ? { ...support, segment: { ...support.segment, partIndex: Math.max(answered, 0) } } : support) } } : {};
   return {
-    candidates: [{ content: { role: "model", parts: parts.length === 0 ? [{ text: "" }] : parts }, finishReason: final.finishReason ?? "OTHER", index: 0 }],
+    candidates: [{ content: { role: "model", parts: parts.length === 0 ? [{ text: "" }] : parts }, finishReason: final.finishReason ?? "OTHER", index: 0, ...grounded }],
     ...(last.usageMetadata === undefined ? {} : { usageMetadata: last.usageMetadata }),
     modelVersion: model,
     responseId: last.responseId ?? randomBytes(12).toString("hex"),

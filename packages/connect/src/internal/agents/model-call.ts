@@ -27,6 +27,7 @@ import {
   sendArtifact,
   failure,
   providerFailure,
+  spokeOn,
   countsTokensOnly,
   type AuthenticatedPrincipal,
   type ModelEndpointOptions,
@@ -450,12 +451,10 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           : `Every connection for ${model} is ${held.reason === "provider_unavailable" ? "resting because its provider could not be reached" : "held because its provider is limiting calls"}. Try again in ${plainWait(held.ms)}.`;
         // The provider's own words when it refused, in the error shape of the dialect the agent spoke; Connect's sentence when Connect was the cause.
         const said = settled?.providerStatus === undefined ? undefined : observedFailure;
-        const body = JSON.stringify(said === undefined
-          ? failure(heldText ?? outcome.message, outcome.reason)
-          : providerFailure(admitted.geminiCall !== undefined ? "gemini" : anthropicDialect(admitted.path) ? "messages" : "openai", status, {
-            ...said,
-            message: [withoutSecrets(said.message) || outcome.message, heldText].filter((part) => part !== undefined && part.length > 0).join(" "),
-          }, retry));
+        const body = JSON.stringify(providerFailure(spokeOn(admitted.path), status, said === undefined
+          ? { message: heldText ?? outcome.message, type: outcome.reason }
+          : { ...said, message: [withoutSecrets(said.message) || outcome.message, heldText].filter((part) => part !== undefined && part.length > 0).join(" ") },
+        said === undefined ? undefined : retry));
         if (retry === undefined) response.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body) });
         else response.writeHead(status, { ...headers, "retry-after": String(Math.ceil(retry / 1000)), "content-length": Buffer.byteLength(body) });
         response.end(body);
@@ -505,7 +504,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           const said = providerRefusal(connection, answer.body).said;
           send(response, answer.status, said === undefined
             ? failure("The model upstream rejected the request.", "upstream_rejected")
-            : providerFailure(admitted.geminiCall !== undefined ? "gemini" : anthropicDialect(admitted.path) ? "messages" : "openai", answer.status, { ...said, message: withoutSecrets(said.message) || "The model upstream rejected the request." }, undefined));
+            : providerFailure(spokeOn(admitted.path), answer.status, { ...said, message: withoutSecrets(said.message) || "The model upstream rejected the request." }, undefined));
         } else if (connection.wireProfile !== "gemini_api" || geminiCall !== undefined) sendRaw(response, answer.status, answer.body);
         else {
           const total = geminiTokenCount(answer.body);
