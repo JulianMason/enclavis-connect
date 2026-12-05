@@ -54,12 +54,14 @@ export const createElicitationBroker = () => {
     open(principal: string, request: IncomingMessage, response: ServerResponse, headers: Readonly<Record<string, string>>, protocolVersion: string, budgetMs: number | undefined) {
       let streaming = false;
       const acceptsStream = String(request.headers.accept ?? "").includes("text/event-stream");
+      const begin = (): void => {
+        if (streaming) return;
+        response.writeHead(200, { ...headers, "content-type": "text/event-stream", "cache-control": "no-cache", "mcp-protocol-version": protocolVersion });
+        streaming = true;
+      };
       const elicit: Elicit | undefined = !declared.has(principal) || !acceptsStream ? undefined : async (message, requestedSchema) => {
         if (response.writableEnded || response.destroyed) return undefined;
-        if (!streaming) {
-          response.writeHead(200, { ...headers, "content-type": "text/event-stream", "cache-control": "no-cache", "mcp-protocol-version": protocolVersion });
-          streaming = true;
-        }
+        begin();
         const id = `elicitation-${randomUUID()}`;
         return await new Promise<ElicitationAnswer | undefined>((resolve) => {
           const finish = (answer: ElicitationAnswer | undefined): void => { clearTimeout(timer); response.off("close", closed); pending.delete(id); resolve(answer); };
@@ -72,6 +74,12 @@ export const createElicitationBroker = () => {
       };
       return {
         elicit,
+        /** Tells a caller that can hear it, in plain words, why its call is still open. */
+        say(text: string): void {
+          if (!acceptsStream || response.writableEnded || response.destroyed) return;
+          begin();
+          response.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", logger: "connect", data: text } })}\n\n`);
+        },
         /** Ends a streamed answer with its final message; false when the answer was never streamed. */
         finish(value: unknown): boolean {
           if (!streaming) return false;

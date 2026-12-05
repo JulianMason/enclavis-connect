@@ -40,6 +40,7 @@ import { migrationV111 } from "./migration-v111-openapi-server.js";
 import { migrationV112 } from "./migration-v112-unbounded-child-calls.js";
 import { migrationV113 } from "./migration-v113-skill-library.js";
 import { migrationV114 } from "./migration-v114-connection-rules.js";
+import { migrationV115 } from "./migration-v115-reach.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -93,6 +94,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV112,
   migrationV113,
   migrationV114,
+  migrationV115,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

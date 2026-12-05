@@ -433,6 +433,33 @@
                     "$ref": "#/components/schemas/workspaces.remove.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/devices.pair.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/devices.rename.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/devices.remove.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/devices.relay.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/sets.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/sets.export.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/sets.preview.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/sets.import.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/discover"
                   },
                   {
@@ -8909,6 +8936,394 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Herdr"
       },
+      "devices.read.query": {
+        "type": "object",
+        "title": "devices.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "devices.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "ReachActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Reach"
+      },
+      "devices.pair.commit": {
+        "type": "object",
+        "title": "devices.pair commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.pair"
+          },
+          "input": {
+            "type": "object",
+            "title": "ReachActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
+      "devices.rename.commit": {
+        "type": "object",
+        "title": "devices.rename commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.rename"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "deviceId",
+              "name"
+            ],
+            "properties": {
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "deviceId": "device",
+                "name": "Work laptop"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
+      "devices.remove.commit": {
+        "type": "object",
+        "title": "devices.remove commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.remove"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "deviceId"
+            ],
+            "properties": {
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "deviceId": "device"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
+      "devices.relay.commit": {
+        "type": "object",
+        "title": "devices.relay commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.relay"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^wss://",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "url": "wss://relay.example:8443"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
+      "sets.read.query": {
+        "type": "object",
+        "title": "sets.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "sets.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "ReachActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "SharedSets"
+      },
+      "sets.export.commit": {
+        "type": "object",
+        "title": "sets.export commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "sets.export"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "name": "Team tools"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "SharedSets"
+      },
+      "sets.preview.query": {
+        "type": "object",
+        "title": "sets.preview query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "sets.preview"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "bundle"
+            ],
+            "properties": {
+              "bundle": {
+                "type": "object",
+                "description": "A signed ConnectSharedSetV1 bundle."
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "bundle": {
+                  "schema": "ConnectSharedSetV1"
+                }
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "SharedSets"
+      },
+      "sets.import.commit": {
+        "type": "object",
+        "title": "sets.import commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "sets.import"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "bundle",
+              "planDigest"
+            ],
+            "properties": {
+              "bundle": {
+                "type": "object"
+              },
+              "planDigest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "keys": {
+                "type": "object",
+                "description": "Your own key for each connection that needs one, by its ref.",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "bundle": {
+                  "schema": "ConnectSharedSetV1"
+                },
+                "planDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "SharedSets"
+      },
       "discover": {
         "type": "object",
         "title": "discover",
@@ -9040,7 +9455,16 @@
               "workspaces.list",
               "workspaces.open",
               "workspaces.rename",
-              "workspaces.remove"
+              "workspaces.remove",
+              "devices.read",
+              "devices.pair",
+              "devices.rename",
+              "devices.remove",
+              "devices.relay",
+              "sets.read",
+              "sets.export",
+              "sets.preview",
+              "sets.import"
             ]
           }
         }

@@ -1,0 +1,59 @@
+import type { WireObject, WireValue } from "../agents/wire-value.js";
+import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
+import type { MacLink } from "../reach/mac-link.js";
+import { SharedSetRefused, type SharedSets } from "../reach/shared-sets.js";
+import type { CommandResponse } from "./connection-commands.js";
+
+/** A paired device or shared set action and the owner route it runs on. */
+export type ReachActionV1 = { readonly kind: "reach"; readonly path: `/devices/${string}` | `/sets/${string}`; readonly input: WireObject };
+export interface Reach { readonly link: MacLink; readonly sets: SharedSets }
+
+const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
+const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
+const name = (value: WireValue | undefined): boolean => text(value, 80) && (value as string).trim().length > 0;
+const signIns = (value: WireValue | undefined): boolean => value === undefined || isWireObject(value) && Object.keys(value).length <= 256 && Object.values(value).every((key) => text(key, 8192));
+
+const routes: Record<string, { readonly operation: string; readonly path: ReachActionV1["path"]; readonly valid: (input: WireObject) => boolean }> = {
+  "devices.read": { operation: "query", path: "/devices/read", valid: (input) => keys(input, []) },
+  "devices.pair": { operation: "commit", path: "/devices/pair", valid: (input) => keys(input, ["name"], []) && (input.name === undefined || name(input.name)) },
+  "devices.rename": { operation: "commit", path: "/devices/rename", valid: (input) => keys(input, ["deviceId", "name"]) && text(input.deviceId, 64) && name(input.name) },
+  "devices.remove": { operation: "commit", path: "/devices/remove", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
+  "devices.relay": { operation: "commit", path: "/devices/relay", valid: (input) => keys(input, ["url"]) && (input.url === null || text(input.url, 2048) && (input.url as string).startsWith("wss://")) },
+  "sets.read": { operation: "query", path: "/sets/read", valid: (input) => keys(input, []) },
+  "sets.export": { operation: "commit", path: "/sets/export", valid: (input) => keys(input, ["name"]) && text(input.name, 120) },
+  "sets.preview": { operation: "query", path: "/sets/preview", valid: (input) => keys(input, ["bundle"]) && isWireObject(input.bundle) },
+  "sets.import": { operation: "commit", path: "/sets/import", valid: (input) => keys(input, ["bundle", "planDigest", "keys"], ["bundle", "planDigest"]) && isWireObject(input.bundle) && isWireText(input.planDigest) && /^[0-9a-f]{64}$/.test(input.planDigest) && signIns(input.keys) },
+};
+export const REACH_ACTIONS = Object.keys(routes);
+
+export const parseReachAction = (actionId: string, operation: string, value: WireValue | undefined): ReachActionV1 | undefined => {
+  const route = routes[actionId];
+  return route !== undefined && route.operation === operation && isWireObject(value) && route.valid(value) ? { kind: "reach", path: route.path, input: value } : undefined;
+};
+
+const answer = (value: unknown): CommandResponse => ({ status: 200, body: JSON.stringify(value) });
+const refused = (message: string): CommandResponse => ({ status: 422, body: JSON.stringify({ error: "reach_refused", message }) });
+const gone = (): CommandResponse => ({ status: 404, body: JSON.stringify({ error: "not_found", message: "That device is not paired." }) });
+
+/** Runs a device or set route. The control action already checked the input and that the person asked. */
+export const handleReach = async (reach: Reach, path: string, raw: string, confirmationContext: string): Promise<CommandResponse> => {
+  let input: WireValue | undefined;
+  try { input = parseWireValue(JSON.parse(raw)); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_reach_command" }) }; }
+  if (!isWireObject(input)) return { status: 400, body: JSON.stringify({ error: "invalid_reach_command" }) };
+  try {
+    if (path === "/devices/read") return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
+    if (path === "/devices/pair") return answer({ schema: "PairingCodeV1", ...await reach.link.pair(input.name as string | undefined) });
+    if (path === "/devices/rename") return reach.link.rename(String(input.deviceId), String(input.name).trim()) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
+    if (path === "/devices/remove") return reach.link.remove(String(input.deviceId)) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
+    if (path === "/devices/relay") { await reach.link.setRelay(input.url === null ? undefined : String(input.url)); return answer({ schema: "PairedDevicesV1", ...reach.link.status() }); }
+    if (path === "/sets/read") return answer({ schema: "SharedSetsV1", ...await reach.sets.read() });
+    if (path === "/sets/export") return answer(await reach.sets.export(String(input.name)));
+    if (path === "/sets/preview") return answer(await reach.sets.preview(input.bundle));
+    if (path === "/sets/import") return answer(await reach.sets.import(input.bundle, String(input.planDigest), (input.keys ?? {}) as Record<string, string>, confirmationContext));
+  } catch (error) {
+    if (error instanceof SharedSetRefused) return refused(error.message);
+    if (error instanceof Error && path.startsWith("/devices/")) return refused(error.message);
+    throw error;
+  }
+  return { status: 404, body: JSON.stringify({ error: "not_found" }) };
+};

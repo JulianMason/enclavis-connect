@@ -25,6 +25,8 @@ import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
 import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
+import { createMacLink } from "../reach/mac-link.js";
+import { createSharedSets } from "../reach/shared-sets.js";
 import { compactOwnerDatabase } from "../persistence/owner-database-compaction.js";
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
@@ -328,6 +330,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     agent = startedAgent;
     lifetime.own("harness endpoint", () => startedAgent.close());
+    // A paired device dials out through the relay to this Mac; nothing here listens for it.
+    const macLink = createMacLink({ database: database.database, credentials, grants, origin: () => startedAgent.origin });
+    lifetime.own("reach", () => macLink.close());
+    const reach = { link: macLink, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
     // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
     void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));
     // An agent holds this address in its own configuration file. If another
@@ -367,7 +373,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     enclavis?.startRoomWake({ clock, installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     enclavis?.startCatalogueServe({ clock, database: database.database, catalogue: localCatalogue, artifacts });
     enclavis?.startWebhooks({ clock, database: database.database, credentials });
-    const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, planLimits, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
+    const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, reach, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, planLimits, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid, environment: environmentInUse({ harnessPort: Number(new URL(startedAgent.origin).port), apiPort: controlApiStatus().port, telemetryFromEnvironment: telemetryStatus().source === "environment" }) }), imports, updater });
     lifetime.own("control server", () => startedControl.close());
     lifetime.own("grants", () => grants.revokeAll());
     // After a stop no further step starts.

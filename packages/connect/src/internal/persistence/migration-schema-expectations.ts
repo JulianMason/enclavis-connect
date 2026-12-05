@@ -21,6 +21,7 @@ import { modelDebugRecordsColumns, modelDebugWindowsColumns } from "./migration-
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
+import { importedSetsColumns, pairedDevicesColumns, reachIdentityColumns } from "./migration-v115-reach.js";
 import { webhookDeliveriesColumns, webhookRoutesColumns } from "./migration-v95-webhook-routes.js";
 import { invocationRequestsColumns } from "./migration-v97-invocation-requests.js";
 import { invocationAttemptsColumns, invocationAttemptsInsertTrigger, invocationAttemptsUpdateTrigger } from "./migration-v98-invocation-attempts.js";
@@ -290,6 +291,7 @@ const v111Expectation: SchemaExpectation = { ...v110Expectation, version: 111, t
 const v112Expectation: SchemaExpectation = { ...v111Expectation, version: 112 };
 const v113Expectation: SchemaExpectation = { ...v112Expectation, version: 113, tables: [...v112Expectation.tables, { name: "skill_sources", columns: [...skillSourcesColumns] }, { name: "skill_library", columns: [...skillLibraryColumns] }] };
 const v114Expectation: SchemaExpectation = { ...v113Expectation, version: 114, tables: [...v113Expectation.tables.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "connection_rules"] } : table), { name: "model_debug_windows", columns: [...modelDebugWindowsColumns] }, { name: "model_debug_records", columns: [...modelDebugRecordsColumns] }], indexes: [...v113Expectation.indexes, { name: "model_debug_records_connection", table: "model_debug_records", columns: ["connection_id", "record_id"], unique: false, where: undefined }] };
+const v115Expectation: SchemaExpectation = { ...v114Expectation, version: 115, tables: [...v114Expectation.tables, { name: "paired_devices", columns: [...pairedDevicesColumns] }, { name: "reach_identity", columns: [...reachIdentityColumns] }, { name: "imported_sets", columns: [...importedSetsColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -600,6 +602,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v112Expectation,
   v113Expectation,
   v114Expectation,
+  v115Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
