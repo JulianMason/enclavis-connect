@@ -7,6 +7,7 @@ import { controlSocketPath, readHealth } from "../control/control-client.js";
 import { credentialChunkVersion, credentialLocator, credentialServiceName, listCredentialAccounts, removeCredentialAccount } from "../credentials/os-credential-store.js";
 import { readDatabase } from "../persistence/database-access.js";
 import { databasePath } from "../persistence/owner-database.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 type Row = Record<string, SQLOutputValue>;
 const baseName = /^[a-f0-9]{64}$/;
@@ -93,6 +94,7 @@ const plural = (count: number, one: string, many: string): string => `${count} $
 /** Lists, and with --apply removes, keychain items under Connect's service that nothing in this installation reads. */
 export const runCredentialsCommand = async (args: readonly string[]): Promise<number> => {
   if (args[0] !== "prune" || args.slice(1).some((arg) => arg !== "--apply")) { console.error("Usage: enclavis-connect credentials prune [--apply]"); return 2; }
+  if (connectEnvironment.noMacDesktop()) { console.error("Connect keeps secrets in its sealed file here, not in a keychain, so there is nothing to prune."); return 1; }
   const apply = args.includes("--apply");
   const path = databasePath();
   if (!existsSync(path)) { console.error("Connect has no saved data here, so it cannot tell which keychain items are in use."); return 1; }

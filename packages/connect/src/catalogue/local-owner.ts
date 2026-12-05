@@ -62,6 +62,7 @@ import { cursorPayload, cursorSignature, parseCursor, parsedSchema, prepareInput
 import { lineageKey, runProgram, type ProgramLineage } from "./code-mode-run.js";
 import { frozenAttachmentBound, frozenPolicyAction, frozenPolicyDigest, frozenProject, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
 import { availableIn, projectLabel, projectRefusal, toolHere, type ProjectItemKind } from "../internal/persistence/project-store.js";
+import { personalRefusal } from "../internal/persistence/team-store.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -110,9 +111,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const capabilitiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolkitCapabilityV1> => new Map(availableTools.flatMap((tool) => { const capability = requiredCapabilityForToolRecipe(tool.deliveryRecipe); return capability === undefined ? [] : [[toolIdentity(tool), capability] as const]; }));
   // One resolver: a tool kept to other projects is blocked inside the Toolkit resolution, and its refusal names the project.
   const policyIn = (projectId: string | undefined, attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1): AttachmentPolicyV1 => {
-    const outside = address.resourceKind === "tool" && !toolHere(database, address, projectId);
+    const personal = address.resourceKind === "tool" ? personalRefusal(database, address.connectionId, attachmentId) : undefined;
+    const outside = address.resourceKind === "tool" && (personal !== undefined || !toolHere(database, address, projectId));
     const project = projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) };
-    const refusal = outside ? { refusal: projectRefusal(database, projectId) } : {};
+    const refusal = outside ? { refusal: personal ?? projectRefusal(database, projectId) } : {};
     const withoutToolkit = (attachmentBound: boolean): AttachmentPolicyV1 => { const action = requiredCapability === undefined && !outside ? source : "block"; return { action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action, sourceMinimum: source, attachmentBound, ...project }), ...refusal }; };
     if (attachmentId === undefined) return withoutToolkit(false);
     const attachment = findAttachedById(database, attachmentId);

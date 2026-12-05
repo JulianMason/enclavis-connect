@@ -3,7 +3,7 @@
   "info": {
     "title": "Enclavis Connect control API",
     "version": "0.1.0-c4.0",
-    "description": "Connect answers HTTP on its control socket on this Mac. Call it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json\n\nThe socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket. Only your own macOS user can open the socket, so it takes no key.\n\nThe same routes can also be served on a port on 127.0.0.1, for scripts that cannot open a socket. It is off until you turn it on in the Control API row. Connect then shows a key once; send it as Authorization: Bearer. Without the right key the port answers 401. A request with an Origin header, as a web page sends, answers 403. The port listens on this Mac only and sends no CORS headers. product.api query answers whether it is on and its port.\n\nSome actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port.\n\nContract connect.control.v1, digest 5249b670b05637afae1e66bcc243b1de245167920452787cb153400201445455."
+    "description": "Connect answers HTTP on its control socket on this Mac. Call it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json\n\nThe socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket. Only your own macOS user can open the socket, so it takes no key.\n\nThe same routes can also be served on a port on 127.0.0.1, for scripts that cannot open a socket. It is off until you turn it on in the Control API row. Connect then shows a key once; send it as Authorization: Bearer. Without the right key the port answers 401. A request with an Origin header, as a web page sends, answers 403. The port listens on this Mac only and sends no CORS headers. product.api query answers whether it is on and its port.\n\nSome actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port. A headless Connect also takes its owner's explicit confirm on the owner's socket.\n\nContract connect.control.v1, digest 5249b670b05637afae1e66bcc243b1de245167920452787cb153400201445455."
   },
   "servers": [
     {
@@ -455,6 +455,12 @@
                   },
                   {
                     "$ref": "#/components/schemas/devices.relay.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/team.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/team.change.commit"
                   },
                   {
                     "$ref": "#/components/schemas/sets.read.query"
@@ -9492,6 +9498,130 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Reach"
       },
+      "team.read.query": {
+        "type": "object",
+        "title": "team.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "team.read"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "members",
+                  "connections",
+                  "keys",
+                  "rules",
+                  "approvals",
+                  "history",
+                  "trusted",
+                  "sets"
+                ]
+              },
+              "input": {
+                "type": "object",
+                "description": "What the action needs, if anything."
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "action": "members"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Reach"
+      },
+      "team.change.commit": {
+        "type": "object",
+        "title": "team.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "team.change"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "invite",
+                  "remove",
+                  "role",
+                  "connect",
+                  "add_model",
+                  "add_skill",
+                  "disconnect",
+                  "open_toolkit",
+                  "add_key",
+                  "revoke_key",
+                  "rule",
+                  "allow_approve",
+                  "approve",
+                  "trust_owner",
+                  "untrust_owner",
+                  "publish_set",
+                  "revoke_set",
+                  "take_set"
+                ]
+              },
+              "input": {
+                "type": "object",
+                "description": "What the action needs, such as the role of a new member."
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "action": "invite",
+                "input": {
+                  "role": "member",
+                  "name": "Adaeze"
+                }
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
       "sets.read.query": {
         "type": "object",
         "title": "sets.read query",
@@ -9810,6 +9940,8 @@
               "devices.rename",
               "devices.remove",
               "devices.relay",
+              "team.read",
+              "team.change",
               "sets.read",
               "sets.export",
               "sets.preview",

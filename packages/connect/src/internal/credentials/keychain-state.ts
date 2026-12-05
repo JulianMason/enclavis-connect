@@ -36,8 +36,8 @@ const stateOf = (said: string): KeychainState => {
   return error !== null && missingErrors.has(error[1]) ? "missing" : "unchecked";
 };
 
-/** One check of the default keychain, started now and shared with nobody. */
-const probe = (): Promise<KeychainState> => new Promise<KeychainState>((resolve) => {
+/** One check of the default keychain, started now and shared with nobody. With no Mac keychain there is no dialog to raise. */
+const probe = (): Promise<KeychainState> => process.platform !== "darwin" ? Promise.resolve("ready") : new Promise<KeychainState>((resolve) => {
   execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", program], { timeout: 10_000, encoding: "utf8" }, (_error, stdout) => resolve(stateOf(String(stdout ?? "").trim())));
 });
 

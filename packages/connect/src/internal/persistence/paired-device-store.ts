@@ -29,27 +29,54 @@ export const pairedDeviceByKey = (db: DatabaseSync, publicKey: string): PairedDe
 };
 
 /** The name history shows, also once the device is removed. */
-export const pairedDeviceName = (db: DatabaseSync, agentId: string): string | undefined =>
-  isPairedDevice(agentId) ? (db.prepare("SELECT name FROM paired_devices WHERE device_id = ?").get(agentId) as { name: string } | undefined)?.name : undefined;
+export const pairedDeviceName = (db: DatabaseSync, agentId: string): string | undefined => {
+  if (isPairedDevice(agentId)) return (db.prepare("SELECT name FROM paired_devices WHERE device_id = ?").get(agentId) as { name: string } | undefined)?.name;
+  const key = /^key-([0-9a-f]{16})$/.exec(agentId)?.[1];
+  const found = key === undefined ? undefined : db.prepare("SELECT k.label, d.name FROM team_client_keys k JOIN paired_devices d ON d.device_id = k.device_id WHERE k.key_id = ?").get(key) as { label: string; name: string } | undefined;
+  return found === undefined ? undefined : `${found.label}, a key of ${found.name}`;
+};
 
-export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string): string => {
-  const deviceId = `device-${randomUUID()}`;
+/** Inside the caller's transaction: an attached row for a device or a member's key, on the Toolkit it was given. */
+const attachCaller = (db: DatabaseSync, agentId: string, toolkitId: string, at: string): void => {
   const attachmentId = randomUUID();
-  const generation = nextAttachmentGeneration(db, deviceId);
+  const generation = nextAttachmentGeneration(db, agentId);
+  insertStagedAttachment(db, { attachmentId, toolkitId, agentId, generation, lifecycleState: "staging", binaryPath: marker, binaryVersion: version, configPath: marker, sourceDigest: absent, managedDigest: sha256(JSON.stringify({ kind: "paired_device", deviceId: agentId, generation })), restoreDigest: absent, restoreBytes: undefined, modelCanary: "skipped", toolCanary: "pending", planId: attachmentId, planDigest: sha256(`pair ${agentId}`) }, at);
+  // Pairing in the Connect window, with the code the person carried across, stands where an attach check stands.
+  settleStagedAttachment(db, attachmentId, "skipped", "pass", { restoreDigest: absent, restoreBytes: undefined }, at);
+  const note = "A paired device asks before it changes or deletes anything";
+  inheritTrust(db, agentId, "ask_changes", true, note, at);
+  inheritTrust(db, agentId, "ask_deletes", true, note, at);
+  inheritTrust(db, agentId, "code_mode_changes", false, note, at);
+};
+
+const inTransaction = <T>(db: DatabaseSync, work: () => T): T => {
   db.exec("BEGIN IMMEDIATE");
-  try {
+  try { const done = work(); db.exec("COMMIT"); projectionChanged(db); return done; } catch (error) { db.exec("ROLLBACK"); throw error; }
+};
+
+export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string, role?: "owner" | "admin" | "member"): string => {
+  const deviceId = `device-${randomUUID()}`;
+  return inTransaction(db, () => {
     db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at) VALUES (?, ?, ?, ?)").run(deviceId, name, publicKey, at);
-    insertStagedAttachment(db, { attachmentId, toolkitId: defaultToolkitId, agentId: deviceId, generation, lifecycleState: "staging", binaryPath: marker, binaryVersion: version, configPath: marker, sourceDigest: absent, managedDigest: sha256(JSON.stringify({ kind: "paired_device", deviceId, generation })), restoreDigest: absent, restoreBytes: undefined, modelCanary: "skipped", toolCanary: "pending", planId: attachmentId, planDigest: sha256(`pair ${deviceId}`) }, at);
-    // Pairing in the Connect window, with the code the person carried across, stands where an attach check stands.
-    settleStagedAttachment(db, attachmentId, "skipped", "pass", { restoreDigest: absent, restoreBytes: undefined }, at);
-    const note = "A paired device asks before it changes or deletes anything";
-    inheritTrust(db, deviceId, "ask_changes", true, note, at);
-    inheritTrust(db, deviceId, "ask_deletes", true, note, at);
-    inheritTrust(db, deviceId, "code_mode_changes", false, note, at);
-    db.exec("COMMIT");
-  } catch (error) { db.exec("ROLLBACK"); throw error; }
+    if (role !== undefined) db.prepare("INSERT INTO team_members (device_id, role, joined_at) VALUES (?, ?, ?)").run(deviceId, role, at);
+    attachCaller(db, deviceId, defaultToolkitId, at);
+    return deviceId;
+  });
+};
+
+/** A member's client key is its own caller too, on the Toolkit the member chose. Only the secret's hash is kept. */
+export const addClientKey = (db: DatabaseSync, key: { readonly keyId: string; readonly deviceId: string; readonly label: string; readonly toolkitId: string; readonly projectId: string | undefined; readonly secretSha256: string }, at: string): void => inTransaction(db, () => {
+  db.prepare("INSERT INTO team_client_keys (key_id, device_id, label, toolkit_id, project_id, secret_sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(key.keyId, key.deviceId, key.label, key.toolkitId, key.projectId ?? null, key.secretSha256, at);
+  attachCaller(db, `key-${key.keyId}`, key.toolkitId, at);
+});
+
+/** Ends a client key: no request with it is answered from now on, and its attachment is released. */
+export const revokeClientKey = (db: DatabaseSync, keyId: string, at: string): boolean => {
+  if (db.prepare("UPDATE team_client_keys SET revoked_at = ? WHERE key_id = ? AND revoked_at IS NULL").run(at, keyId).changes !== 1) return false;
+  const live = findLiveAttachment(db, `key-${keyId}`);
+  if (live !== undefined) releaseLiveAttachment(db, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at);
   projectionChanged(db);
-  return deviceId;
+  return true;
 };
 
 export const renamePairedDevice = (db: DatabaseSync, deviceId: string, name: string): boolean => {

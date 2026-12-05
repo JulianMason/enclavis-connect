@@ -2,7 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { requestControl } from "../control/control-client.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { startRelay } from "../reach/relay.js";
-import { devicePass, pairDevice, runDevice } from "../reach/remote-side.js";
+import { devicePass, pairDevice, runDevice, teamAction } from "../reach/remote-side.js";
+import { TEAM_READS } from "../reach/team.js";
 
 const flag = (args: readonly string[], name: string): string | undefined => { const at = args.indexOf(`--${name}`); return at === -1 ? undefined : args[at + 1]; };
 const out = (value: unknown): void => { process.stdout.write(typeof value === "string" ? `${value}\n` : `${JSON.stringify(value, null, 2)}\n`); };
@@ -19,8 +20,9 @@ const said = (error: unknown): string => {
 };
 
 const usage: Record<string, string> = {
-  relay: "Usage: enclavis-connect relay --cert <file> --key <file> --port <number> [--host <address>]",
-  remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote run [--port <number>] | remote token",
+  relay: "Usage: enclavis-connect relay --port <number> [--host <address>] [--cert <file> --key <file>]",
+  remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
+  team: "Usage: enclavis-connect team <action> [input as JSON]",
   devices: "Usage: enclavis-connect devices list | pair [--name <name>] | rename <device> <name> | remove <device> | relay <wss address | none>",
   sets: "Usage: enclavis-connect sets list | export <name> [--out <file>] | preview <file> | import <file> [--key-file <ref>=<file>]... [--yes]",
 };
@@ -31,8 +33,8 @@ export const runReachCommand = async (command: string, args: readonly string[]):
   try {
     if (command === "relay") {
       const cert = flag(args, "cert"); const key = flag(args, "key"); const port = Number(flag(args, "port"));
-      if (cert === undefined || key === undefined || !Number.isInteger(port) || port < 0 || port > 65_535) { console.error(usage.relay); return 2; }
-      const relay = await startRelay({ host: flag(args, "host") ?? "127.0.0.1", port, cert: readFileSync(cert), key: readFileSync(key) });
+      if ((cert === undefined) !== (key === undefined) || !Number.isInteger(port) || port < 0 || port > 65_535) { console.error(usage.relay); return 2; }
+      const relay = await startRelay({ host: flag(args, "host") ?? "127.0.0.1", port, ...(cert === undefined || key === undefined ? {} : { cert: readFileSync(cert), key: readFileSync(key) }) });
       console.error(`The relay listens on port ${relay.port}.`);
       await untilStopped(() => relay.close());
       return 0;
@@ -56,6 +58,16 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       if (pass === undefined) { console.error("This device is not paired."); return 1; }
       out(pass);
       return 0;
+    }
+    if (command === "team" && verb !== undefined || command === "remote" && verb === "team" && first !== undefined) {
+      const [action, input = "{}"] = command === "team" ? [verb!, first] : [first!, second];
+      // "@file" reads the input from a file, as a set is too large to type.
+      const value = JSON.parse(input.startsWith("@") ? readFileSync(input.slice(1), "utf8") : input) as unknown;
+      if (command === "team") { out(await requestControl(TEAM_READS.includes(action as never) ? "team.read" : "team.change", TEAM_READS.includes(action as never) ? "query" : "commit", { action, input: value })); return 0; }
+      const answer = await teamAction(dataDirectory(), action, value);
+      if (answer.status === 200) { out(JSON.parse(answer.body)); return 0; }
+      console.error(said(answer.body));
+      return 1;
     }
     if (command === "devices" && (verb === undefined || verb === "list")) { out(await requestControl("devices.read", "query", {})); return 0; }
     if (command === "devices" && verb === "pair") {

@@ -2,9 +2,13 @@
  * The settings Connect takes from its environment, and the one module that reads them.
  * Each is read when Connect asks for it, so a start reads what that process was given.
  * A setting saved in the Connect window wins over each variable that has one. None of
- * them turns off the window guard, an approval rule or the public address check, and
- * only the OTLP headers carry a secret. Documented in docs/release/install.md.
+ * them turns off an approval rule or the public address check. Only the headless setting
+ * changes the window guard, and only for the owner's own command line with an explicit
+ * confirm. Only the OTLP headers carry a secret. Documented in docs/release/install.md.
  */
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 const NAMES = {
   harnessPort: "ENCLAVIS_CONNECT_HARNESS_PORT",
   apiPort: "ENCLAVIS_CONNECT_API_PORT",
@@ -14,6 +18,7 @@ const NAMES = {
   updatePublicKey: "ENCLAVIS_CONNECT_UPDATE_PUBLIC_KEY",
   telemetryEndpoint: "OTEL_EXPORTER_OTLP_ENDPOINT",
   telemetryHeaders: "OTEL_EXPORTER_OTLP_HEADERS",
+  headless: "ENCLAVIS_CONNECT_HEADLESS",
 } as const;
 type Setting = keyof typeof NAMES;
 const read = (setting: Setting): string | undefined => process.env[NAMES[setting]];
@@ -31,7 +36,19 @@ export const connectEnvironment = {
   updatePublicKey: (): string | undefined => read("updatePublicKey"),
   telemetryEndpoint: (): string | undefined => read("telemetryEndpoint"),
   telemetryHeaders: (): string | undefined => read("telemetryHeaders"),
+  /**
+   * The owner runs Connect with no window, set to "on". Off by default. Only then may the owner do
+   * a window only action from their own command line with an explicit confirm.
+   */
+  headless: (): boolean => read("headless") === "on",
+  /** No Mac desktop here: secrets go in a sealed file and nothing asks the Mac keychain or opens a window. */
+  noMacDesktop: (): boolean => process.platform !== "darwin" || read("headless") === "on",
 };
+
+/** Where Connect keeps its data when no folder is named: Application Support on a Mac, the XDG data folder elsewhere. */
+export const defaultDataDirectory = (): string => process.platform === "darwin"
+  ? join(homedir(), "Library", "Application Support", "Enclavis Connect")
+  : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "enclavis-connect");
 
 /**
  * Each variable this process was given, by name and never by value, and whether it is

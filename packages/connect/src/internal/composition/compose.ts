@@ -16,7 +16,7 @@ import { startFollowingHarnessSettings } from "../trust/trust-inherit.js";
 import { TRUST, trustAmount } from "../trust/trust-settings.js";
 import { startEventSender } from "../../catalogue/event-hooks.js";
 import { startTelemetryExport, telemetryStatus } from "../upstream/otlp-export.js";
-import { environmentInUse } from "../lifecycle/connect-environment.js";
+import { connectEnvironment, environmentInUse } from "../lifecycle/connect-environment.js";
 import { controlApiStatus } from "../control/control-api-port.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import { warmModelCredentials } from "../../connections/model-catalogue-maintenance.js";
@@ -27,6 +27,7 @@ import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { createMacLink } from "../reach/mac-link.js";
 import { createSharedSets } from "../reach/shared-sets.js";
+import { createTeam, type Team } from "../reach/team.js";
 import { compactOwnerDatabase } from "../persistence/owner-database-compaction.js";
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
@@ -36,6 +37,7 @@ import { boundServiceLogs, connectAgentAddressFile, connectOAuthCallbackAddressF
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { holdCredentials } from "../credentials/held-credentials.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
+import { createFileCredentialStore } from "../credentials/file-credential-store.js";
 import { inspectCredentialStore, watchCredentialStore } from "../credentials/store-status.js";
 import { createOnePasswordCredentialProvider } from "../credentials/onepassword-provider.js";
 import { createOAuthOperations } from "../credentials/oauth-operations.js";
@@ -182,7 +184,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const database = openOwnerDatabase();
     lifetime.own("owner database", () => database.close());
     await compactOwnerDatabase(database);
-    const credentials = holdCredentials(watchCredentialStore(createOsCredentialStore()));
+    const credentials = holdCredentials(watchCredentialStore(connectEnvironment.noMacDesktop() ? createFileCredentialStore(dataDirectory()) : createOsCredentialStore()));
     const onePassword = createOnePasswordCredentialProvider(credentials);
     const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
     const oauthCallback = await startOAuthCallbackServer(oauth, oauth.pendingSubscriptionProfiles(), connectOAuthCallbackAddressFile());
@@ -331,9 +333,12 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     agent = startedAgent;
     lifetime.own("harness endpoint", () => startedAgent.close());
     // A paired device dials out through the relay to this Mac; nothing here listens for it.
-    const macLink = createMacLink({ database: database.database, credentials, grants, origin: () => startedAgent.origin });
+    // The link carries a member's team action to the team, and the team invites through the link.
+    let team: Team | undefined;
+    const macLink = createMacLink({ database: database.database, credentials, grants, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body) });
     lifetime.own("reach", () => macLink.close());
-    const reach = { link: macLink, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
+    team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
+    const reach = { link: macLink, team, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
     // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
     void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));
     // An agent holds this address in its own configuration file. If another

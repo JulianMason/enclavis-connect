@@ -3,6 +3,7 @@ import type { WireValue } from "../agents/wire-value.js";
 import { PRODUCT_CONTROL_DESCRIPTORS, PRODUCT_CONTROL_ENVELOPE_SCHEMA, parseProductControlInput, type ProductControlOperationV1 } from "./product-control.js";
 import { CONTROL_INPUT_SCHEMAS } from "./control-input-schemas.js";
 import { CONTROL_API_DEFAULT_PORT } from "./control-api-port.js";
+import { TEAM_CHANGES, TEAM_READS } from "../reach/team.js";
 
 export type Schema = { readonly [key: string]: WireValue | Schema | readonly Schema[] };
 const text = (maxLength = 256): Schema => ({ type: "string", minLength: 1, maxLength });
@@ -55,6 +56,8 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "devices.rename commit": { schema: shape({ deviceId: text(64), name: text(80) }), example: { deviceId: "device", name: "Work laptop" } },
   "devices.remove commit": { schema: shape({ deviceId: text(64) }), example: { deviceId: "device" } },
   "devices.relay commit": { schema: shape({ url: { anyOf: [{ type: "string", pattern: "^wss://", maxLength: 2048 }, { type: "null" }] } }), example: { url: "wss://relay.example:8443" } },
+  "team.read query": { schema: shape({ action: { enum: [...TEAM_READS] }, input: { type: "object", description: "What the action needs, if anything." } }, ["action"]), example: { action: "members" } },
+  "team.change commit": { schema: shape({ action: { enum: [...TEAM_CHANGES] }, input: { type: "object", description: "What the action needs, such as the role of a new member." } }, ["action"]), example: { action: "invite", input: { role: "member", name: "Adaeze" } } },
   "sets.export commit": { schema: shape({ name: text(120) }), example: { name: "Team tools" } },
   "sets.preview query": { schema: shape({ bundle: { type: "object", description: "A signed ConnectSharedSetV1 bundle." } }), example: { bundle: { schema: "ConnectSharedSetV1" } } },
   "sets.import commit": { schema: shape({ bundle: { type: "object" }, planDigest: digest, keys: { type: "object", description: "Your own key for each connection that needs one, by its ref.", additionalProperties: { type: "string" } } }, ["bundle", "planDigest"]), example: { bundle: { schema: "ConnectSharedSetV1" }, planDigest: a } },
@@ -134,7 +137,7 @@ export const controlOpenApiDocument = (): Schema => {
         "Connect answers HTTP on its control socket on this Mac. Call it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json",
         "The socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket. Only your own macOS user can open the socket, so it takes no key.",
         "The same routes can also be served on a port on 127.0.0.1, for scripts that cannot open a socket. It is off until you turn it on in the Control API row. Connect then shows a key once; send it as Authorization: Bearer. Without the right key the port answers 401. A request with an Origin header, as a web page sends, answers 403. The port listens on this Mac only and sends no CORS headers. product.api query answers whether it is on and its port.",
-        "Some actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port.",
+        "Some actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port. A headless Connect also takes its owner's explicit confirm on the owner's socket.",
         `Contract ${connectProductControlCompatibilityV1.contract}, digest ${connectProductControlCompatibilityV1.contractDigest}.`,
       ].join("\n\n"),
     },
