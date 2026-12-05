@@ -13,7 +13,11 @@ import { pathToFileURL } from "node:url";
 const placeholderBinary = "#!/bin/sh\necho 'This is a placeholder. Run pnpm run package:daemon for the real connectd.' >&2\nexit 1\n";
 const placeholderText = "Placeholder for the Rust check. The Desktop build writes the real file.\n";
 
-export const stageDesktopInputs = (root, { stubMissing = false } = {}) => {
+// Each Mac target takes the sidecar built for it; universal joins the two.
+// artifacts/connectd-macos-x64 comes from package-headless.mjs --target darwin-x64.
+const sidecars = { "aarch64-apple-darwin": "connectd-macos-arm64", "x86_64-apple-darwin": "connectd-macos-x64" };
+
+export const stageDesktopInputs = (root, { stubMissing = false, target = "aarch64-apple-darwin" } = {}) => {
   const tauri = join(root, "apps/desktop/src-tauri");
   const stage = (source, target, placeholder, mode) => {
     const destination = join(tauri, target);
@@ -30,7 +34,16 @@ export const stageDesktopInputs = (root, { stubMissing = false } = {}) => {
   stage(join(root, "THIRD_PARTY_NOTICES"), "THIRD_PARTY_NOTICES", placeholderText);
   stage(join(root, "LICENSE"), "LICENSE", placeholderText);
   stage(nodeLicense(), "NODE_RUNTIME_LICENSE", placeholderText);
-  stage(join(root, "artifacts/connectd-macos-arm64"), "binaries/connectd-aarch64-apple-darwin", placeholderBinary, 0o755);
+  if (target === "universal-apple-darwin") {
+    const parts = Object.values(sidecars).map((name) => join(root, "artifacts", name));
+    const missing = parts.find((part) => !existsSync(part));
+    if (missing !== undefined) throw new Error(`Desktop packaging needs ${missing}`);
+    const universal = join(tauri, "binaries/connectd-universal-apple-darwin");
+    mkdirSync(dirname(universal), { recursive: true });
+    execFileSync("lipo", ["-create", "-output", universal, ...parts]);
+    execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", universal]);
+  } else if (sidecars[target] !== undefined) stage(join(root, "artifacts", sidecars[target]), `binaries/connectd-${target}`, placeholderBinary, 0o755);
+  else throw new Error(`Desktop target must be one of ${[...Object.keys(sidecars), "universal-apple-darwin"].join(", ")}`);
   stage(join(root, "artifacts/conductor-runtime.cjs"), "resources/conductor-runtime.cjs", placeholderText);
   stage(join(root, "artifacts/conductor-runtime-manifest.json"), "resources/conductor-runtime-manifest.json", "{}\n");
   // The connect and enclavis-connect commands ship in the app and run the app's own connectd.
@@ -40,5 +53,6 @@ export const stageDesktopInputs = (root, { stubMissing = false } = {}) => {
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  stageDesktopInputs(new URL("..", import.meta.url).pathname, { stubMissing: process.argv.includes("--stub-missing") });
+  const targetAt = process.argv.indexOf("--target");
+  stageDesktopInputs(new URL("..", import.meta.url).pathname, { stubMissing: process.argv.includes("--stub-missing"), target: targetAt === -1 ? undefined : process.argv[targetAt + 1] });
 }

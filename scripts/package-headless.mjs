@@ -63,6 +63,8 @@ if (darwin) try { execFileSync("codesign", ["--remove-signature", daemon], { std
 execFileSync(process.execPath, [join(root, "node_modules/postject/dist/cli.js"), daemon, "NODE_SEA_BLOB", blob, "--sentinel-fuse", "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2", ...(darwin ? ["--macho-segment-name", "NODE_SEA"] : [])], { cwd: root, stdio: "inherit" });
 if (darwin) execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", daemon], { stdio: "inherit" });
 if (readFileSync(daemon).includes(Buffer.from(root, "utf8"))) fail("packaged daemon contains absolute repository-path bytes");
+// The Intel desktop build bundles this same daemon as its sidecar.
+if (target === "darwin-x64") copyFileSync(daemon, join(artifacts, "connectd-macos-x64"));
 
 copyFileSync(join(artifacts, "conductor-runtime.cjs"), join(stage, "conductor-runtime.cjs"));
 copyFileSync(join(artifacts, "conductor-runtime-manifest.json"), join(stage, "conductor-runtime-manifest.json"));

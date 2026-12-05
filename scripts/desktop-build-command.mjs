@@ -21,10 +21,13 @@ const ENV_ALLOWLIST = Object.freeze(["CARGO_ENCODED_RUSTFLAGS"]);
 // apps/desktop/src-tauri/src/lib.rs:1: a shipping build that does not enable it
 // leaves the backstop inert.  No element contains the wdio token, because the
 // shipping build must not enable the wdio feature.
-export const buildArgs = (root) => Object.freeze([
+// target is a Rust target triple for an Intel or universal build; without it
+// Tauri builds for the host, as before.
+export const buildArgs = (root, target) => Object.freeze([
   "--filter", "@enclavis/desktop", "exec", "tauri", "build",
   "--features", "shipping",
   "--config", process.env.ENCLAVIS_TAURI_CONFIG ?? join(root, "apps/desktop/src-tauri/tauri.conf.json"),
+  ...(target === undefined ? [] : ["--target", target]),
 ]);
 
 // buildEnv returns the environment variables the shipping build is allowed to
