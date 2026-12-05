@@ -4516,6 +4516,15 @@
                   "rollback",
                   "retire"
                 ]
+              },
+              "packages": {
+                "type": "array",
+                "maxItems": 500,
+                "items": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "description": "Each new npm package the person approves, as name@version. Make live waits until every new one is named."
               }
             },
             "title": "BuiltToolDecisionV1",

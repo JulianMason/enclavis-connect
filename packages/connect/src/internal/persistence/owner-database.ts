@@ -112,6 +112,7 @@ export const plannedTableNames = [
   "projects",
   "project_scopes",
   "project_connection_choices",
+  "npm_packages",
 ] as const;
 
 const defaultDataDirectory = (): string =>

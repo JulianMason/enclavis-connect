@@ -6,6 +6,8 @@ import { listToolConnections } from "../internal/persistence/tool-connection-sto
 import { mayCall } from "./tool-events.js";
 import { toolPath } from "./tool-path.js";
 import { connectVersion } from "../internal/host/runtime-identity.js";
+import { packagesOf, type StoredPackageV1 } from "../internal/persistence/npm-package-store.js";
+import { packageEntry } from "./built-tool-packages.js";
 
 /**
  * A built tool is a folder. main.js is its source and runs as the tool; any
@@ -87,9 +89,9 @@ export const checkedMessage = (message: unknown): string | undefined | { readonl
  * The program the runtime runs: every module and data file, then main.js.
  * A tool that is only main.js runs exactly as it was written.
  */
-export const bundled = (tool: Pick<BuiltToolV1, "source" | "files">): string => {
+export const bundled = (tool: Pick<BuiltToolV1, "source" | "files">, packages: readonly StoredPackageV1[] = []): string => {
   const entries = Object.entries(tool.files).filter(([path]) => !/^(skills|ui|migrations)\//.test(path));
-  if (entries.length === 0) return tool.source;
+  if (entries.length === 0 && packages.length === 0) return tool.source;
   const parsed = (text: string): unknown => { try { return JSON.parse(text) as unknown; } catch { return text; } };
   const isCode = (path: string): boolean => path.endsWith(".js") || path.endsWith(".ts");
   const data = Object.fromEntries(entries.filter(([path]) => !isCode(path)).map(([path, text]) => [path, path.endsWith(".json") ? parsed(text) : text]));
@@ -105,14 +107,52 @@ ${modules}
 };
 const __loaded = {};
 const __done = [];
-const use = (asked) => {
+${packages.length === 0 ? "" : packageLoader(packages)}const use = (asked) => {
   const path = asked.startsWith("./") ? asked.slice(2) : asked;
   if (__dataPaths.includes(path)) return __data[path];
-  if (!__codePaths.includes(path)) throw new Error("This tool has no file " + asked + ".");
+  if (!__codePaths.includes(path)) ${packages.length === 0 ? "throw new Error(\"This tool has no file \" + asked + \".\")" : "return __require(\"\", asked)"};
   if (!__done.includes(path)) { const module = { exports: {} }; __loaded[path] = module; __done.push(path); __modules[path](module, module.exports, use); }
   return __loaded[path].exports;
 };
-${tool.source}`;
+${packages.length === 0 ? tool.source : `{\n${tool.source}\n}`}`;
+};
+
+/*
+ * npm packages, loaded with require as Node loads CommonJS, from the files Connect keeps and
+ * nothing else: no Node module, no file outside node_modules. Each package module is a function
+ * whose parameters hide the tool's own names, so a package reaches catalogue, tools, search,
+ * input, use and the tool's files only through what the tool passes it. main.js runs in a block,
+ * so its own names stay out of reach too; a tool that loads packages ends with return.
+ */
+const HIDDEN = ["catalogue", "tools", "search", "input", "action", "use", "__data", "__dataPaths", "__codePaths", "__modules", "__loaded", "__done", "stepsSeen", "stepName", "stepTools"];
+const packageLoader = (packages: readonly StoredPackageV1[]): string => {
+  const files = packages.flatMap((item) => Object.entries(item.files).map(([path, text]) => [`node_modules/${item.name}/${path}`, text] as const));
+  const code = files.filter(([path]) => !path.endsWith(".json"));
+  const data = Object.fromEntries(files.filter(([path]) => path.endsWith(".json")).map(([path, text]) => { try { return [path, JSON.parse(text) as unknown]; } catch { return [path, text]; } }));
+  const mains = Object.fromEntries(packages.map((item) => [item.name, `node_modules/${item.name}/${packageEntry(JSON.parse(item.files["package.json"]!) as Record<string, unknown>, (path) => item.files[path] !== undefined)}`]));
+  return `const __packageData = ${JSON.stringify(data)};
+const __packageDataPaths = ${JSON.stringify(Object.keys(data))};
+const __packageCodePaths = ${JSON.stringify(code.map(([path]) => path))};
+const __packageMains = ${JSON.stringify(mains)};
+const __packageNames = ${JSON.stringify(Object.keys(mains))};
+const __packageModules = {
+${code.map(([path, text]) => `${JSON.stringify(path)}: (module, exports, require, ${HIDDEN.join(", ")}) => {\n${text}\n}`).join(",\n")}
+};
+const __packageLoaded = {};
+const __packageDone = [];
+const __normal = (path) => { const parts = []; for (const part of path.split("/")) { if (part === "" || part === ".") continue; if (part === "..") { if (parts.length === 0) return undefined; parts.pop(); } else parts.push(part); } return parts.join("/"); };
+const __find = (path) => { if (path === undefined) return undefined; for (const tried of [path, path + ".js", path + ".cjs", path + ".json", path + "/index.js", path + "/index.cjs", path + "/index.json"]) { if (__packageCodePaths.includes(tried) || __packageDataPaths.includes(tried)) return tried; } return undefined; };
+const __require = (from, asked) => {
+  const named = asked.startsWith("@") ? asked.split("/").slice(0, 2).join("/") : asked.split("/")[0];
+  const relative = asked.startsWith("./") || asked.startsWith("../");
+  if (!relative && !__packageNames.includes(named)) throw new Error("This tool has no file or package " + asked + ". A built tool loads only the npm packages its package-lock.json pins, and no Node module.");
+  const path = relative ? __find(__normal(from + "/" + asked)) : asked === named ? __packageMains[named] : __find("node_modules/" + asked);
+  if (path === undefined) throw new Error("The package file " + asked + " is not in this tool's packages.");
+  if (__packageDataPaths.includes(path)) return __packageData[path];
+  if (!__packageDone.includes(path)) { const module = { exports: {} }; __packageLoaded[path] = module; __packageDone.push(path); const folder = path.split("/").slice(0, -1).join("/"); __packageModules[path](module, module.exports, (next) => __require(folder, next)); }
+  return __packageLoaded[path].exports;
+};
+`;
 };
 
 /** One version's folder for a harness that reads or changes it. It holds no key, and no id but the connections a tool names or a need of it can name. */
@@ -123,6 +163,7 @@ export const toolFiles = (database: DatabaseSync, input: unknown): Readonly<Reco
   if (tool === undefined) return { schema: "BuiltToolFilesV1", status: "refused", message: versions.length === 0 ? "No built tool has this name. Search for built tools, or propose one with propose_tool." : `This tool has versions ${versions.map((item) => item.version).join(", ")}.` };
   const actions = toolActions(tool.files);
   const needs = needsOf(database, tool);
+  const packages = packagesOf(database, tool);
   return {
     schema: "BuiltToolFilesV1", status: "found", name: tool.name, version: tool.version, newest: versions[0]!.version, state: tool.status, ...(tool.message === undefined ? {} : { message: tool.message }),
     description: tool.description, inputSchema: JSON.parse(tool.inputSchema) as unknown, class: tool.class, hosts: tool.hosts,
@@ -131,6 +172,7 @@ export const toolFiles = (database: DatabaseSync, input: unknown): Readonly<Reco
     ...(needs === undefined ? {} : { needs: needs.map(({ connectionId, ...need }) => ({ ...need, ...(connectionId === undefined ? {} : { connection: connectionId }) })) }),
     ...(typeof record.path === "string" ? { files: Object.fromEntries(Object.entries(folderOf(tool)).filter(([path]) => path === record.path)), paths: Object.keys(folderOf(tool)) } : { files: folderOf(tool) }),
     skills: skillsOf(tool).map((skill) => skill.name),
+    ...(packages.length === 0 ? {} : { packages }),
     connectVersion: connectVersion(),
   };
 };

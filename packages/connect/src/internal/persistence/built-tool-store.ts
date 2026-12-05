@@ -6,6 +6,7 @@ import type { BuiltToolActionV1, BuiltToolNeedV1, BuiltToolDecisionV1, BuiltTool
 import { actionWords, toolWords } from "../../contracts/operation-label.js";
 import { endApprovalRules } from "./approval-rule-store.js";
 import { nextAuthorityRevision } from "./authority-revision.js";
+import { unapprovedPackages } from "./npm-package-store.js";
 import { insertStagedToolConnection, listToolConnections, publishRefreshedToolSource, settleStagedToolConnection, type ToolConnectionRow } from "./tool-connection-store.js";
 
 /** The one local connection every live built tool sits under. It is never a URL, so no adapter can be pointed at it. */
@@ -109,15 +110,16 @@ export const builtToolRows = (tool: BuiltToolV1): readonly { readonly operationK
 
 type Raw = {
   name: string; version: number; description: string; input_schema: string; source: string; source_sha256: string; hosts_json: string;
-  connections_json: string; class: "read" | "write"; proposer_agent: string; status: BuiltToolV1["status"]; proposed_at: string; decided_at: string | null; files_json: string; message: string | null;
+  connections_json: string; class: "read" | "write"; proposer_agent: string; status: BuiltToolV1["status"]; proposed_at: string; decided_at: string | null; files_json: string; message: string | null; origin_json: string | null;
 };
 const shown = (raw: Raw): BuiltToolV1 => ({
   name: raw.name, version: Number(raw.version), description: raw.description, inputSchema: raw.input_schema, source: raw.source, sourceSha256: raw.source_sha256,
   hosts: JSON.parse(raw.hosts_json) as string[], connections: JSON.parse(raw.connections_json) as BuiltToolV1["connections"], class: raw.class,
   proposerAgent: raw.proposer_agent, status: raw.status, proposedAt: raw.proposed_at, ...(raw.decided_at === null ? {} : { decidedAt: raw.decided_at }),
   files: JSON.parse(raw.files_json) as Record<string, string>, ...(raw.message === null ? {} : { message: raw.message }),
+  ...(raw.origin_json === null ? {} : { origin: JSON.parse(raw.origin_json) as NonNullable<BuiltToolV1["origin"]> }),
 });
-const columns = "name, version, description, input_schema, source, source_sha256, hosts_json, connections_json, class, proposer_agent, status, proposed_at, decided_at, files_json, message";
+const columns = "name, version, description, input_schema, source, source_sha256, hosts_json, connections_json, class, proposer_agent, status, proposed_at, decided_at, files_json, message, origin_json";
 
 export const listBuiltTools = (db: DatabaseSync): readonly BuiltToolV1[] =>
   (db.prepare(`SELECT ${columns} FROM built_tool_versions ORDER BY name, version DESC`).all() as Raw[]).map(shown);
@@ -134,7 +136,7 @@ export const recordBuiltToolEvent = (db: DatabaseSync, kind: BuiltToolEventKindV
   db.prepare("INSERT INTO built_tool_events (kind, name, version, actor, invocation_id, at) VALUES (?, ?, ?, ?, ?, ?)").run(kind, name, version, actor, invocationId ?? null, at);
 };
 
-export type BuiltToolDraft = Pick<BuiltToolV1, "name" | "description" | "inputSchema" | "source" | "hosts" | "connections" | "class" | "proposerAgent" | "files" | "message">;
+export type BuiltToolDraft = Pick<BuiltToolV1, "name" | "description" | "inputSchema" | "source" | "hosts" | "connections" | "class" | "proposerAgent" | "files" | "message" | "origin">;
 
 /**
  * Saves a proposal as the next version of its name. The live version, if any,
@@ -146,13 +148,13 @@ export const saveBuiltToolProposal = (db: DatabaseSync, draft: BuiltToolDraft, a
   const same = listBuiltTools(db).find((tool) => tool.name === draft.name && tool.status === "proposed" && tool.sourceSha256 === sourceSha256
     && tool.description === draft.description && tool.inputSchema === draft.inputSchema && tool.class === draft.class && tool.proposerAgent === draft.proposerAgent
     && JSON.stringify(tool.hosts) === JSON.stringify(draft.hosts) && JSON.stringify(tool.connections) === JSON.stringify(draft.connections)
-    && JSON.stringify(tool.files) === JSON.stringify(draft.files) && tool.message === draft.message);
+    && JSON.stringify(tool.files) === JSON.stringify(draft.files) && tool.message === draft.message && JSON.stringify(tool.origin) === JSON.stringify(draft.origin));
   if (same !== undefined) return { version: same.version, again: true };
   db.exec("BEGIN IMMEDIATE");
   try {
     const version = Number((db.prepare("SELECT COALESCE(MAX(version), 0) AS top FROM built_tool_versions WHERE name = ?").get(draft.name) as { top: number }).top) + 1;
-    db.prepare(`INSERT INTO built_tool_versions (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, NULL, ?, ?)`)
-      .run(draft.name, version, draft.description, draft.inputSchema, draft.source, sourceSha256, JSON.stringify(draft.hosts), JSON.stringify(draft.connections), draft.class, draft.proposerAgent, at, JSON.stringify(draft.files), draft.message ?? null);
+    db.prepare(`INSERT INTO built_tool_versions (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, NULL, ?, ?, ?)`)
+      .run(draft.name, version, draft.description, draft.inputSchema, draft.source, sourceSha256, JSON.stringify(draft.hosts), JSON.stringify(draft.connections), draft.class, draft.proposerAgent, at, JSON.stringify(draft.files), draft.message ?? null, draft.origin === undefined ? null : JSON.stringify(draft.origin));
     recordBuiltToolEvent(db, "proposed", draft.name, version, actor, at);
     db.exec("COMMIT");
     return { version, again: false };
@@ -165,12 +167,14 @@ const eventFor: Record<BuiltToolDecisionV1, BuiltToolEventKindV1> = { make_live:
 /* Which state a version must be in for each decision. A retired version was live once, so it is what a rollback returns to. */
 const fromState: Record<BuiltToolDecisionV1, BuiltToolV1["status"]> = { make_live: "proposed", decline: "proposed", rollback: "retired", retire: "live" };
 
-/** Applies the owner's decision to one version. Answers why not, or nothing when it is done. */
-export const decideBuiltTool = (db: DatabaseSync, name: string, version: number, decision: BuiltToolDecisionV1, at: string, actor = "owner"): string | undefined => {
+/** Applies the owner's decision to one version. Answers why not, or nothing when it is done. Make live names each npm package the version adds, as name@version, in `packages`. */
+export const decideBuiltTool = (db: DatabaseSync, name: string, version: number, decision: BuiltToolDecisionV1, at: string, actor = "owner", packages: readonly string[] = []): string | undefined => {
   db.exec("BEGIN IMMEDIATE");
   try {
     const target = findBuiltTool(db, name, version);
     if (target === undefined || target.status !== fromState[decision]) { db.exec("ROLLBACK"); return "This version changed. Look again."; }
+    const unapproved = decision === "make_live" ? unapprovedPackages(db, target, packages) : undefined;
+    if (unapproved !== undefined) { db.exec("ROLLBACK"); return unapproved; }
     const goesLive = decision === "make_live" || decision === "rollback";
     if (goesLive) db.prepare("UPDATE built_tool_versions SET status = 'retired', decided_at = ? WHERE name = ? AND status = 'live'").run(at, name);
     db.prepare("UPDATE built_tool_versions SET status = ?, decided_at = ? WHERE name = ? AND version = ?").run(goesLive ? "live" : decision === "decline" ? "declined" : "retired", at, name, version);

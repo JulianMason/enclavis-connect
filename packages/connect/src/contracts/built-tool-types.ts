@@ -26,6 +26,31 @@ export interface BuiltToolV1 {
   readonly files: Readonly<Record<string, string>>;
   /** What changed, in the words of whoever saved this version. */
   readonly message?: string;
+  /** Where this version came from when it was not written here: a GitHub folder at one commit, or an Executor app. */
+  readonly origin?: BuiltToolOriginV1;
+}
+
+/** Where a version came from. A GitHub origin is pinned to one commit, so a check for an update compares commits. */
+export interface BuiltToolOriginV1 {
+  readonly kind: "github" | "executor";
+  /** owner/name for GitHub; the app's folder name for an Executor import. */
+  readonly locator: string;
+  readonly path?: string;
+  readonly ref?: string;
+  readonly commit?: string;
+}
+
+/** One npm package a version loads, as the owner sees it before Make live. */
+export interface BuiltToolPackageV1 {
+  readonly name: string;
+  readonly version: string;
+  /** The size of the package as the registry sent it. */
+  readonly bytes: number;
+  readonly description: string;
+  /** The package names an install script. Connect never runs it. */
+  readonly installScript: boolean;
+  /** The live version does not load it, so Make live must approve it by name@version. */
+  readonly isNew: boolean;
 }
 
 /** One action a tool's operations.json names. A harness calls it by its own path, tool.action, with its own input and its own read or write mark. */
@@ -67,6 +92,8 @@ export interface BuiltToolFilesV1 {
   readonly actions?: readonly BuiltToolActionV1[];
   /** The connections needs.json names, when it names any. */
   readonly needs?: readonly BuiltToolNeedV1[];
+  /** The npm packages package-lock.json pins, when it pins any. */
+  readonly packages?: readonly BuiltToolPackageV1[];
   /** main.js first, then every other file: its path, its size in bytes and a short digest, so two versions compare without their text. */
   readonly files: readonly (readonly [path: string, bytes: number, digest: string])[];
   /** Files left off the list for room. */

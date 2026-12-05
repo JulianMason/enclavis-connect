@@ -42,6 +42,7 @@ import { migrationV113 } from "./migration-v113-skill-library.js";
 import { migrationV114 } from "./migration-v114-connection-rules.js";
 import { migrationV115 } from "./migration-v115-reach.js";
 import { migrationV116 } from "./migration-v116-projects.js";
+import { migrationV119 } from "./migration-v119-tool-packages.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -97,6 +98,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV114,
   migrationV115,
   migrationV116,
+  migrationV119,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
