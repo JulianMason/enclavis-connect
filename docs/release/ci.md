@@ -1,6 +1,12 @@
 # CI and releases
 
-Four GitHub workflows build Connect. `ci.yml` checks every push on both Mac chips. `linux.yml` checks every push on Linux, as `docs/platforms/linux.md` describes. `windows.yml` checks every push on Windows, as `docs/platforms/windows.md` describes. `release.yml` builds the release files and attaches them to a draft release. Neither one signs, notarizes or publishes anything, and neither holds a key or a secret.
+Four GitHub workflows build Connect. `ci.yml` checks Connect on both Mac chips. `linux.yml` checks every push on Linux, as `docs/platforms/linux.md` describes. `windows.yml` checks every push on Windows, as `docs/platforms/windows.md` describes. `release.yml` builds the release files and attaches them to a draft release. Neither one signs, notarizes or publishes anything, and neither holds a key or a secret.
+
+## When the jobs run
+
+Mac minutes cost GitHub the most, so the Mac jobs in `ci.yml` run only for a push to `main`, a pull request, or a run by hand (Actions, then CI, then Run workflow, or `gh workflow run ci.yml --ref <branch>`). A push to any other branch runs Linux and Windows only. The release builds on both Macs in its own jobs.
+
+`ci.yml`, `linux.yml` and `windows.yml` each set `concurrency` with `cancel-in-progress`. A newer run on the same branch cancels the older one. For `ci.yml` the event is part of the group, so a push never cancels a run by hand. A called workflow sees its caller's name, so the Linux and Windows runs that a release calls have groups of their own, and no push can cancel them. The release itself never cancels a run in progress.
 
 ## Runners
 

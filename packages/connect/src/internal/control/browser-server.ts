@@ -208,7 +208,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
         response.end(artifact.html);
         return;
       }
-      if (!path.startsWith("/v1/ui/") || request.headers.origin !== origin) { send(response, 403, JSON.stringify({ error: "invalid_origin" })); return; }
+      if (!path.startsWith("/v1/ui/")) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
+      if (request.headers.origin !== origin) { send(response, 403, JSON.stringify({ error: "invalid_origin" })); return; }
       const token = bearer(request);
       if (path === "/v1/ui/session" && request.method === "POST") {
         if (!valid(tickets, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_ticket" })); return; }

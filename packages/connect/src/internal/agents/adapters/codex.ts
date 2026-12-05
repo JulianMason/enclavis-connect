@@ -196,7 +196,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const catalogueUrl = tomlString(`${surface.modelOrigin}/v1/models`);
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
     const headersHelper = surface.credentialLeaf?.command === undefined ? undefined : headersHelperLine(surface.credentialLeaf.command, surface.credentialLeaf.args ?? []);
-    if (modelKey === undefined || modelOrigin === undefined || catalogueUrl === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && (toolUrl === undefined || headersHelper === undefined))) return undefined;
+    const authCommand = surface.credentialLeaf?.command === undefined ? undefined : tomlString(surface.credentialLeaf.command);
+    const authArgs = (surface.credentialLeaf?.args ?? []).map(tomlString);
+    if (modelKey === undefined || modelOrigin === undefined || catalogueUrl === undefined || helperCommand === undefined || authCommand === undefined || authArgs.includes(undefined) || (surface.toolUrl !== undefined && (toolUrl === undefined || headersHelper === undefined))) return undefined;
     // Codex sends whatever its own `model` line names, and with no line it
     // starts on the first model in the provider's list. So the owner's line
     // stays when Connect serves it, and nothing is named when there is none.
@@ -222,8 +224,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         `model_catalog_url = ${catalogueUrl}`,
         "",
         `[model_providers.${ownName}.auth]`,
-        `command = "${surface.credentialLeaf.command}"`,
-        `args = [${(surface.credentialLeaf.args ?? []).map((value) => `"${value}"`).join(", ")}]`,
+        `command = ${authCommand}`,
+        `args = [${authArgs.join(", ")}]`,
         "refresh_interval_ms = 0",
         ...(toolUrl === undefined ? [] : [
           "",

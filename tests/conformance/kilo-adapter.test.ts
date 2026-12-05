@@ -11,7 +11,7 @@ const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43129", token
 const roots: string[] = [];
 const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "enclavis-connect-kilo-test-")); roots.push(root);
-  const binary = join(root, "kilo"); writeFakeBinary(binary, "#!/bin/sh\nprintf '7.4.23\\n'\n");
+  const binary = writeFakeBinary(join(root, "kilo"), "#!/bin/sh\nprintf '7.4.23\\n'\n");
   const installation = { agentId: "kilo-code", displayName: "Kilo Code", binaryPath: binary, binaryVersion: "7.4.23", configPath: join(root, "kilo.json"), supported: true } satisfies AgentInstallationV1;
   return { root, installation };
 };
@@ -49,7 +49,7 @@ describe("Kilo Code adapter", () => {
     expect(adapter.removeManagedFragment(installation, compiled?.bytes, { fileExistedBefore: true, sourceMatchesManaged: true, restoreBytes: before })).toMatchObject({ bytes: before });
   });
 
-  it.skipIf(process.platform === "win32")("detects the current documented Kilo 7.x binary (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("detects the current documented Kilo 7.x binary", async () => {
     const { root, installation } = fixture();
     const adapter = createKiloAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "kilo-code", binaryPath: installation.binaryPath, binaryVersion: "7.4.23", supported: true });

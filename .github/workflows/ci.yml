@@ -3,13 +3,23 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer run on the same ref and event cancels the older one. The event is in the group,
+# so a push never cancels a run started by hand.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Apple silicon. Runner labels: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
   macos-arm64:
+    # Mac minutes cost the most. A push runs the Mac jobs on main only; pull requests and runs by hand
+    # always run them, and the release builds on both Macs itself.
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: macos-15
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)
@@ -25,6 +35,7 @@ jobs:
 
   # Intel. The same build, typecheck and tests, then the Intel headless tarball and desktop app.
   macos-intel:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: macos-15-intel
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)

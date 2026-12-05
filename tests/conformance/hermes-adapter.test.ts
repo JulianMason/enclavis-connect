@@ -53,10 +53,9 @@ describe("Hermes adapter", () => {
     expect(removed?.bytes).not.toContain("enclavis-connect");
   });
 
-  it.skipIf(process.platform === "win32")("detects the installed supported binary without trusting its name (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("detects the installed supported binary without trusting its name", async () => {
     const { root } = fixture();
-    const binary = join(root, "hermes");
-    writeFakeBinary(binary, "#!/bin/sh\nprintf 'Hermes Agent v0.11.0\\n'\n");
+    const binary = writeFakeBinary(join(root, "hermes"), "#!/bin/sh\nprintf 'Hermes Agent v0.11.0\\n'\n");
     const adapter = createHermesAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "hermes", binaryPath: binary, binaryVersion: "0.11.0", configPath: join(root, "config.yaml"), supported: true });
   });
