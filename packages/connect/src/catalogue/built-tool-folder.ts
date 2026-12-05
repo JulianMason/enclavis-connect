@@ -193,12 +193,12 @@ const drafts = new Map<string, { readonly folder: Record<string, string>; parts:
  * through every check a proposal does, and Review decides whether it is live
  * at once or waits for the person.
  */
-export const saveRequest = (database: DatabaseSync, attachmentId: string, input: unknown): BuiltToolProposalRequestV1 | { readonly staged: string } | string => {
+export const saveRequest = (database: DatabaseSync, attachmentId: string, input: unknown, heldFor = attachmentId): BuiltToolProposalRequestV1 | { readonly staged: string } | string => {
   const record = isObject(input) ? input : {};
   const versions = listBuiltTools(database).filter((tool) => tool.name === record.name);
   const base = versions[0];
   if (base === undefined) return "No built tool has this name. Use propose_tool for a new one.";
-  const key = `${attachmentId}\u0000${base.name}\u0000${String(record.baseVersion)}`;
+  const key = `${heldFor}\u0000${base.name}\u0000${String(record.baseVersion)}`;
   const now = Date.now();
   for (const [held, draft] of drafts) if (now - draft.at > HELD_MS) drafts.delete(held);
   if (record.baseVersion !== base.version) { drafts.delete(key); return `Version ${base.version} is the newest. Read it with tool_files, then save your change on top of it.`; }

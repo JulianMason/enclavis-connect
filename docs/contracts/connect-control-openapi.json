@@ -895,6 +895,51 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "name",
+              "baseVersion",
+              "message",
+              "files"
+            ],
+            "properties": {
+              "op": {
+                "const": "edit"
+              },
+              "name": {
+                "type": "string"
+              },
+              "baseVersion": {
+                "type": "number"
+              },
+              "message": {
+                "type": "string"
+              },
+              "files": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "description": {
+                "type": "string"
+              },
+              "inputSchema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
           }
         ],
         "title": "BuiltToolSourceChangeV1"
@@ -1569,10 +1614,10 @@
           "op": {
             "enum": [
               "create",
+              "edit",
               "remove",
               "make_live",
               "decline",
-              "edit",
               "pause",
               "resume",
               "new_secret",

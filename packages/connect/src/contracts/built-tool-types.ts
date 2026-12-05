@@ -47,7 +47,9 @@ export type BuiltToolSourceChangeV1 =
   | { readonly op: "github_add"; readonly agentId: string; readonly locator: string; readonly path?: string; readonly ref?: string; readonly connectionId?: string }
   | { readonly op: "github_check"; readonly name: string }
   /** An Executor app folder the CLI read: its text files by path, and its folder name. */
-  | { readonly op: "executor_import"; readonly agentId: string; readonly label: string; readonly files: Readonly<Record<string, string>>; readonly name?: string };
+  | { readonly op: "executor_import"; readonly agentId: string; readonly label: string; readonly files: Readonly<Record<string, string>>; readonly name?: string }
+  /** The person's own change on top of the newest version: files to write, null to remove one, and what changed in words. */
+  | { readonly op: "edit"; readonly name: string; readonly baseVersion: number; readonly message: string; readonly files: Readonly<Record<string, string | null>>; readonly description?: string; readonly inputSchema?: Readonly<Record<string, unknown>> };
 
 /** What an import brought over and what it left, in words for the person. */
 export interface BuiltToolSourceReportV1 {
