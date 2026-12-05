@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { build } from "esbuild";
 import { buildConductorRuntime } from "./build-conductor-runtime.mjs";
 
@@ -35,7 +35,7 @@ const pluginPackage = join(root, "node_modules", "@opencode-ai", "plugin");
 const pluginRuntime = join(artifacts, "opencode-plugin-runtime.json");
 const pluginRuntimeManifestPath = join(artifacts, "opencode-plugin-runtime-manifest.json");
 const pluginFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-  const relative = join(prefix, entry.name);
+  const relative = posix.join(prefix, entry.name);
   if (entry.isDirectory()) return pluginFiles(join(directory, entry.name), relative);
   return entry.isFile() && (relative === "package.json" || relative.endsWith(".js")) ? [[relative, readFileSync(join(directory, entry.name)).toString("base64")]] : [];
 });
@@ -46,6 +46,7 @@ const packageDirectory = (name, from) => {
     const parent = dirname(current); if (parent === current) throw new Error(`packaging cannot resolve ${name}`); current = parent;
   }
 };
+// The runtime's file names use / on every system, so its digest and the files it unpacks are the same everywhere.
 const runtimeFiles = [];
 const runtimePackages = [];
 const includePackage = (directory, target, ancestry = new Set()) => {
@@ -53,9 +54,9 @@ const includePackage = (directory, target, ancestry = new Set()) => {
   const manifest = JSON.parse(readFileSync(join(physical, "package.json"), "utf8"));
   if (typeof manifest.name !== "string" || typeof manifest.version !== "string") throw new Error("OpenCode plugin runtime package metadata is invalid");
   runtimePackages.push({ target, version: manifest.version, dependencies: manifest.dependencies ?? {} });
-  runtimeFiles.push(...pluginFiles(physical).map(([path, bytes]) => [join(target, path), bytes]));
+  runtimeFiles.push(...pluginFiles(physical).map(([path, bytes]) => [posix.join(target, path), bytes]));
   const next = new Set(ancestry); next.add(physical);
-  for (const name of Object.keys(manifest.dependencies ?? {}).sort()) includePackage(packageDirectory(name, physical), join(target, "node_modules", ...name.split("/")), next);
+  for (const name of Object.keys(manifest.dependencies ?? {}).sort()) includePackage(packageDirectory(name, physical), posix.join(target, "node_modules", ...name.split("/")), next);
 };
 includePackage(pluginPackage, "node_modules/@opencode-ai/plugin");
 if (runtimePackages[0]?.version !== "1.18.20") throw new Error("packaging requires @opencode-ai/plugin@1.18.20");
