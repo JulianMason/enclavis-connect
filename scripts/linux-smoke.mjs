@@ -139,21 +139,28 @@ const owner = {
   CURSOR_HOME: join(home, ".cursor"), PATH: `${fakeBin}:${join(install, "bin")}:${process.env.PATH}`, NODE_EXTRA_CA_CERTS: cert,
 };
 let logged = 0;
-const cli = (args, env = owner, options = {}) => {
-  const result = spawnSync(connect, args, { env, encoding: "utf8", timeout: options.timeout ?? 150_000 });
+// Async on purpose: the stand in servers live in this process, so a blocking spawn would stop them answering Connect.
+const cli = async (args, env = owner, options = {}) => {
+  const child = spawn(connect, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  const result = { stdout: "", stderr: "" };
+  child.stdout.on("data", (chunk) => { result.stdout += chunk; }); child.stderr.on("data", (chunk) => { result.stderr += chunk; });
+  const timer = setTimeout(() => child.kill("SIGKILL"), options.timeout ?? 150_000);
+  result.status = await new Promise((done) => child.on("close", (code) => { clearTimeout(timer); done(code); }));
   logged += 1;
   writeFileSync(join(logs, `cli-${String(logged).padStart(3, "0")}.log`), `$ enclavis-connect ${args.map((arg) => arg.replaceAll(standInKey, "<stand in key>")).join(" ")}\nexit ${result.status}\n--- stdout\n${result.stdout}\n--- stderr\n${result.stderr}\n`);
   if (result.status !== 0 && options.allowFail !== true) fail(`enclavis-connect ${args[0]} ${args[1] ?? ""} exited ${result.status}: ${(result.stderr || result.stdout).slice(0, 600)}`);
   return result;
 };
-const control = (action, operation, input) => JSON.parse(cli(["control", action, operation, JSON.stringify(input), "--confirm"]).stdout);
+const control = async (action, operation, input) => JSON.parse((await cli(["control", action, operation, JSON.stringify(input), "--confirm"])).stdout);
 const find = (value, name) => { if (value === null || typeof value !== "object") return undefined; if (name in value) return value[name]; for (const item of Object.values(value)) { const found = find(item, name); if (found !== undefined) return found; } return undefined; };
 const prepareAndCommit = async (action, input, label) => {
   // A plan can wait on a slow probe, so prepare and commit are tried again together until one lands.
-  const result = await until(`${label}: a committed plan`, 90_000, () => {
-    const plan = control(action, "prepare", input);
+  const result = await until(`${label}: a committed plan`, 90_000, async () => {
+    const plan = await control(action, "prepare", input);
     if (typeof find(plan, "planId") !== "string" || typeof find(plan, "planDigest") !== "string") throw new Error(`no plan yet: ${JSON.stringify(plan).slice(0, 400)}`);
-    return control(action, "commit", { planId: find(plan, "planId"), planDigest: find(plan, "planDigest"), decision: "approve" });
+    const committed = await control(action, "commit", { planId: find(plan, "planId"), planDigest: find(plan, "planDigest"), decision: "approve" });
+    if (["rejected", "failed"].includes(find(committed, "status"))) throw new Error(`the commit was ${find(committed, "status")}: ${JSON.stringify(committed).slice(0, 400)}`);
+    return committed;
   });
   console.log(`${label}: ${find(result, "status") ?? "done"}`);
   return result;
@@ -183,7 +190,7 @@ const children = [];
 try {
   step("start connectd on loopback");
   const daemon = background("connectd", join(install, "connectd"), [], owner); children.push(daemon);
-  await until("connectd answering status", 60_000, () => cli(["status"], owner, { allowFail: true }).status === 0);
+  await until("connectd answering status", 60_000, async () => (await cli(["status"], owner, { allowFail: true })).status === 0);
   const socket = join(runtime, "enclavis-connect.sock");
   if (!existsSync(socket) || !statSync(socket).isSocket()) fail(`the socket is not at ${socket}`);
   if (!existsSync(join(home, ".local", "share", "enclavis-connect", "connect.sqlite"))) fail("the data is not in the XDG data folder");
@@ -199,7 +206,7 @@ try {
 
   step("attach the stand in Cursor CLI");
   await prepareAndCommit("agents.attach", { kind: "attach", agentId: "cursor-cli", toolkitId }, "attach");
-  const token = await until("a pass for cursor-cli", 120_000, () => { const answer = cli(["token", "cursor-cli"], owner, { allowFail: true }); return answer.status === 0 ? answer.stdout.trim() : undefined; });
+  const token = await until("a pass for cursor-cli", 120_000, async () => { const answer = await cli(["token", "cursor-cli"], owner, { allowFail: true }); return answer.status === 0 ? answer.stdout.trim() : undefined; });
   if (!existsSync(join(home, "cursor-calls.txt"))) fail("the stand in Cursor CLI never made its attach call");
   const origin = new URL(JSON.parse(readFileSync(join(home, ".cursor", "mcp.json"), "utf8")).mcpServers["enclavis-connect"].url).origin;
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) fail(`the harness origin is not loopback: ${origin}`);
@@ -215,9 +222,9 @@ try {
   const paused = asked.structuredContent ?? {};
   const ids = { invocationId: find(paused, "invocationId") ?? find(paused, "requestId"), continuationId: find(paused, "continuationId") };
   if (typeof ids.invocationId !== "string" || typeof ids.continuationId !== "string") fail(`the echo call did not wait for approval: ${textOf(asked).slice(0, 400)}`);
-  const refused = cli(["control", "invocations.resume", "resume", JSON.stringify({ ...ids, decision: "approve" })], owner, { allowFail: true });
+  const refused = await cli(["control", "invocations.resume", "resume", JSON.stringify({ ...ids, decision: "approve" })], owner, { allowFail: true });
   if (refused.status === 0) fail("an approval without --confirm was accepted on a headless Connect");
-  control("invocations.resume", "resume", { ...ids, decision: "approve" });
+  await control("invocations.resume", "resume", { ...ids, decision: "approve" });
   const answered = await call("resume", { requestId: ids.invocationId });
   if (!textOf(answered).includes("echo: from linux")) fail(`the approved call did not run: ${textOf(answered).slice(0, 400)}`);
   if (toolsSaw.filter((name) => name === "echo").length !== 1) fail(`the echo tool ran ${toolsSaw.filter((name) => name === "echo").length} times`);
@@ -238,12 +245,12 @@ try {
   const relay = background("relay", connect, ["relay", "--port", String(relayPort), "--cert", cert, "--key", key], owner); children.push(relay);
   await started(relay, /The relay listens on port/, "the relay");
   const relayUrl = `wss://127.0.0.1:${relayPort}`;
-  cli(["devices", "relay", relayUrl]);
-  const pairing = /Type this code on the other device: (\S+)/.exec(cli(["devices", "pair", "--name", "smoke-device"]).stdout)?.[1] ?? fail("devices pair printed no code");
+  await cli(["devices", "relay", relayUrl]);
+  const pairing = /Type this code on the other device: (\S+)/.exec((await cli(["devices", "pair", "--name", "smoke-device"])).stdout)?.[1] ?? fail("devices pair printed no code");
   const member = (name) => ({ ...owner, ENCLAVIS_CONNECT_DATA_DIR: join(root, name), ENCLAVIS_CONNECT_SOCKET: join(root, name, "connectd.sock") });
   const device = member("device");
-  cli(["remote", "pair", "--relay", relayUrl, "--code", pairing, "--name", "smoke-device"], device);
-  const devicePass = cli(["remote", "token"], device).stdout.trim();
+  await cli(["remote", "pair", "--relay", relayUrl, "--code", pairing, "--name", "smoke-device"], device);
+  const devicePass = (await cli(["remote", "token"], device)).stdout.trim();
   const devicePort = await freePort();
   const remote = background("remote-run", connect, ["remote", "run", "--port", String(devicePort)], device); children.push(remote);
   await started(remote, /Tools: http:\/\/127\.0\.0\.1:\d+\/mcp/, "remote run");
@@ -255,11 +262,11 @@ try {
   console.log("a paired device listed tools and called ping through the relay");
 
   step("the team server with one member");
-  const invite = cli(["team", "invite", JSON.stringify({ role: "member", name: "smoke-member" })]).stdout;
+  const invite = (await cli(["team", "invite", JSON.stringify({ role: "member", name: "smoke-member" })])).stdout;
   const teamCode = /"code"\s*:\s*"([^"]+)"/.exec(invite)?.[1] ?? fail(`team invite gave no code: ${invite.slice(0, 300)}`);
   const teammate = member("teammate");
-  cli(["remote", "pair", "--relay", relayUrl, "--code", teamCode, "--name", "smoke-member"], teammate);
-  const members = cli(["remote", "team", "members"], teammate).stdout;
+  await cli(["remote", "pair", "--relay", relayUrl, "--code", teamCode, "--name", "smoke-member"], teammate);
+  const members = (await cli(["remote", "team", "members"], teammate)).stdout;
   if (!members.includes("smoke-member")) fail(`the member does not see itself in the team: ${members.slice(0, 400)}`);
   console.log("the member joined the team and read its members through the relay");
 
@@ -272,7 +279,7 @@ try {
 
   step("the systemd user service");
   const unit = join(root, "enclavis-connect.service");
-  writeFileSync(unit, cli(["service", "unit"]).stdout);
+  writeFileSync(unit, (await cli(["service", "unit"])).stdout);
   const verified = spawnSync("systemd-analyze", ["--user", "verify", unit], { encoding: "utf8" });
   writeFileSync(join(logs, "systemd-verify.log"), `${verified.stdout}\n${verified.stderr}`);
   if (verified.status !== 0) fail(`systemd-analyze verify refused the unit: ${verified.stderr}`);
@@ -284,13 +291,13 @@ try {
     if (process.env.SMOKE_REQUIRE_SYSTEMD === "1") fail(`there is no systemd user manager: ${manager.stderr}`);
     console.log(`UNPROVED: no systemd user manager here, so the unit was verified but not run (${manager.stderr.trim()})`);
   } else {
-    cli(["service", "install"], service);
-    await until("the service answering status", 60_000, () => cli(["status"], service, { allowFail: true }).status === 0);
+    await cli(["service", "install"], service);
+    await until("the service answering status", 60_000, async () => (await cli(["status"], service, { allowFail: true })).status === 0);
     if (!existsSync(join(userRuntime, "enclavis-connect.sock"))) fail(`the service socket is not in ${userRuntime}`);
     if (!existsSync(join(home, ".local", "state", "enclavis-connect", "connectd.log"))) fail("the service log is not in the XDG state folder");
-    cli(["service", "stop"], service);
-    await until("the service stopping", 30_000, () => cli(["status"], service, { allowFail: true }).status !== 0);
-    cli(["service", "uninstall"], service);
+    await cli(["service", "stop"], service);
+    await until("the service stopping", 30_000, async () => (await cli(["status"], service, { allowFail: true })).status !== 0);
+    await cli(["service", "uninstall"], service);
     writeFileSync(join(logs, "journal.log"), spawnSync("journalctl", ["--user", "-u", "enclavis-connect.service", "--no-pager"], { env: service, encoding: "utf8" }).stdout ?? "");
     console.log("the service installed, answered status in the user runtime folder, logged to the XDG state folder, stopped and was removed");
   }
