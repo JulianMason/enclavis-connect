@@ -67,10 +67,17 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  # Extension point for Linux and Windows: add their jobs, each uploading a release-<platform>
-  # artifact in the shape above (or calling a reusable workflow that does), then name them here.
+  # Linux runs the Linux workflow itself: the same build, suite and systemd smoke on x64 and arm64.
+  # It uploads connect-headless-linux-<arch>, each with its own SHA256SUMS.
+  linux:
+    uses: ./.github/workflows/linux.yml
+    permissions:
+      contents: read
+
+  # Windows slot: the Windows branch adds its job here (or a call to its workflow), uploading the
+  # zip as a connect-windows-* artifact. Then add it to needs below and to "Take the Windows zip".
   assemble:
-    needs: [darwin-arm64, darwin-x64]
+    needs: [darwin-arm64, darwin-x64, linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -88,6 +95,16 @@ jobs:
           pattern: release-*
           path: artifacts
           merge-multiple: true
+      # actions/download-artifact v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: connect-headless-linux-*
+          path: linux
+      # Each Linux artifact is checked against its own SHA256SUMS before its tarball joins the set.
+      - name: Take the Linux tarballs
+        run: |
+          for folder in linux/*/; do (cd "$folder" && sha256sum -c SHA256SUMS); cp "$folder"*.tar.gz artifacts/headless/; done
+      # Windows slot: download the connect-windows-* artifact, check it, and copy the zip into artifacts/.
       - name: Name the draft
         id: name
         run: |
@@ -100,12 +117,13 @@ jobs:
           (cd artifacts/headless && sha256sum enclavis-connect-*.tar.gz > SHA256SUMS)
           node scripts/package-npm-headless.mjs
           for folder in artifacts/npm/*/; do (cd "$folder" && npm pack --pack-destination "$GITHUB_WORKSPACE/artifacts"); done
-      # --partial until the Linux tarballs join: their formula lines stay unfilled.
+      # Every value is filled: both DMGs and all four headless tarballs are here, or this step fails.
       - name: Fill the Homebrew cask and formula
-        run: node scripts/fill-homebrew.mjs --download-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.name.outputs.tag }}" --partial
+        run: node scripts/fill-homebrew.mjs --download-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.name.outputs.tag }}"
       - name: Collect the files and write SHA256SUMS
         run: |
           mkdir release
+          # Windows slot: add artifacts/*.zip here once the Windows job is in needs.
           cp artifacts/*.dmg artifacts/*.tgz artifacts/headless/*.tar.gz release/
           cp artifacts/homebrew/Casks/enclavis-connect.rb release/homebrew-cask-enclavis-connect.rb
           cp artifacts/homebrew/Formula/enclavis-connect-headless.rb release/homebrew-formula-enclavis-connect-headless.rb
