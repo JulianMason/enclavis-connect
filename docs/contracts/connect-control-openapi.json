@@ -472,6 +472,12 @@
                     "$ref": "#/components/schemas/team.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/team.sso.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/team.sso.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/sets.read.query"
                   },
                   {
@@ -9786,6 +9792,167 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Reach"
       },
+      "team.sso.read.query": {
+        "type": "object",
+        "title": "team.sso.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "team.sso.read"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {},
+            "title": "ReachActionV1",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Reach"
+      },
+      "team.sso.change.commit": {
+        "type": "object",
+        "title": "team.sso.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "team.sso.change"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "issuer",
+                  "clientId",
+                  "allowedDomains"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "set"
+                  },
+                  "issuer": {
+                    "type": "string",
+                    "pattern": "^https://",
+                    "maxLength": 2048
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "secret": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "Kept in the keychain, never shown again. Leave it out to keep the one kept."
+                  },
+                  "allowedDomains": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 253
+                    }
+                  },
+                  "defaultRole": {
+                    "enum": [
+                      "member",
+                      "admin"
+                    ]
+                  },
+                  "openJoin": {
+                    "type": "boolean",
+                    "description": "Whether a verified email on an allowed domain joins with no invitation."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "off"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "email"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "invite",
+                      "uninvite"
+                    ]
+                  },
+                  "email": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 320
+                  },
+                  "role": {
+                    "enum": [
+                      "member",
+                      "admin"
+                    ]
+                  }
+                }
+              }
+            ],
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "op": "invite",
+                "email": "adaeze@example.com",
+                "role": "member"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "Always."
+      },
       "sets.read.query": {
         "type": "object",
         "title": "sets.read query",
@@ -10401,6 +10568,8 @@
               "devices.relay",
               "team.read",
               "team.change",
+              "team.sso.read",
+              "team.sso.change",
               "sets.read",
               "sets.export",
               "sets.preview",

@@ -126,6 +126,9 @@ export const plannedTableNames = [
   "agent_feedback",
   "skill_library_events",
   "set_owner_keys",
+  "team_sso",
+  "team_sso_identities",
+  "team_sso_invites",
 ] as const;
 
 export const dataDirectory = (): string =>

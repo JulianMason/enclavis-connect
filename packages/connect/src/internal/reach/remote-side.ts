@@ -8,8 +8,8 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { approvalSigned, CHUNK, deviceApproveKey, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, sealedLink, type SealedLink } from "./link.js";
-import { Handshake, keyPairFrom, newKeyPair } from "./noise.js";
+import { approvalSigned, CHUNK, deviceApproveKey, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, sealedLink, SIGN_IN_HELLO, type SealedLink } from "./link.js";
+import { Handshake, keyPairFrom, newKeyPair, type KeyPair } from "./noise.js";
 
 interface PairedMac { readonly relay: string; readonly route: string; readonly macKey: string; readonly privateKey: string; readonly deviceId: string; readonly pass: string }
 
@@ -22,6 +22,13 @@ const pingEveryMs = 10_000;
 const pongWithinMs = 5_000;
 const firstBackoffMs = 250;
 const lastBackoffMs = 15_000;
+
+const keepPaired = (dataDirectory: string, paired: PairedMac): void => {
+  const file = pairedMacFile(dataDirectory);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${JSON.stringify(paired)}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+};
 
 /** Pairs this device with the code shown on the Mac. The Mac proves it holds the code before anything is kept. */
 export const pairDevice = async (dataDirectory: string, relay: string, typed: string, name = hostname()): Promise<void> => {
@@ -45,11 +52,7 @@ export const pairDevice = async (dataDirectory: string, relay: string, typed: st
     if (hello[0] !== Frame.Hello) throw new Error("hello");
     const told = JSON.parse(hello.subarray(5).toString("utf8")) as { deviceId?: unknown; route?: unknown };
     if (typeof told.deviceId !== "string" || typeof told.route !== "string") throw new Error("hello");
-    const file = pairedMacFile(dataDirectory);
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    const paired: PairedMac = { relay, route: told.route, macKey: finished.remoteStatic.toString("base64url"), privateKey: own.privateKey.toString("base64url"), deviceId: told.deviceId, pass: randomBytes(32).toString("base64url") };
-    writeFileSync(file, `${JSON.stringify(paired)}\n`, { mode: 0o600 });
-    chmodSync(file, 0o600);
+    keepPaired(dataDirectory, { relay, route: told.route, macKey: finished.remoteStatic.toString("base64url"), privateKey: own.privateKey.toString("base64url"), deviceId: told.deviceId, pass: randomBytes(32).toString("base64url") });
   } catch {
     throw new Error("Pairing failed. The code was wrong or used, or something between this device and your Mac changed the messages. Ask for a new code.");
   } finally { messages.stop(); socket.terminate(); }
@@ -201,4 +204,75 @@ export const teamAction = async (dataDirectory: string, action: string, input: u
       asked.end(JSON.stringify({ action, input }));
     });
   } finally { await device.close(); }
+};
+
+interface TeamAddress { readonly relay: string; readonly route: string; readonly key: string }
+
+/** One sign in step on a link of its own, from a key the team does not know yet. */
+const signInStep = async (team: TeamAddress, own: KeyPair, step: object): Promise<Record<string, unknown>> => {
+  let opened: Awaited<ReturnType<typeof openRelay>>;
+  try { opened = await openRelay(team.relay, { type: "dial", route: team.route }, "connected"); }
+  catch { throw new Error("The team's Connect could not be reached. Check that it is running."); }
+  const { socket } = opened;
+  const messages = inbox(socket);
+  try {
+    const handshake = new Handshake("IK", true, own, Buffer.from(`${LINK_PROLOGUE} ${team.route}`), { remoteStatic: Buffer.from(team.key, "base64url") });
+    socket.send(handshake.write(Buffer.from(SIGN_IN_HELLO)), { binary: true });
+    handshake.read(await messages.next());
+    const finished = handshake.finish();
+    const { status, body } = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const parts: Buffer[] = [];
+      let status = 0;
+      const link = sealedLink(socket, finished, messages.stop(), (type, _stream, payload) => {
+        if (type === Frame.ResponseHead) status = (JSON.parse(payload.toString("utf8")) as { status: number }).status;
+        else if (type === Frame.ResponseBody) parts.push(payload);
+        else if (type === Frame.ResponseEnd) { resolve({ status, body: Buffer.concat(parts).toString("utf8") }); link.end(); }
+        else if (type === Frame.Removed) { reject(new Error("The team's Connect does not take sign in.")); link.end(); }
+      }, () => reject(new Error("The team's Connect closed the link before it answered.")));
+      const sent = Buffer.from(JSON.stringify(step));
+      link.send(Frame.RequestHead, 1, Buffer.from(JSON.stringify({ method: "POST", path: "/team/sso", headers: {} })));
+      for (let at = 0; at < sent.length; at += CHUNK) link.send(Frame.RequestBody, 1, sent.subarray(at, at + CHUNK));
+      link.send(Frame.RequestEnd, 1);
+    });
+    const answer = JSON.parse(body) as Record<string, unknown> & { error?: { message?: string } };
+    if (status !== 200) throw new Error(answer.error?.message ?? "The team's Connect refused the sign in.");
+    return answer;
+  } finally { messages.stop(); socket.terminate(); }
+};
+
+/**
+ * Joins a team by signing in with its identity provider. The browser comes back to this device's own
+ * loopback address; the device checks the state it was given, then sends the code over a sealed link.
+ */
+export const signInDevice = async (dataDirectory: string, address: string, name: string | undefined, show: (signIn: string) => void, waitMs = 10 * 60_000): Promise<string> => {
+  let team: TeamAddress;
+  try { team = JSON.parse(Buffer.from(address, "base64url").toString("utf8")) as TeamAddress; } catch { team = {} as TeamAddress; }
+  if (typeof team.relay !== "string" || !team.relay.startsWith("wss://") || typeof team.route !== "string" || typeof team.key !== "string") throw new Error("That is not a team address. Ask the owner for the one enclavis-connect team sso shows.");
+  const own = newKeyPair();
+  let settle: (value: { code?: string; state?: string; error?: string }) => void = () => undefined;
+  const returned = new Promise<{ code?: string; state?: string; error?: string }>((resolve) => { settle = resolve; });
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (url.pathname !== "/callback") { response.writeHead(404).end(); return; }
+    response.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end("You can close this page and go back to the terminal.");
+    settle({ code: url.searchParams.get("code") ?? undefined, state: url.searchParams.get("state") ?? undefined, error: url.searchParams.get("error") ?? undefined });
+  });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve()); });
+  const timer = setTimeout(() => settle({ error: "timeout" }), waitMs);
+  try {
+    const port = (server.address() as { port: number }).port;
+    const started = await signInStep(team, own, { step: "start", redirectUri: `http://127.0.0.1:${port}/callback` });
+    show(String(started.signIn));
+    const back = await returned;
+    if (back.error === "timeout") throw new Error("The sign in was not finished in time. Nothing was kept.");
+    if (back.error !== undefined) throw new Error("The identity provider did not sign you in. Nothing was kept.");
+    if (back.state !== started.state) throw new Error("The sign in answer did not match the one this device started. Nothing was kept.");
+    const joined = await signInStep(team, own, { step: "finish", state: back.state, code: back.code, ...name === undefined ? {} : { name } });
+    keepPaired(dataDirectory, { relay: team.relay, route: team.route, macKey: team.key, privateKey: own.privateKey.toString("base64url"), deviceId: String(joined.deviceId), pass: randomBytes(32).toString("base64url") });
+    return String(joined.deviceId);
+  } finally {
+    clearTimeout(timer);
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 };

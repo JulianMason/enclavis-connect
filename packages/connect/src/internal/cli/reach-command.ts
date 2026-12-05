@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { requestControl } from "../control/control-client.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { startRelay } from "../reach/relay.js";
-import { devicePass, pairDevice, runDevice, teamAction } from "../reach/remote-side.js";
+import { devicePass, pairDevice, runDevice, signInDevice, teamAction } from "../reach/remote-side.js";
 import { TEAM_READS } from "../reach/team.js";
 
 const flag = (args: readonly string[], name: string): string | undefined => { const at = args.indexOf(`--${name}`); return at === -1 ? undefined : args[at + 1]; };
@@ -21,8 +21,8 @@ const said = (error: unknown): string => {
 
 const usage: Record<string, string> = {
   relay: "Usage: enclavis-connect relay --port <number> [--host <address>] [--cert <file> --key <file>]",
-  remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
-  team: "Usage: enclavis-connect team <action> [input as JSON]",
+  remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote sso --team <team address> [--name <name>] | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
+  team: "Usage: enclavis-connect team <action> [input as JSON] | team sso [show] | team sso set --issuer <https address> --client-id <id> --secret-file <file> --domains <a.com,b.com> [--role member|admin] [--open-join] [--confirm] | team sso off [--confirm] | team sso invite <email> [--role member|admin] [--confirm] | team sso uninvite <email> [--confirm]",
   devices: "Usage: enclavis-connect devices list | pair [--name <name>] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
   "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> | rotate-key owner",
   sets: "Usage: enclavis-connect sets list | export <name> [--out <file>] | preview <file> | import <file> [--key-file <ref>=<file>]... [--yes]",
@@ -46,6 +46,32 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       await pairDevice(dataDirectory(), relay, code, flag(args, "name"));
       out("This device is paired with your Mac. Run enclavis-connect remote run to use it.");
       return 0;
+    }
+    if (command === "remote" && verb === "sso") {
+      const team = flag(args, "team");
+      if (team === undefined) { console.error(usage.remote); return 2; }
+      await signInDevice(dataDirectory(), team, flag(args, "name"), (signIn) => { out("Open this address in your browser and sign in:"); out(signIn); });
+      out("This device joined the team. Run enclavis-connect remote run to use it.");
+      return 0;
+    }
+    if (command === "team" && verb === "sso") {
+      // Who may join by sign in is the owner's choice in the Connect window; a headless Connect takes --confirm.
+      const confirm = args.includes("--confirm");
+      const change = (input: object): Promise<unknown> => requestControl("team.sso.change", "commit", input, undefined, undefined, confirm).catch((error: unknown) => {
+        throw String(error).includes("connect_window_required") ? new Error("Who may join by single sign on is set in the Connect window on your Mac, or with --confirm on a headless Connect. Nothing changed.") : error;
+      });
+      if (first === undefined || first === "show") { out(await requestControl("team.sso.read", "query", {})); return 0; }
+      if (first === "set") {
+        const issuer = flag(args, "issuer"); const clientId = flag(args, "client-id"); const domains = flag(args, "domains"); const secretFile = flag(args, "secret-file");
+        if (issuer === undefined || clientId === undefined || domains === undefined) { console.error(usage.team); return 2; }
+        // The secret is read from a file, so it never shows in the list of running programs.
+        out(await change({ op: "set", issuer, clientId, allowedDomains: domains.split(",").map((domain) => domain.trim()).filter(Boolean), defaultRole: flag(args, "role") ?? "member", openJoin: args.includes("--open-join"), ...secretFile === undefined ? {} : { secret: readFileSync(secretFile, "utf8").trim() } }));
+        return 0;
+      }
+      if (first === "off") { out(await change({ op: "off" })); return 0; }
+      if ((first === "invite" || first === "uninvite") && second !== undefined) { out(await change({ op: first, email: second, ...first === "invite" ? { role: flag(args, "role") ?? "member" } : {} })); return 0; }
+      console.error(usage.team);
+      return 2;
     }
     if (command === "remote" && verb === "run") {
       const device = await runDevice(dataDirectory(), Number(flag(args, "port") ?? 0), (text) => console.error(text));
