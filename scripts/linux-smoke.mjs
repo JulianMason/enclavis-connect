@@ -136,6 +136,8 @@ const runtime = join(root, "run");
 const owner = {
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("ENCLAVIS_CONNECT_"))),
   HOME: home, XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CONFIG_HOME: join(home, ".config"), XDG_RUNTIME_DIR: runtime,
+  // A closed loopback port for the Enclavis deployment and no price feed, so this daemon talks only to loopback.
+  ENCLAVIS_CONNECT_DEPLOYMENT: "http://127.0.0.1:9", ENCLAVIS_CONNECT_SIGN_IN_ORIGIN: "http://127.0.0.1:9", ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off",
   CURSOR_HOME: join(home, ".cursor"), PATH: `${fakeBin}:${join(install, "bin")}:${process.env.PATH}`, NODE_EXTRA_CA_CERTS: cert,
 };
 let logged = 0;
@@ -250,7 +252,8 @@ try {
   await started(relay, /The relay listens on port/, "the relay");
   const relayUrl = `wss://127.0.0.1:${relayPort}`;
   await cli(["devices", "relay", relayUrl]);
-  const pairing = /Type this code on the other device: (\S+)/.exec((await cli(["devices", "pair", "--name", "smoke-device"])).stdout)?.[1] ?? fail("devices pair printed no code");
+  // The code is shown in groups of four, split by spaces.
+  const pairing = /Type this code on the other device: ([0-9A-Z ]+)/.exec((await cli(["devices", "pair", "--name", "smoke-device"])).stdout)?.[1]?.trim() ?? fail("devices pair printed no code");
   const member = (name) => ({ ...owner, ENCLAVIS_CONNECT_DATA_DIR: join(root, name), ENCLAVIS_CONNECT_SOCKET: join(root, name, "connectd.sock") });
   const device = member("device");
   await cli(["remote", "pair", "--relay", relayUrl, "--code", pairing, "--name", "smoke-device"], device);

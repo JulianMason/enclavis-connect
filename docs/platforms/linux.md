@@ -100,11 +100,22 @@ Each runner job installs, runs `pnpm run ci` (typecheck, cargo test, the full vi
 1. unpacks the tarball and starts `connectd` with only XDG folders set;
 2. checks `status`, the socket in the runtime folder and the data in the XDG data folder;
 3. adds the stand in provider and tool server, makes a toolkit where `echo` needs approval, and attaches the stand in Cursor CLI, which makes its own check call through Connect;
-4. calls `ping` through Connect;
-5. calls `echo`, which waits; approving without `--confirm` is refused, approving with it runs the call once;
+4. calls `ping` from an `execute` program, as a harness does by default, then turns code mode off;
+5. calls `echo` as a plain tool, which waits; approving without `--confirm` is refused, approving with it runs the call once;
 6. makes one model call; the provider gets the owner's key from Connect, and the harness never holds it;
 7. starts a relay with a throwaway loopback certificate, pairs a device, and calls `ping` from the device through the relay;
 8. invites one team member, who joins through the relay and lists the team;
 9. stops the daemon, the relay and the device with SIGTERM;
 10. checks the systemd unit with `systemd-analyze verify`, then installs it as a user service, checks status, the runtime socket and the state folder log, stops it and removes it;
 11. searches every log and data folder log for the stand in key, which must appear 0 times. A positive control first finds it where it is known to be.
+
+## Tests skipped on Linux
+
+Linux runs the whole suite except these tests. Each title says why it is skipped:
+
+- 15 tests in `tests/conformance/lifecycle-ownership.test.ts`. They drive `connectd lifecycle`, which runs the macOS launch agent and refuses on Linux. The smoke proves the systemd user service in their place.
+- "stores, reads back and removes credential material" in `tests/conformance/composition.test.ts`. It drives the macOS keychain through `/usr/bin/security`. Linux keeps secrets in the sealed file, which other tests cover.
+
+The test of the real Claude Code binary in `tests/conformance/claude-adapter.test.ts` skips on any machine without that binary, as it did before.
+
+The runners install `zsh`, for the macOS version gate test from the Mac installer, and Bun, for the test that runs the OpenCode plugin as OpenCode does.
