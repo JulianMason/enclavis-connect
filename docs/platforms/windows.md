@@ -79,7 +79,7 @@ macOS uses a LaunchAgent. Linux uses a systemd user service. On Windows:
 - `service stop`, `restart`, `status` and `uninstall` do what they say. `uninstall` keeps the data. `service unit` prints the Run key value without writing it.
 - A Scheduled Task would also work but needs more moving parts. A Windows Service runs as a service account, not as the user, so DPAPI CurrentUser would not apply. Neither is used.
 
-`connectd lifecycle` drives the macOS LaunchAgent. On Windows it refuses and names the `service` commands instead.
+`connectd lifecycle` drives the macOS LaunchAgent. On Windows each step that needs `launchctl` or `plutil` to succeed refuses with a plain reason that names the `service` commands. Its data folder ownership checks still run, and the tests prove them on Windows.
 
 Known gaps: the short starter process at sign in can flash a console window for a moment, and a custom `ENCLAVIS_CONNECT_DATA_DIR` is not written into the Run key value.
 
@@ -176,7 +176,44 @@ The smoke uses loopback only. On a scratch data folder it runs `service install`
 
 ## Evidence from the runner
 
-Filled in from the passing run.
+From the `headless` job of run https://github.com/JulianMason/enclavis-connect/actions/runs/47561849927 (commit `b8fe6d00`). The runner account runs as an administrator, so the pipe's owner is the Administrators group. For a normal user the owner is the user and the user's own entry has full control.
+
+The owner pipe, read with `PipeStream.GetAccessControl`:
+
+```
+Owner pipe \\.\pipe\enclavis-connect-34d08a25b24057133a6312262b32052d
+  owner: BUILTIN\Administrators
+  SDDL: O:BAD:(A;;FR;;;WD)(A;;FR;;;AN)(A;;FA;;;SY)(A;;FA;;;BA)
+  Allow Everyone: Read, Synchronize
+  Allow NT AUTHORITY\ANONYMOUS LOGON: Read, Synchronize
+  Allow NT AUTHORITY\SYSTEM: 2032127
+  Allow BUILTIN\Administrators: 2032127
+```
+
+The data folder, read with `Get-Acl`:
+
+```
+Data folder D:\a\_temp\smoke\server
+  inheritance from the parent blocked: True
+  Allow runnervmadfh8\runneradmin: FullControl
+```
+
+A second local user, made for the run and removed after, tried the socket file and the pipe:
+
+```
+Second user connectprobe
+  as: runnervmadfh8\connectprobe
+  socket file: denied (UnauthorizedAccessException)
+  pipe InOut: denied (UnauthorizedAccessException)
+  pipe Out: denied (UnauthorizedAccessException)
+  pipe In: OPENED
+```
+
+So another user cannot read the pipe name and cannot open the pipe to send a request. They can open it for reading if they guess the name, as What is left, above, says. The smoke fails if the socket file can be read, if the pipe opens for writing, or if the data folder lists anyone but the current user.
+
+Run https://github.com/JulianMason/enclavis-connect/actions/runs/47561225372 (commit `208d7e09`) showed the data folder before it was written whole: it also listed `BUILTIN\Administrators: FullControl`, which is why Connect now writes the list whole. The second user probe in that run never ran, because `net user` stops to ask a yes or no question for passwords over 14 characters and the script gave no answer.
+
+The same run's `checks` job ran 61 test files on Windows: 414 tests passed, 77 skipped, 0 failed.
 
 ## The desktop app
 

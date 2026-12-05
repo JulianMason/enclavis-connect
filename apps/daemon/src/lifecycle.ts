@@ -102,7 +102,12 @@ const lifecycleLockPath = () => connectDataLifecycleLockPath(dataDirectory());
 const launchAgentTemporaryPattern = (): RegExp => new RegExp(`^${launchAgentPath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.tmp-\\d+$`);
 export const isConnectOwnedLaunchAgentPath = (path: string): boolean => path === launchAgentPath() || launchAgentTemporaryPattern().test(path);
 
+/** launchctl and plutil exist only on macOS. On Windows a call that must succeed refuses plainly; one allowed to fail still just fails. */
+const refuseOnWindows = (): void => {
+  if (process.platform === "win32") throw new Error("connectd lifecycle runs the macOS LaunchAgent. On Windows use enclavis-connect service install, start, stop or uninstall.");
+};
 const launchctl = async (args: readonly string[], allowFailure = false, detached = true, timeoutMs = 5_000): Promise<string> => {
+  if (!allowFailure) refuseOnWindows();
   try { return await runOwnedCommand("launchctl", [...args], { detached, encoding: "utf8", timeoutMs, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
   catch (error) { if (allowFailure) return ""; throw error; }
 };
@@ -160,6 +165,7 @@ ${appIdentifier === undefined ? "" : `<!-- Login Items shows this service under 
 
 const writeValidatedPlist = (path: string, content: string): Promise<void> => replaceFile(path, async (temporary) => {
   writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
+  refuseOnWindows();
   await runOwnedCommand("plutil", ["-lint", temporary], { timeoutMs: 5_000, label: "daemon lifecycle plist validation", stdio: "ignore" });
 });
 
@@ -357,6 +363,7 @@ const restartRegistered = async (): Promise<void> => {
   // rebuilding a missing registration.
   void launchAgentPlist();
   if (!existsSync(registration) || !lstatSync(registration).isFile() || lstatSync(registration).isSymbolicLink()) throw new Error("Connect restart requires its owned LaunchAgent registration");
+  refuseOnWindows();
   await runOwnedCommand("plutil", ["-lint", registration], { timeoutMs: 5_000, label: "daemon lifecycle registered plist validation", stdio: "ignore" });
   if (!(await loaded())) throw new Error("Connect restart requires a loaded LaunchAgent registration");
   const prior = await readHealth(socketPath());
@@ -628,7 +635,6 @@ const settled = <T>(operation: () => Promise<T>): Promise<T> => withLifecycleLoc
 /** The only host lifecycle interface. */
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
-  if (process.platform === "win32") throw new Error("connectd lifecycle runs the macOS LaunchAgent. On Windows use enclavis-connect service install, start, stop or uninstall.");
   const command = args[1] ?? "status";
   if (command === "schedule") await scheduleLifecycleAction(lifecycleAction(args[2] ?? ""));
   else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");
