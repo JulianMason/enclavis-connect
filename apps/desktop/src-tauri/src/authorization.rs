@@ -1,4 +1,4 @@
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const MAX_AUTHORIZATION_URL_BYTES: usize = 4 * 1024;
 
@@ -15,7 +15,7 @@ pub fn safe_authorization_url(url: &str) -> bool {
 #[tauri::command]
 pub fn connect_open_authorization(url: String) -> Result<(), String> {
     if !safe_authorization_url(&url) { return Err("Connect refused an invalid provider authorization URL".to_string()); }
-    Command::new("/usr/bin/open")
+    super::opener(&[])
         .arg(&url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

@@ -17,7 +17,8 @@ export interface ServiceDiagnosisV1 { readonly schema: "ConnectServiceDiagnosisV
  * `printService` gives the launchd record of the service, or nothing when it is not loaded.
  * `installedIsPackaged` says whether the installed service is this app's own build.
  */
-interface DiagnoseInput { readonly data: string; readonly socket: string; readonly printService: () => Promise<string>; readonly version: string; readonly installedIsPackaged: () => boolean }
+/** `logs` is the folder of the service logs: the data folder on a Mac, the state folder on Linux. */
+interface DiagnoseInput { readonly data: string; readonly logs: string; readonly socket: string; readonly printService: () => Promise<string>; readonly version: string; readonly installedIsPackaged: () => boolean }
 
 /** A process this young that does not answer yet is still starting. */
 const startingForMs = 60_000;
@@ -66,7 +67,7 @@ const startFailure = (errorLog: string): ServiceCause => {
   return "start_failed";
 };
 
-const decide = async ({ data, socket, printService, version, installedIsPackaged }: DiagnoseInput): Promise<{ readonly cause: ServiceCause; readonly detail: string }> => {
+const decide = async ({ data, logs, socket, printService, version, installedIsPackaged }: DiagnoseInput): Promise<{ readonly cause: ServiceCause; readonly detail: string }> => {
   if (existsSync(data)) {
     try { accessSync(data, fsConstants.R_OK | fsConstants.W_OK | fsConstants.X_OK); }
     catch (error) { return { cause: "data_unreadable", detail: `data folder ${(error as NodeJS.ErrnoException).code ?? "unreadable"}` }; }
@@ -87,9 +88,9 @@ const decide = async ({ data, socket, printService, version, installedIsPackaged
     return { cause: age !== undefined && age < startingForMs ? "starting" : "not_answering", detail };
   }
   if (state === "spawn scheduled" || signal !== undefined || exit !== undefined && exit !== "0" && exit !== "(never exited)") return { cause: "crashed", detail: `state ${state ?? "unknown"}, signal ${signal ?? "none"}, exit ${exit ?? "none"}` };
-  const errorPath = join(data, "connectd.error.log"); const errorLog = tail(errorPath);
+  const errorPath = join(logs, "connectd.error.log"); const errorLog = tail(errorPath);
   // A clean stop writes its last line to the output log. A failed start writes to the error log last.
-  if (errorLog.includes("connectd did not start") && modified(errorPath) >= modified(join(data, "connectd.log"))) return { cause: startFailure(errorLog), detail: errorLog.slice(errorLog.lastIndexOf("connectd did not start")).split("\n")[0]!.slice(0, 400) };
+  if (errorLog.includes("connectd did not start") && modified(errorPath) >= modified(join(logs, "connectd.log"))) return { cause: startFailure(errorLog), detail: errorLog.slice(errorLog.lastIndexOf("connectd did not start")).split("\n")[0]!.slice(0, 400) };
   return { cause: "stopped", detail: `state ${state ?? "unknown"}, exit ${exit ?? "none"}` };
 };
 
@@ -97,7 +98,7 @@ export const diagnoseService = async (input: DiagnoseInput): Promise<ServiceDiag
   const { cause, detail } = await decide(input);
   // The window shows a short code. The raw detail goes to the log, once for each new cause.
   if (cause !== "answering" && cause !== "data_unreadable") {
-    const errorPath = join(input.data, "connectd.error.log");
+    const errorPath = join(input.logs, "connectd.error.log");
     const last = [...tail(errorPath).matchAll(/\{"event":"service_diagnosis","cause":"([a-z_]+)"/g)].at(-1)?.[1];
     if (last !== cause && existsSync(input.data)) {
       try {

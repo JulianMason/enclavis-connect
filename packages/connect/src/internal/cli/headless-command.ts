@@ -48,8 +48,8 @@ export const runSignInCommand = async (args: readonly string[]): Promise<number>
   return 1;
 };
 
-const unitName = "enclavis-connect.service";
-const unitPath = (): string => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", unitName);
+export const unitName = "enclavis-connect.service";
+export const unitPath = (): string => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", unitName);
 const quoted = (value: string): string => {
   if (/[\r\n]/.test(value)) throw new Error("A setting for the service has a line break.");
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/%/g, "%%")}"`;
@@ -61,10 +61,13 @@ const logFile = (name: string): string => {
   if (/[\r\n]/.test(path)) throw new Error("A setting for the service has a line break.");
   return path.replace(/%/g, "%%");
 };
-export const systemdUnit = (): string => {
-  const start = isSea() ? [process.execPath] : [process.execPath, "--jitless", process.argv[1]!];
+/** The service files the desktop app keeps in its data folder, so the service never runs from where the app was opened. */
+export interface ServiceRuntime { readonly sidecar: string; readonly conductor: string; readonly version: string; readonly piExtension: string }
+export const systemdUnit = (runtime?: ServiceRuntime): string => {
+  const start = runtime !== undefined ? [runtime.sidecar] : isSea() ? [process.execPath] : [process.execPath, "--jitless", process.argv[1]!];
+  const placed = runtime === undefined ? [] : [["ENCLAVIS_CONNECT_SIDECAR", runtime.sidecar], ["ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR", runtime.conductor], ["ENCLAVIS_CONNECT_RUNTIME_VERSION", runtime.version], ["ENCLAVIS_CONNECT_PI_EXTENSION", runtime.piExtension]];
   // The data folder and socket this command uses, so the service listens where this command line looks.
-  const environment = [["ENCLAVIS_CONNECT_DATA_DIR", dataDirectory()], ["ENCLAVIS_CONNECT_SOCKET", controlSocketPath()], ...carried.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]!]])];
+  const environment = [["ENCLAVIS_CONNECT_DATA_DIR", dataDirectory()], ["ENCLAVIS_CONNECT_SOCKET", controlSocketPath()], ...placed, ...carried.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]!]])];
   return [
     "[Unit]", "Description=Enclavis Connect", "After=network-online.target", "",
     "[Service]", `ExecStart=${start.map(quoted).join(" ")}`, ...environment.map(([name, value]) => `Environment=${quoted(`${name}=${value}`)}`),
@@ -79,14 +82,15 @@ export const systemdUnit = (): string => {
   ].join("\n");
 };
 
+export const systemctl = async (...args: string[]): Promise<string> => {
+  try { return (await promisify(execFile)("systemctl", ["--user", ...args], { timeout: 30_000, encoding: "utf8" })).stdout; } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("systemctl was not found. Connect runs as a systemd user service only where systemd is.");
+    throw new Error(`systemctl ${args.join(" ")} did not succeed.`);
+  }
+};
+
 /** enclavis-connect service unit|install|start|stop|restart|status|uninstall: Connect as a systemd user service. */
 export const runSystemdService = async (verb: string): Promise<number> => {
-  const systemctl = async (...args: string[]): Promise<string> => {
-    try { return (await promisify(execFile)("systemctl", ["--user", ...args], { timeout: 30_000, encoding: "utf8" })).stdout; } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("systemctl was not found. Connect runs as a systemd user service only where systemd is.");
-      throw new Error(`systemctl ${args.join(" ")} did not succeed.`);
-    }
-  };
   try {
     if (verb === "unit") { process.stdout.write(systemdUnit()); return 0; }
     if (verb === "install") {

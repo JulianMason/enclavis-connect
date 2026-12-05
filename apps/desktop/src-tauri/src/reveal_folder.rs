@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use super::control_client::{post_request, request_within};
@@ -23,7 +23,7 @@ fn whole(folder: &str) -> Option<PathBuf> {
 /// Shows a folder in Finder. Only a folder the daemon named and that is on this Mac now.
 fn reveal(folder: Option<PathBuf>) -> Result<(), String> {
     let folder = folder.ok_or_else(|| "That folder is no longer on this Mac.".to_string())?;
-    Command::new("/usr/bin/open").arg("-R").arg(&folder)
+    super::opener(&["-R"]).arg(&folder)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().map(|_| ()).map_err(|_| "Finder could not be opened.".to_string())
 }

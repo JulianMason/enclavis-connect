@@ -121,7 +121,7 @@ export function Search({ open, onOpenChange, world, health, packages, commands, 
     const settings: Found[] = [
       { id: "pause", name: "Pause Connect", say: holds?.paused ? "Paused. Turn it off to let harnesses in again" : "Stops every harness call until you turn it off", icon: "power", also: "pause resume stop hold", lead: true,
         sw: { on: holds?.paused === true, disabled: !holds || health === "Stopped", set: (on) => void holds?.pause(on) }, open: () => seek("pause") },
-      ...(touchId === undefined ? [] : [{ id: "touch", name: "Touch ID for approvals", say: "Settings, approvals", icon: "touch", also: "fingerprint", sw: { on: touchId, set: () => flipTouchId() }, open: () => lands.settings("set-touch") }]),
+      ...(typeof touchId !== "boolean" ? [] : [{ id: "touch", name: "Touch ID for approvals", say: "Settings, approvals", icon: "touch", also: "fingerprint", sw: { on: touchId, set: () => flipTouchId() }, open: () => lands.settings("set-touch") }]),
       ...APPEARANCES.map((choice): Found => ({ id: `look:${choice}`, name: `Appearance: ${LOOKS[choice]}`, say: look === choice ? "In use" : "Settings, appearance", icon: "appearance", also: "theme dark light mode", run: true, open: () => { setLook(choice); lands.settings("set-theme"); } })),
       ...trusted.settings,
     ];

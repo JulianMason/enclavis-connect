@@ -10,6 +10,8 @@ static SEAT: Mutex<Option<String>> = Mutex::new(None);
 
 /// Keeps this window's seat: connectd answers approvals only from requests that carry the key.
 pub(crate) fn hold_seat() {
+    // connectd gives the seat only to the signed Mac app; Linux approves through the confirm header below.
+    if !cfg!(target_os = "macos") { return; }
     std::thread::spawn(|| loop {
         let _ = sit();
         *SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
@@ -83,5 +85,7 @@ pub(crate) fn post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
     if body.len() > COMMAND_BYTES { return Err("connectd command exceeded 1 MiB".to_string()); }
     // The service keeps this window's plans apart from those of other callers on the socket.
     let seat = SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|key| format!("x-connect-window: {key}\r\n")).unwrap_or_default();
-    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\nx-connect-surface: desktop-window\r\n{seat}content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
+    // On Linux the window is the owner at their own desk, as `enclavis-connect control --confirm` is. A Touch ID mark still refuses it.
+    let confirm = if cfg!(target_os = "linux") { "x-connect-confirm: yes\r\n" } else { "" };
+    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\nx-connect-surface: desktop-window\r\n{seat}{confirm}content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }

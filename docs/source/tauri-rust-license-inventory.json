@@ -5293,6 +5293,21 @@
       ]
     },
     {
+      "name": "rfd",
+      "version": "0.16.1",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "bundled_text": "resources/licenses/rfd-0.16.1.LICENSE.txt",
+      "text_sha256": "5c5ff8944f28b4160162b82658817595e77ffcedc312711b6b4fdc2046ba1d53",
+      "covers": [
+        {
+          "spdx": "MIT",
+          "source_path": "rfd@0.16.1/LICENSE",
+          "source_sha256": "65fc947f4bac882a2cd104ef73c246b1b037059df9f2b3a58b7f77f0b9e56071"
+        }
+      ]
+    },
+    {
       "name": "rust-ini",
       "version": "0.21.3",
       "license": "MIT",
@@ -6343,6 +6358,46 @@
         {
           "spdx": "MIT",
           "source_path": "tauri-plugin-deep-link@2.4.10/LICENSE_MIT",
+          "source_sha256": "89ff9689dcf9dd53968785d05a26f7898bb169dbfcada8d032b3e68cf0d55607"
+        }
+      ]
+    },
+    {
+      "name": "tauri-plugin-dialog",
+      "version": "2.7.3",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "bundled_text": "resources/licenses/tauri-plugin-dialog-2.7.3.LICENSE.txt",
+      "text_sha256": "737063cdbddc0290c32dfa5463fa0fe5a41eb53c13db26544ef0bf484f249911",
+      "covers": [
+        {
+          "spdx": "Apache-2.0",
+          "source_path": "spdx/Apache-2.0.txt",
+          "source_sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+        },
+        {
+          "spdx": "MIT",
+          "source_path": "tauri-plugin-dialog@2.7.3/LICENSE_MIT",
+          "source_sha256": "89ff9689dcf9dd53968785d05a26f7898bb169dbfcada8d032b3e68cf0d55607"
+        }
+      ]
+    },
+    {
+      "name": "tauri-plugin-fs",
+      "version": "2.5.2",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "bundled_text": "resources/licenses/tauri-plugin-fs-2.5.2.LICENSE.txt",
+      "text_sha256": "215ec28c1e9de201085a538712ceb8fbaaa48e7479972fd32e50ee454a2c63df",
+      "covers": [
+        {
+          "spdx": "Apache-2.0",
+          "source_path": "spdx/Apache-2.0.txt",
+          "source_sha256": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb"
+        },
+        {
+          "spdx": "MIT",
+          "source_path": "tauri-plugin-fs@2.5.2/LICENSE_MIT",
           "source_sha256": "89ff9689dcf9dd53968785d05a26f7898bb169dbfcada8d032b3e68cf0d55607"
         }
       ]

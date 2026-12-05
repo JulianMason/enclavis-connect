@@ -179,20 +179,87 @@ fn configure_c0_arguments() {
     if let Some(path) = c0_argument("--c0-socket=") { let _ = C0_SOCKET_PATH.set(PathBuf::from(path)); }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "HOME is required".to_string())
 }
 
+/// Where the service keeps its data, socket and logs on Linux, as connectd says, so the window and the service agree.
+#[cfg(target_os = "linux")]
+fn linux_path(key: &str) -> Result<PathBuf, String> {
+    static PATHS: OnceLock<serde_json::Value> = OnceLock::new();
+    let paths = match PATHS.get() {
+        Some(paths) => paths,
+        None => {
+            let sidecar = std::env::current_exe().map_err(|error| error.to_string())?.with_file_name("connectd");
+            let mut command = std::process::Command::new(sidecar);
+            command.args(["lifecycle", "paths"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            if let Some(data) = C0_DATA_DIR.get() { command.env("ENCLAVIS_CONNECT_DATA_DIR", data); }
+            let said = command.output().ok().filter(|output| output.status.success())
+                .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
+                .filter(|value| value["schema"] == "ConnectPathsV1")
+                .ok_or_else(|| "Connect could not ask its service where its files are.".to_string())?;
+            PATHS.get_or_init(|| said)
+        }
+    };
+    paths.get(key).and_then(serde_json::Value::as_str).map(PathBuf::from).ok_or_else(|| "Connect could not ask its service where its files are.".to_string())
+}
+
 fn data_dir() -> Result<PathBuf, String> {
     if let Some(value) = C0_DATA_DIR.get() { return Ok(value.clone()); }
-    if let Some(value) = std::env::var_os("ENCLAVIS_CONNECT_DATA_DIR") { return Ok(PathBuf::from(value)); }
-    Ok(home()?.join("Library/Application Support/Enclavis Connect"))
+    #[cfg(target_os = "linux")]
+    return linux_path("data");
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Some(value) = std::env::var_os("ENCLAVIS_CONNECT_DATA_DIR") { return Ok(PathBuf::from(value)); }
+        Ok(home()?.join("Library/Application Support/Enclavis Connect"))
+    }
 }
 
 fn socket_path() -> Result<PathBuf, String> {
     if let Some(value) = C0_SOCKET_PATH.get() { return Ok(value.clone()); }
-    if let Some(value) = std::env::var_os("ENCLAVIS_CONNECT_SOCKET") { return Ok(PathBuf::from(value)); }
-    Ok(data_dir()?.join("connectd.sock"))
+    #[cfg(target_os = "linux")]
+    return linux_path("socket");
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Some(value) = std::env::var_os("ENCLAVIS_CONNECT_SOCKET") { return Ok(PathBuf::from(value)); }
+        Ok(data_dir()?.join("connectd.sock"))
+    }
+}
+
+/// The service logs: the data folder on a Mac, the XDG state folder on Linux.
+fn log_dir() -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    return linux_path("logs");
+    #[cfg(not(target_os = "linux"))]
+    data_dir()
+}
+
+/// The system's own opener: `open` with its flags on a Mac, xdg-open elsewhere.
+pub(crate) fn opener(mac_flags: &[&str]) -> std::process::Command {
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        command.args(mac_flags);
+        command
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = mac_flags;
+        std::process::Command::new("xdg-open")
+    }
+}
+
+#[cfg(target_os = "linux")]
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// The portable folder picker. `None` means the owner closed it. Call it off the main thread, which shows it.
+#[cfg(target_os = "linux")]
+pub(crate) fn pick_folder(start: Option<&str>) -> Result<Option<PathBuf>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut dialog = APP.get().ok_or_else(|| "Connect could not reach its window.".to_string())?.dialog().file();
+    if let Some(start) = start { dialog = dialog.set_directory(start); }
+    dialog.blocking_pick_folder().map(|path| path.into_path().map_err(|_| "That folder could not be read.".to_string())).transpose()
 }
 
 fn sidecar_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -201,6 +268,9 @@ fn sidecar_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn conductor_runtime_directory(_app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    return _app.path().resource_dir().map(|resources| resources.join("resources")).map_err(|error| error.to_string());
+    #[cfg(not(target_os = "linux"))]
     std::env::current_exe().map_err(|error| error.to_string()).and_then(|path| path.parent().and_then(|parent| parent.parent()).map(|contents| contents.join("Resources").join("resources")).ok_or_else(|| "Desktop executable has no resource directory".to_string()))
 }
 
@@ -211,6 +281,7 @@ fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
 
 /// Runs one piece of window work on the macOS main thread and waits for it,
 /// from a command that runs off that thread.
+#[cfg(target_os = "macos")]
 fn on_main_thread<T: Send + 'static>(app: &AppHandle, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     let (answer, answered) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || { let _ = answer.send(work()); }).map_err(|_| "Connect could not reach its window.".to_string())?;
@@ -232,7 +303,9 @@ fn connect_workbench_open(app: &AppHandle, command: serde_json::Value) -> Result
         let url = urls.firstObject().ok_or_else(|| "workbench_folder_selection_empty".to_string())?;
         Ok(url.path().ok_or_else(|| "workbench_folder_selection_invalid".to_string())?.to_string())
     })??;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    let folder: String = { let _ = app; pick_folder(None)?.ok_or_else(|| "workbench_folder_selection_cancelled".to_string())?.to_string_lossy().into_owned() };
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let folder: String = { let _ = app; return Err("unsupported_host".to_string()) };
     let folder_body = serde_json::json!({ "folderPath": folder }).to_string();
     let issued = control_request_within(&control_post_request("/v1/control/workbench/folder", &folder_body)?, COMMAND_TIMEOUT)?;
@@ -382,6 +455,8 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| deep_link::show(app)));
     let builder = builder.plugin(tauri_plugin_deep_link::init());
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(all(debug_assertions, feature = "wdio"))]
     let builder = builder.plugin(tauri_plugin_wdio::init());
     #[cfg(all(debug_assertions, feature = "wdio"))]
@@ -390,6 +465,8 @@ pub fn run() {
         .setup(|app| {
             C0_UI_BUILD_SHA256.set(UI_BUILD_SHA256.to_string()).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::other("Connect window is unavailable"))?;
+            #[cfg(target_os = "linux")]
+            let _ = APP.set(app.handle().clone());
             deep_link::listen(app.handle());
             control_client::hold_seat();
             input_gate::watch(&window);

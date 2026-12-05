@@ -109,7 +109,9 @@ export const installStableSidecar = async (source: string): Promise<boolean> => 
   // every file in the app with com.apple.quarantine, and `cp -p` (even with -X)
   // carries that mark onto the copy, where launchd would meet it as a new,
   // unapproved download. `ditto --noextattr --noqtn` copies the bytes and mode only.
-  await replaceFile(destination, (temporary) => runOwnedCommand("ditto", ["--noextattr", "--noqtn", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" }));
+  // Linux has no ditto and no quarantine mark, so a plain copy of the bytes and mode does the same there.
+  const [copier, flags] = process.platform === "darwin" ? ["ditto", ["--noextattr", "--noqtn"]] : ["cp", ["-p"]];
+  await replaceFile(destination, (temporary) => runOwnedCommand(copier, [...flags, source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" }));
   return true;
 };
 /** Records what this build is, including the newest data schema it can read. */

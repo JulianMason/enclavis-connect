@@ -210,8 +210,8 @@ export function Settings({ actions, health, onAction }: {
       <section>
         <h2>Approvals</h2>
         <div className="list">
-          <div className="set" data-find="set-touch">{ICONS.touch}<span id="set-touch">Touch ID for approvals<small>{touch?.off ?? "Asks for Touch ID before a yes counts."}</small></span>
-            <Switch aria-labelledby="set-touch" checked={touchId === true} disabled={!!touch?.off || touchId === undefined} onCheckedChange={() => flipTouchId()} />
+          <div className="set" data-find="set-touch">{ICONS.touch}<span id="set-touch">Touch ID for approvals<small>{touchId === null ? "Touch ID needs a Mac. Here you approve in this window." : touch?.off ?? "Asks for Touch ID before a yes counts."}</small></span>
+            {touchId === null ? null : <Switch aria-labelledby="set-touch" checked={touchId === true} disabled={!!touch?.off || touchId === undefined} onCheckedChange={() => flipTouchId()} />}
           </div>
         </div>
       </section>

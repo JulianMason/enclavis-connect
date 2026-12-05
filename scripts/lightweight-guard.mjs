@@ -73,7 +73,7 @@ if (Object.keys(env).join() !== "CARGO_ENCODED_RUSTFLAGS" || !/^--remap-path-pre
 
 // Tauri merges every config file it finds, and build.features can enable a cargo feature.
 for (const name of readdirSync(tauriRoot).filter((entry) => /^tauri\..*conf\.json5?$|^Tauri.*\.toml$/i.test(entry))) {
-  if (name !== "tauri.conf.json" && name !== "tauri.wdio.conf.json") { fail(`apps/desktop/src-tauri/${name}: unexpected Tauri configuration file`); continue; }
+  if (!["tauri.conf.json", "tauri.wdio.conf.json", "tauri.linux.conf.json"].includes(name)) { fail(`apps/desktop/src-tauri/${name}: unexpected Tauri configuration file`); continue; }
   const extra = Object.keys(JSON.parse(readFileSync(join(tauriRoot, name), "utf8")).build ?? {}).filter((key) => !["frontendDist", "devUrl", "removeUnusedCommands"].includes(key));
   if (extra.length) fail(`apps/desktop/src-tauri/${name}: build keys ${extra.join(", ")} are refused`);
 }
