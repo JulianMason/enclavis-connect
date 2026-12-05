@@ -91,7 +91,7 @@ The background service that starts when you log in does not read your shell's en
 
 ## Headless Connect
 
-Connect can run with no window: on a Linux server, or on a Mac the owner runs headless.
+Connect can run with no window: on a Linux server, on Windows, or on a Mac the owner runs headless. Windows has its own steps under Windows, below.
 
 - **Secrets.** With no Mac keychain, Connect seals each secret with AES-256-GCM. The key is in `credential-key` and the sealed values are in `credentials.sealed`, both in the data folder with mode 0600. Connect refuses either file when anyone but its owner can read it. Anyone who can act as the owner's system account can read both, so on a server that account is the boundary.
 - **Window only actions.** With `ENCLAVIS_CONNECT_HEADLESS=on`, the owner does them from their own command line on that box with an explicit confirm: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket, never on the API port, and never while Touch ID is turned on. Without the setting, these actions are refused as before.
@@ -103,11 +103,11 @@ Connect with no window installs from a tarball, npm, Homebrew or Docker. See Oth
 
 ## Other ways to install
 
-These install Connect with no window, for a Linux server or a Mac you run headless. Each carries the same daemon, built on a pinned official Node runtime. The build refuses that runtime unless its SHA-256 matches the one Node publishes. None of these updates itself: install the new version the same way, then restart Connect. Your data folder stays as it is.
+These install Connect with no window, for a Linux server, a Windows computer or a Mac you run headless. Each carries the same daemon, built on a pinned official Node runtime. The build refuses that runtime unless its SHA-256 matches the one Node publishes. None of these updates itself: install the new version the same way, then restart Connect. Your data folder stays as it is.
 
 ### Tarball
 
-There is one tarball for each system: `enclavis-connect-<version>-<system>.tar.gz`, where the system is `linux-x64`, `linux-arm64`, `darwin-arm64` or `darwin-x64`. A file named `SHA256SUMS` beside them lists the SHA-256 of each one.
+There is one tarball for each system: `enclavis-connect-<version>-<system>.tar.gz`, where the system is `linux-x64`, `linux-arm64`, `darwin-arm64` or `darwin-x64`. Windows has a zip instead, under Windows, below. A file named `SHA256SUMS` beside them lists the SHA-256 of each one.
 
 1. Download your tarball and `SHA256SUMS` into one folder.
 2. Check it. On Linux run `sha256sum --ignore-missing -c SHA256SUMS`. On a Mac run `shasum -a 256 --ignore-missing -c SHA256SUMS`. It must print `OK` beside your file. If it prints `FAILED`, delete the file.
@@ -117,6 +117,24 @@ There is one tarball for each system: `enclavis-connect-<version>-<system>.tar.g
 6. Start it with `ENCLAVIS_CONNECT_HEADLESS=on enclavis-connect service install`, as in Headless Connect above.
 
 On a Mac, download with `curl -fLO <address>` in Terminal. A browser marks the file as downloaded from the web, and then macOS blocks the first run. If that happens, open System Settings, click **Privacy & Security**, and click **Open Anyway** beside the blocked `connectd`, as in step 4 above.
+
+### Windows
+
+Connect runs on Windows 11 x64 with no window: the daemon and the command line. There is no Windows desktop app yet. See `docs/platforms/windows.md` for what works and what does not.
+
+1. Download `enclavis-connect-<version>-win32-x64.zip` and `SHA256SUMS` into one folder.
+2. Check it in PowerShell: `(Get-FileHash .\enclavis-connect-<version>-win32-x64.zip -Algorithm SHA256).Hash.ToLower()`. The code it prints must match the line for that file in `SHA256SUMS` and the one on the download page. If it does not, delete the file.
+3. Unpack it, for example with `Expand-Archive .\enclavis-connect-<version>-win32-x64.zip "$env:LOCALAPPDATA\Programs"`.
+4. Add its `bin` folder to your user path, or run the commands from there: `bin\enclavis-connect.cmd` and `bin\connect.cmd`.
+5. Run `enclavis-connect service install`. It makes Connect start when you sign in to Windows, through your own Run key, and starts it now. It needs no administrator.
+
+The program is not signed yet. The first time you run it, Windows may show a blue box that says "Windows protected your PC" and "Microsoft Defender SmartScreen prevented an unrecognized app from starting". Check the file against `SHA256SUMS` first. Then click **More info**, check that the app is `connectd.exe`, and click **Run anyway**. A file downloaded in a browser may also carry a mark from the web. To clear it after you have checked the code, run `Unblock-File` on the zip before you unpack it.
+
+- **Data.** Connect keeps its data in `%LOCALAPPDATA%\Enclavis Connect`. Only your Windows user can open that folder.
+- **Secrets.** Connect seals its key with Windows DPAPI for your user. Only you, signed in on this computer, can open it.
+- **Approvals.** With no window, approve from your own command line: `enclavis-connect control <action> <operation> [input] --confirm`. Touch ID settings do not apply on Windows.
+- **Stop and remove.** `enclavis-connect service stop` stops Connect. `enclavis-connect service uninstall` stops it and removes the start at sign in, and keeps your data.
+- **Agents.** Connect starts an agent's `.exe`. An agent that installs only a `.cmd` file is not found. Browser and the Herdr pane are not on Windows yet.
 
 ### npm
 

@@ -243,7 +243,12 @@ describe("a model connection survives a daemon restart", () => {
 
       await host.close();
       host = await composeProductionHost();
-      const restarted = await host.projection.snapshot();
+      // The restart asks the upstream in the background, and a slow machine may not have the answer at the first look.
+      const restarted = await vi.waitFor(async () => {
+        const snapshot = await host.projection.snapshot();
+        if (snapshot.connections.models[0]?.detail?.identity.lastChecked.status !== "available") throw new Error("the restart has not asked the upstream yet");
+        return snapshot;
+      }, { timeout: 20_000, interval: 100 });
       expect(restarted.daemon.mode).toBe("active");
       // The restart asks the upstream again, so the only thing that moves is when Connect last checked.
       const checked = restarted.connections.models[0]?.detail?.identity.lastChecked;

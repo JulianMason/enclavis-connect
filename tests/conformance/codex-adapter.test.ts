@@ -601,7 +601,7 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
 });
 
 describe("Codex attachment canaries", () => {
-  it("does not attach merely because Codex listed the MCP tool", async () => {
+  it.skipIf(process.platform === "win32")("does not attach merely because Codex listed the MCP tool (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const addresses = await responsesUpstream();
     const directory = temporary("connect-codex-owner-");
     const owner = openOwnerDatabase(join(directory, "connect.sqlite"));

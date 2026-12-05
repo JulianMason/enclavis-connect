@@ -92,7 +92,7 @@ try {
     daemonPid = Number(/process (\d+)/.exec(said)?.[1]);
     const pipe = readFileSync(join(server, "connectd.sock"), "utf8").trim();
     out(/^\\\\\.\\pipe\\enclavis-connect-[0-9a-f]{32}$/.test(pipe) && alive(daemonPid), "the control socket file names a random owner pipe and the daemon runs", { said: said.trim(), pipe });
-    const check = await new Promise((resolve) => execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("windows-pipe-check.ps1", import.meta.url)), "-Pipe", pipe, "-Pointer", join(server, "connectd.sock"), "-Data", server], { timeout: 180_000, windowsHide: true }, (error, stdout, stderr) => resolve({ code: error === null ? 0 : error.code, text: `${stdout}${stderr}` })));
+    const check = await new Promise((resolve) => execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("windows-pipe-check.ps1", import.meta.url)), "-Pipe", pipe, "-Pointer", join(server, "connectd.sock"), "-Data", server], { timeout: 180_000, windowsHide: true, env: { ...process.env, PSModulePath: undefined } }, (error, stdout, stderr) => resolve({ code: error === null ? 0 : error.code, text: `${stdout}${stderr}` })));
     console.log(check.text.trim());
     out(check.code === 0, "the owner pipe and its socket file refuse another Windows user", { code: check.code });
   }

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { dirname } from "node:path";
 
@@ -28,6 +28,8 @@ export const rememberedPort = (file: string | undefined): AddressRecord => {
     // daemon reads here is the file it wrote itself. A link put in its place
     // names somewhere else, and a pipe put there would hold this start open for
     // as long as nobody writes to it, which is to say for as long as it is left.
+    // ponytail: Windows has no O_NOFOLLOW, so the link is looked for first; the data folder admits only this user, so nobody can swap it in between.
+    if (process.platform === "win32" && lstatSync(file).isSymbolicLink()) return { kind: "lost" };
     handle = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     // Not there at all is the one case where nothing was kept, so nothing was

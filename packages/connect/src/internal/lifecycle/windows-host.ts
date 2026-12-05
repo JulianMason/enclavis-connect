@@ -15,7 +15,8 @@ const powerShell = (): string => join(system32(), "WindowsPowerShell", "v1.0", "
 /** Runs one fixed Windows PowerShell 5.1 script. Data goes in on standard input or as environment values, never in the script. */
 const runPowerShell = (script: string, input = "", environment: Record<string, string> = {}): string => {
   const result = spawnSync(powerShell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
-    input, encoding: "utf8", windowsHide: true, timeout: 30_000, env: { ...process.env, ...environment },
+    // A PSModulePath inherited from PowerShell 7 points Windows PowerShell 5.1 at modules it cannot load.
+    input, encoding: "utf8", windowsHide: true, timeout: 30_000, env: { ...process.env, PSModulePath: undefined, ...environment },
   });
   if (result.error !== undefined || result.status !== 0) throw new Error(`Windows PowerShell could not finish: ${(result.stderr || result.error?.message || "").trim().slice(0, 300)}`);
   return result.stdout.trim();

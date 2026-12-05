@@ -176,7 +176,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   }, 10_000);
 
-  it("marks cleanup that needs SIGKILL as failed and non-clean", async () => {
+  it.skipIf(process.platform === "win32")("marks cleanup that needs SIGKILL as failed and non-clean (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const scope = createLifecycleScope({ label: "SIGKILL escalation", deadlineMs: absoluteDeadline(undefined, 2_000, "SIGKILL escalation"), cleanupMs: 100, handleSignals: false });
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
     const ready = join(root, "ready.txt");
@@ -215,7 +215,7 @@ describe("bounded observer and owned-process I/O", () => {
     await expect(scope.terminal()).resolves.toMatchObject({ quiescent: true });
   });
 
-  it("propagates scope cancellation into a child process and settles its group", async () => {
+  it.skipIf(process.platform === "win32")("propagates scope cancellation into a child process and settles its group (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const marker = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
     const signalMarker = join(marker, "signal.txt");
     const scope = createLifecycleScope({ label: "signal lifecycle", deadlineMs: absoluteDeadline(undefined, 2_000, "signal lifecycle"), cleanupMs: 500, handleSignals: false });
@@ -232,7 +232,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   });
 
-  it("cancels separately grouped registered descendants", async () => {
+  it.skipIf(process.platform === "win32")("cancels separately grouped registered descendants (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-groups-"));
     const firstMarker = join(root, "first.txt");
     const secondMarker = join(root, "second.txt");
@@ -267,7 +267,7 @@ describe("bounded observer and owned-process I/O", () => {
   });
 
 
-  it("shuts down an owned Chrome observer child with SIGTERM then SIGKILL", async () => {
+  it.skipIf(process.platform === "win32")("shuts down an owned Chrome observer child with SIGTERM then SIGKILL (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
     const ready = join(root, "ready.txt");
     const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], 'READY\\n'); setInterval(() => {}, 1000)", ready], { stdio: "ignore", label: "Chrome observer test child" });
@@ -319,7 +319,7 @@ describe("bounded observer and owned-process I/O", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it("terminates the owned process group exactly once when the deadline and the child outcome race", async () => {
+  it.skipIf(process.platform === "win32")("terminates the owned process group exactly once when the deadline and the child outcome race (POSIX process groups, so not on Windows)", async () => {
     const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
     const marker = join(acceptance, "pid.txt");
     const childCode = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";

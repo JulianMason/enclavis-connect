@@ -904,7 +904,7 @@ describe("the address the endpoint serves on", () => {
     expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(started.origin));
   });
 
-  it("gives the address back when it cannot write down where it is serving", async () => {
+  it.skipIf(process.platform === "win32")("gives the address back when it cannot write down where it is serving (makes the folder read only with POSIX mode bits, so not on Windows)", async () => {
     const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
     const runtime = join(directory, "runtime");
     cleanup.push(() => { chmodSync(runtime, 0o700); rmSync(directory, { recursive: true, force: true }); });
