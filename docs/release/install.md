@@ -1,12 +1,16 @@
 # Installing Enclavis Connect
 
-Enclavis Connect runs on a Mac with Apple silicon and macOS 14 or later. You download it from the Enclavis website as a disk image (a DMG file).
+Enclavis Connect runs on a Mac with macOS 14 or later, with Apple silicon or an Intel chip. You download it from the Enclavis website as a disk image (a DMG file), or install it with Homebrew. To run it with no window, on a Linux server or a Mac, see Other ways to install, below.
 
 Enclavis signs Connect with its own certificate. Apple does not sign or notarize it. So the first time you open Connect, your Mac stops it and you must allow it once in System Settings. After that it opens normally.
 
 ## 1. Download
 
-Download `Enclavis-Connect-<version>-macos-arm64.dmg` from the Enclavis website. The download page also shows the file's SHA-256 checksum, a 64 character code.
+Find out which chip your Mac has: open the Apple menu and choose **About This Mac**. If it says **Chip** and names an Apple chip, such as Apple M2, download `Enclavis-Connect-<version>-macos-arm64.dmg`. If it says **Processor** and names an Intel chip, download `Enclavis-Connect-<version>-macos-x64.dmg`.
+
+The download page also shows each file's SHA-256 checksum, a 64 character code.
+
+On an Intel Mac, the browser tool and Herdr are not available yet: Connect has them for Apple silicon only.
 
 ## 2. Check the file
 
@@ -45,6 +49,10 @@ On macOS 14 you can also Control-click the app in Applications, choose **Open**,
 ## 5. The background service
 
 Connect runs a small background service that starts when you log in. Your Mac may show a notice that Enclavis Connect added a background item. This is expected. You can see it in System Settings, under General, then Login Items & Extensions.
+
+## Install with Homebrew
+
+Homebrew can do steps 1 to 3 for you. Add the Enclavis tap named on the download page, then run `brew install --cask enclavis-connect`. Homebrew picks the DMG for your chip, and refuses it unless its SHA-256 matches the one in the cask. Homebrew marks the app as downloaded from the web, so the first time you open it, do step 4. After that Connect updates itself as below. Homebrew leaves updates to Connect.
 
 ## Updates
 
@@ -91,7 +99,54 @@ Connect can run with no window: on a Linux server, or on a Mac the owner runs he
 - **Service.** `enclavis-connect service install` writes a systemd user service at `~/.config/systemd/user/enclavis-connect.service` with the settings of the shell that ran it, then starts it. `service start`, `stop`, `restart`, `status` and `uninstall` do what they say. `service unit` prints the service without writing it. To keep Connect running after you log out, run `loginctl enable-linger`.
 - **Executable packages** run only inside the Mac sandbox. On Linux Connect does not start them.
 
-The npm package installs on a Mac only, because it carries the Mac build of Connect.
+Connect with no window installs from a tarball, npm, Homebrew or Docker. See Other ways to install, below.
+
+## Other ways to install
+
+These install Connect with no window, for a Linux server or a Mac you run headless. Each carries the same daemon, built on a pinned official Node runtime. The build refuses that runtime unless its SHA-256 matches the one Node publishes. None of these updates itself: install the new version the same way, then restart Connect. Your data folder stays as it is.
+
+### Tarball
+
+There is one tarball for each system: `enclavis-connect-<version>-<system>.tar.gz`, where the system is `linux-x64`, `linux-arm64`, `darwin-arm64` or `darwin-x64`. A file named `SHA256SUMS` beside them lists the SHA-256 of each one.
+
+1. Download your tarball and `SHA256SUMS` into one folder.
+2. Check it. On Linux run `sha256sum --ignore-missing -c SHA256SUMS`. On a Mac run `shasum -a 256 --ignore-missing -c SHA256SUMS`. It must print `OK` beside your file. If it prints `FAILED`, delete the file.
+3. Compare the code for your file in `SHA256SUMS` with the one on the download page.
+4. Unpack it, for example into `/opt`: `sudo tar -xzf enclavis-connect-<version>-linux-x64.tar.gz -C /opt`.
+5. Link the commands onto your path: `sudo ln -s /opt/enclavis-connect-<version>-linux-x64/bin/enclavis-connect /usr/local/bin/enclavis-connect`, and the same for `bin/connect`.
+6. Start it with `ENCLAVIS_CONNECT_HEADLESS=on enclavis-connect service install`, as in Headless Connect above.
+
+On a Mac, download with `curl -fLO <address>` in Terminal. A browser marks the file as downloaded from the web, and then macOS blocks the first run. If that happens, open System Settings, click **Privacy & Security**, and click **Open Anyway** beside the blocked `connectd`, as in step 4 above.
+
+### npm
+
+`npm install -g enclavis-connect-headless` installs the `enclavis-connect`, `connect` and `enclavis-connectd` commands. It needs Node 18 or later to start the command. Connect itself runs on its own pinned Node.
+
+npm fetches the one package for your system and checks every package against the integrity hash the registry holds for it. No package runs an install script. To check the daemon against the Enclavis checksums, use the tarball.
+
+This package and the Mac package `enclavis-connect` (CLI tarball, below) both install an `enclavis-connect` command. Install one of them.
+
+### Homebrew
+
+Add the Enclavis tap named on the download page, then run `brew install enclavis-connect-headless`. Homebrew picks the tarball for your system and refuses it unless its SHA-256 matches the formula. The formula holds the same codes as `SHA256SUMS`. It installs `enclavis-connect`, `connect` and `enclavis-connectd`.
+
+### Docker
+
+`packaging/docker` has a Dockerfile and a compose file for a team server and your own relay. You build the image from the Linux tarballs: the build checks the tarball against `SHA256SUMS` and stops if it does not match.
+
+```sh
+VERSION=<version> docker compose -f packaging/docker/compose.yaml up -d --build
+docker compose -f packaging/docker/compose.yaml exec connect enclavis-connect devices relay wss://relay.example.com:8443
+```
+
+- Connect runs as user 10001, not root, with a read only root file system, no Linux capabilities, and its data in a volume at `/data`.
+- The team server opens no port. Members reach it through a relay.
+- The relay listens on port 8443 inside the container, so it needs a certificate, as below. Put `fullchain.pem` and `privkey.pem` in `packaging/docker/secrets`, readable by user 10001. The compose file publishes the port on 127.0.0.1 only. Publish it on other addresses only when the relay should face other machines.
+- Docker checks health with `enclavis-connect status` for the server and `GET /health` for the relay.
+
+### systemd
+
+`enclavis-connect service install` writes a systemd user service, as in Headless Connect above. The service keeps new files private to you, cannot gain privileges, and has the system calls it may make narrowed. Run `enclavis-connect service unit` to read it first.
 
 ## Your own relay
 
@@ -119,6 +174,19 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

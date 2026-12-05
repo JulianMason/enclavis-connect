@@ -62,7 +62,11 @@ export const systemdUnit = (): string => {
   return [
     "[Unit]", "Description=Enclavis Connect", "After=network-online.target", "",
     "[Service]", `ExecStart=${start.map(quoted).join(" ")}`, ...environment.map(([name, value]) => `Environment=${quoted(`${name}=${value}`)}`),
-    "Restart=on-failure", "UMask=0077", "NoNewPrivileges=yes", "",
+    "Restart=on-failure", "UMask=0077", "NoNewPrivileges=yes",
+    // Seccomp settings work in a user service. The namespace ones (ProtectSystem, PrivateTmp, ProtectHome)
+    // need unprivileged user namespaces, which many hosts turn off, so the service would not start there.
+    // MemoryDenyWriteExecute and RestrictNamespaces would break the coding tools Connect starts.
+    "LockPersonality=yes", "RestrictRealtime=yes", "RestrictSUIDSGID=yes", "SystemCallArchitectures=native", "",
     "[Install]", "WantedBy=default.target", "",
   ].join("\n");
 };

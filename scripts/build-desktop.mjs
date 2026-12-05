@@ -36,13 +36,16 @@ if (Object.hasOwn(process.env, "RUSTFLAGS") || Object.hasOwn(process.env, "CARGO
 }
 if (!existsSync(join(root, "THIRD_PARTY_NOTICES")) || !existsSync(join(root, "docs/source/tauri-rust-license-inventory.json"))) throw new Error("Desktop packaging requires generated runtime and Tauri/Rust licence notices");
 if (!existsSync(join(root, "apps/web/dist/index.html"))) throw new Error("shared web UI is not built; run pnpm run build:web before packaging Desktop");
-stageDesktopInputs(root);
+// --target aarch64-apple-darwin|x86_64-apple-darwin|universal-apple-darwin; the host when absent.
+const targetAt = process.argv.indexOf("--target");
+const target = targetAt === -1 ? undefined : process.argv[targetAt + 1];
+stageDesktopInputs(root, { target });
 // Tauri can reuse an existing release bundle after Cargo reports success,
 // leaving the app's external sidecar older than the freshly staged binary.
 // This directory is generated output; clearing it forces Tauri to restage and
 // codesign the current sidecar as part of this build.
-const releaseBundle = join(root, "apps/desktop/src-tauri/target/release/bundle");
+const releaseBundle = join(root, "apps/desktop/src-tauri/target", ...(target === undefined ? [] : [target]), "release/bundle");
 rmSync(releaseBundle, { recursive: true, force: true });
 // The shipping command is data from scripts/desktop-build-command.mjs, which
 // scripts/lightweight-guard.mjs asserts.
-execFileSync(desktopBuildCommand.executable, desktopBuildCommand.buildArgs(root), { cwd: root, stdio: "inherit", env: { ...process.env, ...desktopBuildCommand.buildEnv(cargoHome) } });
+execFileSync(desktopBuildCommand.executable, desktopBuildCommand.buildArgs(root, target), { cwd: root, stdio: "inherit", env: { ...process.env, ...desktopBuildCommand.buildEnv(cargoHome) } });
