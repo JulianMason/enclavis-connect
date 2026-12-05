@@ -18,8 +18,8 @@ runs:
         rustup toolchain install 1.97.1 --profile minimal --target "$host"
         rustup default 1.97.1
         test "$(rustc -V | awk '{print $2}')" = "1.97.1"
-        rustc -vV | grep -q "host: $host"
-        cargo -V | grep -q "^cargo 1.97.1"
+        [[ "$(rustc -vV)" == *"host: $host"* ]]
+        [[ "$(cargo -V)" == "cargo 1.97.1 "* ]]
     # The lightweight guard reads `cargo metadata --offline`, which needs
     # the optional wdio crates in the cargo home as well.
     - name: Fetch the offline cargo graph for the guard
