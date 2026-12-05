@@ -1,0 +1,25 @@
+{
+  "name": "enclavis-connect-headless",
+  "version": "0.0.0",
+  "description": "Enclavis Connect for servers: the headless daemon and its commands",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JulianMason/enclavis-connect.git"
+  },
+  "homepage": "https://github.com/JulianMason/enclavis-connect#readme",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "enclavis-connect": "bin/enclavis-connect.mjs",
+    "enclavis-connectd": "bin/enclavis-connectd.mjs",
+    "connect": "bin/connect.mjs"
+  },
+  "files": [
+    "bin",
+    "launch.mjs"
+  ],
+  "optionalDependencies": {}
+}

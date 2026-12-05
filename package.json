@@ -34,6 +34,7 @@
     "validate:c5": "node scripts/validate-c5-release.mjs",
     "package:daemon": "pnpm run build:types && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",
     "package:headless": "node scripts/package-headless.mjs",
+    "package:npm-headless": "node scripts/package-npm-headless.mjs",
     "package:cli": "pnpm run package:daemon && pnpm --filter enclavis-connect pack --pack-destination artifacts",
     "smoke:installed": "node scripts/installed-smoke.mjs",
     "smoke:browser": "node scripts/browser-smoke.mjs",
