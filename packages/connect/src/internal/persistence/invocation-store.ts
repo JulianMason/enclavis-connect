@@ -75,7 +75,7 @@ export interface ProviderNoEffectFactV1 {
   readonly source: "structured_error_code";
 }
 export interface ModelAttemptFailureV1 { readonly reason: string; readonly message: string }
-export interface ModelUsageV1 { readonly inputTokens?: number; readonly outputTokens?: number; readonly totalTokens?: number; readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number; readonly cacheWriteLongTokens?: number; readonly reasoningTokens?: number; readonly costUsd?: number }
+export interface ModelUsageV1 { readonly inputTokens?: number; readonly outputTokens?: number; readonly totalTokens?: number; readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number; readonly cacheWriteLongTokens?: number; readonly reasoningTokens?: number; readonly costUsd?: number; readonly audioSeconds?: number; readonly inputCharacters?: number }
 export type ModelAdmissionResult =
   | Exclude<BeginInvocation, { readonly status: "accepted" }>
   | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
@@ -226,7 +226,7 @@ type MutableModelUsageFact = { -readonly [Key in keyof ModelUsageV1]: ModelUsage
 type MutableModelAttemptFact = { -readonly [Key in keyof ModelAttemptFactV1]: ModelAttemptFactV1[Key] };
 
 const parseModelUsage = (value: WireObject): ModelUsageV1 | undefined => {
-  const fields = ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens", "cacheWriteTokens", "cacheWriteLongTokens", "reasoningTokens", "costUsd"] as const;
+  const fields = ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens", "cacheWriteTokens", "cacheWriteLongTokens", "reasoningTokens", "costUsd", "audioSeconds", "inputCharacters"] as const;
   const result: MutableModelUsageFact = {};
   for (const field of fields) {
     const next = value[field];

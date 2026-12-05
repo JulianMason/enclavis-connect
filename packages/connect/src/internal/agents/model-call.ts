@@ -465,7 +465,9 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               output.emit(answer.media ?? Buffer.from(answer.body, "utf8"), () => true);
               output.finishStream(answer.media !== undefined ? answer.headers["content-type"]!.split(";")[0]!.trim().toLowerCase() : allowedContentType(answer.headers["content-type"]) ?? "text/plain; charset=utf-8");
               witness?.saw(token, "model", model);
-              return { outcome: "completed", completion: "stream", ...answered };
+              // Speech is billed by the characters of its input text on some models, and answers as bare audio.
+              const spoken = targetPath === "/v1/audio/speech" && typeof targetAsked.input === "string" ? { inputCharacters: [...targetAsked.input].length } : undefined;
+              return { outcome: "completed", completion: "stream", ...answered, ...(spoken === undefined ? {} : { usage: { ...answered.usage, ...spoken } }) };
             }
             let value: WireObject | undefined;
             try { value = through.whole(answer.body); }

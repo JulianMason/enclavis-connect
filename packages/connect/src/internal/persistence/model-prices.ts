@@ -153,6 +153,28 @@ const priceFound = (db: DatabaseSync, connectionId: string, model: string) => {
 export const modelPriceOf = (db: DatabaseSync, connectionId: string, model: string): ModelPrice | undefined => priceFound(db, connectionId, model)?.price;
 
 /**
+ * OpenAI's speech and transcription prices, which models.dev does not list: dollars per million
+ * characters of speech input, per minute of transcribed audio, or per million tokens
+ * (developers.openai.com/api/docs/pricing, read 2026-12-05).
+ */
+const speechRevision = "openai-speech-2026-12-05";
+const speechPrices: Readonly<Record<string, { readonly characters?: number; readonly minute?: number; readonly input?: number; readonly output?: number }>> = {
+  "tts-1": { characters: 15 }, "tts-1-hd": { characters: 30 }, "gpt-4o-mini-tts": { input: 0.6, output: 12 },
+  "whisper-1": { minute: 0.006 }, "gpt-transcribe": { minute: 0.0045 },
+  "gpt-4o-transcribe": { input: 2.5, output: 10 }, "gpt-4o-mini-transcribe": { input: 1.25, output: 5 }, "gpt-4o-transcribe-diarize": { input: 2.5, output: 10 },
+};
+const speechPrice = (db: DatabaseSync, connectionId: string, model: string, usage: ModelUsageV1): AttemptPriceV1 | undefined => {
+  const endpoint = (db.prepare("SELECT endpoint FROM model_connections WHERE connection_id = ?").get(connectionId) as { endpoint: string } | undefined)?.endpoint;
+  if (endpoint === undefined || priceSourceOf(endpoint)?.provider !== "openai") return undefined;
+  const listed = speechPrices[model] ?? speechPrices[model.replace(/-\d{4}-\d{2}-\d{2}$/, "")];
+  if (listed === undefined) return undefined;
+  const cost = listed.minute !== undefined && usage.audioSeconds !== undefined ? usage.audioSeconds / 60 * listed.minute
+    : listed.characters !== undefined && usage.inputCharacters !== undefined ? usage.inputCharacters * listed.characters / 1_000_000
+      : listed.input !== undefined && listed.output !== undefined ? estimate("openai", { input: listed.input, output: listed.output, tiers: [] }, usage).cost : undefined;
+  return cost === undefined ? undefined : { source: "built_in", revision: speechRevision, ...(usage.costUsd === undefined ? { estimatedCostUsd: cost } : {}) };
+};
+
+/**
  * Prices one settled attempt from its connection's own provider: the last fetched prices first,
  * then the copy built in. A cost the provider reported is kept as reported and not estimated.
  * Nothing when the provider or model has no known price.
@@ -160,7 +182,7 @@ export const modelPriceOf = (db: DatabaseSync, connectionId: string, model: stri
 export const priceAttempt = (db: DatabaseSync, connectionId: string, model: string, usage: ModelUsageV1 | undefined): AttemptPriceV1 | undefined => {
   if (usage === undefined) return undefined;
   const found = priceFound(db, connectionId, model);
-  if (found === undefined) return undefined;
+  if (found === undefined) return speechPrice(db, connectionId, model, usage);
   const { cost, savings } = estimate(found.provider, found.price, usage);
   return { source: found.source, revision: found.revision, ...(usage.costUsd === undefined && cost !== undefined ? { estimatedCostUsd: cost } : {}), ...(savings === undefined ? {} : { cacheSavingsUsd: savings }) };
 };

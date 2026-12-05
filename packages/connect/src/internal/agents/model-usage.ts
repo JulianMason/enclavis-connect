@@ -176,6 +176,8 @@ const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined
   // OpenRouter and OpenCode report dollars as cost; xAI reports ticks, 10^10 to the dollar, or nano dollars.
   const scaled = (source: WireValue | undefined, perDollar: number): number | undefined => isWireNumber(source) ? source / perDollar : undefined;
   copy(usage.cost_usd ?? usage.cost ?? scaled(usage.cost_in_usd_ticks, 1e10) ?? scaled(usage.cost_in_nano_usd, 1e9), "costUsd");
+  // OpenAI's transcription reports the audio's length when it bills by the minute.
+  if (usage.type === "duration") copy(usage.seconds, "audioSeconds");
   return Object.keys(result).length === 0 ? undefined : result;
 };
 
