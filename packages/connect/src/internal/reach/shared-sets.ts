@@ -115,7 +115,8 @@ export interface SharedSetPlanV1 {
 export interface SharedSets {
   /** A new owner key, with a handover the current key signs, so sets signed from now on still import over earlier ones. */
   rotateOwner(): Promise<{ readonly owner: string; readonly previous: string }>;
-  read(): Promise<{ readonly owner: string; readonly imported: readonly { readonly setId: string; readonly name: string; readonly revision: number; readonly owner: string; readonly importedAt: string }[] }>;
+  /** owner is the fingerprint a person reads aloud; ownerKey is the current key a team owner trusts. */
+  read(): Promise<{ readonly owner: string; readonly ownerKey: string; readonly imported: readonly { readonly setId: string; readonly name: string; readonly revision: number; readonly owner: string; readonly importedAt: string }[] }>;
   export(name: string): Promise<SharedSetV1>;
   preview(bundle: unknown): Promise<SharedSetPlanV1>;
   import(bundle: unknown, planDigest: string, keys: Readonly<Record<string, string>>, confirmationContext: string): Promise<{ readonly schema: "SharedSetImportV1"; readonly done: readonly string[]; readonly waiting: readonly string[]; readonly failed: readonly string[] }>;
@@ -184,7 +185,7 @@ export const createSharedSets = ({ database, root, connections, packages, toolki
       return { owner: fingerprintOf(after.owner), previous: fingerprintOf(before.owner) };
     },
     read: async () => ({
-      owner: fingerprintOf(current(await root()).owner),
+      ...await root().then((secret) => { const { owner } = current(secret); return { owner: fingerprintOf(owner), ownerKey: owner }; }),
       imported: (database.prepare("SELECT set_id FROM imported_sets ORDER BY imported_at").all() as { set_id: string }[]).map((row) => importedSet(database, row.set_id)!).map((set) => ({ setId: set.setId, name: set.bundle.name, revision: set.revision, owner: fingerprintOf(set.owner), importedAt: set.importedAt })),
     }),
 

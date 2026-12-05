@@ -3,6 +3,7 @@ import { carriesSecret } from "../agents/egress-guard.js";
 import { isWireArray, isWireObject, isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../contracts/types.js";
 import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
+import { antigravityModels } from "./antigravity.js";
 import { mayCarryCredential, sendOutbound } from "./http-request.js";
 
 /**
@@ -129,20 +130,23 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       const subscription = subscriptionKind(identity);
       const anthropicApi = identity?.wireProfile === "anthropic_api";
       const geminiApi = identity?.wireProfile === "gemini_api";
+      // Antigravity lists the plan's models for the Cloud Code project its sign in was given.
+      const antigravity = geminiApi && endpoint === OAUTH_SUBSCRIPTIONS.antigravity.modelEndpoint;
+      if (antigravity && identity?.accountId === undefined) return undefined;
       const vertex = subscription === undefined && !geminiApi ? vertexModelGardenDiscovery(endpoint) : undefined;
       // A Vertex API key speaks Gemini at the global address; its catalogue is the Model Garden list.
       const vertexKey = geminiApi && /^https:\/\/aiplatform\.googleapis\.com\/(v1|v1beta1)\/publishers\/google$/.test(endpoint);
       // Claude on Vertex has no Models API; its catalogue is the Anthropic publisher's Model Garden list, which is v1beta1 only.
       const vertexClaude = anthropicApi ? vertexClaudeAddress.exec(endpoint) ?? undefined : undefined;
       // Anthropic pages its list at 20 by default; one page of up to 1000 is the whole list.
-      const probeUrl = vertexClaude !== undefined ? `https://${vertexClaude[1]}/v1beta1/publishers/anthropic/models?pageSize=${maximumModels}` : vertex?.url ?? (vertexKey ? `${endpoint}/models?listAllVersions=true&pageSize=${maximumModels}` : subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
+      const probeUrl = antigravity ? `${endpoint}/v1internal:fetchAvailableModels` : vertexClaude !== undefined ? `https://${vertexClaude[1]}/v1beta1/publishers/anthropic/models?pageSize=${maximumModels}` : vertex?.url ?? (vertexKey ? `${endpoint}/models?listAllVersions=true&pageSize=${maximumModels}` : subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
       // A key only travels where nothing in between can read it or answer in the
       // name of the upstream. Vertex has a documented catalogue route, so check
       // that exact derived destination rather than trusting the chat endpoint.
       if (secret !== undefined && !mayCarryCredential(probeUrl)) return undefined;
       const headers = new Map<string, string>([["accept", "application/json"]]);
       if (secret !== undefined) {
-        if (geminiApi) { headers.set("x-goog-api-key", secret); headers.set("x-goog-api-client", "enclavis-connect/0.1"); }
+        if (geminiApi && !antigravity) { headers.set("x-goog-api-key", secret); headers.set("x-goog-api-client", "enclavis-connect/0.1"); }
         else if (anthropicApi && vertexClaude === undefined) { headers.set("x-api-key", secret); headers.set("anthropic-version", "2023-06-01"); }
         else if (subscription === "claude") { headers.set("authorization", `Bearer ${secret}`); headers.set("anthropic-version", "2023-06-01"); headers.set("anthropic-beta", "oauth-2025-04-20"); for (const [name, value] of Object.entries(claudeOAuthIdentity)) headers.set(name, value); headers.set("x-claude-code-session-id", randomUUID()); headers.set("x-client-request-id", randomUUID()); }
         else headers.set("authorization", `Bearer ${secret}`);
@@ -152,8 +156,9 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       if (vertex !== undefined || vertexClaude !== undefined) headers.set("x-goog-user-project", vertex?.project ?? vertexClaude![2]!);
       const response = await sendOutbound({
         url: probeUrl,
-        method: "GET",
-        headers: Object.fromEntries(headers),
+        method: antigravity ? "POST" : "GET",
+        headers: antigravity ? { ...Object.fromEntries(headers), "content-type": "application/json" } : Object.fromEntries(headers),
+        ...(antigravity ? { body: JSON.stringify({ project: identity?.accountId }) } : {}),
         timeoutMs: probeTimeoutMs,
         maximumBytes: maximumProbeBytes,
         ...(identity?.proxy === undefined ? {} : { proxy: identity.proxy }),
@@ -168,6 +173,7 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       // an agent as a model name. An upstream that answers this way is not one
       // this product can read from.
       if (secret !== undefined && carriesSecret(response.body, secret)) return undefined;
+      if (antigravity) return antigravityModels(response.body);
       if (subscription === "codex") return parseCodexModelKeys(response.body);
       if (vertex !== undefined) return parseVertexModelKeys(response.body);
       if (vertexClaude !== undefined) return parseVertexModelKeys(response.body, "anthropic");

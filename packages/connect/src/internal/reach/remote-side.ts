@@ -3,12 +3,12 @@
  * only this user reads. Running serves the same tool and model addresses on this device's loopback,
  * carried over one sealed link to the Mac. When the Mac cannot be reached, a caller hears so at once.
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, sign } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { CHUNK, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, routeOf, sealedLink, type SealedLink } from "./link.js";
+import { approvalSigned, CHUNK, deviceApproveKey, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, sealedLink, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, newKeyPair } from "./noise.js";
 
 interface PairedMac { readonly relay: string; readonly route: string; readonly macKey: string; readonly privateKey: string; readonly deviceId: string; readonly pass: string }
@@ -27,9 +27,9 @@ const lastBackoffMs = 15_000;
 export const pairDevice = async (dataDirectory: string, relay: string, typed: string, name = hostname()): Promise<void> => {
   const code = readCode(typed);
   if (code === undefined) throw new Error("That is not a pairing code. It has 20 letters and digits.");
-  const { listenKey, psk } = pairingKeys(code);
+  const { meet, psk } = pairingKeys(code);
   let opened: Awaited<ReturnType<typeof openRelay>>;
-  try { opened = await openRelay(relay, { type: "dial", route: routeOf(listenKey) }, "connected"); }
+  try { opened = await openRelay(relay, { type: "dial", route: meet.route }, "connected"); }
   catch (error) { throw new Error(error instanceof RelayRefused ? "No Mac is waiting with that code. Check the code, or ask for a new one in Connect on your Mac." : "The relay could not be reached."); }
   const { socket } = opened;
   const messages = inbox(socket);
@@ -139,7 +139,10 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
     const bound = typeof address === "object" && address !== null ? address.port : port;
     const send = (status: number, message: string, code: string): void => { response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error: { message, code } })); };
     if (!loopbackHosts(bound).includes(request.headers.host ?? "")) { send(400, "This is not the address Connect serves.", "invalid_host"); return; }
-    if (passOf(request) !== paired.pass) { send(401, "This request carried no pass for this device.", "invalid_grant"); return; }
+    // A member's client key passes through to the Mac, which checks it on every request.
+    const given = passOf(request);
+    const keyed = given !== undefined && /^eck_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$/.test(given) ? given : undefined;
+    if (given !== paired.pass && keyed === undefined) { send(401, "This request carried no pass for this device.", "invalid_grant"); return; }
     if (removed) { send(403, removedText, "device_removed"); return; }
     const current = link;
     if (current === undefined || current.ended) { send(503, unreachable, "mac_unreachable"); return; }
@@ -148,7 +151,8 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
     const entry: Pending = { response, answered: false };
     pending.set(stream, entry);
     const headers: Record<string, string> = {};
-    for (const [name, value] of Object.entries(request.headers)) if (typeof value === "string" && name !== "authorization" && name !== "x-api-key" && name !== "host") headers[name] = value;
+    for (const [name, value] of Object.entries(request.headers)) if (typeof value === "string" && name !== "authorization" && name !== "x-api-key" && name !== "host" && name !== "x-connect-client-key") headers[name] = value;
+    if (keyed !== undefined) headers["x-connect-client-key"] = keyed;
     current.send(Frame.RequestHead, stream, Buffer.from(JSON.stringify({ method: request.method, path: request.url, headers })));
     request.on("data", (chunk: Buffer) => { for (let at = 0; at < chunk.length; at += CHUNK) current.send(Frame.RequestBody, stream, chunk.subarray(at, at + CHUNK)); });
     request.on("end", () => current.send(Frame.RequestEnd, stream));
@@ -170,4 +174,31 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+};
+
+/** One team action sent over this device's own link, answered by the team's Connect. */
+export const teamAction = async (dataDirectory: string, action: string, input: unknown): Promise<{ readonly status: number; readonly body: string }> => {
+  const paired = readPaired(pairedMacFile(dataDirectory));
+  if (paired === undefined) throw new Error("This device is not paired. Run enclavis-connect remote pair first.");
+  const pass = paired.pass;
+  // An answer to an approval goes signed with this device's approval key, over the card digest the member read.
+  if (action === "approve" && typeof input === "object" && input !== null) {
+    const asked = input as Record<string, unknown>;
+    const { privateKey, approveKey } = deviceApproveKey(Buffer.from(paired.privateKey, "base64url"));
+    input = { ...asked, approveKey, signature: sign(null, approvalSigned(String(asked.invocationId), String(asked.continuationId), String(asked.decisionDigest), String(asked.decision)), privateKey).toString("base64url") };
+  }
+  const device = await runDevice(dataDirectory, 0, () => undefined);
+  try {
+    // node:http, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
+    return await new Promise((resolve, reject) => {
+      const asked = request({ host: "127.0.0.1", port: device.port, path: "/team/action", method: "POST", headers: { host: `127.0.0.1:${device.port}`, authorization: `Bearer ${pass}`, "content-type": "application/json" } }, (response) => {
+        const parts: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => parts.push(chunk));
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(parts).toString("utf8") }));
+        response.on("error", reject);
+      });
+      asked.on("error", reject);
+      asked.end(JSON.stringify({ action, input }));
+    });
+  } finally { await device.close(); }
 };

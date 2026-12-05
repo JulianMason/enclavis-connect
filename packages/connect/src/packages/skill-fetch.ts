@@ -23,7 +23,7 @@ export interface SourceReadV1 { readonly pin: string; readonly found: readonly F
 
 const sha = (kind: "sha1" | "sha256", bytes: Uint8Array | string): string => createHash(kind).update(bytes).digest("hex");
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const isText = (bytes: Buffer): boolean => { try { decoder.decode(bytes); return !bytes.includes(0); } catch { return false; } };
+export const isText = (bytes: Buffer): boolean => { try { decoder.decode(bytes); return !bytes.includes(0); } catch { return false; } };
 const maximumFrontmatterBytes = 64 * 1024;
 const discovery020 = "https://schemas.agentskills.io/discovery/0.2.0/schema.json";
 
@@ -77,7 +77,8 @@ const githubRepository = (locator: string): [string, string] => {
   if (match === null || match[2] === "." || match[2] === "..") throw new SkillSourceRefusal("Name the repository as owner/name, for example anthropics/skills.");
   return [match[1]!, match[2]!.replace(/\.git$/, "")];
 };
-const readGithub = async (source: SkillSourceV1, wanted: ReadonlySet<string>, token: string | undefined): Promise<SourceReadV1> => {
+/* One commit of a repository: the pin, the entries under the folder asked for, and a reader that checks each file against its git object id. */
+const githubTree = async (source: Pick<SkillSourceV1, "locator" | "path" | "ref">, token: string | undefined) => {
   const [owner, repo] = githubRepository(source.locator);
   const ref = source.ref ?? "HEAD";
   if (!/^[A-Za-z0-9._/-]{1,256}$/.test(ref) || ref.split("/").some((part) => part === "" || part === "..")) throw new SkillSourceRefusal("That branch, tag or commit name is not valid.");
@@ -96,13 +97,32 @@ const readGithub = async (source: SkillSourceV1, wanted: ReadonlySet<string>, to
   if (tree.truncated === true) throw new SkillSourceRefusal("This repository is too large for GitHub to list at once. Add it again with the folder that holds the skills.");
   const inside = (path: string, folder: string): boolean => folder === "" || path.startsWith(`${folder}/`);
   const entries = (tree.tree ?? []).filter((entry) => typeof entry.path === "string" && (root === "" || entry.path === root || inside(entry.path, root)));
-  const folders = entries.filter((entry) => entry.type === "blob" && (entry.path === "SKILL.md" || entry.path.endsWith("/SKILL.md"))).map((entry) => entry.path.slice(0, -"SKILL.md".length).replace(/\/$/, ""));
   const blob = async (entry: TreeEntry): Promise<Buffer> => {
     const answer = JSON.parse(await call(`/git/blobs/${entry.sha}`, "application/vnd.github+json", treeLimits.maximumFileBytes * 2)) as { content?: string; encoding?: string };
     const bytes = answer.encoding === "base64" && typeof answer.content === "string" ? Buffer.from(answer.content, "base64") : Buffer.alloc(0);
     if (sha("sha1", Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])) !== entry.sha) throw new SkillSourceRefusal(`A file from GitHub did not match its checksum (${entry.path}), so nothing was installed.`);
     return bytes;
   };
+  return { repo, pin, root, entries, blob, inside };
+};
+
+/** Every file of one folder of a repository at one commit, with paths inside the folder; the pin is the commit. */
+export const readGithubFolder = async (source: Pick<SkillSourceV1, "locator" | "path" | "ref">, token?: string): Promise<{ readonly pin: string; readonly files: readonly FetchedFileV1[] }> => {
+  const { pin, root, entries, blob } = await githubTree(source, token);
+  const own = entries.filter((entry) => entry.type !== "tree");
+  if (own.length === 0) throw new SkillSourceRefusal("That folder has no files at this commit.");
+  if (own.some((entry) => entry.mode === "120000" || entry.type !== "blob")) throw new SkillSourceRefusal("The folder has a link to another file or holds another repository, which Connect does not take.");
+  const relative = own.map((entry) => ({ entry, path: root === "" ? entry.path : entry.path.slice(root.length + 1) }));
+  const problem = relative.some((file) => portable(file.path) === undefined) ? "A file name in the folder is not safe to store." : sizeProblem(own.map((entry) => entry.size ?? 0));
+  if (problem !== undefined) throw new SkillSourceRefusal(problem);
+  const files: FetchedFileV1[] = [];
+  for (const file of relative) files.push({ path: file.path, bytes: await blob(file.entry) });
+  return { pin, files };
+};
+
+const readGithub = async (source: SkillSourceV1, wanted: ReadonlySet<string>, token: string | undefined): Promise<SourceReadV1> => {
+  const { repo, pin, entries, blob, inside } = await githubTree(source, token);
+  const folders = entries.filter((entry) => entry.type === "blob" && (entry.path === "SKILL.md" || entry.path.endsWith("/SKILL.md"))).map((entry) => entry.path.slice(0, -"SKILL.md".length).replace(/\/$/, ""));
   const found: FoundSkillV1[] = [];
   const fetched: FetchedSkillV1[] = [];
   for (const folder of folders) {

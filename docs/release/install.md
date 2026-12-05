@@ -73,12 +73,66 @@ Connect reads a few settings from the environment of the process that starts it.
 | `ENCLAVIS_CONNECT_UPDATE_PUBLIC_KEY` | The key that update files must be signed with. A release build ignores it and uses the key built into it. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Where Connect sends telemetry. A telemetry address saved in Settings wins. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Headers sent with telemetry. This is the only variable that may carry a secret. Connect never shows its value. |
+| `ENCLAVIS_CONNECT_HEADLESS` | Set to `on` to run Connect with no window. Off by default. See Headless Connect below. |
 
-No variable turns off the check on the window, an approval rule or the check that refuses public addresses.
+No variable turns off an approval rule or the check that refuses public addresses. Only `ENCLAVIS_CONNECT_HEADLESS` changes the check on the window, as below.
 
 The background service that starts when you log in does not read your shell's environment. It keeps the data folder it was installed with and nothing else from this list. The other variables take effect when the Connect service is started with them in its environment, as in a copy started from a terminal.
 
 `enclavis-connect doctor` lists each variable that is set, by name only. It says when a setting saved in Connect wins over one. `enclavis-connect doctor --json` gives the same list as `setByEnvironment`.
+
+## Headless Connect
+
+Connect can run with no window: on a Linux server, or on a Mac the owner runs headless.
+
+- **Secrets.** With no Mac keychain, Connect seals each secret with AES-256-GCM. The key is in `credential-key` and the sealed values are in `credentials.sealed`, both in the data folder with mode 0600. Connect refuses either file when anyone but its owner can read it. Anyone who can act as the owner's system account can read both, so on a server that account is the boundary.
+- **Window only actions.** With `ENCLAVIS_CONNECT_HEADLESS=on`, the owner does them from their own command line on that box with an explicit confirm: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket, never on the API port, and never while Touch ID is turned on. Without the setting, these actions are refused as before.
+- **Sign in.** A provider with device sign in shows a code and an address to open on any computer. For any other provider, open the address Connect prints on another computer. When the page then tries to open a `localhost` address, copy that address and run `enclavis-connect sign-in finish '<address>'` on the Connect box.
+- **Service.** `enclavis-connect service install` writes a systemd user service at `~/.config/systemd/user/enclavis-connect.service` with the settings of the shell that ran it, then starts it. `service start`, `stop`, `restart`, `status` and `uninstall` do what they say. `service unit` prints the service without writing it. To keep Connect running after you log out, run `loginctl enable-linger`.
+- **Executable packages** run only inside the Mac sandbox. On Linux Connect does not start them.
+
+The npm package installs on a Mac only, because it carries the Mac build of Connect.
+
+## Your own relay
+
+A relay lets paired devices and team members reach a Connect that opens no port. It passes sealed frames along. It holds no key that opens them and it stores nothing.
+
+- **Start it.** `enclavis-connect relay --port 8443` listens on 127.0.0.1 only.
+- **TLS.** Devices reach a relay only at a `wss://` address. Put a TLS proxy on the same host in front of the loopback port, for example Caddy with `relay.example.com { reverse_proxy 127.0.0.1:8443 }`. Or give the relay your own certificate: `enclavis-connect relay --host 0.0.0.0 --port 8443 --cert fullchain.pem --key privkey.pem`. The relay refuses an address other machines can reach without a certificate, before it binds.
+- **Health.** `GET /health` answers 200 with `{"status":"ok"}` once the relay listens. Any other plain request answers 404.
+- **Routes.** A route is the fingerprint of a key. A Connect claims its route by signing a fresh challenge from the relay, so no one else can listen on it, even after the relay restarts. A pairing code claims its own short lived route the same way.
+- **Bounds.** Each route has at most 64 links and 16 calls waiting for an answer. Its links share one rate of 4 MiB a second, with bursts to 8 MiB. Each frame is at most 66 KiB, and the relay holds at most 2048 sockets.
+
+A systemd unit for a relay behind a TLS proxy, at `/etc/systemd/system/enclavis-relay.service`:
+
+```ini
+[Unit]
+Description=Enclavis Connect relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/enclavis-connect relay --port 8443
+Restart=on-failure
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+For TLS in the relay itself, hand the certificate to the service and point the relay at it:
+
+```ini
+LoadCredential=cert:/etc/letsencrypt/live/relay.example.com/fullchain.pem
+LoadCredential=key:/etc/letsencrypt/live/relay.example.com/privkey.pem
+ExecStart=/usr/local/bin/enclavis-connect relay --host 0.0.0.0 --port 8443 --cert ${CREDENTIALS_DIRECTORY}/cert --key ${CREDENTIALS_DIRECTORY}/key
+```
+
+Then run `systemctl daemon-reload` and `systemctl enable --now enclavis-relay`. Check it with `curl -fsS https://relay.example.com/health`, or `curl -fsS http://127.0.0.1:8443/health` on the host when a proxy is in front.
 
 ## CLI tarball
 

@@ -15,9 +15,11 @@ import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-lo
 import { builtToolSteps, changeFingerprint, STEP_RUN_MS, STOPPED_TEXT, usesSteps } from "./built-tool-steps.js";
 import { codeModeEgress, declaredHosts } from "./code-mode-egress.js";
 import { bundled, checkedFolder, checkedMessage, saveRequest } from "./built-tool-folder.js";
+import { packagesFor, storedPackages } from "./built-tool-packages.js";
 import { eventRecorder } from "./tool-events.js";
 import { builtToolRuns } from "./built-tool-runs.js";
 import { toolData } from "../internal/persistence/built-tool-data.js";
+import { packagesOf } from "../internal/persistence/npm-package-store.js";
 
 /** The caller's harness, Toolkit and removal check for sending through one connection; `reads` is false for a tool that changes something. */
 export type HttpGate = (attachmentId: string, reads: boolean) => (connection: ToolConnectionRow) => string | undefined;
@@ -48,7 +50,7 @@ export const proposalFrom = (attachmentId: string, input: unknown): BuiltToolPro
  * callable until the owner makes it live. Hosts must belong to the named
  * connections, so a key never goes to a host its own connection does not own.
  */
-export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolProposalRequestV1, gate: HttpGate): BuiltToolProposalV1 => {
+export const proposeBuiltTool = async (database: DatabaseSync, request: BuiltToolProposalRequestV1, gate: HttpGate): Promise<BuiltToolProposalV1> => {
   const attachment = findAttachedById(database, request.attachmentId);
   if (attachment === undefined) return refused("Only an attached harness can propose a tool.");
   const { name, description, source } = request;
@@ -99,16 +101,21 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
     if (!reachable.has(url.host)) return refused(`${url.host} is not an address any named connection declares, so its key cannot go there.`);
     hosts.add(url.origin);
   }
-  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, files, ...(message === undefined ? {} : { message }), hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString(), request.byPerson ? "owner" : attachment.agentId);
+  /* Each npm package its package-lock.json pins is fetched and checked now, so the person sees what it holds before Make live. */
+  const packages = await packagesFor(database, files);
+  if (typeof packages === "string") return refused(packages);
+  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, files, ...(message === undefined ? {} : { message }), ...(request.origin === undefined ? {} : { origin: request.origin }), hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString(), request.byPerson ? "owner" : attachment.agentId);
   // With Review off, a harness's new version goes live at once, and Activity says it went live without review. A copy the person makes waits for their own Make live.
   const live = !saved.again && request.byPerson !== true && !trustOn(database, "review_built_tools", { agentId: attachment.agentId }) && decideBuiltTool(database, name, saved.version, "make_live", new Date().toISOString(), NO_REVIEW_ACTOR) === undefined;
   if (!saved.again) projectionChanged(database);
   if (live) return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It is live now, since the person does not review built tools first. Search for it to call it.` };
-  return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It waits for the person to review it in Enclavis Connect. Nobody can call it until they make it live.` };
+  const fresh = packagesOf(database, { name, files, status: "proposed" }).filter((item) => item.isNew);
+  const asks = fresh.length === 0 ? "" : ` The person approves each new npm package first: ${fresh.map((item) => `${item.name}@${item.version}`).join(", ")}.`;
+  return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It waits for the person to review it in Enclavis Connect. Nobody can call it until they make it live.${asks}` };
 };
 
 /** A harness's change to a tool's folder, saved on top of the newest version as a new one. */
-export const saveBuiltTool = (database: DatabaseSync, attachmentId: string, input: unknown, gate: HttpGate): BuiltToolProposalV1 | BuiltToolStagedV1 => {
+export const saveBuiltTool = async (database: DatabaseSync, attachmentId: string, input: unknown, gate: HttpGate): Promise<BuiltToolProposalV1 | BuiltToolStagedV1> => {
   const request = saveRequest(database, attachmentId, input);
   if (typeof request === "string") return refused(request);
   return "staged" in request ? { schema: "BuiltToolStagedV1", status: "staged", message: request.staged } : proposeBuiltTool(database, request, gate);
@@ -192,7 +199,9 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
   const allowed = new Set(tool.hosts.map((origin) => new URL(origin).host));
   // A tool with steps runs as long as its steps allow; each try of a step has its own time limit. Any other run takes as long as the Trust page allows.
   /* A tool with actions runs main.js for each; it reads which one from action. */
-  const code = `${action === undefined ? "" : `const action = ${JSON.stringify(action.name)};\n`}${bundled(tool)}`;
+  const packages = storedPackages(database, tool.files);
+  if (typeof packages === "string") return { outcome: "refused", message: packages };
+  const code = `${action === undefined ? "" : `const action = ${JSON.stringify(action.name)};\n`}${bundled(tool, packages)}`;
   const stepped = usesSteps(code);
   const runTime = trustAmount(database, "run_time", trustPlaceFor(database, attachmentId)) ?? TRUST.run_time.value;
   const timeoutMs = stepped ? STEP_RUN_MS : Math.max(100, Math.min(budgetMs ?? runTime, runTime));

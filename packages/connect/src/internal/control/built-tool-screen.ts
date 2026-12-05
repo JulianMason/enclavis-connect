@@ -5,14 +5,15 @@ import type { BuiltToolRunV1 } from "../../contracts/built-tool-types.js";
 import { dataChanges, queryToolData } from "../persistence/built-tool-data.js";
 import { listBuiltTools } from "../persistence/built-tool-store.js";
 import { CONNECT_CSS, CONNECT_JS, withKit } from "./built-tool-screen-kit.js";
+import { screenEvents } from "../../catalogue/tool-events.js";
 
 /*
  * A built tool's own screen: the ui/ files of its live version, served on a
  * loopback port of its own, so each tool is its own origin, apart from
  * Connect's window and from every other tool. The link carries a session in
  * its path, since a page framed by the Connect window gets no cookies. The
- * page may call its own tool, read its own data and hear when that data
- * changes, and nothing else: connect-src 'self' keeps it off the internet,
+ * page may call its own tool, read its own data and events and hear when
+ * either changes, and nothing else: connect-src 'self' keeps it off the internet,
  * Connect's own origin and every other port, and the control socket is a Unix
  * socket no page can reach. Each HTML file gets connect.css and connect.js
  * first in its head, so a screen with no CSS of its own already looks like
@@ -75,6 +76,7 @@ const serve = async (screen: Screen, database: DatabaseSync, name: string, reque
   try { const value = await read(request); asked = typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}; } catch { refuse(response, 400, "Send JSON of at most 1 MiB."); return; }
   try {
     if (path === "_connect/call") { const ran = await screen.run(asked.input ?? {}, typeof asked.action === "string" ? asked.action : undefined); if (typeof ran === "string") refuse(response, 409, ran); else send(response, 200, JSON.stringify(ran)); return; }
+    if (path === "_connect/events") { send(response, 200, JSON.stringify(screenEvents(database, name, asked.events))); return; }
     if (path === "_connect/query") { send(response, 200, JSON.stringify(queryToolData(name, asked.sql, asked.params))); return; }
     if (path === "_connect/kv") {
       if (typeof asked.key !== "string") { refuse(response, 400, "kv needs a key."); return; }
@@ -83,7 +85,7 @@ const serve = async (screen: Screen, database: DatabaseSync, name: string, reque
       return;
     }
   } catch (error) { refuse(response, 409, error instanceof Error && error.name === "ConnectRefusal" ? error.message : "Connect could not answer this."); return; }
-  refuse(response, 404, "A screen may call, query, kv and live.");
+  refuse(response, 404, "A screen may call, query, kv, events and live.");
 };
 
 const start = async (database: DatabaseSync, name: string, run: Run): Promise<Screen> => {
@@ -101,6 +103,7 @@ const start = async (database: DatabaseSync, name: string, run: Run): Promise<Sc
   const opened = screen;
   const changed = (changedName: string): void => { if (changedName === name) for (const client of opened.clients.keys()) client.write("event: changed\ndata: {}\n\n"); };
   dataChanges.on("changed", changed);
+  dataChanges.on("sent", changed);
   /* An open page keeps its session; with no session and no page left, the port closes. */
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -109,6 +112,7 @@ const start = async (database: DatabaseSync, name: string, run: Run): Promise<Sc
     if (opened.sessions.size > 0) return;
     clearInterval(sweep);
     dataChanges.off("changed", changed);
+    dataChanges.off("sent", changed);
     screens.delete(name);
     server.close();
     server.closeAllConnections();

@@ -1,12 +1,13 @@
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
 import type { MacLink } from "../reach/mac-link.js";
+import { TEAM_CHANGES, TEAM_READS, TeamRefused, type Team } from "../reach/team.js";
 import { SharedSetRefused, type SharedSets } from "../reach/shared-sets.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 /** A paired device or shared set action and the owner route it runs on. */
-export type ReachActionV1 = { readonly kind: "reach"; readonly path: `/devices/${string}` | `/sets/${string}`; readonly input: WireObject };
-export interface Reach { readonly link: MacLink; readonly sets: SharedSets }
+export type ReachActionV1 = { readonly kind: "reach"; readonly path: `/devices/${string}` | `/sets/${string}` | `/team/${string}`; readonly input: WireObject };
+export interface Reach { readonly link: MacLink; readonly team: Team; readonly sets: SharedSets }
 
 const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
 const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
@@ -22,6 +23,8 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "devices.rotate": { operation: "commit", path: "/devices/rotate", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "sets.rotate_owner": { operation: "commit", path: "/sets/rotate-owner", valid: (input) => keys(input, []) },
   "devices.relay": { operation: "commit", path: "/devices/relay", valid: (input) => keys(input, ["url"]) && (input.url === null || text(input.url, 2048) && (input.url as string).startsWith("wss://")) },
+  "team.read": { operation: "query", path: "/team/read", valid: (input) => keys(input, ["action", "input"], ["action"]) && (TEAM_READS as readonly WireValue[]).includes(input.action!) && (input.input === undefined || isWireObject(input.input)) },
+  "team.change": { operation: "commit", path: "/team/change", valid: (input) => keys(input, ["action", "input"], ["action"]) && (TEAM_CHANGES as readonly WireValue[]).includes(input.action!) && (input.input === undefined || isWireObject(input.input)) },
   "sets.read": { operation: "query", path: "/sets/read", valid: (input) => keys(input, []) },
   "sets.export": { operation: "commit", path: "/sets/export", valid: (input) => keys(input, ["name"]) && text(input.name, 120) },
   "sets.preview": { operation: "query", path: "/sets/preview", valid: (input) => keys(input, ["bundle"]) && isWireObject(input.bundle) },
@@ -52,12 +55,13 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
     if (path === "/devices/rotate") { const code = await reach.link.rotate(String(input.deviceId)); return code === undefined ? gone() : answer({ schema: "PairingCodeV1", ...code }); }
     if (path === "/sets/rotate-owner") return answer({ schema: "SharedSetOwnerV1", ...await reach.sets.rotateOwner() });
     if (path === "/devices/relay") { await reach.link.setRelay(input.url === null ? undefined : String(input.url)); return answer({ schema: "PairedDevicesV1", ...reach.link.status() }); }
+    if (path === "/team/read" || path === "/team/change") return answer(await reach.team.act(undefined, String(input.action), (input.input ?? {}) as WireObject));
     if (path === "/sets/read") return answer({ schema: "SharedSetsV1", ...await reach.sets.read() });
     if (path === "/sets/export") return answer(await reach.sets.export(String(input.name)));
     if (path === "/sets/preview") return answer(await reach.sets.preview(input.bundle));
     if (path === "/sets/import") return answer(await reach.sets.import(input.bundle, String(input.planDigest), (input.keys ?? {}) as Record<string, string>, confirmationContext));
   } catch (error) {
-    if (error instanceof SharedSetRefused) return refused(error.message);
+    if (error instanceof SharedSetRefused || error instanceof TeamRefused) return refused(error.message);
     if (error instanceof Error && path.startsWith("/devices/")) return refused(error.message);
     throw error;
   }

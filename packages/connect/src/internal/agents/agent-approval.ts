@@ -4,7 +4,7 @@ import { createApprovalResume } from "../../contracts/validation.js";
 import { frozenPlainAsk, frozenToolkit } from "../../catalogue/frozen-policy.js";
 import { isDestructiveToolRecipe } from "../catalogue/tool-policy.js";
 import { noteAnsweredVia } from "../persistence/approval-rule-store.js";
-import { isPairedDevice } from "../persistence/paired-device-store.js";
+import { memberOfAgent } from "../persistence/team-store.js";
 import { listCatalogueTools } from "../persistence/tool-connection-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
@@ -17,12 +17,12 @@ export type AgentAnswerVia = "harness" | "model";
  * Whether the harness behind this call may answer its own approval, read
  * again when the answer arrives. Only a plain change that asks because changes
  * ask qualifies: never a delete, never a Toolkit rule or input rule that asks,
- * never Enclavis chat or a paired device, never while the owner wants Touch ID
+ * never Enclavis chat, a paired device or a key a member made on one, never while the owner wants Touch ID
  * or their own press for a yes, and only for the harness that made the call.
  * The owner turned it on: per harness for its client, per Toolkit for its model.
  */
 export const agentMayAnswer = (database: DatabaseSync, invocationId: string, agentId: string | undefined, via: AgentAnswerVia): boolean => {
-  if (agentId === undefined || agentId === enclavisChatAgentId || isPairedDevice(agentId)) return false;
+  if (agentId === undefined || agentId === enclavisChatAgentId || memberOfAgent(database, agentId) !== undefined) return false;
   if (trustOn(database, "touch_id") || trustOn(database, "press_for_yes")) return false;
   const call = database.prepare(`SELECT a.agent_id AS agentId, i.policy_context AS context, json_extract(i.resource_address, '$.connectionId') AS connectionId, json_extract(i.resource_address, '$.operationKey') AS operationKey
     FROM invocations i JOIN attachments a ON a.attachment_id = i.attachment_id

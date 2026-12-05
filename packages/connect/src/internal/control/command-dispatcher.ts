@@ -153,7 +153,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path.startsWith("/governance/")) return internal ? handleGovernance(path, raw, database) : undefined;
     if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;
     if (path.startsWith("/hosted/")) return internal ? handleHosted(path, raw, { enclavis, database, status, run: (next, body) => execute(next, body, source, true, session) }) : undefined;
-    if (path.startsWith("/devices/") || path.startsWith("/sets/")) return internal ? (reach === undefined ? unavailable("reach_unavailable") : handleReach(reach, path, raw, source)) : undefined;
+    if (path.startsWith("/devices/") || path.startsWith("/sets/") || path.startsWith("/team/")) return internal ? (reach === undefined ? unavailable("reach_unavailable") : handleReach(reach, path, raw, source)) : undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if ((path === "/workbench/open" || path === "/agents/start-in-terminal") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };

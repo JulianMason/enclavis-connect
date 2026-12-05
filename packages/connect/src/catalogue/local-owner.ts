@@ -47,6 +47,7 @@ import { proposeSchedule } from "./schedules.js";
 import { harnessEvents } from "./event-subscriptions.js";
 import { isBuiltToolsConnection, ownsKey } from "../internal/persistence/built-tool-store.js";
 import { queryToolData } from "../internal/persistence/built-tool-data.js";
+import { screenEvents } from "./tool-events.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
@@ -63,6 +64,7 @@ import { cursorPayload, cursorSignature, parseCursor, parsedSchema, prepareInput
 import { lineageKey, runProgram, type ProgramLineage } from "./code-mode-run.js";
 import { frozenAttachmentBound, frozenPolicyAction, frozenPolicyDigest, frozenProject, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
 import { availableIn, projectLabel, projectRefusal, toolHere, type ProjectItemKind } from "../internal/persistence/project-store.js";
+import { personalRefusal } from "../internal/persistence/team-store.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -111,10 +113,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const capabilitiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolkitCapabilityV1> => new Map(availableTools.flatMap((tool) => { const capability = requiredCapabilityForToolRecipe(tool.deliveryRecipe); return capability === undefined ? [] : [[toolIdentity(tool), capability] as const]; }));
   // One resolver: a tool kept to other projects is blocked inside the Toolkit resolution, and its refusal names the project.
   const policyIn = (projectId: string | undefined, attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1, verdict?: InputVerdictV1): AttachmentPolicyV1 => {
-    const outside = address.resourceKind === "tool" && !toolHere(database, address, projectId);
+    const personal = address.resourceKind === "tool" ? personalRefusal(database, address.connectionId, attachmentId) : undefined;
+    const outside = address.resourceKind === "tool" && (personal !== undefined || !toolHere(database, address, projectId));
     const narrowed = verdict === undefined || verdict.effect === "allow" ? undefined : verdict;
     const project = { ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }), ...(narrowed === undefined ? {} : { inputReason: narrowed.reason }) };
-    const refusal = outside ? { refusal: projectRefusal(database, projectId) } : narrowed?.effect === "block" ? { refusal: `input_rule: ${narrowed.reason}` } : {};
+    const refusal = outside ? { refusal: personal ?? projectRefusal(database, projectId) } : narrowed?.effect === "block" ? { refusal: `input_rule: ${narrowed.reason}` } : {};
     const withoutToolkit = (attachmentBound: boolean): AttachmentPolicyV1 => { const action = requiredCapability === undefined && !outside ? withInputVerdict(source, narrowed) : "block"; return { action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action, sourceMinimum: source, attachmentBound, ...project }), ...refusal }; };
     if (attachmentId === undefined) return withoutToolkit(false);
     const attachment = findAttachedById(database, attachmentId);
@@ -485,7 +488,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         let value: unknown;
         try {
           const row = typeof ask.key === "string" ? queryToolData(name, "SELECT value FROM connect_kv WHERE key = ?", [ask.key]).rows[0] as { value: string } | undefined : undefined;
-          value = typeof ask.key === "string" ? (row === undefined ? {} : { value: JSON.parse(row.value) as unknown }) : queryToolData(name, ask.sql, ask.params);
+          value = typeof ask.key === "string" ? (row === undefined ? {} : { value: JSON.parse(row.value) as unknown }) : ask.events !== undefined ? screenEvents(database, name, ask.events) : queryToolData(name, ask.sql, ask.params);
         } catch (error) {
           const message = error instanceof Error && error.name === "ConnectRefusal" ? error.message : "Connect could not read this tool's data.";
           settleInvocation(database, failed(invocationId, "invalid_request", message), new Date().toISOString());

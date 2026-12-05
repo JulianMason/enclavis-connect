@@ -1,4 +1,4 @@
-/* Schema v120: governance. Rules on a tool's input, Toolkits whose harness may answer its own
+/* Schema v119: governance. Rules on a tool's input, Toolkits whose harness may answer its own
    plain asks, feedback agents leave, skill library events, owner key handovers for shared sets,
    how far a paired device reaches, approvals answered outside the Connect window, and model
    routes and model connections kept to projects. */
@@ -14,12 +14,12 @@ export const agentFeedbackColumns = ["feedback_id", "agent_id", "about_kind", "a
 export const skillLibraryEventsColumns = ["seq", "kind", "name", "digest", "at"] as const;
 /* Each later shared set owner key and the handover the key before it signed. Key one is derived from the reach key and has no row. */
 export const setOwnerKeysColumns = ["generation", "owner_key", "handover", "created_at"] as const;
-export const pairedDevicesV120Columns = ["device_id", "name", "public_key", "paired_at", "removed_at", "reach"] as const;
-export const approvalAnswersV120Columns = ["invocation_id", "via", "answered_at"] as const;
-export const projectScopesV120Columns = ["item_kind", "item_id", "project_id"] as const;
+export const pairedDevicesV119Columns = ["device_id", "name", "public_key", "paired_at", "removed_at", "reach"] as const;
+export const approvalAnswersV119Columns = ["invocation_id", "via", "answered_at"] as const;
+export const projectScopesV119Columns = ["item_kind", "item_id", "project_id"] as const;
 
-export const migrationV120: MigrationStep = {
-  version: 120,
+export const migrationV119: MigrationStep = {
+  version: 119,
   statements: [
     `CREATE TABLE tool_input_rules (
       rule_id TEXT NOT NULL PRIMARY KEY CHECK (length(rule_id) BETWEEN 1 AND 64),
@@ -56,22 +56,22 @@ export const migrationV120: MigrationStep = {
       created_at TEXT NOT NULL CHECK (length(created_at) <= 64)
     ) STRICT`,
     "ALTER TABLE paired_devices ADD COLUMN reach TEXT NOT NULL DEFAULT 'full' CHECK (reach IN ('reads', 'full'))",
-    `CREATE TABLE approval_answers_v120 (
+    `CREATE TABLE approval_answers_v119 (
       invocation_id TEXT PRIMARY KEY CHECK (length(invocation_id) BETWEEN 1 AND 128),
       via           TEXT NOT NULL CHECK (via IN ('notification', 'harness', 'model')),
       answered_at   TEXT NOT NULL CHECK (length(answered_at) <= 64)
     ) STRICT`,
-    "INSERT INTO approval_answers_v120 (invocation_id, via, answered_at) SELECT invocation_id, via, answered_at FROM approval_answers",
+    "INSERT INTO approval_answers_v119 (invocation_id, via, answered_at) SELECT invocation_id, via, answered_at FROM approval_answers",
     "DROP TABLE approval_answers",
-    "ALTER TABLE approval_answers_v120 RENAME TO approval_answers",
-    `CREATE TABLE project_scopes_v120 (
+    "ALTER TABLE approval_answers_v119 RENAME TO approval_answers",
+    `CREATE TABLE project_scopes_v119 (
       item_kind TEXT NOT NULL CHECK (item_kind IN ('skill', 'connection', 'built_tool', 'model_connection', 'model_route')),
       item_id TEXT NOT NULL CHECK (length(item_id) BETWEEN 1 AND 1024),
       project_id TEXT NOT NULL CHECK (length(project_id) BETWEEN 1 AND 64),
       PRIMARY KEY (item_kind, item_id, project_id)
     ) STRICT`,
-    "INSERT INTO project_scopes_v120 (item_kind, item_id, project_id) SELECT item_kind, item_id, project_id FROM project_scopes",
+    "INSERT INTO project_scopes_v119 (item_kind, item_id, project_id) SELECT item_kind, item_id, project_id FROM project_scopes",
     "DROP TABLE project_scopes",
-    "ALTER TABLE project_scopes_v120 RENAME TO project_scopes",
+    "ALTER TABLE project_scopes_v119 RENAME TO project_scopes",
   ],
 };

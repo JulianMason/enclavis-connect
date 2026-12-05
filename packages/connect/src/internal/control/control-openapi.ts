@@ -3,6 +3,7 @@ import type { WireValue } from "../agents/wire-value.js";
 import { PRODUCT_CONTROL_DESCRIPTORS, PRODUCT_CONTROL_ENVELOPE_SCHEMA, parseProductControlInput, type ProductControlOperationV1 } from "./product-control.js";
 import { CONTROL_INPUT_SCHEMAS } from "./control-input-schemas.js";
 import { CONTROL_API_DEFAULT_PORT } from "./control-api-port.js";
+import { TEAM_CHANGES, TEAM_READS } from "../reach/team.js";
 
 export type Schema = { readonly [key: string]: WireValue | Schema | readonly Schema[] };
 const text = (maxLength = 256): Schema => ({ type: "string", minLength: 1, maxLength });
@@ -42,7 +43,7 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "invocations.resume resume": { schema: shape({ authorityId: authority, invocationId: digest, continuationId: digest, decision: { enum: ["approve", "deny"] }, remember: { enum: [true, "session"], description: "Only with approve, and never for a call from Enclavis." }, via: { const: "notification" } }, ["invocationId", "continuationId", "decision"]), example: { authorityId: "local", invocationId: a, continuationId: b, decision: "approve", remember: "session", via: "notification" } },
   "built_tools.run commit": { schema: shape({ name: toolName, action: toolName, input: { type: "object" } }, ["name", "input"]), example: { name: "tool", action: "run", input: {} } },
   "built_tools.trial commit": { schema: shape({ name: toolName, version: { type: "integer", minimum: 1 }, action: toolName, input: { type: "object" } }, ["name", "version", "input"]), example: { name: "tool", version: 1, action: "run", input: {} } },
-  "built_tools.decide commit": { schema: shape({ name: toolName, version: { type: "integer", minimum: 1 }, decision: { enum: ["make_live", "decline", "rollback", "retire"] } }), example: { name: "tool", version: 1, decision: "decline" } },
+  "built_tools.decide commit": { schema: shape({ name: toolName, version: { type: "integer", minimum: 1 }, decision: { enum: ["make_live", "decline", "rollback", "retire"] }, packages: { type: "array", maxItems: 500, items: { type: "string", maxLength: 300 }, description: "Each new npm package the person approves, as name@version. Make live waits until every new one is named." } }, ["name", "version", "decision"]), example: { name: "tool", version: 1, decision: "decline" } },
   "built_tools.skill commit": { schema: shape({ name: toolName, version: { type: "integer", minimum: 1 }, skill: { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" }, text: { type: "string", maxLength: 1_048_576 } }, ["name", "version", "skill"]), example: { name: "tool", version: 1, skill: "notes", text: "" } },
   "agents.import commit": { schema: shape({ itemIds: { type: "array", minItems: 1, maxItems: 256, items: { type: "string", pattern: "^[a-f0-9]{32}$" } } }), example: { itemIds: ["a".repeat(32)] } },
   "built_tools.restore commit": { schema: shape({ name: toolName, version: { type: "integer", minimum: 1 } }), example: { name: "tool", version: 1 } },
@@ -61,6 +62,8 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "input_rules.change commit": { schema: { anyOf: [shape({ op: { const: "add" }, connectionId: text(128), operationKey: text(512), field: { type: "string", minLength: 1, maxLength: 300, description: "Dot separated path to the input field." }, kind: { enum: ["allow_match", "ask_above", "block_value"] }, value: { type: "string", minLength: 1, maxLength: 300, description: "The pattern, the number or the value." } }), shape({ op: { const: "remove" }, ruleId: text(64) })] }, example: { op: "add", connectionId: "connection", operationKey: "tool", field: "amount", kind: "ask_above", value: "100" } },
   "feedback.change commit": { schema: shape({ feedbackId: { type: "integer", minimum: 1, description: "One note. Leave it out to remove every note." } }, []), example: { feedbackId: 1 } },
   "agent_approvals.change commit": { schema: shape({ toolkitId: text(128), on: { type: "boolean" } }), example: { toolkitId: "toolkit", on: true } },
+  "team.read query": { schema: shape({ action: { enum: [...TEAM_READS] }, input: { type: "object", description: "What the action needs, if anything." } }, ["action"]), example: { action: "members" } },
+  "team.change commit": { schema: shape({ action: { enum: [...TEAM_CHANGES] }, input: { type: "object", description: "What the action needs, such as the role of a new member." } }, ["action"]), example: { action: "invite", input: { role: "member", name: "Adaeze" } } },
   "sets.export commit": { schema: shape({ name: text(120) }), example: { name: "Team tools" } },
   "sets.preview query": { schema: shape({ bundle: { type: "object", description: "A signed ConnectSharedSetV1 bundle." } }), example: { bundle: { schema: "ConnectSharedSetV1" } } },
   "sets.import commit": { schema: shape({ bundle: { type: "object" }, planDigest: digest, keys: { type: "object", description: "Your own key for each connection that needs one, by its ref.", additionalProperties: { type: "string" } } }, ["bundle", "planDigest"]), example: { bundle: { schema: "ConnectSharedSetV1" }, planDigest: a } },
@@ -143,7 +146,7 @@ export const controlOpenApiDocument = (): Schema => {
         "Connect answers HTTP on its control socket on this Mac. Call it with curl --unix-socket and the socket path, for example: curl --unix-socket \"$SOCKET\" http://connect/v1/control/openapi.json",
         "The socket is the file connectd.sock in the Connect data folder, or ENCLAVIS_CONNECT_SOCKET when that is set. The Control API row in Connect Settings shows it, and product.network query answers it as controlSocket. Only your own macOS user can open the socket, so it takes no key.",
         "The same routes can also be served on a port on 127.0.0.1, for scripts that cannot open a socket. It is off until you turn it on in the Control API row. Connect then shows a key once; send it as Authorization: Bearer. Without the right key the port answers 401. A request with an Origin header, as a web page sends, answers 403. The port listens on this Mac only and sends no CORS headers. product.api query answers whether it is on and its port.",
-        "Some actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port.",
+        "Some actions take the Connect window. They are marked x-connect-window-only and answer 403 connect_window_required from any other caller, and always on the API port. A headless Connect also takes its owner's explicit confirm on the owner's socket.",
         `Contract ${connectProductControlCompatibilityV1.contract}, digest ${connectProductControlCompatibilityV1.contractDigest}.`,
       ].join("\n\n"),
     },

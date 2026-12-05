@@ -3,7 +3,7 @@ import type { ModelUsageV1, ProviderNoEffectEvidenceV1 } from "../../catalogue/m
 import { createIncrementalModelEventParser } from "./model-contract.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import type { ModelConversionFailure } from "./opencode-responses-compat.js";
-import { isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
+import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { refuses } from "./model-endpoint-primitives.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 
@@ -114,6 +114,25 @@ const providerRequestId = (headers: Readonly<Record<string, string>>): string | 
  * reset of a limit its headers say is used up. Held at most an hour, so a longer limit is asked
  * again hourly.
  */
+/** A Go duration as Google writes one ("3.5s", "1h2m", "250ms"), in milliseconds. */
+const durationMs = (text: string): number | undefined => {
+  const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)];
+  if (parts.length === 0 || parts.map((part) => part[0]).join("") !== text) return undefined;
+  return parts.reduce((total, [, amount, unit]) => total + Number(amount) * (unit === "h" ? 3_600_000 : unit === "m" ? 60_000 : unit === "s" ? 1000 : 1), 0);
+};
+
+/** Google's stated wait, as Cloud Code gives it: RetryInfo's retryDelay, else ErrorInfo's quotaResetDelay, else "after 30s" in the message. */
+const googleRetryMs = (error: WireObject): number | undefined => {
+  const details = isWireArray(error.details) ? error.details.filter(isWireObject) : [];
+  const typed = (name: string) => details.find((detail) => detail["@type"] === `type.googleapis.com/google.rpc.${name}`);
+  const retryDelay = typed("RetryInfo")?.retryDelay;
+  const metadata = typed("ErrorInfo")?.metadata;
+  const quotaReset = isWireObject(metadata) ? metadata.quotaResetDelay : undefined;
+  const said = typeof error.message === "string" ? /after\s+((?:\d+h)?(?:\d+m)?\d+(?:\.\d+)?s)/.exec(error.message)?.[1] : undefined;
+  for (const text of [retryDelay, quotaReset, said]) if (typeof text === "string") { const waited = durationMs(text.trim()); if (waited !== undefined) return waited; }
+  return undefined;
+};
+
 const retryAfterMs = (headers: Readonly<Record<string, string>>, connection?: ModelConnectionRow, status?: number, body?: string): number | undefined => {
   const value = headers["retry-after"]?.trim();
   const readAt = Date.now();
@@ -121,7 +140,7 @@ const retryAfterMs = (headers: Readonly<Record<string, string>>, connection?: Mo
   if ((waitMs === undefined || Number.isNaN(waitMs)) && status === 429 && body !== undefined) {
     let error: WireValue | undefined;
     try { error = parseWireObject(JSON.parse(body))?.error; } catch { /* not a JSON error */ }
-    const resets = isWireObject(error) && isWireNumber(error.resets_at) ? error.resets_at * 1000 - readAt : undefined;
+    const resets = isWireObject(error) && isWireNumber(error.resets_at) ? error.resets_at * 1000 - readAt : isWireObject(error) ? googleRetryMs(error) : undefined;
     if (resets !== undefined) waitMs = resets;
   }
   if ((waitMs === undefined || Number.isNaN(waitMs)) && status === 429 && connection !== undefined) {
