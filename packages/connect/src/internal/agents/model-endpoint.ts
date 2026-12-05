@@ -25,6 +25,7 @@ import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.j
 import { createMcpDoor } from "./model-endpoint-mcp.js";
 import { createModelCall } from "./model-call.js";
 import { createUpstreamForward } from "./model-upstream.js";
+import { answerResponsesSocket } from "./model-endpoint-websocket.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
@@ -179,6 +180,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       send(response, 404, failure("Connect does not serve that.", "not_found"));
     })().catch((error) => { if (!response.headersSent) send(response, error instanceof ModelInvocationConflictError ? 409 : 500, failure(error instanceof ModelInvocationConflictError ? "That idempotency key was already used for different model input." : "Connect could not answer that.", error instanceof ModelInvocationConflictError ? "invocation_conflict" : "internal")); else if (!response.writableEnded) response.destroy(); });
   });
+  // A Responses websocket runs each turn as a POST to this same door; the socket only carries events.
+  const sockets = new Set<import("node:stream").Duplex>();
+  server.on("upgrade", (request, socket, head) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); answerResponsesSocket(request, socket, head, origin); });
   server.headersTimeout = 10_000;
   server.requestTimeout = doorRequestTimeoutMs;
   server.maxHeadersCount = 64;
@@ -213,7 +217,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     moved: stranded || record.kind === "lost" || (wanted !== undefined && address.port !== wanted),
     // A call cut off by the stop settles first, as a restart would settle it, so none is left dispatching.
     close: () => new Promise<void>((resolve, reject) => {
-      try { modelCall.settleInFlight(); } finally { server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }
+      try { modelCall.settleInFlight(); } finally { for (const socket of sockets) socket.destroy(); server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }
     }),
   };
 };
