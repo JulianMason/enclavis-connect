@@ -33,6 +33,7 @@ import {
   countsTokensOnly,
   type AuthenticatedPrincipal,
   type ModelEndpointOptions,
+  type RealtimeBridgeV1,
   type UpstreamCallV1,
 } from "./model-endpoint-primitives.js";
 import { providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody, withoutSecrets } from "./model-usage.js";
@@ -42,7 +43,7 @@ import { captureMemoryTurn } from "./memory-capture.js";
 import { memoryCallFor } from "./memory-mode.js";
 import { injectMemory, withoutMemoryOnRefusal } from "./memory-inject.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
-import { ownEndpoint } from "./model-contract.js";
+import { ownEndpoint, withUpstreamModel } from "./model-contract.js";
 import { allowedContentType } from "./egress-guard.js";
 import { modelFormFor, type ModelFormV1 } from "./model-form.js";
 
@@ -87,6 +88,8 @@ export interface AdmittedModelCallV1 {
   readonly asked: WireObject;
   readonly requestedModel: string;
   readonly form?: ModelFormV1;
+  /** The harness's Realtime websocket, waiting for the upstream's. */
+  readonly realtime?: RealtimeBridgeV1;
 }
 
 type ModelCallOptions = Pick<ModelEndpointOptions, "database" | "grants" | "modelDelivery" | "artifacts" | "witness"> & {
@@ -195,7 +198,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       );
       return;
     }
-    if (model !== requestedModel) asked = { ...asked, model };
+    if (model !== requestedModel) asked = withUpstreamModel(path, asked, model) as WireObject;
     if (counted && connection === undefined) {
       send(response, 404, failure(unknownModelText(database, requestedModel, projectId), "unknown_model"));
       return;
@@ -299,7 +302,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           const targetPath = native ? path : "/v1/chat/completions";
           const targetGeminiCall = native ? geminiCall : undefined;
           const targetGeminiAnswer = native ? geminiAnswer : geminiCall;
-          const outboundAsked = { ...(withMemory ? remembered! : targetAsked), model: upstreamModelId };
+          const outboundAsked = withUpstreamModel(targetPath, withMemory ? remembered! : targetAsked, upstreamModelId) as WireObject;
           const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
           const streaming = targetGeminiAnswer === undefined ? targetAsked.stream === true : targetGeminiAnswer.method === "streamGenerateContent";
           const plan = translationFor(targetConnection, targetPath, principal.agentId, targetGeminiCall !== undefined, targetGeminiAnswer !== undefined, outboundAsked);
@@ -365,6 +368,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 anthropic: anthropicDialect(targetPath),
                 session,
                 ...(admitted.form === undefined ? {} : { form: await modelFormFor(admitted.form, upstreamModelId) }),
+                ...(admitted.realtime === undefined ? {} : { socket: admitted.realtime }),
               };
           // Sent once more without the usage Connect added, and only when the
           // provider named that field in a refusal before any byte went out.
