@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const cacheRoot = process.env.PUBLIC_SOURCE_CACHE ?? join(root, ".cache/public-sources");
 const slug = (name) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
 const runGit = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

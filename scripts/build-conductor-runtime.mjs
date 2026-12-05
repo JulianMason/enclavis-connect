@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 // The Conductor runtime that bounded programs run in, bundled from the SDK
@@ -27,7 +27,7 @@ export const buildConductorRuntime = async (root) => {
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const present = existsSync(join(root, "artifacts/conductor-runtime.cjs")) && existsSync(join(root, "artifacts/conductor-runtime-manifest.json"));
   if (!(process.argv.includes("--if-missing") && present)) await buildConductorRuntime(root);
 }

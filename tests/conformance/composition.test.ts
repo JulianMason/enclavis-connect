@@ -16,6 +16,7 @@ import { createLocalConnections } from "../../packages/connect/src/connections/l
 import { insertStagedModelConnection, listStagedModelConnections } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import type { ConnectionPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
+import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
 // Every host composed here launches each agent binary its discovery finds.
 // Searching only the system folders keeps this machine's agents out of it.
@@ -44,7 +45,7 @@ describe("sole C0 composition path", () => {
       response.end(kind === "malformed JSON" ? "{" : JSON.stringify({ product: {}, browser: {} }));
     });
     try {
-      await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+      await new Promise<void>((resolve) => server.listen(process.platform === "win32" ? openControlPipe(socketPath) : socketPath, resolve));
       await expect(requestStatus(socketPath, 100)).rejects.toThrow();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -243,12 +244,12 @@ describe("a model connection survives a daemon restart", () => {
       await host.close();
       host = await composeProductionHost();
       const restartedHost = host;
-      // The restart asks the upstream again in the background, so wait for that check to land.
+      // The restart asks the upstream again in the background, and a slow machine may not have the answer at the first look.
       const restarted = await vi.waitFor(async () => {
         const snapshot = await restartedHost.projection.snapshot();
         expect(snapshot.connections.models[0]?.detail?.identity.lastChecked).toMatchObject({ status: "available", provenance: "canonical_probe" });
         return snapshot;
-      }, { timeout: 10_000 });
+      }, { timeout: 20_000, interval: 100 });
       expect(restarted.daemon.mode).toBe("active");
       // The only thing that moves is when Connect last checked.
       const checked = restarted.connections.models[0]?.detail?.identity.lastChecked;
@@ -336,7 +337,7 @@ describe("a model connection survives a daemon restart", () => {
 });
 
 describe("the macOS credential adapter", () => {
-  it.skipIf(process.platform !== "darwin")("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux keeps secrets in the sealed file)", async () => {
+  it.skipIf(process.platform !== "darwin")("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux and Windows keep secrets in the sealed file)", async () => {
     const store = createOsCredentialStore();
     const locator = credentialLocator(`conformance-${process.pid}`, "api_key", 1);
     try {

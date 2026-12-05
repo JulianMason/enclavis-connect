@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import { verifiedPinnedSources } from "./public-source-lib.mjs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 
 const sources = verifiedPinnedSources();
 console.log(`verified ${sources.length} public source checkouts`);

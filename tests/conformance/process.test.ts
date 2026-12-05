@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createConnectClient } from "enclavis-connect/client";
 
-const root = new URL("../..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../..", import.meta.url));
 const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const waitFor = async (check: () => Promise<boolean>, timeout = 4_000) => {
   const deadline = Date.now() + timeout;
@@ -35,7 +36,7 @@ describe("production daemon process ownership", () => {
   });
   afterAll(() => { rmSync(daemonBuildRoot, { recursive: true, force: true }); });
 
-  it("accepts every current macOS 14+ major without an upper cap and uses a monotonic millisecond clock", () => {
+  it.skipIf(process.platform === "win32")("accepts every current macOS 14+ major without an upper cap and uses a monotonic millisecond clock (the macOS install script's zsh gate, so not on Windows)", () => {
     const gate = 'os=$1; major=${os%%.*}; [[ "$major" == <-> && "$major" -ge 14 ]]';
     for (const [version, expected] of [["13.6", false], ["14.0", true], ["19.0", true], ["26.3", true]] as const) {
       if (expected) expect(() => execFileSync("zsh", ["-fc", gate, "_", version], { stdio: "ignore" })).not.toThrow();
@@ -47,7 +48,7 @@ describe("production daemon process ownership", () => {
 
   // Three real daemon starts, two of them waited for with waitFor's own
   // deadline, cannot fit the five seconds an in-process test is given.
-  it("allows one owner, rejects a concurrent start, and recovers once after kill", async () => {
+  it.skipIf(process.platform === "win32")("allows one owner, rejects a concurrent start, and recovers once after kill (POSIX mode bits and SIGTERM, so not on Windows, where scripts/headless-smoke.mjs proves one owner)", async () => {
     const data = join(tmpdir(), `enclavis-connect-process-${process.pid}`);
     rmSync(data, { recursive: true, force: true });
     mkdirSync(data, { recursive: true });

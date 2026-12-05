@@ -7,6 +7,7 @@ import { startControlServer } from "../../packages/connect/src/internal/control/
 import { handlePackagePrepare, parsePackageCommand } from "../../packages/connect/src/internal/control/package-commands.js";
 import type { Packages } from "../../packages/connect/src/packages/index.js";
 import type { PackageCommandV1, PackagePlanV1, PackageResultV1 } from "../../packages/connect/src/contracts/types.js";
+import { controlEndpoint } from "../../packages/connect/src/internal/control/control-client.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
@@ -42,7 +43,7 @@ describe("the public local Package control boundary", () => {
     cleanup.push(async () => { await server.close(); rmSync(root, { recursive: true, force: true }); });
     const call = (path: string, payload: PackagePayload): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
       const raw = body(payload);
-      const request = httpRequest({ socketPath, path, method: "POST", headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => { let value = ""; response.setEncoding("utf8"); response.on("data", (chunk: string) => { value += chunk; }); response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value })); });
+      const request = httpRequest({ socketPath: controlEndpoint(socketPath), path, method: "POST", headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => { let value = ""; response.setEncoding("utf8"); response.on("data", (chunk: string) => { value += chunk; }); response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value })); });
       request.on("error", reject); request.end(raw);
     });
     expect(await call("/v1/control/action", { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: plan.command })).toEqual({ status: 200, body: `${JSON.stringify(plan)}\n` });

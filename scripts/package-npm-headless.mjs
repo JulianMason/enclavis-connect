@@ -14,7 +14,8 @@ const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("he
 const headless = join(root, "artifacts/headless");
 const out = join(root, "artifacts/npm");
 const version = JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8")).version;
-const targets = Object.keys(JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).headless_node).filter((key) => key !== "note");
+// Windows ships as a zip, not an npm package: the launcher runs connectd, and the zip holds connectd.exe.
+const targets = Object.keys(JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).headless_node).filter((key) => key !== "note" && !key.startsWith("win32"));
 if (!existsSync(join(headless, "SHA256SUMS"))) fail("artifacts/headless/SHA256SUMS is missing: run package-headless.mjs first");
 const sums = readFileSync(join(headless, "SHA256SUMS"), "utf8").trim().split("\n").map((line) => line.split(/\s+/));
 for (const [digest, file] of sums) if (sha(join(headless, file)) !== digest) fail(`${file} does not match SHA256SUMS`);

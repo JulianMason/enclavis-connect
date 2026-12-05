@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const packageRoot = join(root, "packages/connect");
 const dist = join(packageRoot, "dist");
 if (!existsSync(join(root, "apps/web/dist/index.html"))) throw new Error("shared web UI is not built; run pnpm run build:web before building Connect");

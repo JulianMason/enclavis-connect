@@ -44,7 +44,8 @@ describe("ephemeral agent launch environment", () => {
 describe("test agent binary isolation", () => {
   it("searches only the supplied disposable directory", () => {
     const root = mkdtempSync(join(tmpdir(), "connect-agent-path-"));
-    const binary = join(root, "fixture-agent");
+    // Connect on Windows runs only .exe agents, so the fixture carries that name there.
+    const binary = join(root, process.platform === "win32" ? "fixture-agent.exe" : "fixture-agent");
     writeFileSync(binary, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     chmodSync(binary, 0o700);
     try {

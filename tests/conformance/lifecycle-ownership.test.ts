@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import { openOwnerDatabase } from "../../packages/connect/src/internal/persisten
 import { latestSchemaVersion } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
 
-const root = new URL("../..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../..", import.meta.url));
 let daemon: string;
 let daemonBuildRoot: string;
 const ownershipMarker = "Enclavis Connect owned data directory v1\n";
@@ -78,9 +79,9 @@ const withDataDirectory = async (test: (data: string) => Promise<void>): Promise
   if (bodyError) throw bodyError;
 };
 
-// connectd lifecycle drives the launch agent and refuses on Linux, which uses the systemd user service.
+// connectd lifecycle drives the launch agent and refuses on Linux and Windows, which use their own service.
 const macOnly = it.skipIf(process.platform !== "darwin");
-const macOnlyReason = " (macOS only: connectd lifecycle drives the launch agent; Linux uses the systemd user service)";
+const macOnlyReason = " (macOS only: connectd lifecycle drives the launch agent; Linux uses the systemd user service and Windows the start at sign in)";
 
 describe("lifecycle data-directory ownership", () => {
   beforeAll(() => {
@@ -98,7 +99,7 @@ describe("lifecycle data-directory ownership", () => {
     await expect(invokeMacosBrowserOpen("http://127.0.0.1:1/#ticket=<redacted>", "/usr/bin/false")).rejects.toThrow("Connect browser open failed: /usr/bin/open did not hand off the capability URL");
   });
 
-  it("fails after a successful opener with no capability redemption", async () => {
+  it.skipIf(process.platform === "win32")("fails after a successful opener with no capability redemption (macOS /usr/bin/open, so not on Windows)", async () => {
     await invokeMacosBrowserOpen("http://127.0.0.1:1/#ticket=<redacted>", "/usr/bin/true");
     await expect(waitForBrowserTicketRedemption("a".repeat(64), "/tmp/no-connectd-receipt-socket", async () => ({ schema: "BrowserReceiptStatusV1", ticket_sha256: "a".repeat(64), state: "pending", session_issued: false }), 10)).rejects.toThrow("Connect browser open failed: capability ticket was not redeemed within 15000ms");
   });

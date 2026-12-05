@@ -12,7 +12,7 @@ const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", token
 const installation = (root: string): AgentInstallationV1 => ({ agentId: "cursor-cli", displayName: "Cursor CLI", binaryPath: join(root, "cursor-agent"), binaryVersion: "2026.05.05", configPath: join(root, ".cursor", "mcp.json"), supported: true });
 
 describe("Cursor CLI adapter", () => {
-  it("detects the installed cursor-agent release and documented global config", async () => {
+  it.skipIf(process.platform === "win32")("detects the installed cursor-agent release and documented global config (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-cursor-adapter-")); roots.push(root);
     const binary = join(root, "cursor-agent"); writeFakeBinary(binary, "#!/bin/sh\nprintf '2026.05.05-84a231c\\n'\n");
     await expect(createCursorAdapter({ searchPath: root, home: join(root, ".cursor") }).detect()).resolves.toMatchObject({ agentId: "cursor-cli", binaryPath: binary, binaryVersion: "2026.5.5", configPath: join(root, ".cursor", "mcp.json"), supported: true });
@@ -35,7 +35,7 @@ describe("Cursor CLI adapter", () => {
     await expect(adapter.runCanary( { installation: install, surface, grantToken: "test-pass", budgetMs: 100 }, "model")).resolves.toMatchObject({ ran: false });
   });
 
-  it("returns bounded redacted stderr when the MCP canary fails", async () => {
+  it.skipIf(process.platform === "win32")("returns bounded redacted stderr when the MCP canary fails (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-cursor-adapter-")); roots.push(root);
     const binary = join(root, "cursor-agent"); const secret = "cursor-pass-secret";
     writeFakeBinary(binary, `#!/bin/sh\nprintf 'upstream MCP failure token=${secret} Bearer ${secret}\\n' >&2\nexit 1\n`);

@@ -12,7 +12,7 @@ const waitForMarker = (marker: string, boundMs: number): Promise<void> => new Pr
 });
 
 describe("bounded observer and owned-process I/O", () => {
-  it("keeps real OS signal handlers through acquisition, work, and cleanup", async () => {
+  it.skipIf(process.platform === "win32")("keeps real OS signal handlers through acquisition, work, and cleanup (a child signals this test process, and on Windows that ends it)", async () => {
     const signalChild = (signal: "SIGTERM" | "SIGINT", delays: number[], label: string) => {
       const code = "const signal=process.argv[1]; const delays=process.argv.slice(2).map(Number); for (const delay of delays) setTimeout(() => process.kill(process.ppid, signal), delay); setTimeout(() => process.exit(0), Math.max(...delays) + 50);";
       const child = spawnOwnedChild(process.execPath, ["-e", code, signal, ...delays.map(String)], { stdio: "ignore", label });
@@ -111,7 +111,7 @@ describe("bounded observer and owned-process I/O", () => {
     expect(settled).toMatchObject({ quiescent: true, failures: [] });
   });
 
-  it.each(["SIGTERM", "SIGINT"] as const)("settles a real %s through a disposable wrapper and separate leaf group", async (signal) => {
+  it.skipIf(process.platform === "win32").each(["SIGTERM", "SIGINT"] as const)("settles a real %s through a disposable wrapper and separate leaf group (a child signals this test process, and on Windows that ends it)", async (signal) => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-disposable-wrapper-"));
     const marker = join(root, `${signal}.txt`);
     const leafCode = "setInterval(() => {}, 1_000)";
@@ -150,7 +150,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   });
 
-  it("settles a disposable wrapper when the real scope deadline cancels it", async () => {
+  it.skipIf(process.platform === "win32")("settles a disposable wrapper when the real scope deadline cancels it (POSIX process groups, so not on Windows)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-disposable-wrapper-deadline-"));
     const marker = join(root, "deadline.txt");
     const leaf = spawnOwnedChild(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], { stdio: "ignore", label: "deadline disposable leaf" });
@@ -178,7 +178,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   }, 10_000);
 
-  it("marks cleanup that needs SIGKILL as failed and non-clean", async () => {
+  it.skipIf(process.platform === "win32")("marks cleanup that needs SIGKILL as failed and non-clean (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const scope = createLifecycleScope({ label: "SIGKILL escalation", deadlineMs: absoluteDeadline(undefined, 2_000, "SIGKILL escalation"), cleanupMs: 100, handleSignals: false });
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
     const ready = join(root, "ready.txt");
@@ -217,7 +217,7 @@ describe("bounded observer and owned-process I/O", () => {
     await expect(scope.terminal()).resolves.toMatchObject({ quiescent: true });
   });
 
-  it("propagates scope cancellation into a child process and settles its group", async () => {
+  it.skipIf(process.platform === "win32")("propagates scope cancellation into a child process and settles its group (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const marker = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
     const signalMarker = join(marker, "signal.txt");
     const scope = createLifecycleScope({ label: "signal lifecycle", deadlineMs: absoluteDeadline(undefined, 2_000, "signal lifecycle"), cleanupMs: 500, handleSignals: false });
@@ -234,7 +234,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   });
 
-  it("cancels separately grouped registered descendants", async () => {
+  it.skipIf(process.platform === "win32")("cancels separately grouped registered descendants (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-groups-"));
     const firstMarker = join(root, "first.txt");
     const secondMarker = join(root, "second.txt");
@@ -269,7 +269,7 @@ describe("bounded observer and owned-process I/O", () => {
   });
 
 
-  it("shuts down an owned Chrome observer child with SIGTERM then SIGKILL", async () => {
+  it.skipIf(process.platform === "win32")("shuts down an owned Chrome observer child with SIGTERM then SIGKILL (a child that catches SIGTERM, and on Windows SIGTERM ends a process at once)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-"));
     const ready = join(root, "ready.txt");
     const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], 'READY\\n'); setInterval(() => {}, 1000)", ready], { stdio: "ignore", label: "Chrome observer test child" });
@@ -321,7 +321,7 @@ describe("bounded observer and owned-process I/O", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it("terminates the owned process group exactly once when the deadline and the child outcome race", async () => {
+  it.skipIf(process.platform === "win32")("terminates the owned process group exactly once when the deadline and the child outcome race (POSIX process groups, so not on Windows)", async () => {
     const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
     const marker = join(acceptance, "pid.txt");
     const childCode = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
@@ -337,7 +337,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   });
 
-  it.each([false, true])("rejects a successful child that leaves a %s TERM-resistant same-group descendant", async (termResistant) => {
+  it.skipIf(process.platform === "win32").each([false, true])("rejects a successful child that leaves a %s TERM-resistant same-group descendant (POSIX process groups, so not on Windows)", async (termResistant) => {
     const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
     const pidMarker = join(acceptance, "pid.txt");
     const signalMarker = join(acceptance, "signal.txt");

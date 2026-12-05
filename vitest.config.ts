@@ -17,5 +17,7 @@ export default defineConfig({
     // GitHub's Intel Mac runners run the heaviest database and 32 MiB request tests several times slower.
     testTimeout: 20_000,
     env: { ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off" },
+    // On Windows the first owner database and the first sealed key each start Windows PowerShell, which takes seconds on a cold runner.
+    ...(process.platform === "win32" ? { testTimeout: 30_000, hookTimeout: 30_000 } : {}),
   },
 });

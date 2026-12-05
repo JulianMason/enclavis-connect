@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const manifestPath = join(root, "apps/desktop/src-tauri/Cargo.toml");
 const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--manifest-path", manifestPath, "--locked", "--format-version", "1"], { cwd: root, encoding: "utf8", maxBuffer: 128 * 1024 * 1024 }));
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;

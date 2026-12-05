@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 
 // Verifies the pinned official Node archive for this machine. The node pin is the canonical
 // record; headless_node holds the other platforms' digests from the same SHASUMS256.txt.
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const pins = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8"));
 const host = `${process.platform}-${process.arch}`;
 const pin = pins.headless_node[host];

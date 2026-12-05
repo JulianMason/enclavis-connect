@@ -1,6 +1,6 @@
 # CI and releases
 
-Three GitHub workflows build Connect. `ci.yml` checks every push on both Mac chips. `linux.yml` checks every push on Linux, as `docs/platforms/linux.md` describes. `release.yml` builds the release files and attaches them to a draft release. Neither one signs, notarizes or publishes anything, and neither holds a key or a secret.
+Four GitHub workflows build Connect. `ci.yml` checks every push on both Mac chips. `linux.yml` checks every push on Linux, as `docs/platforms/linux.md` describes. `windows.yml` checks every push on Windows, as `docs/platforms/windows.md` describes. `release.yml` builds the release files and attaches them to a draft release. Neither one signs, notarizes or publishes anything, and neither holds a key or a secret.
 
 ## Runners
 
@@ -9,6 +9,7 @@ The jobs use the GitHub hosted runner labels from the GitHub runner reference at
 - `macos-15` is a Mac with Apple silicon (arm64).
 - `macos-15-intel` is a Mac with an Intel chip (x64).
 - `ubuntu-24.04` is Linux on x64, and `ubuntu-24.04-arm` is Linux on arm64.
+- `windows-2025` is Windows Server 2025 on x64.
 
 GitHub no longer offers `macos-14`. Every action is pinned by its full commit SHA, with the version in a comment above it. The shared setup is in `.github/actions/macos-setup`: Node 24.19.0, Bun 1.4.5, the same as Linux (OpenCode loads Connect's plugin under Bun, and the suite proves it), pnpm 10.33.0, Rust 1.97.1 for the runner's own chip, the cargo graph and `pnpm install --frozen-lockfile`.
 
@@ -26,7 +27,7 @@ GitHub no longer offers `macos-14`. Every action is pinned by its full commit SH
 1. `sources:fetch` downloads the pinned Node for Intel and checks it the same way.
 2. `ci` runs the same build, typecheck, Rust tests, test suite and guards on Intel.
 3. `package:daemon` and `package:headless --target darwin-x64` build the Intel daemon and the darwin-x64 headless tarball.
-4. `smoke:headless` unpacks that tarball, starts its daemon on loopback with a fresh data folder, asks the tarball's own `enclavis-connect status`, and stops it.
+4. `smoke:headless` (`scripts/headless-tarball-smoke.mjs`) unpacks that tarball, starts its daemon on loopback with a fresh data folder, asks the tarball's own `enclavis-connect status`, and stops it.
 5. `pnpm --filter @enclavis/desktop build --target x86_64-apple-darwin` builds the Intel app and DMG with the Intel daemon inside.
 
 ## Cut a release
@@ -40,7 +41,8 @@ The jobs:
 - `darwin-arm64` on `macos-15`: the arm64 DMG, the CLI and SDK npm tarballs, and the darwin-arm64 headless tarball, which it starts and stops once.
 - `darwin-x64` on `macos-15-intel`: the Intel DMG and the darwin-x64 headless tarball, which it starts and stops once.
 - `linux` calls `linux.yml` itself, so the Linux tarballs come from the same build, test suite and systemd smoke as every Linux push. It makes the linux-x64 and linux-arm64 headless tarballs, each with its own `SHA256SUMS`.
-- `assemble` on Ubuntu: it checks each Linux tarball against its own `SHA256SUMS`, lays out and runs `npm pack` on the headless npm packages, fills the Homebrew cask and formula, writes one `SHA256SUMS` for every file, checks it, uploads all of it as the `connect-release` workflow artifact, and attaches it to the draft.
+- `windows` calls `windows.yml` itself: the Windows test suite, then the win32-x64 zip and its live smoke. It makes the zip with its own `SHA256SUMS`.
+- `assemble` on Ubuntu: it checks each Linux tarball and the Windows zip against their own `SHA256SUMS`, lays out and runs `npm pack` on the headless npm packages, fills the Homebrew cask and formula, writes one `SHA256SUMS` for every file, checks it, uploads all of it as the `connect-release` workflow artifact, and attaches it to the draft.
 
 `package:headless` downloads the official Node archive for each target and `SHASUMS256.txt` from nodejs.org. It refuses the archive unless its SHA-256 matches both that file and the pin in `sources/runtime-pins.json`.
 
@@ -50,7 +52,7 @@ The Homebrew cask and formula are filled with both DMGs and all four headless ta
 
 ### Windows
 
-`release.yml` has a marked slot for the Windows zip. The Windows branch adds its job, or a call to its own workflow, that uploads the zip as a `connect-windows-*` artifact. Then it adds that job to the `needs` list of `assemble`, downloads and checks the zip there, and copies it into the release folder before `SHA256SUMS` is written. Each place carries a comment that starts with `Windows slot`.
+The win32-x64 zip joins the release beside the tarballs and is listed in `SHA256SUMS`. Two things stay out on purpose. Homebrew has no Windows line. The headless npm packages cover the four tarball systems only, because the npm launcher runs `connectd` and the zip holds `connectd.exe`.
 
 ## What is not signed
 

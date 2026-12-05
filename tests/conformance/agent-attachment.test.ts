@@ -22,7 +22,7 @@ import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/
 import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import { startControlServer } from "../../packages/connect/src/internal/control/control-server.js";
-import { requestGrant } from "../../packages/connect/src/internal/control/control-client.js";
+import { controlEndpoint, requestGrant } from "../../packages/connect/src/internal/control/control-client.js";
 import type { AgentAdapter, CanaryKindV1, CanaryReportV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 
@@ -46,7 +46,7 @@ const ownerKey = "sk-owner-key-2b71ff";
 const toolKey = "mcp-owner-key-8c04";
 
 const helper = (socketPath: string, agentId: string, generation: number): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
-  const request = httpRequest({ socketPath, path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}&generation=${generation}`, method: "GET" }, (response) => {
+  const request = httpRequest({ socketPath: controlEndpoint(socketPath), path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}&generation=${generation}`, method: "GET" }, (response) => {
     let body = "";
     response.setEncoding("utf8");
     response.on("data", (chunk: string) => { body += chunk; });

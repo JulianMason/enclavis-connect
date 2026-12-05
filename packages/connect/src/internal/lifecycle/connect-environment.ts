@@ -39,20 +39,21 @@ export const connectEnvironment = {
   telemetryHeaders: (): string | undefined => read("telemetryHeaders"),
   /**
    * The owner runs Connect with no window, set to "on". Off by default on a Mac and always on for
-   * Linux, which has no Connect window. Only then may the owner do a window only action from their
-   * own command line with an explicit confirm.
+   * Linux and Windows, which have no Connect window. Only then may the owner do a window only action
+   * from their own command line with an explicit confirm.
    */
-  headless: (): boolean => process.platform === "linux" || read("headless") === "on",
+  headless: (): boolean => process.platform === "linux" || process.platform === "win32" || read("headless") === "on",
   /** No Mac desktop here: secrets go in a sealed file and nothing asks the Mac keychain or opens a window. */
   noMacDesktop: (): boolean => process.platform !== "darwin" || read("headless") === "on",
 };
 
-/** The command that starts or stops Connect: the launch agent on a Mac, the systemd user service elsewhere. */
+/** The command that starts or stops Connect: the launch agent on a Mac, the service command elsewhere (a systemd user service on Linux, the start at sign in on Windows). */
 export const serviceCommand = (verb: "start" | "stop"): string => process.platform === "darwin" ? `enclavis-connect ${verb}` : `enclavis-connect service ${verb}`;
 
-/** Where Connect keeps its data when no folder is named: Application Support on a Mac, the XDG data folder elsewhere. */
+/** Where Connect keeps its data when no folder is named: Application Support on a Mac, the local app data folder on Windows, the XDG data folder elsewhere. */
 export const defaultDataDirectory = (): string => process.platform === "darwin"
   ? join(homedir(), "Library", "Application Support", "Enclavis Connect")
+  : process.platform === "win32" ? join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "Enclavis Connect")
   : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "enclavis-connect");
 
 /**

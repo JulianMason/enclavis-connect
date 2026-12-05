@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { emptyProductProjection, validateProductProjection, type ConnectionModelSummaryV1, type InvocationContinuationV1, type ResourceAddressV1 } from "enclavis-connect";
 
-const root = new URL("../..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../..", import.meta.url));
 
 describe("C0 public contracts", () => {
   it("round-trips the canonical empty projection fixture byte-for-byte", () => {

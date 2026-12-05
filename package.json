@@ -38,7 +38,7 @@
     "package:homebrew": "node scripts/fill-homebrew.mjs",
     "package:cli": "pnpm run package:daemon && pnpm --filter enclavis-connect pack --pack-destination artifacts",
     "smoke:installed": "node scripts/installed-smoke.mjs",
-    "smoke:headless": "node scripts/headless-smoke.mjs",
+    "smoke:headless": "node scripts/headless-tarball-smoke.mjs",
     "smoke:browser": "node scripts/browser-smoke.mjs",
     "smoke:host-lifecycle": "node scripts/host-lifecycle-smoke.mjs",
     "test:installed-package": "node scripts/installed-package-test.mjs",
