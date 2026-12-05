@@ -20,6 +20,7 @@ import { skillLibraryColumns, skillSourcesColumns } from "./migration-v113-skill
 import { modelDebugRecordsColumns, modelDebugWindowsColumns } from "./migration-v114-connection-rules.js";
 import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v116-projects.js";
 import { builtToolVersionsColumnsV117, npmPackagesColumns } from "./migration-v117-tool-packages.js";
+import { agentFeedbackColumns, approvalAnswersV119Columns, pairedDevicesV119Columns, projectScopesV119Columns, setOwnerKeysColumns, skillLibraryEventsColumns, toolInputRulesColumns, toolkitAgentApprovalsColumns } from "./migration-v119-governance.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -298,6 +299,8 @@ const v115Expectation: SchemaExpectation = { ...v114Expectation, version: 115, t
 const v116Expectation: SchemaExpectation = { ...v115Expectation, version: 116, tables: [...v115Expectation.tables, { name: "projects", columns: [...projectsColumns] }, { name: "project_scopes", columns: [...projectScopesColumns] }, { name: "project_connection_choices", columns: [...projectChoicesColumns] }] };
 const v117Expectation: SchemaExpectation = { ...v116Expectation, version: 117, tables: [...v116Expectation.tables.map((table) => table.name === "built_tool_versions" ? { name: table.name, columns: [...builtToolVersionsColumnsV117] } : table), { name: "npm_packages", columns: [...npmPackagesColumns] }] };
 const v118Expectation: SchemaExpectation = { ...v117Expectation, version: 118, tables: [...v117Expectation.tables, ...([["team_members", teamMembersColumns], ["team_connection_owners", teamConnectionOwnersColumns], ["team_client_keys", teamClientKeysColumns], ["team_toolkits", teamToolkitsColumns], ["team_approval_rules", teamApprovalRulesColumns], ["team_approval_answers", teamApprovalAnswersColumns], ["team_trusted_owners", teamTrustedOwnersColumns], ["team_sets", teamSetsColumns], ["team_set_seen", teamSetSeenColumns]] as const).map(([name, columns]) => ({ name, columns: [...columns] }))] };
+const v119Replaced: Record<string, readonly string[]> = { paired_devices: pairedDevicesV119Columns, approval_answers: approvalAnswersV119Columns, project_scopes: projectScopesV119Columns };
+const v119Expectation: SchemaExpectation = { ...v118Expectation, version: 119, tables: [...v118Expectation.tables.map((table) => v119Replaced[table.name] === undefined ? table : { name: table.name, columns: [...v119Replaced[table.name]] }), { name: "tool_input_rules", columns: [...toolInputRulesColumns] }, { name: "toolkit_agent_approvals", columns: [...toolkitAgentApprovalsColumns] }, { name: "agent_feedback", columns: [...agentFeedbackColumns] }, { name: "skill_library_events", columns: [...skillLibraryEventsColumns] }, { name: "set_owner_keys", columns: [...setOwnerKeysColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -612,6 +615,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v116Expectation,
   v117Expectation,
   v118Expectation,
+  v119Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

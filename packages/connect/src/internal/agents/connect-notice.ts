@@ -16,7 +16,7 @@ const kindOrder = Object.keys(kinds) as ReachV1["kind"][];
 /** Claude Code keeps 2048 characters of server instructions in its older releases, 4096 in newer ones. */
 const budget = 2048;
 
-/** How to work, as the surface this harness sees has it: `full` lists every Connect tool, `code` only search, describe, execute, whoami and ask_to_connect. */
+/** How to work, as the surface this harness sees has it: `full` lists every Connect tool, `code` only search, describe, execute, whoami, ask_to_connect and feedback. */
 const howToWork = {
   full: "How to work: search first, describe a tool to read its input, then invoke it, or call several side by side. For work with many steps or many tool calls, execute runs one program that makes as many calls as the work needs in one run.",
   code: "How to work: search first, describe a tool to read its input, then do all tool work in one execute program: catalogue.invoke({ path, input }) calls a tool, and one program makes as many calls as the work needs, side by side with Promise.all. Connect's other tools run inside execute too, as catalogue.tool({ name, input }).",

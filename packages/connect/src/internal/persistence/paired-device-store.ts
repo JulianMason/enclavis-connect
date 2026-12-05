@@ -4,12 +4,17 @@ import { defaultToolkitId } from "../../contracts/types.js";
 import { inheritTrust } from "../trust/trust-settings.js";
 import { findLiveAttachment, insertStagedAttachment, nextAttachmentGeneration, releaseLiveAttachment, settleStagedAttachment } from "./attachment-store.js";
 import { projectionChanged } from "./projection-changes.js";
+import { memberOfAgent } from "./team-store.js";
 
 /*
  * A paired device is its own caller: an attachment row on the Toolkit a new harness gets,
  * named in plain words, that asks before any change or delete until the person says otherwise.
+ * A new device reaches read tools only; the owner can let it reach more.
  */
-export interface PairedDevice { readonly deviceId: string; readonly name: string; readonly publicKey: string; readonly pairedAt: string; readonly removedAt: string | undefined }
+export interface PairedDevice { readonly deviceId: string; readonly name: string; readonly publicKey: string; readonly pairedAt: string; readonly removedAt: string | undefined; readonly reach: DeviceReach }
+
+/** What a paired device may reach: read tools only, or what any harness on its Toolkit may. */
+export type DeviceReach = "reads" | "full";
 
 const marker = "device:paired";
 const version = "Paired device";
@@ -18,7 +23,7 @@ const absent = sha256("absent");
 
 export const isPairedDevice = (agentId: string | undefined): boolean => agentId !== undefined && /^device-[0-9a-f-]{36}$/.test(agentId);
 
-const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at) });
+const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at), reach: row.reach === "full" ? "full" : "reads" });
 
 export const listPairedDevices = (db: DatabaseSync): PairedDevice[] => db.prepare("SELECT * FROM paired_devices ORDER BY paired_at").all().map(rowOf);
 
@@ -34,6 +39,20 @@ export const pairedDeviceName = (db: DatabaseSync, agentId: string): string | un
   const key = /^key-([0-9a-f]{16})$/.exec(agentId)?.[1];
   const found = key === undefined ? undefined : db.prepare("SELECT k.label, d.name FROM team_client_keys k JOIN paired_devices d ON d.device_id = k.device_id WHERE k.key_id = ?").get(key) as { label: string; name: string } | undefined;
   return found === undefined ? undefined : `${found.label}, a key of ${found.name}`;
+};
+
+export const DEVICE_READS_ONLY = "This device reaches read tools only. The owner can let it reach more in Connect on the Mac.";
+
+/** A paired device, or a client key a member made on it, that the owner has not let reach more than reads. A device without its row is kept to reads too. */
+export const deviceReadsOnly = (db: DatabaseSync, agentId: string | undefined): boolean => {
+  const deviceId = agentId === undefined ? undefined : memberOfAgent(db, agentId);
+  return deviceId !== undefined && (db.prepare("SELECT reach FROM paired_devices WHERE device_id = ?").get(deviceId) as { reach: string } | undefined)?.reach !== "full";
+};
+
+export const setPairedDeviceReach = (db: DatabaseSync, deviceId: string, reach: DeviceReach): boolean => {
+  const changed = db.prepare("UPDATE paired_devices SET reach = ? WHERE device_id = ? AND removed_at IS NULL").run(reach, deviceId).changes === 1;
+  if (changed) projectionChanged(db);
+  return changed;
 };
 
 /** Inside the caller's transaction: an attached row for a device or a member's key, on the Toolkit it was given. */
@@ -54,10 +73,11 @@ const inTransaction = <T>(db: DatabaseSync, work: () => T): T => {
   try { const done = work(); db.exec("COMMIT"); projectionChanged(db); return done; } catch (error) { db.exec("ROLLBACK"); throw error; }
 };
 
+/** A new device reaches reads whatever its team role: the role governs team actions, the owner widens reach. */
 export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string, role?: "owner" | "admin" | "member"): string => {
   const deviceId = `device-${randomUUID()}`;
   return inTransaction(db, () => {
-    db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at) VALUES (?, ?, ?, ?)").run(deviceId, name, publicKey, at);
+    db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at, reach) VALUES (?, ?, ?, ?, 'reads')").run(deviceId, name, publicKey, at);
     if (role !== undefined) db.prepare("INSERT INTO team_members (device_id, role, joined_at) VALUES (?, ?, ?)").run(deviceId, role, at);
     attachCaller(db, deviceId, defaultToolkitId, at);
     return deviceId;
@@ -79,9 +99,21 @@ export const revokeClientKey = (db: DatabaseSync, keyId: string, at: string): bo
   return true;
 };
 
+/** Ends every client key a device made, when the device is removed or gets a new key. */
+const endClientKeys = (db: DatabaseSync, deviceId: string, at: string): void => {
+  for (const { key_id } of db.prepare("SELECT key_id FROM team_client_keys WHERE device_id = ? AND revoked_at IS NULL").all(deviceId) as { key_id: string }[]) revokeClientKey(db, key_id, at);
+};
+
 export const renamePairedDevice = (db: DatabaseSync, deviceId: string, name: string): boolean => {
   const changed = db.prepare("UPDATE paired_devices SET name = ? WHERE device_id = ? AND removed_at IS NULL").run(name, deviceId).changes === 1;
   if (changed) projectionChanged(db);
+  return changed;
+};
+
+/** Puts a new key on a device that stays paired, keeping its name, Toolkit, trust and reach. */
+export const rekeyPairedDevice = (db: DatabaseSync, deviceId: string, publicKey: string, at: string): boolean => {
+  const changed = db.prepare("UPDATE paired_devices SET public_key = ? WHERE device_id = ? AND removed_at IS NULL").run(publicKey, deviceId).changes === 1;
+  if (changed) { endClientKeys(db, deviceId, at); projectionChanged(db); }
   return changed;
 };
 
@@ -89,6 +121,7 @@ export const removePairedDevice = (db: DatabaseSync, deviceId: string, at: strin
   if (db.prepare("UPDATE paired_devices SET removed_at = ? WHERE device_id = ? AND removed_at IS NULL").run(at, deviceId).changes !== 1) return false;
   const live = findLiveAttachment(db, deviceId);
   if (live !== undefined) releaseLiveAttachment(db, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at);
+  endClientKeys(db, deviceId, at);
   projectionChanged(db);
   return true;
 };

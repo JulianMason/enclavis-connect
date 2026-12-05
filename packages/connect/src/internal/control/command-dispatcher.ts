@@ -18,6 +18,7 @@ import { handleWorkbenchFolder, handleWorkbenchOpen, handleWorkbenchUpdateApply,
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import { handleWorkspaces } from "./workspace-commands.js";
 import { handleReach, type Reach } from "./reach-commands.js";
+import { handleGovernance } from "./governance-commands.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
@@ -32,7 +33,7 @@ import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-cal
 import { dispatchProductControl } from "./product-control.js";
 import { changeControlApi, controlApiStatus, type ControlApiChangeV1 } from "./control-api-port.js";
 import { sendTelemetryTest, setTelemetrySetting, telemetryStatus, type TelemetrySettingV1 } from "../upstream/otlp-export.js";
-import { noteAnsweredFromNotification, rememberApproval, setAlwaysAllowed } from "../persistence/approval-rule-store.js";
+import { noteAnsweredVia, rememberApproval, setAlwaysAllowed } from "../persistence/approval-rule-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
 import { readNotices } from "./notice-commands.js";
@@ -129,7 +130,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
-    if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredFromNotification(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
+    if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredVia(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
     if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
     if (path === "/pause") return held === undefined ? unavailable("pause_unavailable") : held.pause((JSON.parse(raw) as { paused: boolean }).paused);
@@ -149,6 +150,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
     if (path.startsWith("/projects/")) return internal ? handleProjects(path, raw, database) : undefined;
+    if (path.startsWith("/governance/")) return internal ? handleGovernance(path, raw, database) : undefined;
     if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;
     if (path.startsWith("/hosted/")) return internal ? handleHosted(path, raw, { enclavis, database, status, run: (next, body) => execute(next, body, source, true, session) }) : undefined;
     if (path.startsWith("/devices/") || path.startsWith("/sets/") || path.startsWith("/team/")) return internal ? (reach === undefined ? unavailable("reach_unavailable") : handleReach(reach, path, raw, source)) : undefined;

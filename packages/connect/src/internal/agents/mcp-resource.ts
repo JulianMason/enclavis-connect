@@ -10,6 +10,7 @@ import { connectSkills, servedSkills } from "./mcp-skills.js";
 import { appDocument, appMeta, appMimeType, appNameOf, appUri, passTool, screenPass, showsApps } from "./mcp-app-screen.js";
 import { supportedProtocolVersions } from "../upstream/mcp-client.js";
 import { connectNotice, type ToolSurface } from "./connect-notice.js";
+import { DEVICE_READS_ONLY } from "../persistence/paired-device-store.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -189,7 +190,7 @@ const catalogueTools = [
   { name: "describe", description: "Read a tool's input shape before you call it. Pass its path from search, or paths to describe several at once. A path that is not there comes back with the closest paths. An address with the catalogueRevision from search also works.", inputSchema: { type: "object", properties: { path: { type: "string" }, paths: { type: "array", items: { type: "string" }, minItems: 1 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "invoke", description: "Call one tool. Pass its path from search and its input. Connect finds the tool when you call, and says plainly if it is gone. An address from search also works, with or without its catalogueRevision. When the person must approve the call, this waits for their answer; pass wait: false to get a requestId at once, then call resume with it. Send the same clientRequestId again only to retry this call in this session; new work needs a new one.", inputSchema: { type: "object", properties: { path: { type: "string" }, input: { type: "object" }, wait: { type: "boolean" }, clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "call", description: "Call several tools side by side. calls is a list of { path, input }. One failure does not stop the others, and each result says ok true or false. A call the person must approve comes back at once with a requestId for resume.", inputSchema: { type: "object", required: ["calls"], properties: { calls: { type: "array", minItems: 1, items: { type: "object", required: ["path"], properties: { path: { type: "string" }, input: { type: "object" } }, additionalProperties: false } } }, additionalProperties: false } },
-  { name: "resume", description: "Wait for the person's answer to an approval, then return the call's result. Pass the requestId from the paused call. Only the person decides, in Enclavis Connect; this never approves, denies or runs work again.", inputSchema: { type: "object", properties: { requestId: { type: "string", minLength: 64, maxLength: 64 }, invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
+  { name: "resume", description: "Wait for the person's answer to an approval, then return the call's result. Pass the requestId from the paused call. The person decides, in Enclavis Connect. Only where the person lets your Toolkit answer its own plain changes may you pass decision; anywhere else it is ignored and resume waits for the person.", inputSchema: { type: "object", properties: { requestId: { type: "string", minLength: 64, maxLength: 64 }, invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 }, decision: { type: "string", enum: ["approve", "deny"] } }, additionalProperties: false } },
   { name: "requests", description: "List your approval requests the person has not answered yet. Each lives 15 minutes unless the person chose otherwise; pass its requestId to resume.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "result", description: "Read the durable result of a paused call without waiting for a decision. Pass its requestId. Use resume to wait for the answer. This never approves, denies or runs work again.", inputSchema: { type: "object", properties: { requestId: { type: "string", minLength: 64, maxLength: 64 }, invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
   { name: "skills", description: "Read named guidance for Connect's catalogue, artifacts, and bounded composition tools, and the skills of the built tools you may call, named tool/skill, such as notes/use, and the person's own and installed skills, named own/<name> or installed/.... Without a name it lists them; pass a skill's name to read it, and file to read one of its bundled files, such as references/guide.md. This is read-only guidance; it cannot grant access or change Toolkit policy.", inputSchema: { type: "object", properties: { name: { type: "string" }, file: { type: "string" } }, additionalProperties: false } },
@@ -201,6 +202,7 @@ const catalogueTools = [
   { name: "events", description: "Hear signed events by webhook, the same as the MCP events/list, events/subscribe and events/unsubscribe methods. op list names the events you may hear and your subscriptions. op subscribe takes name (connect.event with arguments { tool?, event? } for built tool events, or a name from list such as connect.run.finished), url (https, or http on this Mac) and, if you like, secret (a whsec_ secret; else Connect makes one and shows it once) and ttlMs. Subscribe again before refreshBefore to keep it. Each delivery is a POST of { eventId, name, timestamp, data } signed with Standard Webhooks headers. op unsubscribe takes id, or the same name, arguments and url.", inputSchema: { type: "object", required: ["op"], properties: { op: { enum: ["list", "subscribe", "unsubscribe"] }, name: { type: "string" }, arguments: { type: "object" }, url: { type: "string" }, secret: { type: "string" }, ttlMs: { type: "integer", minimum: 60000 }, id: { type: "string" } }, additionalProperties: false } },
   { name: "whoami", description: "Say which harness you are in Enclavis Connect, whether you can call tools now or Connect is paused, and list each connection the owner gave you: its name, kind, health (ready, off, or needs the owner to sign in again) and what it lets you use. It reads only; it changes nothing and shows no secrets.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "ask_to_connect", description: "Ask the owner to connect a service you need, such as Linear. You get a link to give them; it shows that service in Enclavis Connect, and only they can connect it there. You cannot connect anything yourself. Call whoami once they say it is done.", inputSchema: { type: "object", required: ["service"], properties: { service: { type: "string", minLength: 1, maxLength: 64 } }, additionalProperties: false } },
+  { name: "feedback", description: "Tell the owner what went wrong or what you missed with one of their tools, skills or connections. kind is tool, skill or connection; about names it, such as its path; text says what happened, in at most 2000 characters. It is kept only on this Mac for the owner to read. It changes nothing and is never sent anywhere.", inputSchema: { type: "object", required: ["kind", "about", "text"], properties: { kind: { type: "string", enum: ["tool", "skill", "connection"] }, about: { type: "string", minLength: 1, maxLength: 200 }, text: { type: "string", minLength: 1, maxLength: 2000 } }, additionalProperties: false } },
   { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64. A file too large for one call goes in parts: send each part with stage: true, and uploadId from the first answer on every part after it; Connect holds the parts for 10 minutes after the last one. Then call without stage, with uploadId and sha256, the hex digest of the whole file, and a last part if any: Connect keeps the file only when it matches. One artifact, and all the parts you hold at once, may be at most 1 GiB.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" }, stage: { type: "boolean" }, uploadId: { type: "string" }, sha256: { type: "string", pattern: "^[0-9a-f]{64}$" } }, additionalProperties: false } },
   { name: "artifact_show", description: "Read an artifact through its authenticated localhost link.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_update", description: "Create the next immutable version of an artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
@@ -212,13 +214,15 @@ const catalogueTools = [
  * mode only for it. Every other Connect tool runs inside an execute program:
  * a tool call as catalogue.invoke, the rest as catalogue.tool({ name, input }).
  */
-const codeSurface: ReadonlySet<string> = new Set(["search", "describe", "execute", "whoami", "ask_to_connect"]);
+const codeSurface: ReadonlySet<string> = new Set(["search", "describe", "execute", "whoami", "ask_to_connect", "feedback"]);
 const runsAsInvoke: ReadonlySet<string> = new Set(["invoke", "call"]);
 const insideExecute = catalogueTools.filter((tool) => !codeSurface.has(tool.name) && !runsAsInvoke.has(tool.name));
 const hiddenHere = (name: string): string =>
   `${name} is not offered here. Do this work inside one execute program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
 const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool is replayable like invoke, and catalogue.tool({ name: "resume", input: { requestId } }) waits for the person's answer.`;
-const listed = (surface: ToolSurface, searchKinds: string) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name)))
+// A paired device the owner keeps to reads may not write, propose, subscribe or leave notes: these refuse it, and its list leaves them out.
+const notForReadsOnly: ReadonlySet<string> = new Set(["propose_tool", "tool_files", "save_tool", "propose_schedule", "events", "ask_to_connect", "feedback", "artifact_create", "artifact_update", "artifact_delete"]);
+const listed = (surface: ToolSurface, searchKinds: string, readsOnly = false) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name))).filter((tool) => !readsOnly || !notForReadsOnly.has(tool.name))
   .map((tool) => tool.name === "search" ? { ...tool, description: `${surface === "code" ? tool.description.replace("that describe, invoke and call take.", "that describe and catalogue.invoke inside execute take.") : tool.description} ${searchKinds}` }
     : surface === "code" && tool.name === "execute" ? { ...tool, description: `${tool.description} ${codeExecute}` } : tool);
 
@@ -301,7 +305,7 @@ const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { rea
  */
 // "program" is a call from inside an execute program of a harness on the code surface: it sees that surface's words and may reach every tool.
 // `listing` is a harness that asked, with ?tools=listed on its address, for each tool it may call listed as its own MCP tool.
-export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, asking: ToolSurface | "program" = "full", listing = false): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1, decision?: "approve" | "deny") => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, asking: ToolSurface | "program" = "full", listing = false): Promise<McpAnswer> => {
   const surface: ToolSurface = asking === "program" ? "code" : asking;
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
@@ -361,6 +365,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
 
   // Events as Executor's MCP server answers them: webhook delivery only, no replay cursor.
   if (method === "events/list" || method === "events/subscribe" || method === "events/unsubscribe") {
+    if (catalogue.readsOnly?.(attachmentId) === true) return error(id, -32003, DEVICE_READS_ONLY);
     if (catalogue.events === undefined) return error(id, -32601, "This Connect has no events.");
     const delivery = asRecord(params.delivery) ?? {};
     if (method === "events/subscribe" && delivery.mode !== "webhook") return error(id, -32602, "Connect delivers events by webhook only.");
@@ -371,7 +376,8 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
 
   if (method === "tools/list") {
     const { searchKinds } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface);
-    if (!listing) return result(id, { tools: listed(surface, searchKinds), nextCursor: undefined });
+    const readsOnly = catalogue.readsOnly?.(attachmentId) === true;
+    if (!listing) return result(id, { tools: listed(surface, searchKinds, readsOnly), nextCursor: undefined });
     // Connect's own tools on the first page, then each tool this harness may call, a page of search at a time.
     if (params.cursor !== undefined && typeof params.cursor !== "string") return error(id, -32602, "The cursor must be the one Connect gave.");
     const page = await catalogue.search({ attachmentId, resourceKind: "tool", ...(typeof params.cursor === "string" ? { cursor: params.cursor } : {}) });
@@ -383,7 +389,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
       const screen = screens.find((each) => each.connectionId === item.address.connectionId && ownsKey(each.name, item.address.operationKey));
       return [{ name: item.path!, title: described.label, description: described.description, inputSchema: described.inputSchema.type === "object" ? described.inputSchema : { type: "object" }, ...(screen === undefined ? {} : { _meta: { ui: { resourceUri: appUri(screen.name) } } }) }];
     }));
-    return result(id, { tools: [...(params.cursor === undefined ? [...listed(surface, searchKinds), ...(screens.length === 0 ? [] : [screenData])] : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
+    return result(id, { tools: [...(params.cursor === undefined ? [...listed(surface, searchKinds, readsOnly), ...(screens.length === 0 ? [] : [screenData])] : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
   }
 
   // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
@@ -460,6 +466,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     }
     const arguments_ = withoutEmptyOptionals(asked, given);
     if (asking === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked));
+    if (notForReadsOnly.has(asked) && catalogue.readsOnly?.(attachmentId) === true) return toolTrouble(id, DEVICE_READS_ONLY);
     if (asked.startsWith("artifact_")) {
       const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;
       const bytes = artifactBytes(arguments_);
@@ -497,8 +504,9 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
       const invocationId = arguments_.requestId ?? arguments_.invocationId;
       const continuationId = arguments_.continuationId;
       if (typeof invocationId !== "string" || !/^[0-9a-f]{64}$/.test(invocationId) || (continuationId !== undefined && (typeof continuationId !== "string" || !/^[0-9a-f]{64}$/.test(continuationId)))) return error(id, -32602, `${asked} needs the requestId from the paused call.`);
+      const decision = asked === "resume" && (arguments_.decision === "approve" || arguments_.decision === "deny") ? arguments_.decision : undefined;
       const read = await catalogue.result(invocationId, continuationId, attachmentId);
-      const { ok, ...shownValue } = await shown(asked === "resume" ? await waitForOwner(read) : read, "Tool");
+      const { ok, ...shownValue } = await shown(asked === "resume" ? await waitForOwner(read, decision) : read, "Tool");
       return content(id, shownValue, ok !== true);
     }
     if (asked === "requests") return content(id, { schema: "ApprovalRequestsV1", requests: await catalogue.requests?.(attachmentId) ?? [] });
@@ -588,7 +596,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
  * the person the same way. A tool call runs as catalogue.invoke instead, so it
  * stays a child of the program it belongs to.
  */
-export const answerInsideExecute = async (catalogue: Catalogue, artifacts: ArtifactStore | undefined, attachmentId: string, asked: unknown, budgetMs: number, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1>): Promise<unknown> => {
+export const answerInsideExecute = async (catalogue: Catalogue, artifacts: ArtifactStore | undefined, attachmentId: string, asked: unknown, budgetMs: number, waitForOwner: (outcome: InvocationOutcomeV1, decision?: "approve" | "deny") => Promise<InvocationOutcomeV1>): Promise<unknown> => {
   const refusal = (text: string): Error => Object.assign(new Error(text), { name: "ConnectRefusal" });
   const given = asRecord(asked);
   const name = given?.name;

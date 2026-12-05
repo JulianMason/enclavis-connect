@@ -5,6 +5,7 @@ import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
+import { availableIn, projectLabel, projectRefusal } from "../persistence/project-store.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
 import { DialectRefusal, takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
 import type { WireObject } from "./wire-value.js";
@@ -171,6 +172,14 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       send(response, 404, failure("No connected model of that name.", "unknown_model"));
       return;
     }
+    // A project only narrows: the owner's own route, and each model connection behind it, may be kept to named projects.
+    const projectId = principal.kind === "grant" ? principal.projectId : undefined;
+    const here = (target: { readonly connectionId: string }): boolean => availableIn(database, "model_connection", target.connectionId, projectId);
+    const routeHere = route === undefined || route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId);
+    if (!routeHere || (counted ? !here(connection!) : !route!.targets.some(here))) {
+      send(response, 403, failure(projectRefusal(database, projectId), "project_scope"));
+      return;
+    }
     // A native Gemini call to a model no Gemini connection serves is asked as Chat and answered as Gemini.
     const geminiServes = (targets: readonly { readonly connectionId: string }[]): boolean => targets.some((target) =>
       listModelConnections(database).some((row) => row.connectionId === target.connectionId && row.wireProfile === "gemini_api"));
@@ -229,7 +238,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           }),
           inputDigest: createHash("sha256").update(JSON.stringify(asked)).update(admitted.form?.bytes ?? "").digest("hex"),
           requestInline: null,
-          policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }),
+          policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow", ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }) }),
         },
         modelId: model,
         routeId: route!.routeId,
@@ -237,6 +246,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         attachmentId,
         attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
         affinityKey: affinityKey ?? session.key,
+        allowsTarget: here,
         transport: (lease, output) => withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
           observedFailure = undefined;
@@ -476,7 +486,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         send(response, 403, failure(closedSignIn, "sign_in_unavailable"));
       } else if (outcome.status === "failed" && !response.headersSent) {
         const settled = currentModelAttempt(database, outcome.invocationId);
-        const rest = settled?.providerStatus === undefined || settled.providerStatus === 429 ? soonestRest(route!.targets) : undefined;
+        const rest = settled?.providerStatus === undefined || settled.providerStatus === 429 ? soonestRest(route!.targets.filter(here)) : undefined;
         // Every connection for the model is held, from before this call or by it: one answer says why and the earliest time to try again.
         const held = settled === undefined || settled.providerStatus === 429 ? rest : undefined;
         const status = settled?.providerStatus ?? (held !== undefined && held.reason !== "provider_unavailable" ? 429 : 503);

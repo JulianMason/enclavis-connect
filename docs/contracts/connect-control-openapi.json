@@ -454,6 +454,15 @@
                     "$ref": "#/components/schemas/devices.remove.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.reach.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/devices.rotate.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/sets.rotate_owner.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/devices.relay.commit"
                   },
                   {
@@ -473,6 +482,24 @@
                   },
                   {
                     "$ref": "#/components/schemas/sets.import.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/input_rules.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/input_rules.change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/feedback.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/feedback.change.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agent_approvals.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agent_approvals.change.commit"
                   },
                   {
                     "$ref": "#/components/schemas/discover"
@@ -1271,7 +1298,9 @@
                 "enum": [
                   "connection",
                   "skill",
-                  "built_tool"
+                  "built_tool",
+                  "model_connection",
+                  "model_route"
                 ]
               },
               "item": {
@@ -1581,6 +1610,7 @@
             "enum": [
               "revoke",
               "make",
+              "rotate",
               "link_command",
               "allow_sign_in",
               "deny_sign_in"
@@ -1604,6 +1634,9 @@
           },
           "tokenId": {
             "type": "string"
+          },
+          "overlapMs": {
+            "type": "number"
           },
           "requestId": {
             "type": "string"
@@ -5597,7 +5630,7 @@
         },
         "x-connect-effect": "owner.command",
         "x-connect-owner": "BuiltTools",
-        "x-connect-window-only": "For everything but revoke."
+        "x-connect-window-only": "For everything but revoke. A rotated token is shown only there."
       },
       "schedules.change.commit": {
         "type": "object",
@@ -9447,6 +9480,137 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Reach"
       },
+      "devices.reach.commit": {
+        "type": "object",
+        "title": "devices.reach commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.reach"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "deviceId",
+              "reach"
+            ],
+            "properties": {
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "reach": {
+                "enum": [
+                  "reads",
+                  "full"
+                ]
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "deviceId": "device",
+                "reach": "reads"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "To let a device reach more than read tools."
+      },
+      "devices.rotate.commit": {
+        "type": "object",
+        "title": "devices.rotate commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.rotate"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "deviceId"
+            ],
+            "properties": {
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "deviceId": "device"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
+      "sets.rotate_owner.commit": {
+        "type": "object",
+        "title": "sets.rotate_owner commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "sets.rotate_owner"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {},
+            "title": "ReachActionV1",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "SharedSets"
+      },
       "devices.relay.commit": {
         "type": "object",
         "title": "devices.relay commit",
@@ -9800,6 +9964,298 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "SharedSets"
       },
+      "input_rules.read.query": {
+        "type": "object",
+        "title": "input_rules.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "input_rules.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "GovernanceActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "input_rules.change.commit": {
+        "type": "object",
+        "title": "input_rules.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "input_rules.change"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "connectionId",
+                  "operationKey",
+                  "field",
+                  "kind",
+                  "value"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "add"
+                  },
+                  "connectionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "operationKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "field": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300,
+                    "description": "Dot separated path to the input field."
+                  },
+                  "kind": {
+                    "enum": [
+                      "allow_match",
+                      "ask_above",
+                      "block_value"
+                    ]
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300,
+                    "description": "The pattern, the number or the value."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "ruleId"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "remove"
+                  },
+                  "ruleId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              }
+            ],
+            "title": "GovernanceActionV1",
+            "examples": [
+              {
+                "op": "add",
+                "connectionId": "connection",
+                "operationKey": "tool",
+                "field": "amount",
+                "kind": "ask_above",
+                "value": "100"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust",
+        "x-connect-window-only": "For an allow rule, and for removing an ask or block rule."
+      },
+      "feedback.read.query": {
+        "type": "object",
+        "title": "feedback.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "feedback.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "GovernanceActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "feedback.change.commit": {
+        "type": "object",
+        "title": "feedback.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "feedback.change"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "feedbackId": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "One note. Leave it out to remove every note."
+              }
+            },
+            "title": "GovernanceActionV1",
+            "examples": [
+              {
+                "feedbackId": 1
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust"
+      },
+      "agent_approvals.read.query": {
+        "type": "object",
+        "title": "agent_approvals.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "agent_approvals.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "GovernanceActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "agent_approvals.change.commit": {
+        "type": "object",
+        "title": "agent_approvals.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "agent_approvals.change"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "toolkitId",
+              "on"
+            ],
+            "properties": {
+              "toolkitId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "title": "GovernanceActionV1",
+            "examples": [
+              {
+                "toolkitId": "toolkit",
+                "on": true
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust",
+        "x-connect-window-only": "To turn it on."
+      },
       "discover": {
         "type": "object",
         "title": "discover",
@@ -9939,13 +10395,22 @@
               "devices.pair",
               "devices.rename",
               "devices.remove",
+              "devices.reach",
+              "devices.rotate",
+              "sets.rotate_owner",
               "devices.relay",
               "team.read",
               "team.change",
               "sets.read",
               "sets.export",
               "sets.preview",
-              "sets.import"
+              "sets.import",
+              "input_rules.read",
+              "input_rules.change",
+              "feedback.read",
+              "feedback.change",
+              "agent_approvals.read",
+              "agent_approvals.change"
             ]
           }
         }

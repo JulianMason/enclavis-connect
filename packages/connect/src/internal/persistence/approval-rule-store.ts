@@ -34,9 +34,9 @@ export const setAlwaysAllowed = (db: DatabaseSync, agentId: string, connectionId
   for (const name of new Set(names)) db.prepare("INSERT INTO approval_rules (rule_id, agent_id, connection_id, operation_key, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING").run(randomUUID(), agentId, connectionId, name, at);
 };
 
-/** Notes that the person answered this waiting call from a macOS notification. A call that no longer waits keeps what it had. */
-export const noteAnsweredFromNotification = (db: DatabaseSync, invocationId: string, at: string): void => {
-  db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, 'notification', ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(at, invocationId);
+/** Notes where this waiting call was answered outside the Connect window: a macOS notification, the harness's own prompt, or its model. A call that no longer waits keeps what it had. */
+export const noteAnsweredVia = (db: DatabaseSync, invocationId: string, at: string, via: "notification" | "harness" | "model" = "notification"): void => {
+  db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, ?, ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(via, at, invocationId);
 };
 
 /** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended, and is removed here. */

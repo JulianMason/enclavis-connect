@@ -11,12 +11,15 @@ const approvalWords: Record<NonNullable<ToolCallLogEntryV1["approval"]>["status"
   pending: "approval pending", approved: "approved by you", denied: "denied by you", not_answered: "approval not answered",
 };
 
+/* An answer the owner let a harness give is never shown as the owner's own. */
+const answeredWhere = { harness: "in the harness's own prompt", model: "by the harness's model" } as const;
+
 const line = (entry: ToolCallLogEntryV1): string => {
   const at = entry.occurredAt.replace("T", " ").slice(0, 19);
   const parts = [at, entry.agent.label, toolCallName(entry.tool), entry.account?.label ?? "no account", outcomeWords[entry.outcome]];
   if (entry.project !== undefined) parts.push(`in project ${entry.project}`);
   if (entry.durationMs !== undefined) parts.push(`${entry.durationMs} ms`);
-  if (entry.approval !== undefined) parts.push(`${approvalWords[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : ""}`);
+  if (entry.approval !== undefined) parts.push(entry.approval.via === "harness" || entry.approval.via === "model" ? `${entry.approval.status} ${answeredWhere[entry.approval.via]}` : `${approvalWords[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : ""}`);
   if (entry.failure !== undefined) parts.push(entry.failure.message);
   return `${entry.parentInvocationId === undefined ? "" : "  inside code: "}${parts.join("  |  ")}`;
 };

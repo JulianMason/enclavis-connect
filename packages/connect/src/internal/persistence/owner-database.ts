@@ -121,6 +121,11 @@ export const plannedTableNames = [
   "team_trusted_owners",
   "team_sets",
   "team_set_seen",
+  "tool_input_rules",
+  "toolkit_agent_approvals",
+  "agent_feedback",
+  "skill_library_events",
+  "set_owner_keys",
 ] as const;
 
 export const dataDirectory = (): string =>

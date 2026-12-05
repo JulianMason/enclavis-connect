@@ -75,7 +75,7 @@ export const handleSkills = async (path: string, raw: string, database: Database
           : change.op === "remove_source" ? removeSkillSource(database, change.sourceId, change.removeLiveSkills, at)
             : change.op === "make_live" ? makeSkillLive(database, change.skillId, change.digest, at)
               : change.op === "decline" ? declineSkillUpdate(database, change.skillId, at)
-                : change.op === "delete" ? deleteSkill(database, change.skillId)
+                : change.op === "delete" ? deleteSkill(database, change.skillId, at)
                   : change.op === "create" ? createOwnSkill(database, change.name, change.text, at)
                     : change.op === "edit" ? editSkill(database, change.skillId, change.text, at)
                       : rollBackSkill(database, change.skillId, change.revision, change.digest, at);

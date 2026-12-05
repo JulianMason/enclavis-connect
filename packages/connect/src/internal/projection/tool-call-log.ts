@@ -11,7 +11,7 @@ import { webhookActivity } from "./webhook-activity.js";
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
   readonly failure_reason: string | null; readonly failure_message: string | null; readonly effect_reason: string | null; readonly continuation_kind: "approval" | "authorization" | null;
-  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null; readonly policy_context: string;
+  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | "harness" | "model" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null; readonly policy_context: string;
 };
 /** The project a call was made in, by the name it had then, from the call's own ledger row. */
 const projectNamed = (context: string): string | undefined => { try { const name = (JSON.parse(context) as { projectName?: unknown }).projectName; return typeof name === "string" ? name : undefined; } catch { return undefined; } };

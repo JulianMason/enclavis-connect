@@ -279,11 +279,18 @@ export const createTeam = ({ database, link, connections, grants, resume, dataDi
       need("admin");
       let bundle: ReturnType<typeof verifySharedSet>;
       try { bundle = verifySharedSet(input.bundle); } catch (error) { if (error instanceof SharedSetRefused) return refuse(error.message); throw error; }
-      if (database.prepare("SELECT 1 FROM team_trusted_owners WHERE owner_key = ?").get(bundle.owner) === undefined) refuse(`The team does not trust the owner of this set, ${fingerprintOf(bundle.owner)}. The team owner adds them first.`);
+      // A trusted owner who moved keys with handovers the set carries, each signed by the key before it, stays trusted.
+      // Trust moves to the new key, so a set signed by the old key, or a second handover from it, is refused from now on.
+      const chain = [bundle.firstOwner ?? bundle.owner, ...(bundle.handovers ?? []).map((step) => step.owner)];
+      const trusted = chain.filter((key) => database.prepare("SELECT 1 FROM team_trusted_owners WHERE owner_key = ?").get(key) !== undefined).pop() ?? refuse(`The team does not trust the owner of this set, ${fingerprintOf(bundle.owner)}. The team owner adds them first.`);
       const stored = database.prepare("SELECT revision FROM team_sets WHERE set_id = ?").get(bundle.setId) as { revision: number } | undefined;
       if (stored !== undefined && Number(stored.revision) >= bundle.revision) refuse(`The team already has revision ${stored.revision} of this set. Publish a newer one.`);
       const json = JSON.stringify(bundle);
       if (Buffer.byteLength(json) > 1_048_576) refuse("This set is larger than 1 MiB.");
+      if (trusted !== bundle.owner) {
+        database.prepare("UPDATE team_trusted_owners SET owner_key = ? WHERE owner_key = ?").run(bundle.owner, trusted);
+        database.prepare("UPDATE team_sets SET owner_key = ? WHERE owner_key = ?").run(bundle.owner, trusted);
+      }
       database.prepare("INSERT INTO team_sets (set_id, owner_key, revision, bundle_json, published_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (set_id) DO UPDATE SET revision = excluded.revision, bundle_json = excluded.bundle_json, published_at = excluded.published_at, revoked_at = NULL").run(bundle.setId, bundle.owner, bundle.revision, json, new Date().toISOString());
       return { schema: "TeamChangedV1", done: `Revision ${bundle.revision} of ${bundle.name} was published to the team.`, setId: bundle.setId };
     }

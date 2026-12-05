@@ -22,7 +22,7 @@ export const harnessTokens = (database: DatabaseSync, agentId: string): HarnessT
     .map((row) => ({ tokenId: row.token_id, name: row.name, createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at }));
 
 /** Makes a token for an attached harness, its lifetime capped by that harness's Trust setting. No lifetime means until revoked, and only when Trust sets no cap. */
-export const makeHarnessToken = (database: DatabaseSync, agentId: string, name: string, lifetimeMs: number | null): { readonly token: string; readonly made: HarnessTokenV1 } | { readonly refused: string } => {
+export const makeHarnessToken = (database: DatabaseSync, agentId: string, name: string, lifetimeMs: number | null, replacing?: string): { readonly token: string; readonly made: HarnessTokenV1 } | { readonly refused: string } => {
   const named = name.trim();
   if (named.length < 1 || named.length > 80) return { refused: "Give the token a name of 1 to 80 characters." };
   if (findLiveAttachment(database, agentId) === undefined) return { refused: "Attach this harness before you make a token for it." };
@@ -30,7 +30,7 @@ export const makeHarnessToken = (database: DatabaseSync, agentId: string, name: 
   if (lifetimeMs !== null && (!Number.isSafeInteger(lifetimeMs) || lifetimeMs < 60_000)) return { refused: "A token lasts at least one minute." };
   if (lifetimeMs === null && cap !== undefined) return { refused: "Permissions cap how long this harness's tokens last. Pick a lifetime." };
   if (lifetimeMs !== null && cap !== undefined && lifetimeMs > cap) return { refused: "Permissions cap how long this harness's tokens last. Pick a shorter lifetime." };
-  if ((database.prepare(`SELECT COUNT(*) AS count FROM harness_tokens WHERE agent_id = ? AND ${live}`).get(agentId, new Date().toISOString()) as { count: number }).count >= 20) return { refused: "This harness has 20 tokens. Revoke one first." };
+  if ((database.prepare(`SELECT COUNT(*) AS count FROM harness_tokens WHERE agent_id = ? AND token_id IS NOT ? AND ${live}`).get(agentId, replacing ?? null, new Date().toISOString()) as { count: number }).count >= 20) return { refused: "This harness has 20 tokens. Revoke one first." };
   const token = `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
   const now = Date.now();
   const made: HarnessTokenV1 = { tokenId: randomUUID(), name: named, createdAt: new Date(now).toISOString(), expiresAt: lifetimeMs === null ? null : new Date(now + lifetimeMs).toISOString(), lastUsedAt: null };
@@ -40,6 +40,26 @@ export const makeHarnessToken = (database: DatabaseSync, agentId: string, name: 
 
 export const revokeHarnessToken = (database: DatabaseSync, agentId: string, tokenId: string): boolean =>
   database.prepare("UPDATE harness_tokens SET revoked_at = ? WHERE token_id = ? AND agent_id = ? AND revoked_at IS NULL").run(new Date().toISOString(), tokenId, agentId).changes === 1;
+
+/**
+ * A new token in place of a live one, with its name and lifetime. The old one ends now, or after
+ * the overlap the owner picks, at most an hour, so a program can move to the new one first.
+ */
+export const rotateHarnessToken = (database: DatabaseSync, agentId: string, tokenId: string, overlapMs: number): { readonly token: string; readonly made: HarnessTokenV1; readonly oldEndsAt: string } | { readonly refused: string } => {
+  if (!Number.isSafeInteger(overlapMs) || overlapMs < 0 || overlapMs > 3_600_000) return { refused: "Keep the old token for at most one hour." };
+  const now = Date.now();
+  const old = database.prepare(`SELECT name, created_at, expires_at FROM harness_tokens WHERE token_id = ? AND agent_id = ? AND ${live}`).get(tokenId, agentId, new Date(now).toISOString()) as { name: string; created_at: string; expires_at: string | null } | undefined;
+  if (old === undefined) return { refused: "That token has ended, or is not this harness's. Make a new one." };
+  const ends = new Date(old.expires_at === null ? now + overlapMs : Math.min(now + overlapMs, Date.parse(old.expires_at))).toISOString();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const made = makeHarnessToken(database, agentId, old.name, old.expires_at === null ? null : Date.parse(old.expires_at) - Date.parse(old.created_at), tokenId);
+    if ("refused" in made) { database.exec("ROLLBACK"); return made; }
+    database.prepare(overlapMs === 0 ? "UPDATE harness_tokens SET revoked_at = ? WHERE token_id = ?" : "UPDATE harness_tokens SET expires_at = ? WHERE token_id = ?").run(ends, tokenId);
+    database.exec("COMMIT");
+    return { ...made, oldEndsAt: ends };
+  } catch (error) { database.exec("ROLLBACK"); throw error; }
+};
 
 /** The harness a presented token stands for while it is live, and its id. */
 export const resolveHarnessToken = (database: DatabaseSync, token: string | undefined): { readonly tokenId: string; readonly agentId: string; readonly expiresAt: string | null } | undefined => {

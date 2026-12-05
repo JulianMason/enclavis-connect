@@ -29,7 +29,9 @@ interface SetToolkitRule { readonly ruleId: string; readonly position: number; r
 interface SetToolkit { readonly slug: string; readonly label: string; readonly defaultAction: ToolkitPolicyActionV1; readonly capabilities: readonly ToolkitCapabilityV1[]; readonly rules: readonly SetToolkitRule[] }
 interface SetRoute { readonly label: string; readonly modelId: string; readonly targets: readonly { readonly ref: string; readonly upstreamModelId: string }[]; readonly policy: ModelRoutePolicyV1 }
 interface SetItems { readonly toolSources: readonly SetToolSource[]; readonly modelConnections: readonly SetModelConnection[]; readonly builtTools: readonly SetBuiltTool[]; readonly skills: readonly SetSkill[]; readonly toolkits: readonly SetToolkit[]; readonly routes: readonly SetRoute[] }
-export interface SharedSetV1 { readonly schema: "ConnectSharedSetV1"; readonly setId: string; readonly name: string; readonly revision: number; readonly owner: string; readonly createdAt: string; readonly items: SetItems; readonly signature: string }
+/** A set signed after the owner changed keys names the first key and each signed handover from it, so importers can follow. */
+interface Handover { readonly owner: string; readonly signature: string }
+export interface SharedSetV1 { readonly schema: "ConnectSharedSetV1"; readonly setId: string; readonly name: string; readonly revision: number; readonly owner: string; readonly firstOwner?: string; readonly handovers?: readonly Handover[]; readonly createdAt: string; readonly items: SetItems; readonly signature: string }
 
 type Kind = keyof SetItems;
 const kinds: readonly Kind[] = ["toolSources", "modelConnections", "builtTools", "skills", "toolkits", "routes"];
@@ -48,13 +50,18 @@ const safePath = (path: string): boolean => path.length > 0 && path.length <= 51
 
 /* The owner key is an Ed25519 key derived from the one reach root, so it lives and dies with that keychain entry. */
 const pkcs8Prefix = Buffer.from("302e020100300506032b657004220420", "hex");
-const ownerKeyOf = (root: Buffer): { readonly privateKey: KeyObject; readonly owner: string } => {
-  const privateKey = createPrivateKey({ key: Buffer.concat([pkcs8Prefix, derive(root, "enclavis shared sets owner")]), format: "der", type: "pkcs8" });
+const ownerKeyOf = (root: Buffer, generation = 1): { readonly privateKey: KeyObject; readonly owner: string } => {
+  const privateKey = createPrivateKey({ key: Buffer.concat([pkcs8Prefix, derive(root, generation === 1 ? "enclavis shared sets owner" : `enclavis shared sets owner ${generation}`)]), format: "der", type: "pkcs8" });
   return { privateKey, owner: String(createPublicKey(privateKey).export({ format: "jwk" }).x) };
 };
 /** The owner key as a person compares it: 16 hex digits in groups of four. */
 export const fingerprintOf = (owner: string): string => sha(Buffer.from(owner, "base64url")).slice(0, 16).match(/.{4}/g)!.join(" ");
-const signedPart = (bundle: Omit<SharedSetV1, "signature">): Buffer => Buffer.from(canonicalJson({ schema: bundle.schema, setId: bundle.setId, name: bundle.name, revision: bundle.revision, owner: bundle.owner, createdAt: bundle.createdAt, items: bundle.items }) ?? refuse("This set cannot be written."));
+const signedPart = (bundle: Omit<SharedSetV1, "signature">): Buffer => Buffer.from(canonicalJson({ schema: bundle.schema, setId: bundle.setId, name: bundle.name, revision: bundle.revision, owner: bundle.owner, ...(bundle.handovers === undefined ? {} : { firstOwner: bundle.firstOwner, handovers: bundle.handovers }), createdAt: bundle.createdAt, items: bundle.items }) ?? refuse("This set cannot be written."));
+const handoverText = (from: string, to: string): Buffer => Buffer.from(`enclavis shared sets handover ${from} ${to}`);
+const signedBy = (owner: string, data: Buffer, signature: string): boolean => {
+  try { return verify(null, data, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: owner }, format: "jwk" }), Buffer.from(signature, "base64url")); } catch { return false; }
+};
+const ownerKey = /^[A-Za-z0-9_-]{43}$/;
 
 /** A tool source address with any user name, password or query taken out, since a key can hide there. */
 const withoutSecrets = (source: string): string => {
@@ -69,13 +76,19 @@ export const verifySharedSet = (value: unknown): SharedSetV1 => {
   const bundle = value as SharedSetV1;
   const ok = typeof value === "object" && value !== null && bundle.schema === "ConnectSharedSetV1" && typeof bundle.setId === "string" && /^[0-9a-f]{32}$/.test(bundle.setId)
     && typeof bundle.name === "string" && bundle.name.length >= 1 && bundle.name.length <= 120 && Number.isSafeInteger(bundle.revision) && bundle.revision >= 1
-    && typeof bundle.owner === "string" && /^[A-Za-z0-9_-]{43}$/.test(bundle.owner) && typeof bundle.signature === "string" && typeof bundle.createdAt === "string"
+    && typeof bundle.owner === "string" && ownerKey.test(bundle.owner) && typeof bundle.signature === "string" && typeof bundle.createdAt === "string"
+    && (bundle.handovers === undefined ? bundle.firstOwner === undefined : typeof bundle.firstOwner === "string" && ownerKey.test(bundle.firstOwner) && Array.isArray(bundle.handovers) && bundle.handovers.length > 0 && bundle.handovers.every((step) => typeof step === "object" && step !== null && typeof step.owner === "string" && ownerKey.test(step.owner) && typeof step.signature === "string"))
     && typeof bundle.items === "object" && bundle.items !== null && kinds.every((kind) => Array.isArray(bundle.items[kind]) && bundle.items[kind].every((item) => typeof item === "object" && item !== null));
   if (!ok) refuse("This is not a shared set.");
-  let good = false;
-  try { good = verify(null, signedPart(bundle), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: bundle.owner }, format: "jwk" }), Buffer.from(bundle.signature, "base64url")); } catch { good = false; }
-  if (!good) refuse("This set was changed after its owner signed it. It was not imported.");
-  if (bundle.setId !== sha(`${bundle.owner} ${bundle.name}`).slice(0, 32)) refuse("This set was changed after its owner signed it. It was not imported.");
+  if (!signedBy(bundle.owner, signedPart(bundle), bundle.signature)) refuse("This set was changed after its owner signed it. It was not imported.");
+  // Each key change is signed by the key before it, from the first key to the one that signed the set.
+  let previous = bundle.firstOwner ?? bundle.owner;
+  for (const step of bundle.handovers ?? []) {
+    if (!signedBy(previous, handoverText(previous, step.owner), step.signature)) refuse("The owner's key change in this set was not signed by the key before it. It was not imported.");
+    previous = step.owner;
+  }
+  if (previous !== bundle.owner) refuse("The owner's key change in this set was not signed by the key before it. It was not imported.");
+  if (bundle.setId !== sha(`${bundle.firstOwner ?? bundle.owner} ${bundle.name}`).slice(0, 32)) refuse("This set was changed after its owner signed it. It was not imported.");
   for (const skill of bundle.items.skills) if (typeof skill.name !== "string" || !skillName.test(skill.name) || typeof skill.files !== "object" || skill.files === null || !Object.keys(skill.files).every(safePath) || !Object.values(skill.files).every((bytes) => typeof bytes === "string")) refuse("A skill in this set has a file Connect will not write.");
   for (const tool of bundle.items.builtTools) if (typeof tool.name !== "string" || typeof tool.source !== "string" || !Array.isArray(tool.connections) || !Array.isArray(tool.hosts)) refuse("A built tool in this set is not complete.");
   return bundle;
@@ -90,6 +103,8 @@ const importedSet = (db: DatabaseSync, setId: string): Imported | undefined => {
 export interface SharedSetPlanV1 {
   readonly schema: "SharedSetPlanV1";
   readonly setId: string; readonly name: string; readonly revision: number; readonly owner: string; readonly previousRevision: number | undefined;
+  /** Said when the owner moved to a new key since the last import, with a handover the old key signed. */
+  readonly keyChange: string | undefined;
   /** What differs from the last import of this set. A first import lists everything as added. */
   readonly difference: { readonly [kind: string]: { readonly added: readonly string[]; readonly changed: readonly string[]; readonly removed: readonly string[]; readonly same: readonly string[] } };
   /** Each step the import takes, in plain words, and the ones that wait for the person. */
@@ -98,7 +113,9 @@ export interface SharedSetPlanV1 {
 }
 
 export interface SharedSets {
-  /** owner is the fingerprint a person reads aloud; ownerKey is the key a team owner trusts. */
+  /** A new owner key, with a handover the current key signs, so sets signed from now on still import over earlier ones. */
+  rotateOwner(): Promise<{ readonly owner: string; readonly previous: string }>;
+  /** owner is the fingerprint a person reads aloud; ownerKey is the current key a team owner trusts. */
   read(): Promise<{ readonly owner: string; readonly ownerKey: string; readonly imported: readonly { readonly setId: string; readonly name: string; readonly revision: number; readonly owner: string; readonly importedAt: string }[] }>;
   export(name: string): Promise<SharedSetV1>;
   preview(bundle: unknown): Promise<SharedSetPlanV1>;
@@ -127,7 +144,7 @@ export const createSharedSets = ({ database, root, connections, packages, toolki
   const plan = async (value: unknown): Promise<{ readonly bundle: SharedSetV1; readonly plan: SharedSetPlanV1 }> => {
     const bundle = verifySharedSet(value);
     const before = importedSet(database, bundle.setId);
-    if (before !== undefined && before.owner !== bundle.owner) refuse("This set was signed by a different owner than the one you imported before. It was not imported.");
+    if (before !== undefined && before.owner !== bundle.owner && bundle.firstOwner !== before.owner && !(bundle.handovers ?? []).some((step) => step.owner === before.owner)) refuse("This set was signed by a different owner than the one you imported before. It was not imported.");
     if (before !== undefined && bundle.revision < before.revision) refuse("This set is older than the one you imported before.");
     const difference: Record<string, { added: string[]; changed: string[]; removed: string[]; same: string[] }> = {};
     for (const kind of kinds) {
@@ -150,18 +167,33 @@ export const createSharedSets = ({ database, root, connections, packages, toolki
       ...bundle.items.toolkits.map((item) => ({ kind: "toolkits" as const, key: item.slug, label: item.label, does: kits.some((kit) => kit.slug === item.slug) ? "updated" as const : "created" as const })),
       ...bundle.items.routes.map((item) => ({ kind: "routes" as const, key: item.label, label: item.label, does: "shown only" as const })),
     ];
-    const unsigned = { schema: "SharedSetPlanV1" as const, setId: bundle.setId, name: bundle.name, revision: bundle.revision, owner: fingerprintOf(bundle.owner), previousRevision: before?.revision, difference, steps };
+    const unsigned = { schema: "SharedSetPlanV1" as const, setId: bundle.setId, name: bundle.name, revision: bundle.revision, owner: fingerprintOf(bundle.owner), previousRevision: before?.revision, keyChange: before !== undefined && before.owner !== bundle.owner ? `The owner moved from the key ${fingerprintOf(before.owner)} to ${fingerprintOf(bundle.owner)}, and the old key signed the change.` : undefined, difference, steps };
     return { bundle, plan: { ...unsigned, planDigest: sha(`${bundle.signature} ${canonicalJson(unsigned)}`) } };
   };
 
+  const handovers = (): Handover[] => database.prepare("SELECT owner_key AS owner, handover AS signature FROM set_owner_keys ORDER BY generation").all() as unknown as Handover[];
+  const generation = (): number => Number((database.prepare("SELECT MAX(generation) AS latest FROM set_owner_keys").get() as { latest: number | null }).latest ?? 1);
+  const current = (secret: Buffer) => ownerKeyOf(secret, generation());
+
   return {
+    rotateOwner: async () => {
+      const secret = await root();
+      const before = current(secret);
+      const next = generation() + 1;
+      const after = ownerKeyOf(secret, next);
+      database.prepare("INSERT INTO set_owner_keys (generation, owner_key, handover, created_at) VALUES (?, ?, ?, ?)").run(next, after.owner, sign(null, handoverText(before.owner, after.owner), before.privateKey).toString("base64url"), new Date().toISOString());
+      return { owner: fingerprintOf(after.owner), previous: fingerprintOf(before.owner) };
+    },
     read: async () => ({
-      ...await root().then((secret) => { const { owner } = ownerKeyOf(secret); return { owner: fingerprintOf(owner), ownerKey: owner }; }),
+      ...await root().then((secret) => { const { owner } = current(secret); return { owner: fingerprintOf(owner), ownerKey: owner }; }),
       imported: (database.prepare("SELECT set_id FROM imported_sets ORDER BY imported_at").all() as { set_id: string }[]).map((row) => importedSet(database, row.set_id)!).map((set) => ({ setId: set.setId, name: set.bundle.name, revision: set.revision, owner: fingerprintOf(set.owner), importedAt: set.importedAt })),
     }),
 
     export: async (name) => {
-      const { privateKey, owner } = ownerKeyOf(await root());
+      const secret = await root();
+      const { privateKey, owner } = current(secret);
+      const steps = handovers();
+      const firstOwner = ownerKeyOf(secret).owner;
       const tools = listToolConnections(database).filter((row) => row.protocol !== "executable" && !row.source.startsWith("connect://") && (row.lifecycleState === "connected" || row.lifecycleState === "disabled"));
       const refs = new Map(tools.map((row) => [row.connectionId, toolRef(row.protocol, withoutSecrets(row.source))]));
       const models = listModelConnections(database).filter((row) => row.lifecycleState === "connected" || row.lifecycleState === "disabled");
@@ -187,7 +219,7 @@ export const createSharedSets = ({ database, root, connections, packages, toolki
         })),
         routes: listCurrentModelRoutes(database).filter((route) => route.lifecycleState === "active").map((route) => ({ label: route.label, modelId: route.modelId, policy: route.policy, targets: route.targets.flatMap((target) => modelRefs.has(target.connectionId) ? [{ ref: modelRefs.get(target.connectionId)!, upstreamModelId: target.upstreamModelId }] : []) })),
       };
-      const unsigned = { schema: "ConnectSharedSetV1" as const, setId: sha(`${owner} ${name}`).slice(0, 32), name, revision: Date.now(), owner, createdAt: new Date().toISOString(), items };
+      const unsigned = { schema: "ConnectSharedSetV1" as const, setId: sha(`${firstOwner} ${name}`).slice(0, 32), name, revision: Date.now(), owner, ...(steps.length === 0 ? {} : { firstOwner, handovers: steps }), createdAt: new Date().toISOString(), items };
       const bundle: SharedSetV1 = { ...unsigned, signature: sign(null, signedPart(unsigned), privateKey).toString("base64url") };
       if (Buffer.byteLength(JSON.stringify(bundle)) > maximumBytes) refuse("This set is larger than 1 MB. Leave some built tools or skills out.");
       return bundle;

@@ -23,7 +23,8 @@ const usage: Record<string, string> = {
   relay: "Usage: enclavis-connect relay --port <number> [--host <address>] [--cert <file> --key <file>]",
   remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
   team: "Usage: enclavis-connect team <action> [input as JSON]",
-  devices: "Usage: enclavis-connect devices list | pair [--name <name>] | rename <device> <name> | remove <device> | relay <wss address | none>",
+  devices: "Usage: enclavis-connect devices list | pair [--name <name>] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
+  "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> | rotate-key owner",
   sets: "Usage: enclavis-connect sets list | export <name> [--out <file>] | preview <file> | import <file> [--key-file <ref>=<file>]... [--yes]",
 };
 
@@ -78,8 +79,46 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       return 0;
     }
     if (command === "devices" && verb === "rename" && first !== undefined && second !== undefined) { out(await requestControl("devices.rename", "commit", { deviceId: first, name: args.slice(2).join(" ") })); return 0; }
+    if (command === "devices" && verb === "reach" && first !== undefined && (second === "reads" || second === "full")) {
+      try { await requestControl("devices.reach", "commit", { deviceId: first, reach: second }); }
+      catch (error) {
+        if (String(error).includes("connect_window_required")) { console.error("Letting a device reach more is done in the Connect window on your Mac. Nothing changed."); return 1; }
+        throw error;
+      }
+      out(second === "reads" ? "This device now reaches read tools only, from its next call." : "This device now reaches what any harness on its Toolkit may, from its next call.");
+      return 0;
+    }
     if (command === "devices" && verb === "remove" && first !== undefined) { out(await requestControl("devices.remove", "commit", { deviceId: first })); return 0; }
     if (command === "devices" && verb === "relay" && first !== undefined) { out(await requestControl("devices.relay", "commit", { url: first === "none" ? null : first })); return 0; }
+    // Each rotation says what it does to what is running now.
+    if (command === "rotate-key" && verb === "harness" && first !== undefined && second !== undefined) {
+      const overlap = flag(args, "overlap");
+      const minutes = overlap === undefined ? 0 : Number(overlap);
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 60) { console.error("The overlap is a whole number of minutes, from 0 to 60."); return 2; }
+      let rotated: { token: string; oldEndsAt: string };
+      try { rotated = await requestControl("tokens.change", "commit", { op: "rotate", agentId: first, tokenId: second, overlapMs: minutes * 60_000 }) as typeof rotated; }
+      catch (error) {
+        // A new token acts as that harness, so it is handed out only in the Connect window, never to whatever ran this command.
+        if (String(error).includes("connect_window_required")) { console.error("A new token is shown only in the Connect window on your Mac. Rotate it there. Nothing changed."); return 1; }
+        throw error;
+      }
+      out(rotated.token);
+      console.error(minutes === 0 ? "The old token stopped working now. Calls that use it are refused from their next request." : `The old token works until ${new Date(rotated.oldEndsAt).toLocaleTimeString()}, then calls that use it are refused.`);
+      return 0;
+    }
+    if (command === "rotate-key" && verb === "device" && first !== undefined) {
+      const pairing = await requestControl("devices.rotate", "commit", { deviceId: first }) as { code: string; expiresAt: string };
+      out("The device's old key and pass stopped working now, and its open links were closed.");
+      out(`On the device, run enclavis-connect remote pair with this code, then start remote run again: ${pairing.code}`);
+      out(`It works once, until ${new Date(pairing.expiresAt).toLocaleTimeString()}. The device keeps its name, Toolkit and permissions.`);
+      return 0;
+    }
+    if (command === "rotate-key" && verb === "owner") {
+      const rotated = await requestControl("sets.rotate_owner", "commit", {}) as { owner: string; previous: string };
+      out(`Sets you export from now on are signed with the key ${rotated.owner}, and carry a handover the key ${rotated.previous} signed.`);
+      out("People who imported your sets before follow the change on their next import. Nothing running now changes.");
+      return 0;
+    }
     if (command === "sets" && (verb === undefined || verb === "list")) { out(await requestControl("sets.read", "query", {})); return 0; }
     if (command === "sets" && verb === "export" && first !== undefined) {
       const bundle = await requestControl("sets.export", "commit", { name: first });

@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import { listCatalogueModels } from "../persistence/model-connection-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { attachmentStaysCurrent, liveAttachments } from "../persistence/attachment-store.js";
+import { availableIn } from "../persistence/project-store.js";
 import { harnessTokenStaysCurrent, resolveHarnessToken, touchHarnessToken } from "../persistence/harness-token-store.js";
 import { attachmentRepairRequired } from "../persistence/attachment-repair-store.js";
 import { agentDisplayName } from "./agent-adapter.js";
@@ -138,23 +139,29 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      // A harness started in a project lists only the models available there; a call to another is refused in the call.
+      const projectId = principal.kind === "grant" ? principal.projectId : undefined;
+      const modelsHere = () => listCatalogueModels(database).filter((row) => {
+        const way = modelRouteFor(database, row.operationKey);
+        return availableIn(database, "model_connection", row.connectionId, projectId) && (typeof way !== "object" || way.routeId === catalogueRouteId || availableIn(database, "model_route", way.routeId, projectId));
+      });
       const requestedModel = /^\/(?:v1\/|v1beta\/)?models\/([^/:]+)$/.exec(path);
       if (requestedModel !== null && request.method === "GET") {
         let modelId: string;
         try { modelId = decodeURIComponent(requestedModel[1]); } catch { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
         const hosted = await hostedModelNamed(modelId);
         if (hosted !== undefined) { send(response, 200, { id: modelId, object: "model", owned_by: "enclavis", name: hosted.item.label }); return; }
-        const model = listCatalogueModels(database).find((entry) => entry.operationKey === modelId);
+        const model = modelsHere().find((entry) => entry.operationKey === modelId);
         if (model === undefined) { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
         send(response, 200, path.startsWith("/v1beta/") ? { name: `models/${model.operationKey}`, displayName: model.operationKey, supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"] } : { id: model.operationKey, object: "model", owned_by: "enclavis-connect", name: model.operationKey });
         return;
       }
 
-      if (path === "/v1beta/models" && request.method === "GET") { send(response, 200, { models: [...new Set(listCatalogueModels(database).map((row) => row.operationKey))].map((name) => ({ name: `models/${name}`, displayName: name, supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"] })) }); return; }
+      if (path === "/v1beta/models" && request.method === "GET") { send(response, 200, { models: [...new Set(modelsHere().map((row) => row.operationKey))].map((name) => ({ name: `models/${name}`, displayName: name, supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"] })) }); return; }
       if (path === "/v1/models" && request.method === "GET") {
         const hosted = await hostedModels();
         const modelRows = [
-          ...listCatalogueModels(database).map((row) => ({ id: row.operationKey, label: row.operationKey, owner: "enclavis-connect" })),
+          ...modelsHere().map((row) => ({ id: row.operationKey, label: row.operationKey, owner: "enclavis-connect" })),
           ...hosted.items.map((item) => ({ id: `enclavis/${item.address.operationKey}`, label: item.label, owner: "enclavis" })),
         ];
         const models = modelCards(modelRows);
