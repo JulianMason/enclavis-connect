@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { vertexClaudeAddress } from "../upstream/model-probe.js";
 import type { ModelUsageV1 } from "./invocation-store.js";
 import endpoints from "./model-price-endpoints.json" with { type: "json" };
 import snapshot from "./model-prices-snapshot.json" with { type: "json" };
@@ -36,12 +37,28 @@ const priceOf = (cost: unknown): ModelPrice | undefined => {
 /** The provider each model connection's address bills through, as models.dev names it. */
 const providerKeys: Readonly<Record<string, string>> = endpoints;
 export const routedPriceProviders: readonly string[] = [...new Set(Object.values(providerKeys))];
-const priceProviderOf = (endpoint: string): string | undefined => {
+/**
+ * Where a connection's price is listed, and by how much its location raises it. Claude on Vertex AI
+ * is listed under Vertex at the global price; any other location bills 10% more, and an hour's
+ * cache write is twice input, as at Anthropic (cloud.google.com/model-garden/partner-models/pricing,
+ * read 2026-12-05).
+ */
+type PriceSource = { readonly provider: string; readonly factor: number; readonly claudeOnVertex: boolean };
+const priceSourceOf = (endpoint: string): PriceSource | undefined => {
   try {
+    if (vertexClaudeAddress.test(endpoint)) return { provider: "google-vertex", factor: /\/locations\/global\/publishers\//.test(endpoint) ? 1 : 1.1, claudeOnVertex: true };
     const url = new URL(endpoint);
     if (url.protocol !== "https:") return undefined;
-    return providerKeys[`${url.host.replace(/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/, "bedrock-runtime.*.amazonaws.com")}${url.pathname.replace(/\/+$/, "")}`];
+    const provider = providerKeys[`${url.host.replace(/^bedrock-runtime\.[a-z0-9-]+\.amazonaws\.com$/, "bedrock-runtime.*.amazonaws.com")}${url.pathname.replace(/\/+$/, "")}`];
+    return provider === undefined ? undefined : { provider, factor: 1, claudeOnVertex: false };
   } catch { return undefined; }
+};
+
+/** Vertex lists each Claude under one dated or "@default" name; a call may name it bare or dated. */
+const vertexClaudeNames = (model: string, listed: readonly string[]): readonly string[] => {
+  const base = model.split("@")[0]!;
+  const dated = listed.filter((name) => name.startsWith(`${base}@`) && name !== `${base}@default`).sort().reverse();
+  return [...new Set([model, `${base}@default`, ...dated, base])];
 };
 
 /** The priced models of the providers Connect routes to, read from a models.dev document. */
@@ -55,10 +72,9 @@ export const readPriceFeed = (feed: unknown): readonly ModelPriceRow[] => !isLoo
 });
 
 let builtIn: ReadonlyMap<string, ModelPrice> | undefined;
-const builtInPrice = (provider: string, model: string): ModelPrice | undefined => {
+const builtInPrices = (): ReadonlyMap<string, ModelPrice> =>
   builtIn ??= new Map(readPriceFeed(snapshot.providers).map((row) => [`${row.provider}\u0000${row.model}`, row.price] as const));
-  return builtIn.get(`${provider}\u0000${model}`);
-};
+const builtInPrice = (provider: string, model: string): ModelPrice | undefined => builtInPrices().get(`${provider}\u0000${model}`);
 
 type StoredRow = { readonly input: number; readonly output: number; readonly cache_read: number | null; readonly cache_write: number | null; readonly reasoning: number | null; readonly tiers_json: string; readonly revision: string };
 const storedPrice = (db: DatabaseSync, provider: string, model: string): { readonly price: ModelPrice; readonly revision: string } | undefined => {
@@ -109,11 +125,29 @@ const estimate = (provider: string, price: ModelPrice, usage: ModelUsageV1): { r
 
 const priceFound = (db: DatabaseSync, connectionId: string, model: string) => {
   const endpoint = (db.prepare("SELECT endpoint FROM model_connections WHERE connection_id = ?").get(connectionId) as { endpoint: string } | undefined)?.endpoint;
-  const provider = endpoint === undefined ? undefined : priceProviderOf(endpoint);
-  if (provider === undefined) return undefined;
-  const stored = storedPrice(db, provider, model);
-  const fallback = stored === undefined ? builtInPrice(provider, model) : undefined;
-  return stored === undefined ? fallback === undefined ? undefined : { provider, source: "built_in" as const, revision: snapshot.revision, price: fallback } : { provider, source: "feed" as const, ...stored };
+  const where = endpoint === undefined ? undefined : priceSourceOf(endpoint);
+  if (where === undefined) return undefined;
+  const { provider, factor } = where;
+  const billsAs = where.claudeOnVertex ? "anthropic" : provider;
+  let names: readonly string[] = [model];
+  if (where.claudeOnVertex) {
+    const base = `${model.split("@")[0]!}@`;
+    // SAFETY: model_id values of one provider sharing the name before "@".
+    const stored = (db.prepare("SELECT model_id FROM model_prices WHERE provider_key = ? AND substr(model_id, 1, ?) = ?").all(provider, base.length, base) as { model_id: string }[]).map((row) => row.model_id);
+    const kept = [...builtInPrices().keys()].flatMap((key) => key.startsWith(`${provider}\u0000${base}`) ? [key.slice(provider.length + 1)] : []);
+    names = vertexClaudeNames(model, [...stored, ...kept]);
+  }
+  const times = <T extends Rates>(rates: T): T => Object.fromEntries(Object.entries(rates).map(([field, value]) => [field, typeof value === "number" && field !== "above" ? value * factor : value])) as T;
+  const scaled = (price: ModelPrice): ModelPrice => factor === 1 ? price : { ...times(price), tiers: price.tiers.map(times) };
+  for (const name of names) {
+    const stored = storedPrice(db, provider, name);
+    if (stored !== undefined) return { provider: billsAs, source: "feed" as const, revision: stored.revision, price: scaled(stored.price) };
+  }
+  for (const name of names) {
+    const fallback = builtInPrice(provider, name);
+    if (fallback !== undefined) return { provider: billsAs, source: "built_in" as const, revision: snapshot.revision, price: scaled(fallback) };
+  }
+  return undefined;
 };
 /** The price this connection's provider lists for the model, or nothing when none is known. */
 export const modelPriceOf = (db: DatabaseSync, connectionId: string, model: string): ModelPrice | undefined => priceFound(db, connectionId, model)?.price;
