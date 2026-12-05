@@ -2519,6 +2519,63 @@
                   }
                 ]
               },
+              "rules": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "headers": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "string"
+                            }
+                          ]
+                        }
+                      },
+                      "payload": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "models"
+                          ],
+                          "properties": {
+                            "models": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "default": {
+                              "type": "object",
+                              "properties": {}
+                            },
+                            "override": {
+                              "type": "object",
+                              "properties": {}
+                            },
+                            "filter": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
               "authorityId": {
                 "enum": [
                   "local",

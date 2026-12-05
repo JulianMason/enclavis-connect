@@ -1,5 +1,5 @@
 import type { Connections } from "../../connections/index.js";
-import type { AuthorityIdV1, ConnectionCommandV1, ConnectionCredentialInputV1, EditedClientCredentialsV1, ModelRoutePolicyV1, ModelRouteTargetV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
+import type { AuthorityIdV1, ConnectionCommandV1, ConnectionCredentialInputV1, EditedClientCredentialsV1, ModelConnectionRulesV1, ModelRoutePolicyV1, ModelRouteTargetV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
@@ -139,6 +139,7 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
     case "select_model":
       return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", ...authority, connectionId: value.connectionId, modelKey: value.modelKey } : undefined;
     case "edit_connection": {
+      if (value.rules !== undefined) return text(value.connectionId) && value.address === undefined && value.credential === undefined && value.proxy === undefined && value.server === undefined && (value.rules === null || record(value.rules)) ? { kind: "edit_connection", ...authority, connectionId: value.connectionId, rules: value.rules as ModelConnectionRulesV1 | null } : undefined;
       if (value.server !== undefined) return text(value.connectionId) && value.address === undefined && value.credential === undefined && value.proxy === undefined && (value.server === null || text(value.server)) ? { kind: "edit_connection", ...authority, connectionId: value.connectionId, server: value.server } : undefined;
       if (value.proxy !== undefined) return text(value.connectionId) && value.address === undefined && value.credential === undefined && (value.proxy === null || text(value.proxy)) ? { kind: "edit_connection", ...authority, connectionId: value.connectionId, proxy: value.proxy } : undefined;
       const credential = value.credential === undefined ? undefined : record(value.credential) && value.credential.kind === "client_credentials" && value.credential.clientSecret === undefined ? clientCredentialsOf(value.credential) : parseConnectionCredential(value.credential);

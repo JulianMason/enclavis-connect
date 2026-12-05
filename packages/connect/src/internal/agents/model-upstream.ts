@@ -5,6 +5,7 @@ import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
+import { connectionRuleHeaders, ruledBody } from "../upstream/model-connection-rules.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
@@ -195,8 +196,10 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
         headers: {
           "content-type": "application/json",
           accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream",
-          // The agent's own named headers go first, so nothing it sends can
-          // stand in place of the credential Connect adds.
+          // The owner's rule headers, then the agent's own named headers, go
+          // first, so nothing either sets can stand in place of the credential
+          // Connect adds.
+          ...connectionRuleHeaders(connection.rules),
           ...call.carried,
           ...(secret === undefined
             ? {}
@@ -223,7 +226,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             }
             : {}),
         },
-        body: call.body,
+        body: ruledBody(connection.rules, call.body, call.path),
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.

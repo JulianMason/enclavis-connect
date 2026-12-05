@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { nextAuthorityRevision } from "./authority-revision.js";
-import type { ConnectionFactV1, ConnectionIdentityProjectionV1, ConnectionModelDetailProjectionV1, ConnectionModelSummaryV1, ConnectionHealthV1, ModelEligibilityProjectionV1, ModelWireProfile, OAuthSubscriptionProfile, ResourceSummaryV1 } from "../../contracts/types.js";
+import type { ConnectionFactV1, ConnectionIdentityProjectionV1, ConnectionModelDetailProjectionV1, ConnectionModelSummaryV1, ConnectionHealthV1, ModelConnectionRulesV1, ModelEligibilityProjectionV1, ModelWireProfile, OAuthSubscriptionProfile, ResourceSummaryV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { isOnSql } from "./model-switch-store.js";
+import { connectionRulesView } from "../upstream/model-connection-rules.js";
 
 /**
  * The typed reader and writer for `model_connections`.
@@ -37,6 +38,8 @@ export interface ModelConnectionRow {
   readonly addedAt?: string;
   /** The proxy this connection's calls, model reads and sign in renewals use instead of the owner's, or "direct". Never carries sign in details. */
   readonly outboundProxy?: string;
+  /** The owner's extra headers and body rules for this connection's calls. Header values are shown to no one. */
+  readonly rules?: ModelConnectionRulesV1;
 }
 
 export type ModelTargetEligibilityV1 =
@@ -72,6 +75,7 @@ interface RawRow {
   readonly revision: number;
   readonly created_at: string;
   readonly outbound_proxy: string | null;
+  readonly connection_rules: string | null;
 }
 
 const toRow = (raw: RawRow): ModelConnectionRow => ({
@@ -95,9 +99,10 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
   revision: Number(raw.revision),
   addedAt: raw.created_at,
   ...(raw.outbound_proxy === null ? {} : { outboundProxy: raw.outbound_proxy }),
+  ...(raw.connection_rules === null ? {} : { rules: JSON.parse(raw.connection_rules) as ModelConnectionRulesV1 }),
 });
 
-const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, eligibility_reason, eligibility_until, revision, created_at, outbound_proxy";
+const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, eligibility_reason, eligibility_until, revision, created_at, outbound_proxy, connection_rules";
 
 const eligibilityReason = (value: string | null): NonNullable<ModelConnectionRow["eligibilityReason"]> | undefined => value === "quota_exhausted" || value === "cooldown" || value === "provider_unavailable" ? value : undefined;
 const canonicalFuture = (value: string, at: string): boolean => {
@@ -259,6 +264,14 @@ export const setModelConnectionProxy = (db: DatabaseSync, row: { readonly connec
   if (changes !== 1) throw new Error("connectd could not change the connection's proxy");
 };
 
+/** Sets or clears the connection's rules as a new revision, only if the row is still the one the owner confirmed. */
+export const setModelConnectionRules = (db: DatabaseSync, row: { readonly connectionId: string; readonly generation: number; readonly currentRevision: number; readonly revision: number; readonly rules: ModelConnectionRulesV1 | undefined }, at: string): void => {
+  const changes = Number(db.prepare(
+    `UPDATE model_connections SET connection_rules = ?, revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND ${live}`,
+  ).run(row.rules === undefined ? null : JSON.stringify(row.rules), row.revision, at, row.connectionId, row.generation, row.currentRevision).changes);
+  if (changes !== 1) throw new Error("connectd could not change the connection's rules");
+};
+
 /** Selects one currently advertised model as the source's governed route. */
 export const selectModelConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly generation: number; readonly currentRevision: number; readonly revision: number; readonly modelKey: string; readonly planId: string; readonly planDigest: string }, at: string): void => {
   if (!Number.isSafeInteger(row.currentRevision) || row.currentRevision < 1 || !Number.isSafeInteger(row.revision) || row.revision <= row.currentRevision) throw new Error("connectd refused a model connection revision outside the safe integer range");
@@ -333,6 +346,7 @@ export const modelDetail = (row: ModelConnectionRow, catalogue: readonly Catalog
   ...(row.subscriptionProfile === "generic_oauth" ? {} : { subscriptionProfile: row.subscriptionProfile }),
   ...(row.addedAt === undefined ? {} : { addedAt: row.addedAt }),
   ...(row.outboundProxy === undefined ? {} : { proxy: row.outboundProxy }),
+  ...(row.rules === undefined ? {} : { rules: connectionRulesView(row.rules) }),
 });
 
 export const modelSummary = (row: ModelConnectionRow, detail?: ConnectionModelDetailProjectionV1): ConnectionModelSummaryV1 => ({

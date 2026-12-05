@@ -6,7 +6,7 @@ import { isClientCredentialsAccountLabel, oauthDeliveryAudience } from "../inter
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { setModelConnectionProxy } from "../internal/persistence/model-connection-store.js";
+import { setModelConnectionProxy, setModelConnectionRules } from "../internal/persistence/model-connection-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { listCatalogueToolsForConnection, rebuildCanaryCandidateProjection, setToolConnectionServer } from "../internal/persistence/tool-connection-store.js";
 import { namedServers, serverCallRefusal } from "../internal/protocols/openapi.js";
@@ -100,6 +100,23 @@ export const changeConnectionProxy = async (parts: Parameters<typeof checkModelC
   } catch {
     try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
     return refused("apply_failed");
+  }
+  projectionChanged(database);
+  const applied = readAuthorityState(database);
+  return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+};
+
+/** Sets or clears one model connection's rules. They change no address or key, so the provider is not asked first. */
+export const changeConnectionRules = (database: DatabaseSync, plan: { readonly planId: string; readonly planDigest: string }, change: Extract<PlannedChange, { readonly kind: "rules" }>, at: Date): ConnectionResultV1 => {
+  const row = readAuthorityState(database).models.find((model) => model.connectionId === change.connectionId && model.generation === change.generation);
+  if (row === undefined || row.revision !== change.revision) return { schema: "ConnectionResultV1", planId: plan.planId, status: "rejected", reason: "generation_conflict" };
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    setModelConnectionRules(database, { connectionId: row.connectionId, generation: row.generation, currentRevision: row.revision, revision: nextAuthorityRevision(database), rules: change.rules }, at.toISOString());
+    database.exec("COMMIT");
+  } catch {
+    try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
+    return { schema: "ConnectionResultV1", planId: plan.planId, status: "rejected", reason: "apply_failed" };
   }
   projectionChanged(database);
   const applied = readAuthorityState(database);
