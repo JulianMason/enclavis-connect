@@ -7,6 +7,10 @@
  *   member: adds their own connections and client keys, and answers approvals a rule names them for.
  * Everyone reads the member list and the approval rules. A member reads only shared connections,
  * their own connections, their own keys and their own history.
+ * Shared sets: the owner keeps the list of set owners the team trusts. An admin publishes a set signed
+ * by one of them; every member sees when a newer revision waits, takes it, and imports it on their own
+ * Connect, which checks the signature again. A revoked set, or one whose owner the team stops trusting,
+ * is no longer handed out.
  */
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -28,6 +32,7 @@ import { connectionMember, memberOfAgent, teamRole, type TeamRole } from "../per
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import { approvalSigned } from "./link.js";
+import { fingerprintOf, SharedSetRefused, verifySharedSet } from "./shared-sets.js";
 import type { MacLink } from "./mac-link.js";
 
 export class TeamRefused extends Error {}
@@ -65,8 +70,8 @@ export interface Team {
   answer(deviceId: string, body: Buffer): Promise<{ readonly status: number; readonly body: string }>;
 }
 
-export const TEAM_READS = ["members", "connections", "keys", "rules", "approvals", "history"] as const;
-export const TEAM_CHANGES = ["invite", "remove", "role", "connect", "add_model", "add_skill", "disconnect", "open_toolkit", "add_key", "revoke_key", "rule", "allow_approve", "approve"] as const;
+export const TEAM_READS = ["members", "connections", "keys", "rules", "approvals", "history", "trusted", "sets"] as const;
+export const TEAM_CHANGES = ["invite", "remove", "role", "connect", "add_model", "add_skill", "disconnect", "open_toolkit", "add_key", "revoke_key", "rule", "allow_approve", "approve", "trust_owner", "untrust_owner", "publish_set", "revoke_set", "take_set"] as const;
 
 interface Pending { readonly invocationId: string; readonly continuationId: string; readonly digest: string; readonly prompt: string; readonly connectionId: string | undefined; readonly tool: string | undefined; readonly requester: string | undefined }
 
@@ -255,6 +260,49 @@ export const createTeam = ({ database, link, connections, grants, resume, dataDi
       try { database.prepare("INSERT INTO team_approval_answers (invocation_id, continuation_id, device_id, decision, signature, answered_at) VALUES (?, ?, ?, ?, ?, ?)").run(invocationId, continuationId, deviceId!, decision, signature, new Date().toISOString()); } catch { refuse("That approval was answered already."); }
       database.prepare("UPDATE team_members SET approve_key = ? WHERE device_id = ? AND approve_key IS NULL").run(approveKey, deviceId!);
       return { schema: "TeamApprovalAnsweredV1", result: await resume({ schema: "ResumeRequestV1", invocationId, continuationId, completion: createApprovalResume({ invocationId, continuationId, decision }) }) };
+    }
+    if (action === "trusted") return { schema: "TeamTrustedOwnersV1", owners: (database.prepare("SELECT owner_key, label, added_at FROM team_trusted_owners ORDER BY added_at").all() as Record<string, string>[]).map((row) => ({ ownerKey: row.owner_key, fingerprint: fingerprintOf(row.owner_key), label: row.label, addedAt: row.added_at })) };
+    if (action === "trust_owner") {
+      need("owner");
+      const ownerKey = isWireText(input.ownerKey) && /^[A-Za-z0-9_-]{43}$/.test(input.ownerKey) ? input.ownerKey : refuse("A set owner is the 43 letter owner key from enclavis-connect sets list on their Connect.");
+      database.prepare("INSERT INTO team_trusted_owners (owner_key, label, added_at) VALUES (?, ?, ?) ON CONFLICT (owner_key) DO UPDATE SET label = excluded.label").run(ownerKey, text(input.label, 80), new Date().toISOString());
+      return { schema: "TeamChangedV1", done: `The team now trusts sets signed by ${fingerprintOf(ownerKey)}. Compare it with the fingerprint the owner reads to you.` };
+    }
+    if (action === "untrust_owner") {
+      need("owner");
+      const ownerKey = text(input.ownerKey, 43);
+      if (database.prepare("DELETE FROM team_trusted_owners WHERE owner_key = ?").run(ownerKey).changes === 0) refuse("The team does not trust that set owner.");
+      database.prepare("UPDATE team_sets SET revoked_at = ? WHERE owner_key = ? AND revoked_at IS NULL").run(new Date().toISOString(), ownerKey);
+      return { schema: "TeamChangedV1", done: "The team no longer trusts that set owner. Their sets were revoked." };
+    }
+    if (action === "publish_set") {
+      need("admin");
+      let bundle: ReturnType<typeof verifySharedSet>;
+      try { bundle = verifySharedSet(input.bundle); } catch (error) { if (error instanceof SharedSetRefused) return refuse(error.message); throw error; }
+      if (database.prepare("SELECT 1 FROM team_trusted_owners WHERE owner_key = ?").get(bundle.owner) === undefined) refuse(`The team does not trust the owner of this set, ${fingerprintOf(bundle.owner)}. The team owner adds them first.`);
+      const stored = database.prepare("SELECT revision FROM team_sets WHERE set_id = ?").get(bundle.setId) as { revision: number } | undefined;
+      if (stored !== undefined && Number(stored.revision) >= bundle.revision) refuse(`The team already has revision ${stored.revision} of this set. Publish a newer one.`);
+      const json = JSON.stringify(bundle);
+      if (Buffer.byteLength(json) > 1_048_576) refuse("This set is larger than 1 MiB.");
+      database.prepare("INSERT INTO team_sets (set_id, owner_key, revision, bundle_json, published_at, revoked_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT (set_id) DO UPDATE SET revision = excluded.revision, bundle_json = excluded.bundle_json, published_at = excluded.published_at, revoked_at = NULL").run(bundle.setId, bundle.owner, bundle.revision, json, new Date().toISOString());
+      return { schema: "TeamChangedV1", done: `Revision ${bundle.revision} of ${bundle.name} was published to the team.`, setId: bundle.setId };
+    }
+    if (action === "revoke_set") {
+      need("admin");
+      if (database.prepare("UPDATE team_sets SET revoked_at = ? WHERE set_id = ? AND revoked_at IS NULL").run(new Date().toISOString(), text(input.setId, 64)).changes === 0) refuse("There is no such set, or it was revoked already.");
+      return { schema: "TeamChangedV1", done: "The set was revoked. Members can no longer take it." };
+    }
+    if (action === "sets") {
+      const rows = database.prepare("SELECT s.set_id, s.owner_key, s.revision, s.bundle_json, s.published_at, s.revoked_at, t.label, seen.revision AS taken FROM team_sets s LEFT JOIN team_trusted_owners t ON t.owner_key = s.owner_key LEFT JOIN team_set_seen seen ON seen.set_id = s.set_id AND seen.device_id = ? ORDER BY s.published_at").all(deviceId ?? "") as Record<string, string | number | null>[];
+      return { schema: "TeamSetsV1", sets: rows.map((row) => ({ setId: row.set_id, name: (JSON.parse(String(row.bundle_json)) as { name: string }).name, revision: Number(row.revision), owner: row.label ?? "an owner the team no longer trusts", fingerprint: fingerprintOf(String(row.owner_key)), publishedAt: row.published_at, revoked: row.revoked_at !== null, yourRevision: row.taken === null ? undefined : Number(row.taken), updateWaiting: deviceId !== undefined && row.revoked_at === null && (row.taken === null || Number(row.taken) < Number(row.revision)) })) };
+    }
+    if (action === "take_set") {
+      const setId = text(input.setId, 64);
+      const row = database.prepare("SELECT s.revision, s.bundle_json, s.revoked_at FROM team_sets s JOIN team_trusted_owners t ON t.owner_key = s.owner_key WHERE s.set_id = ?").get(setId) as { revision: number; bundle_json: string; revoked_at: string | null } | undefined;
+      if (row === undefined || row.revoked_at !== null) refuse("That set is not available. It may have been revoked.");
+      if (deviceId !== undefined) database.prepare("INSERT INTO team_set_seen (set_id, device_id, revision) VALUES (?, ?, ?) ON CONFLICT (set_id, device_id) DO UPDATE SET revision = excluded.revision").run(setId, deviceId, row!.revision);
+      // The signed set itself, so the member's own Connect checks the owner's signature before it imports anything.
+      return JSON.parse(row!.bundle_json) as unknown;
     }
     if (action === "history") {
       const callers = deviceId === undefined ? undefined : [deviceId, ...keysOf(deviceId)];

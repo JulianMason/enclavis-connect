@@ -61,7 +61,8 @@ export const runReachCommand = async (command: string, args: readonly string[]):
     }
     if (command === "team" && verb !== undefined || command === "remote" && verb === "team" && first !== undefined) {
       const [action, input = "{}"] = command === "team" ? [verb!, first] : [first!, second];
-      const value = JSON.parse(input) as unknown;
+      // "@file" reads the input from a file, as a set is too large to type.
+      const value = JSON.parse(input.startsWith("@") ? readFileSync(input.slice(1), "utf8") : input) as unknown;
       if (command === "team") { out(await requestControl(TEAM_READS.includes(action as never) ? "team.read" : "team.change", TEAM_READS.includes(action as never) ? "query" : "commit", { action, input: value })); return 0; }
       const answer = await teamAction(dataDirectory(), action, value);
       if (answer.status === 200) { out(JSON.parse(answer.body)); return 0; }

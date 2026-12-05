@@ -9369,7 +9369,9 @@
                   "keys",
                   "rules",
                   "approvals",
-                  "history"
+                  "history",
+                  "trusted",
+                  "sets"
                 ]
               },
               "input": {
@@ -9429,7 +9431,12 @@
                   "revoke_key",
                   "rule",
                   "allow_approve",
-                  "approve"
+                  "approve",
+                  "trust_owner",
+                  "untrust_owner",
+                  "publish_set",
+                  "revoke_set",
+                  "take_set"
                 ]
               },
               "input": {
