@@ -1,6 +1,7 @@
 import type { CredentialStoreReasonV1 } from "../../contracts/types.js";
 import { checkKeychain, currentKeychain, KeychainUnavailableError } from "./keychain-state.js";
 import type { CredentialStore } from "./os-credential-store.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 export interface CredentialStoreStatus {
   readonly mode: "os-credential-store";
@@ -22,11 +23,11 @@ export const watchCredentialStore = (store: CredentialStore): CredentialStore =>
   const noted = async <T>(work: Promise<T>, failures = true): Promise<T> => {
     try { const value = await work; refused = false; return value; } catch (error) {
       // Material Connect refused to send is the caller's problem, not the store's.
-      if (failures && error instanceof Error && error.message.startsWith("the macOS credential store") && !(error instanceof KeychainUnavailableError)) refused = true;
+      if (failures && error instanceof Error && /^the (macOS|file) credential store/.test(error.message) && !(error instanceof KeychainUnavailableError)) refused = true;
       throw error;
     }
   };
-  void checkKeychain();
+  if (!connectEnvironment.noMacDesktop()) void checkKeychain();
   return {
     put: (locator, secret) => noted(store.put(locator, secret)),
     // A read error names one item's material, not the store.
@@ -38,7 +39,7 @@ export const watchCredentialStore = (store: CredentialStore): CredentialStore =>
 
 /** The keychain's state, then the last real read or write. */
 export const inspectCredentialStore = async (): Promise<CredentialStoreStatus> => {
-  const state = await currentKeychain();
+  const state = connectEnvironment.noMacDesktop() ? "ready" : await currentKeychain();
   const reason = state !== "ready" ? reasons[state] : refused ? "store_refused" : undefined;
   const available = state === "ready" && !refused;
   return { mode: "os-credential-store", available, ...(reason === undefined ? {} : { reason }), secretMaterialRead: false };

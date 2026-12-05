@@ -2,9 +2,8 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, statSync } from 
 import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { classifyOwnerSchema, latestSchemaVersion, migrateOwnerDatabase, verifyOwnerSchema } from "./migrations.js";
-import { homedir } from "node:os";
 import { assertLocalFilesystem } from "./local-filesystem.js";
-import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { connectEnvironment, defaultDataDirectory } from "../lifecycle/connect-environment.js";
 
 export interface OwnerDatabase {
   readonly path: string;
@@ -113,9 +112,6 @@ export const plannedTableNames = [
   "project_scopes",
   "project_connection_choices",
 ] as const;
-
-const defaultDataDirectory = (): string =>
-  join(homedir(), "Library", "Application Support", "Enclavis Connect");
 
 export const dataDirectory = (): string =>
   connectEnvironment.dataDirectory() ?? defaultDataDirectory();

@@ -15,6 +15,8 @@ import { runResetCommand } from "./reset-command.js";
 import { runSkillsCommand } from "./skills-command.js";
 import { runReachCommand } from "./reach-command.js";
 import { runProjectsCommand } from "./projects-command.js";
+import { runControlCommand, runSignInCommand, runSystemdService } from "./headless-command.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 /** The owner command: the npm bin and the app's enclavis-connect both run this, with the words after the command name. */
 export const runOwnerCommand = async (args: readonly string[]): Promise<void> => {
@@ -25,9 +27,18 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "projects"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "projects", "control", "sign-in"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
     process.exitCode = 2;
+  } else if (command === "control") {
+    process.exitCode = await runControlCommand(args.slice(1));
+  } else if (command === "sign-in") {
+    process.exitCode = await runSignInCommand(args.slice(1));
+  } else if (command === "service" && ["unit", "install", "start", "stop", "restart", "status", "uninstall"].includes(args[1] ?? "")) {
+    process.exitCode = await runSystemdService(args[1]!);
+  } else if (command === "open" && connectEnvironment.noMacDesktop() || process.platform !== "darwin" && ["open", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall"].includes(command)) {
+    console.error("Connect has no window here. Run it with enclavis-connect service install, start, stop or uninstall, and do actions with enclavis-connect control.");
+    process.exitCode = 1;
   } else if (command === "relay" || command === "remote" || command === "devices" || command === "sets") {
     process.exitCode = await runReachCommand(command, args.slice(1));
   } else if (command === "log") {

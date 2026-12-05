@@ -75,6 +75,7 @@ const assertNarrowDataDirectory = (data = dataDirectory()): string => {
     normalize(homedir()),
     normalize(join(homedir(), "Library")),
     normalize(join(homedir(), "Library", "Application Support")),
+    normalize(join(homedir(), ".local", "share")),
     normalize("/tmp"),
   ]);
   if (broad.has(path)) throw new Error(`refusing broad Connect data directory ${path}`);

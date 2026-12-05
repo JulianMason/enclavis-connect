@@ -232,8 +232,9 @@ const startRunningChild = async (
     const hostSessionId = randomUUID();
     const childProcessIdentityDigest = digest([candidate.packageId, String(candidate.packageRevision), manifest.package_revision_digest, manifest.integration_id, hostSessionId].join("\u0000"));
     const source = sourceKey(candidate, manifest.integration_id);
-    const isolated = process.platform === "darwin";
-    const child = spawnOwnedChild(isolated ? "/usr/bin/sandbox-exec" : executable, isolated ? ["-p", isolationProfile(root), executable, ...args] : args, {
+    // The Mac sandbox keeps the child off the network and out of Connect's data, sealed secrets included. Where it does not exist the child does not start.
+    if (process.platform !== "darwin") throw new Error("executable Package needs the Mac sandbox, which this system does not have");
+    const child = spawnOwnedChild("/usr/bin/sandbox-exec", ["-p", isolationProfile(root), executable, ...args], {
       cwd: root,
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",

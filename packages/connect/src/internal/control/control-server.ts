@@ -1,7 +1,9 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
-import type { OwnerDatabase } from "../persistence/owner-database.js";
+import { join } from "node:path";
+import { dataDirectory, type OwnerDatabase } from "../persistence/owner-database.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { projectContaining } from "../persistence/project-store.js";
 import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
@@ -242,6 +244,12 @@ export const startControlServer = async ({
     const given = Buffer.from(asked);
     return given.length === windowSeat.length && timingSafeEqual(given, windowSeat);
   };
+  /*
+   * A headless Connect has no window. Then, and only on this owner's socket, the owner's own command
+   * line stands in for it when it sends the explicit confirm. On such a box the owner's system account
+   * is the boundary. Touch ID left on keeps the window, so that choice is never bypassed.
+   */
+  const headlessConfirm = (req: IncomingMessage): boolean => connectEnvironment.headless() && req.headers["x-connect-confirm"] === "yes" && !existsSync(join(dataDirectory(), "touch-id-on"));
   // One route table for both doors. The API port reaches only the document,
   // health and actions, and an action through it never sits in the window's seat.
   const portRoutes = ["GET /v1/control/openapi.json", "GET /v1/health", "POST /v1/control/action"];
@@ -375,7 +383,7 @@ export const startControlServer = async ({
     // delegates only its authenticated command vocabulary; grants and browser
     // tickets above remain transport-specific.
     if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
-      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", viaPort ? { kind: "local-control" } : { kind: "local-control", ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {}, ...holdsSeat(req) ? { window: true as const } : {} }), "invalid_control_envelope"); return; }
+      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", viaPort ? { kind: "local-control" } : { kind: "local-control", ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {}, ...holdsSeat(req) || headlessConfirm(req) ? { window: true as const } : {} }), "invalid_control_envelope"); return; }
       if (!["/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
       const path = req.url.slice("/v1/control".length);
       void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window", false, undefined), "invalid_control_command");
