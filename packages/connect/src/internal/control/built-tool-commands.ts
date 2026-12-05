@@ -37,7 +37,7 @@ import { handleToolData } from "./built-tool-data-commands.js";
 import { moveToolData } from "../persistence/built-tool-data.js";
 import { openScreen } from "./built-tool-screen.js";
 import { fitVersions, summaryOf, toolFiles, toolPage } from "./built-tool-read.js";
-import { harnessTokens, makeHarnessToken, revokeHarnessToken } from "../persistence/harness-token-store.js";
+import { harnessTokens, makeHarnessToken, revokeHarnessToken, rotateHarnessToken } from "../persistence/harness-token-store.js";
 import { commandLink, linkCommand } from "../cli/command-link.js";
 import { changePublicWebhook, dropPublicWebhook } from "./webhook-public-commands.js";
 import { routeOfSchedule } from "../persistence/webhook-route-store.js";
@@ -46,7 +46,7 @@ import { SIGNED_OUT, type WebhookRoutes } from "../adapters/enclavis/webhook-rou
 
 /* A harness's named tokens: the list, a new one shown once, or one revoked. The connect command the tokens are for can be put on PATH from here too. */
 const handleTokens = (path: string, raw: string, database: DatabaseSync): CommandResponse => {
-  const asked = JSON.parse(raw) as { readonly op?: "make" | "revoke" | "link_command"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string };
+  const asked = JSON.parse(raw) as { readonly op?: "make" | "revoke" | "rotate" | "link_command"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string; readonly overlapMs?: number };
   if (path === "/built-tools/tokens") return { status: 200, body: JSON.stringify({ schema: "HarnessTokensV1", agentId: asked.agentId, tokens: harnessTokens(database, asked.agentId), cap: trustAmount(database, "token_lifetime", { agentId: asked.agentId }) ?? null, command: commandLink() }) };
   if (asked.op === "link_command") {
     const linked = linkCommand();
@@ -57,10 +57,10 @@ const handleTokens = (path: string, raw: string, database: DatabaseSync): Comman
     if (revoked) projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "revoke", revoked }) };
   }
-  const made = makeHarnessToken(database, asked.agentId, asked.name ?? "", asked.lifetimeMs ?? null);
+  const made = asked.op === "rotate" ? rotateHarnessToken(database, asked.agentId, asked.tokenId ?? "", asked.overlapMs ?? 0) : makeHarnessToken(database, asked.agentId, asked.name ?? "", asked.lifetimeMs ?? null);
   if ("refused" in made) return { status: 409, body: JSON.stringify({ error: "token_refused", message: made.refused }) };
   projectionChanged(database);
-  return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "make", token: made.token, made: made.made }) };
+  return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: asked.op === "rotate" ? "rotate" : "make", token: made.token, made: made.made, ...("oldEndsAt" in made ? { oldEndsAt: made.oldEndsAt } : {}) }) };
 };
 
 /** Where webhook triggers listen, and where their secrets are kept. */

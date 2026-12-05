@@ -12,7 +12,7 @@ import type { RawData } from "ws";
 import type { GrantRegister } from "../agents/grants.js";
 import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { addPairedDevice, listPairedDevices, pairedDeviceByKey, removePairedDevice, renamePairedDevice, type PairedDevice } from "../persistence/paired-device-store.js";
+import { addPairedDevice, listPairedDevices, pairedDeviceByKey, rekeyPairedDevice, removePairedDevice, renamePairedDevice, type PairedDevice } from "../persistence/paired-device-store.js";
 import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, routeOf, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 
@@ -48,6 +48,11 @@ export interface MacLink {
   rename(deviceId: string, name: string): boolean;
   /** Removes the device, ends its pass and closes every link it holds, at once. */
   remove(deviceId: string): boolean;
+  /**
+   * Ends the device's key, pass and links at once, and opens a one time code that pairs it
+   * again as the same device. The old key never vouches for the new one, so a stolen key cannot.
+   */
+  rotate(deviceId: string): Promise<{ readonly code: string; readonly expiresAt: string } | undefined>;
   /** The root every reach key derives from. Made on first use, kept in the keychain. */
   root(): Promise<Buffer>;
   close(): Promise<void>;
@@ -209,8 +214,34 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   };
 
   const endPairing = (): void => { pairing?.stop(); pairing = undefined; };
+  const cut = (deviceId: string): void => {
+    grants.revokeFor(deviceId);
+    for (const link of sessions.get(deviceId) ?? []) { link.send(Frame.Removed, 0); link.end(); }
+    sessions.delete(deviceId);
+  };
 
-  const answerPairing = async (url: string, channel: string, psk: Buffer, name: string | undefined, failed: () => void, paired: () => void): Promise<void> => {
+  const openCode = async (name: string | undefined, rekeying: string | undefined): Promise<{ readonly code: string; readonly expiresAt: string }> => {
+    const url = identity()?.relay_url;
+    if (url === undefined || url === null) throw new Error("Set the relay this Mac listens on first.");
+    endPairing();
+    const code = newPairingCode();
+    const { listenKey, psk } = pairingKeys(code);
+    const until = Date.now() + codeLifetimeMs;
+    let failures = 0;
+    let lastTry = 0;
+    let used = false;
+    const expiry = setTimeout(endPairing, codeLifetimeMs);
+    const held = listen(url, listenKey, (channel) => {
+      // A code is used once, tried at most once a second, and ends after three wrong tries.
+      if (used || Date.now() - lastTry < oneTryEveryMs || Date.now() > until) return;
+      lastTry = Date.now();
+      void answerPairing(url, channel, psk, name, rekeying, () => { failures += 1; if (failures >= failuresEndCode) endPairing(); }, () => { used = true; endPairing(); });
+    });
+    pairing = { until, stop: () => { clearTimeout(expiry); held.stop(); } };
+    return { code: showCode(code), expiresAt: new Date(until).toISOString() };
+  };
+
+  const answerPairing = async (url: string, channel: string, psk: Buffer, name: string | undefined, rekeying: string | undefined, failed: () => void, paired: () => void): Promise<void> => {
     let opened: Awaited<ReturnType<typeof openRelay>>;
     try { opened = await openRelay(url, { type: "accept", channel }, "connected"); } catch { return; }
     const { socket } = opened;
@@ -228,7 +259,9 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const finished = handshake.finish();
       messages.stop();
       const plain = (value: unknown): string | undefined => typeof value === "string" && value.trim().length > 0 ? value.trim().slice(0, 80) : undefined;
-      const deviceId = addPairedDevice(database, name ?? plain(offered.name) ?? "Paired device", finished.remoteStatic.toString("base64url"), new Date().toISOString());
+      const key = finished.remoteStatic.toString("base64url");
+      const deviceId = rekeying ?? addPairedDevice(database, name ?? plain(offered.name) ?? "Paired device", key, new Date().toISOString());
+      if (rekeying !== undefined && !rekeyPairedDevice(database, rekeying, key)) throw new Error("removed");
       paired();
       const told = sealedLink(socket, finished, [], () => undefined, () => undefined);
       told.send(Frame.Hello, 0, Buffer.from(JSON.stringify({ deviceId, route: own.route })));
@@ -248,33 +281,18 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       endPairing();
       await startListening();
     },
-    pair: async (name) => {
-      const url = identity()?.relay_url;
-      if (url === undefined || url === null) throw new Error("Set the relay this Mac listens on first.");
-      endPairing();
-      const code = newPairingCode();
-      const { listenKey, psk } = pairingKeys(code);
-      const until = Date.now() + codeLifetimeMs;
-      let failures = 0;
-      let lastTry = 0;
-      let used = false;
-      const expiry = setTimeout(endPairing, codeLifetimeMs);
-      const held = listen(url, listenKey, (channel) => {
-        // A code is used once, tried at most once a second, and ends after three wrong tries.
-        if (used || Date.now() - lastTry < oneTryEveryMs || Date.now() > until) return;
-        lastTry = Date.now();
-        void answerPairing(url, channel, psk, name, () => { failures += 1; if (failures >= failuresEndCode) endPairing(); }, () => { used = true; endPairing(); });
-      });
-      pairing = { until, stop: () => { clearTimeout(expiry); held.stop(); } };
-      return { code: showCode(code), expiresAt: new Date(until).toISOString() };
-    },
+    pair: (name) => openCode(name, undefined),
     rename: (deviceId, name) => renamePairedDevice(database, deviceId, name),
     remove: (deviceId) => {
       const removed = removePairedDevice(database, deviceId, new Date().toISOString());
-      grants.revokeFor(deviceId);
-      for (const link of sessions.get(deviceId) ?? []) { link.send(Frame.Removed, 0); link.end(); }
-      sessions.delete(deviceId);
+      cut(deviceId);
       return removed;
+    },
+    rotate: async (deviceId) => {
+      // A key nobody holds stands in until the device pairs again, so the old key is refused from now on.
+      if (!rekeyPairedDevice(database, deviceId, randomBytes(32).toString("base64url"))) return undefined;
+      cut(deviceId);
+      return await openCode(undefined, deviceId);
     },
     root,
     close: async () => {

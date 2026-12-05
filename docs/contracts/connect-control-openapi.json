@@ -451,6 +451,12 @@
                     "$ref": "#/components/schemas/devices.remove.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.rotate.commit"
+                  },
+                  {
+                    "$ref": "#/components/schemas/sets.rotate_owner.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/devices.relay.commit"
                   },
                   {
@@ -5440,7 +5446,7 @@
         },
         "x-connect-effect": "owner.command",
         "x-connect-owner": "BuiltTools",
-        "x-connect-window-only": "For everything but revoke."
+        "x-connect-window-only": "For everything but revoke. A rotated token is shown only there."
       },
       "schedules.change.commit": {
         "type": "object",
@@ -9290,6 +9296,84 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Reach"
       },
+      "devices.rotate.commit": {
+        "type": "object",
+        "title": "devices.rotate commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.rotate"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "deviceId"
+            ],
+            "properties": {
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "deviceId": "device"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
+      "sets.rotate_owner.commit": {
+        "type": "object",
+        "title": "sets.rotate_owner commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "sets.rotate_owner"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {},
+            "title": "ReachActionV1",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "SharedSets"
+      },
       "devices.relay.commit": {
         "type": "object",
         "title": "devices.relay commit",
@@ -9875,6 +9959,8 @@
               "devices.pair",
               "devices.rename",
               "devices.remove",
+              "devices.rotate",
+              "sets.rotate_owner",
               "devices.relay",
               "sets.read",
               "sets.export",

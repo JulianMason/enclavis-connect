@@ -58,6 +58,13 @@ export const renamePairedDevice = (db: DatabaseSync, deviceId: string, name: str
   return changed;
 };
 
+/** Puts a new key on a device that stays paired, keeping its name, Toolkit, trust and reach. */
+export const rekeyPairedDevice = (db: DatabaseSync, deviceId: string, publicKey: string): boolean => {
+  const changed = db.prepare("UPDATE paired_devices SET public_key = ? WHERE device_id = ? AND removed_at IS NULL").run(publicKey, deviceId).changes === 1;
+  if (changed) projectionChanged(db);
+  return changed;
+};
+
 export const removePairedDevice = (db: DatabaseSync, deviceId: string, at: string): boolean => {
   if (db.prepare("UPDATE paired_devices SET removed_at = ? WHERE device_id = ? AND removed_at IS NULL").run(at, deviceId).changes !== 1) return false;
   const live = findLiveAttachment(db, deviceId);
