@@ -1,0 +1,110 @@
+# Connect on Linux
+
+Connect runs on Linux with no window, on x64 and arm64. The headless tarball holds the daemon, built on the pinned official Node runtime, and the `enclavis-connect` and `connect` commands. The Linux workflow (`.github/workflows/linux.yml`) proves it on the GitHub hosted runners `ubuntu-24.04` and `ubuntu-24.04-arm`, named on https://docs.github.com/en/actions/reference/runners/github-hosted-runners.
+
+This page maps every part of Connect that assumed a Mac, and says what each part does on Linux.
+
+## Folders and the socket
+
+| Part | On a Mac | On Linux |
+|------|----------|----------|
+| Data folder | `~/Library/Application Support/Enclavis Connect` | `$XDG_DATA_HOME/enclavis-connect`, else `~/.local/share/enclavis-connect`. `ENCLAVIS_CONNECT_DATA_DIR` wins on both. |
+| Owner socket | `connectd.sock` in the data folder | `$XDG_RUNTIME_DIR/enclavis-connect.sock`. A shell without that variable, such as cron, finds the same folder at `/run/user/<uid>`. With a named data folder, or with no runtime folder at all, it is `connectd.sock` in the data folder. `ENCLAVIS_CONNECT_SOCKET` wins. |
+| Service logs | `connectd.log` and `connectd.error.log` in the data folder, written by launchd | The same two files, written by systemd, in `$XDG_STATE_HOME/enclavis-connect` (else `~/.local/state/enclavis-connect`). With a named data folder they stay in the data folder. Recent errors and the 4 MiB log trim read them there. |
+| Filesystem check | `df --libxo=json` | GNU `df --output=fstype`. Connect refuses a data folder on NFS, SMB, CIFS, 9p, sshfs or any FUSE mount. |
+
+Shared code: `defaultDataDirectory`, `defaultSocketPath` and `serviceLogDirectory` in `packages/connect/src/internal/lifecycle/connect-environment.ts`. The CLI, the daemon and the control client all ask these.
+
+## Starting and stopping
+
+| Part | On a Mac | On Linux |
+|------|----------|----------|
+| Start at login | Launch agent, `enclavis-connect install`, `start`, `stop` | systemd user service: `enclavis-connect service install`, `start`, `stop`, `restart`, `status`, `uninstall`. `service unit` prints it. Run `loginctl enable-linger` to keep it running after you log out. |
+| `connectd lifecycle ...` | Drives the launch agent | Refuses plainly, except `version`, and names the `service` commands. |
+| Stop and remove from the control API | Drives the launch agent | Answers 503 `lifecycle_unavailable`. The product view still lists the action, so the refusal comes from the daemon. |
+| Hints in `reset`, `credentials` and `docs` | `enclavis-connect stop` or `start` | `enclavis-connect service stop` or `start`. |
+| `doctor` start at login line | Reads the launch agent | Says to run `enclavis-connect service status`. |
+| SIGTERM | Stops cleanly | Stops cleanly and prints `connectd stopped signal=SIGTERM`. |
+
+The service unit carries the data folder, the socket, `XDG_DATA_HOME` and `XDG_STATE_HOME` from the shell that installed it, so the service and that shell always use the same folders.
+
+## Secrets and approvals
+
+| Part | On a Mac | On Linux |
+|------|----------|----------|
+| Secrets | macOS keychain | Sealed in the data folder with AES-256-GCM (`credential-key` and `credentials.sealed`, mode 0600). Connect refuses either file when anyone but its owner can read it. The keychain probe answers ready. |
+| Headless | Off unless `ENCLAVIS_CONNECT_HEADLESS=on` | Always on. Linux has no Connect window. |
+| Window only actions | The Connect window | The owner's own command line with `--confirm`: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket. This covers approvals: `enclavis-connect control invocations.resume resume '{"invocationId":"...","continuationId":"...","decision":"approve"}' --confirm`. |
+| Touch ID | Window setting | Refused: "Touch ID needs a Mac with the Connect window. This Connect has no window, so approve with --confirm on your own command line." |
+| Press for yes | Window setting | Turning it on is refused with the same advice. |
+| 1Password app check | Checks the app's code signature with `/usr/bin/codesign` | Not offered. Linux has no `codesign`, so Connect never trusts a 1Password program there. |
+
+## Mac only features
+
+Each refuses plainly on Linux. None of them is lost data: the rest of Connect works.
+
+| Feature | Why | On Linux |
+|---------|-----|----------|
+| iMessage channel | Reads and sends through the Messages app | Prepare refuses with `imessage_needs_mac`. |
+| Browser (OpenCode Browse) | The Chrome extension route needs root owned folders on Linux | Shows "Browser needs a Mac for now". The Linux Browse builds are pinned, so the gap is only the extension route. |
+| Terminal window for panes | Opens a Terminal.app window | Refuses and says to open your own terminal and run `enclavis-connect run "<name>"`. The panes still run. |
+| Workbench (herdr) start | The workbench server drives a Mac terminal | Refuses. The herdr Linux downloads are pinned, so updates resolve. Process lookups that use `lsof` and `ps` give less detail. |
+| Executable packages | Run only inside the Mac sandbox | Connect does not start them. |
+| Desktop window | Tauri app | Not built for Linux yet. See Desktop, below. |
+
+## Runtime fetched tools
+
+Connect fetches these only at setup, and runs a file only when its digest matches the pin.
+
+| Tool | Linux x64 | Linux arm64 |
+|------|-----------|-------------|
+| Node for the daemon (24.19.0) | `node-v24.19.0-linux-x64.tar.gz` from SHASUMS256.txt | `node-v24.19.0-linux-arm64.tar.gz` from SHASUMS256.txt |
+| Codex CLI 0.152.1 (npm) | `@openai/codex@0.152.1-linux-x64`, registry integrity | `@openai/codex@0.152.1-linux-arm64`, registry integrity |
+| Kimi Code 0.43.0 (GitHub release zip) | sha256 `559d45c2…3df3` | sha256 `1f501c0f…61d5` |
+| OpenCode Browse 0.1.1 | archive and program digests pinned | archive and program digests pinned |
+| herdr | resolved from the herdr manifest for `linux-x86_64` | resolved for `linux-aarch64` |
+
+The full digests are in `packages/connect/src/agent-access/acquisition-registry.ts`, `sources/upstream-pins.json` and `sources/runtime-pins.json`. Each was read from the vendor's own release, never guessed.
+
+- Kimi Code installs from a zip, so Linux needs `unzip` at `/usr/bin/unzip`. Without it Connect says to install the `unzip` package.
+- Codex runs from the official npm platform package, from its `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` folder.
+
+Harnesses Connect does not fetch: Claude Code, Cursor CLI, OpenCode, Pi, Hermes, Grok Build, Kilo Code and Droid. On a Mac Connect points to each vendor's own install. On Linux it offers no install for them: install the vendor's own Linux build, then Connect finds it on the path. Connect looks in the daemon's own `PATH`, so a harness that lives only in a shell profile folder, such as an nvm or Linuxbrew folder, needs that folder on the service's path.
+
+## Small differences
+
+- Some subscription sign ins (GitHub Copilot, Muse Code, Antigravity) send the vendor's own client user agent, which names a Mac. Connect sends the same one on Linux. No test with a real account has checked whether a provider treats it differently.
+- Desktop updates check the app with `codesign`. Linux has no desktop app, so this never runs there.
+- `doctor` and `docs` say "this computer" rather than "this Mac". A few reach texts still say "on your Mac".
+
+## Docker
+
+`packaging/docker` builds from the Linux tarball, on `debian:bookworm-slim` pinned by digest. Connect keeps its data in `/data/connect`, one folder below the volume, because it refuses to own the home folder itself. The workflow builds the image on both runners, starts the team server and the relay with compose, checks both health checks and `enclavis-connect status`, then stops them with SIGTERM.
+
+## Desktop
+
+The Tauri crate builds and its tests pass on Linux, as part of `pnpm run ci`. The Linux desktop app (AppImage and deb) is not built yet. It needs more than small changes:
+
+1. The app finds the data folder at `~/Library/Application Support/Enclavis Connect`. It must use the XDG folder and the runtime socket, as the daemon does.
+2. It finds its resources at `Contents/Resources`, the Mac app layout. AppImage and deb lay resources out differently.
+3. Start, stop and the service view drive the launch agent through `connectd lifecycle`, which refuses on Linux. They must drive the systemd user service.
+4. The bundle targets are `app` and `dmg` only, and the sidecar is staged for Mac names.
+5. The folder picker, the window snapshot and Touch ID are Mac only. Linux needs a portal folder picker, and the press gate needs a Linux check.
+6. "Open log" runs `/usr/bin/open -a Console`.
+7. A launch smoke needs `xvfb` and the WebKitGTK runtime on the runner.
+
+## How the Linux workflow proves it
+
+Each runner job installs, runs `pnpm run ci` (typecheck, cargo test, the full vitest suite, the guard and the generated file check), checks the Node archive against the pin and SHASUMS256.txt, builds its own tarball, then runs `scripts/linux-smoke.mjs`. The smoke uses loopback only, with a stand in model provider, a stand in MCP server and a stand in Cursor CLI. No real account or key is used. It:
+
+1. unpacks the tarball and starts `connectd` with only XDG folders set;
+2. checks `status`, the socket in the runtime folder and the data in the XDG data folder;
+3. adds the stand in provider and tool server, makes a toolkit where `echo` needs approval, and attaches the stand in Cursor CLI, which makes its own check call through Connect;
+4. calls `ping` through Connect;
+5. calls `echo`, which waits; approving without `--confirm` is refused, approving with it runs the call once;
+6. makes one model call; the provider gets the owner's key from Connect, and the harness never holds it;
+7. starts a relay with a throwaway loopback certificate, pairs a device, and calls `ping` from the device through the relay;
+8. invites one team member, who joins through the relay and lists the team;
+9. stops the daemon, the relay and the device with SIGTERM;
+10. checks the systemd unit with `systemd-analyze verify`, then installs it as a user service, checks status, the runtime socket and the state folder log, stops it and removes it;
+11. searches every log and data folder log for the stand in key, which must appear 0 times. A positive control first finds it where it is known to be.
