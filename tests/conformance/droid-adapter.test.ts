@@ -8,7 +8,8 @@ import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/conne
 import { writeFakeBinary } from "../support/fake-binary.js";
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+// The canary reports before the agent it ended has exited, and Windows keeps the folder of a live program.
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "droid-for-test", toolUrl: "http://127.0.0.1:43123/mcp", toolKey: "invoke" };
 interface DroidFixture { readonly root: string; readonly settings: string; readonly mcp: string; readonly installation: AgentInstallationV1 }
 const fixture = (): DroidFixture => {
