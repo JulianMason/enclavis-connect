@@ -84,6 +84,8 @@ export interface PlanRead {
   readonly account?: { readonly url: string; readonly field: string; readonly header: string };
   /** The read takes the signed in token, which a plan that mints its model key keeps as the refresh token, and not the model key. */
   readonly signedIn?: true;
+  /** The read is a POST naming the sign in's Cloud Code project, kept as its account. */
+  readonly project?: true;
   readonly answer: (body: WireValue, readAt: number) => PlanUsageReading | undefined;
 }
 
@@ -193,6 +195,28 @@ const copilotUsageRead = (body: WireValue, readAt: number): PlanUsageReading | u
   return { windows: limitWindow("plan", left === undefined || left < 0 || left > 100 ? undefined : clamped(100 - left, 100), reset, month, { name: "Premium requests" }) };
 };
 
+/** The windows Antigravity names a bucket by (CLIProxyAPI Management Center, antigravityPeriodHours). */
+const antigravityWindows: Readonly<Record<string, number>> = { "5h": 300, "five-hour": 300, five_hour: 300, weekly: week, week };
+/** A remaining fraction, 0 to 1, or said as a percent such as "40%". */
+const remaining = (value: WireValue | undefined): number | undefined => {
+  if (!isWireText(value) || !value.trim().endsWith("%")) return share(field(value));
+  const percent = figure(value.trim().slice(0, -1));
+  return percent === undefined ? undefined : share(percent / 100);
+};
+/**
+ * Antigravity's quota summary, as CLIProxyAPI's Management Center reads it (antigravity quota): groups, each named and
+ * holding buckets with a remainingFraction, a window of five hours or a week, and a resetTime.
+ */
+const antigravityUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
+  if (!isWireObject(body) || !isWireArray(body.groups)) return undefined;
+  return { windows: body.groups.flatMap((group) => !isWireObject(group) || !isWireArray(group.buckets) ? [] : group.buckets.flatMap((bucket) => {
+    if (!isWireObject(bucket)) return [];
+    const left = remaining(bucket.remainingFraction ?? bucket.remaining_fraction);
+    const name = [label(group.displayName ?? group.display_name), label(bucket.displayName ?? bucket.display_name) ?? label(bucket.description)].filter((part) => part !== undefined).join(", ").slice(0, 128);
+    return limitWindow("plan", left === undefined ? undefined : 1 - left, isoReset(bucket.resetTime ?? bucket.reset_time, readAt), isWireText(bucket.window) ? antigravityWindows[bucket.window.trim().toLowerCase()] : undefined, name === "" ? {} : { name });
+  })) };
+};
+
 /** Where Codex reads plan use: the ChatGPT backend's usage route beside its Codex route (openai/codex, backend-client). */
 const codexUsageUrl = (endpoint: string): string | undefined => /\/codex\/?$/.test(endpoint) ? endpoint.replace(/\/codex\/?$/, "/wham/usage") : undefined;
 /** Where Claude Code reads plan use for /usage, with the headers it sends there. */
@@ -210,6 +234,7 @@ export const planReadOf = (connection: PlanConnection): PlanRead | undefined => 
   if (plan === OAUTH_SUBSCRIPTIONS.claude_subscription) return { url: claudeUsageUrl, answer: claudeUsageRead, headers: { "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json", "user-agent": claudeOAuthIdentity["user-agent"] } };
   if (plan === OAUTH_SUBSCRIPTIONS.kimi_code) return { url: `${plan.modelEndpoint}/usages`, headers: {}, answer: kimiUsageRead };
   if (plan === OAUTH_SUBSCRIPTIONS.github_copilot) return { url: "https://api.github.com/copilot_internal/user", headers: plan.signInAgent === undefined ? {} : { "user-agent": plan.signInAgent }, signedIn: true, answer: copilotUsageRead };
+  if (plan === OAUTH_SUBSCRIPTIONS.antigravity) return { url: `${plan.modelEndpoint}/v1internal:retrieveUserQuotaSummary`, headers: { ...plan.headers, "content-type": "application/json" }, project: true, answer: antigravityUsageRead };
   if (plan === OAUTH_SUBSCRIPTIONS.xai_grok) return { url: `${grokProxy}/billing?format=credits`, headers: grokClient, account: { url: `${grokProxy}/user`, field: "userId", header: "x-userid" }, answer: grokUsageRead };
   return undefined;
 };

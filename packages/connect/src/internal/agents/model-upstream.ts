@@ -212,8 +212,6 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     const readsWhole = connection.rules?.errors !== undefined;
     let held: { readonly status: number; readonly type: string; readonly requestId: string | undefined } | undefined;
     const heldChunks: Buffer[] = [];
-    // Cloud Code wraps each Gemini event; the agent's dialect reads the Gemini event inside.
-    const unwrap = antigravity ? createAntigravityUnwrap() : undefined;
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
     // on a clock of its own for as long as the call is out, and a call whose
@@ -222,10 +220,12 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     watch.unref();
     // Claude on Vertex takes Google's token as a bearer, and the version in the body, not a header.
     const vertex = connection.wireProfile === "anthropic_api" && vertexClaudeAddress.test(connection.endpoint);
-    let sent: { readonly path: string; readonly body: string } | undefined;
+    let sent: { readonly path: string; readonly body: string; readonly padded?: ReadonlySet<string> } | undefined;
     if (antigravity && credential.accountId === undefined) throw new EndpointRefusal(401, "This Antigravity sign in has no Cloud Code project. Sign in again to Antigravity in Connect.", "subscription_unavailable", "not_sent");
     try { sent = vertex ? vertexClaudeCall(call.path, ruledBody(connection.rules, call.body, call.path)) : antigravity ? antigravityCall(call.path, ruledBody(connection.rules, call.body, call.path), credential.accountId ?? "", call.session?.uuid) : undefined; }
     catch { throw new EndpointRefusal(400, "The request named no model, so Connect did not send it.", "invalid_request", "not_sent"); }
+    // Cloud Code wraps each Gemini event; the agent's dialect reads the Gemini event inside.
+    const unwrap = antigravity ? createAntigravityUnwrap(sent?.padded) : undefined;
     // A Realtime session opens as a websocket on the model's address, as OpenAI's Realtime WebSocket page says.
     const realtime = call.socket;
     const socketKey = randomBytes(16).toString("base64");
@@ -377,7 +377,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       if (carriesSecret(answer.body, secret)) throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect withheld it.", "upstream_unsafe");
       const ruled = ruledFailure(connection.rules, answer.status, answer.body);
       if (ruled !== undefined) return { ...answer, status: 429, body: ruled };
-      return antigravity && answer.status >= 200 && answer.status <= 299 ? { ...answer, body: unwrapAntigravityWhole(answer.body) } : answer;
+      return antigravity && answer.status >= 200 && answer.status <= 299 ? { ...answer, body: unwrapAntigravityWhole(answer.body, sent?.padded) } : answer;
     }
     if (held !== undefined) {
       const ruled = ruledFailure(connection.rules, held.status, held.status >= 200 && held.status <= 299 ? Buffer.concat(heldChunks).toString("utf8") : answer.body);
