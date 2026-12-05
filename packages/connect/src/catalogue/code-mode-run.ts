@@ -8,7 +8,7 @@ import type { ToolConnectionRow } from "../internal/persistence/tool-connection-
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
-import { beginInvocation, claimInvocation, frozenConductorChildInvocation, pauseConductorInvocationForApproval, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { RUN_INPUT_BYTES, beginInvocation, claimInvocation, frozenConductorChildInvocation, pauseConductorInvocationForApproval, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import { trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { CODE_RUNNER_UNAVAILABLE, loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
@@ -62,7 +62,7 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
   }
   const catalogueRevision = currentAuthorityRevision(database);
   const identityRequest = { attachmentId: request.attachmentId, clientRequestId: request.clientRequestId, catalogueRevision };
-  if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit");
+  if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit. Send a larger file to artifact_create in parts, one part in each program");
   const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval", attachmentBound: findAttachedById(database, request.attachmentId) !== undefined }) }, new Date().toISOString());
   if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
   const parentStoredOutput = started.status === "replay" ? storedInlineOutput(database, started.outcome) : undefined;
@@ -124,6 +124,8 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
     const childOrdinal = nextOrdinal();
     const canonicalInput = canonicalJson(input);
     if (canonicalInput === undefined) throw new Error(`${operation} input cannot be represented as JSON`);
+    // A call is kept whole so a resumed program gets the same answer; the record holds at most 1 MiB.
+    if (Buffer.byteLength(canonicalInput) > RUN_INPUT_BYTES) throw Object.assign(new Error("A call from a program may carry at most 1 MiB, so Connect did not make it. Send a larger file to artifact_create in parts."), { name: "ConnectRefusal" });
     const inputDigest = digest(canonicalInput);
     const callbackAddress = canonicalJson({ schema: "ConductorCallbackAddressV1", authorityId: "local", operationKey: operation });
     if (callbackAddress === undefined) throw new Error("code callback address cannot be represented");
