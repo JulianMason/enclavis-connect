@@ -541,7 +541,7 @@ describe("an interrupted model connection write", () => {
     expect(() => openOwnerDatabase(path)).toThrow(/refused unknown schema lineage before metadata mutation/);
     expect(readFileSync(path)).toEqual(corruptedBytes);
     rmSync(directory, { recursive: true, force: true });
-  }, 20_000);
+  });
 
   it("refuses an unbranded database that already holds another program's tables", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-unbranded-"));

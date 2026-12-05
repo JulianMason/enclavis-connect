@@ -14,6 +14,8 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    // GitHub's Intel Mac runners run the heaviest database and 32 MiB request tests several times slower.
+    testTimeout: 20_000,
     env: { ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off" },
   },
 });
