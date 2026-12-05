@@ -2,13 +2,14 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionResultV1, ConnectionSnapshotV1, ResultRejectReasonV1 } from "../contracts/types.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
-import { isClientCredentialsAccountLabel } from "../internal/credentials/oauth-audience.js";
+import { isClientCredentialsAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { setModelConnectionProxy } from "../internal/persistence/model-connection-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
-import { rebuildCanaryCandidateProjection } from "../internal/persistence/tool-connection-store.js";
+import { listCatalogueToolsForConnection, rebuildCanaryCandidateProjection, setToolConnectionServer } from "../internal/persistence/tool-connection-store.js";
+import { namedServers, serverCallRefusal } from "../internal/protocols/openapi.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
 import type { PlannedChange } from "./connection-plan-builder.js";
@@ -95,6 +96,34 @@ export const changeConnectionProxy = async (parts: Parameters<typeof checkModelC
   database.exec("BEGIN IMMEDIATE");
   try {
     setModelConnectionProxy(database, { connectionId: checked.connectionId, generation: checked.generation, currentRevision: checked.revision, revision: nextAuthorityRevision(database), proxy: change.proxy }, at.toISOString());
+    database.exec("COMMIT");
+  } catch {
+    try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
+    return refused("apply_failed");
+  }
+  projectionChanged(database);
+  const applied = readAuthorityState(database);
+  return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+};
+
+/**
+ * Sets which server one OpenAPI source calls. It must be one its description
+ * names, and a key goes only to the host it is bound to, so a server elsewhere
+ * is refused and nothing changes.
+ */
+export const changeConnectionServer = async (database: DatabaseSync, plan: { readonly planId: string; readonly planDigest: string }, change: Extract<PlannedChange, { readonly kind: "server" }>, at: Date): Promise<ConnectionResultV1> => {
+  const refused = (reason: ResultRejectReasonV1, detail?: string): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId: plan.planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) });
+  const row = readAuthorityState(database).toolSources.find((candidate) => candidate.connectionId === change.connectionId && candidate.generation === change.generation);
+  if (row === undefined || row.revision !== change.revision) return refused("generation_conflict");
+  if (change.server !== undefined) {
+    const named = namedServers(listCatalogueToolsForConnection(database, row.connectionId, row.generation).flatMap((tool) => tool.deliveryRecipe === undefined ? [] : [tool.deliveryRecipe]));
+    if (!named.has(change.server)) return refused("source_refused", `The description of ${row.label} does not name ${change.server}. It names ${[...named].join(", ") || "no server Connect could read"}. Nothing was changed.`);
+    const refusal = serverCallRefusal(row.source, change.server, row.credentialKind === "api_key", oauthDeliveryAudience(row.accountLabel));
+    if (refusal !== undefined) return refused("source_refused", `${refusal} Nothing was changed.`);
+  }
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    setToolConnectionServer(database, { connectionId: row.connectionId, generation: row.generation, currentRevision: row.revision, revision: nextAuthorityRevision(database), server: change.server }, at.toISOString());
     database.exec("COMMIT");
   } catch {
     try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }

@@ -36,6 +36,13 @@ const serverName = "Enclavis Connect";
 const serverVersion = "0.1.0";
 /* Skills are served to every harness; a harness that asked for its tools listed one by one hears when that list changes. */
 const capabilities = (listing: boolean) => ({ tools: { listChanged: listing }, resources: {}, events: {}, extensions: { "io.modelcontextprotocol/skills": {} } });
+/* A tool's screen in a host reads its own tool's data through this; the host offers it to the screen only, as MCP Apps' app visibility says. */
+const screenData = {
+  name: "screen_data",
+  description: "A tool screen's read of that tool's own data, read only: sql with params gives rows, key gives the saved value.",
+  inputSchema: { type: "object", properties: { tool: { type: "string" }, sql: { type: "string" }, params: { type: "array" }, key: { type: "string" } }, required: ["tool"], additionalProperties: false },
+  _meta: { ui: { visibility: ["app"] } },
+};
 /** The MCP tool names a client may send: 1 to 128 of letters, digits, _, - and . */
 const listable = (name: string | undefined): name is string => name !== undefined && /^[A-Za-z0-9_.-]{1,128}$/.test(name);
 /* One page of a list Connect builds whole each time; the cursor is where the next page starts. */
@@ -194,7 +201,7 @@ const catalogueTools = [
   { name: "events", description: "Hear signed events by webhook, the same as the MCP events/list, events/subscribe and events/unsubscribe methods. op list names the events you may hear and your subscriptions. op subscribe takes name (connect.event with arguments { tool?, event? } for built tool events, or a name from list such as connect.run.finished), url (https, or http on this Mac) and, if you like, secret (a whsec_ secret; else Connect makes one and shows it once) and ttlMs. Subscribe again before refreshBefore to keep it. Each delivery is a POST of { eventId, name, timestamp, data } signed with Standard Webhooks headers. op unsubscribe takes id, or the same name, arguments and url.", inputSchema: { type: "object", required: ["op"], properties: { op: { enum: ["list", "subscribe", "unsubscribe"] }, name: { type: "string" }, arguments: { type: "object" }, url: { type: "string" }, secret: { type: "string" }, ttlMs: { type: "integer", minimum: 60000 }, id: { type: "string" } }, additionalProperties: false } },
   { name: "whoami", description: "Say which harness you are in Enclavis Connect, whether you can call tools now or Connect is paused, and list each connection the owner gave you: its name, kind, health (ready, off, or needs the owner to sign in again) and what it lets you use. It reads only; it changes nothing and shows no secrets.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "ask_to_connect", description: "Ask the owner to connect a service you need, such as Linear. You get a link to give them; it shows that service in Enclavis Connect, and only they can connect it there. You cannot connect anything yourself. Call whoami once they say it is done.", inputSchema: { type: "object", required: ["service"], properties: { service: { type: "string", minLength: 1, maxLength: 64 } }, additionalProperties: false } },
-  { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
+  { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64. A file too large for one call goes in parts: send each part with stage: true, and uploadId from the first answer on every part after it; Connect holds the parts for 10 minutes after the last one. Then call without stage, with uploadId and sha256, the hex digest of the whole file, and a last part if any: Connect keeps the file only when it matches. One artifact, and all the parts you hold at once, may be at most 1 GiB.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" }, stage: { type: "boolean" }, uploadId: { type: "string" }, sha256: { type: "string", pattern: "^[0-9a-f]{64}$" } }, additionalProperties: false } },
   { name: "artifact_show", description: "Read an artifact through its authenticated localhost link.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_update", description: "Create the next immutable version of an artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_delete", description: "Tombstone an artifact so its link stops serving bytes.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
@@ -369,13 +376,13 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     const page = await catalogue.search({ attachmentId, resourceKind: "tool", ...(typeof params.cursor === "string" ? { cursor: params.cursor } : {}) });
     if (page.status === "catalogue_changed") return error(id, -32602, "The tool list changed. List again from the start.");
     const screens = session?.endsWith(".ui") === true || showsApps(params) ? await catalogue.toolScreens?.(attachmentId) ?? [] : [];
-    const tools = await Promise.all(page.items.filter((item) => item.address.authorityId === "local" && listable(item.path)).map(async (item) => {
+    const tools = await Promise.all(page.items.filter((item) => listable(item.path)).map(async (item) => {
       const described = await catalogue.describe(item.address, page.authorityRevision, attachmentId);
       if (described.status !== "available") return [];
       const screen = screens.find((each) => each.connectionId === item.address.connectionId && ownsKey(each.name, item.address.operationKey));
       return [{ name: item.path!, title: described.label, description: described.description, inputSchema: described.inputSchema.type === "object" ? described.inputSchema : { type: "object" }, ...(screen === undefined ? {} : { _meta: { ui: { resourceUri: appUri(screen.name) } } }) }];
     }));
-    return result(id, { tools: [...(params.cursor === undefined ? listed(surface, searchKinds) : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
+    return result(id, { tools: [...(params.cursor === undefined ? [...listed(surface, searchKinds), ...(screens.length === 0 ? [] : [screenData])] : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
   }
 
   // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
@@ -439,6 +446,11 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     const given = params.arguments === undefined ? {} : asRecord(params.arguments);
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
     if (given === undefined) return error(id, -32602, "The arguments must be an object.");
+    if (listing && asked === screenData.name) {
+      if (catalogue.screenData === undefined || typeof given.tool !== "string") return error(id, -32602, "Name the tool whose data the screen reads.");
+      const read = await catalogue.screenData(attachmentId, given.tool, { sql: given.sql, params: given.params, key: given.key });
+      return typeof read === "string" ? toolTrouble(id, read) : content(id, read.value as object);
+    }
     // A listed tool runs exactly as invoke runs it: found by its path, then the same policy, approval, keys and ledger.
     if (listing && !catalogueTools.some((tool) => tool.name === asked)) {
       const outcome = await invokeOne({ path: asked, input: given }, true);
@@ -450,6 +462,17 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
       const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;
       const bytes = artifactBytes(arguments_);
       if (artifacts === undefined) return toolTrouble(id, "Artifact storage is unavailable.");
+      const uploadId = typeof arguments_.uploadId === "string" ? arguments_.uploadId : undefined;
+      if (asked === "artifact_create" && arguments_.stage === true) {
+        if (bytes === undefined) return error(id, -32602, "Each part needs content or contentBase64.");
+        const held = artifacts.stagePart(attachmentId, uploadId, bytes);
+        return typeof held === "string" ? toolTrouble(id, held) : content(id, { ...held, text: `Connect holds ${held.parts === 1 ? "one part" : `${held.parts} parts`} of this file, ${Math.ceil(held.size / 1024)} KiB in all, for 10 minutes. Send the next part with stage: true and this uploadId, or call artifact_create with uploadId and sha256 and no stage to keep them as one artifact.` });
+      }
+      if (asked === "artifact_create" && uploadId !== undefined) {
+        if (typeof arguments_.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(arguments_.sha256)) return error(id, -32602, "Finishing an upload needs sha256, the lowercase hex digest of the whole file.");
+        const output = artifacts.finishParts(attachmentId, uploadId, arguments_.sha256, typeof arguments_.mediaType === "string" ? arguments_.mediaType : "text/plain", typeof arguments_.label === "string" ? arguments_.label : "Agent artifact", new Date().toISOString(), bytes);
+        return typeof output === "string" ? toolTrouble(id, output) : content(id, { output, ...(artifactUri === undefined ? {} : { uri: artifactUri(output.artifactId) }) });
+      }
       if (asked === "artifact_create" && bytes !== undefined) {
         const output = artifacts.put(bytes, typeof arguments_.mediaType === "string" ? arguments_.mediaType : "text/plain", typeof arguments_.label === "string" ? arguments_.label : "Agent artifact", new Date().toISOString());
         return content(id, { output, ...(artifactUri === undefined ? {} : { uri: artifactUri(output.artifactId) }) });

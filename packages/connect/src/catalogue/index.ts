@@ -34,6 +34,8 @@ export interface Catalogue {
   toolSkills?(attachmentId: string, name?: string, withText?: boolean): Promise<readonly { readonly name: string; readonly tool: string; readonly version: number; readonly guidance?: string }[]>;
   /** The live built tools this harness may call that have a screen, each with its ui/ files when named. */
   toolScreens?(attachmentId: string, name?: string): Promise<readonly { readonly name: string; readonly connectionId: string; readonly path: string; readonly files?: Readonly<Record<string, string>> }[]>;
+  /** A tool's screen in a harness's host reading that tool's own data: { sql, params } gives { rows }, { key } gives { value }; or why not. */
+  screenData?(attachmentId: string, name: string, ask: { readonly sql?: unknown; readonly params?: unknown; readonly key?: unknown }): Promise<{ readonly value: unknown } | string>;
   /** Saves a change to a built tool's folder as its next version; Review decides if it is live at once. */
   saveTool?(attachmentId: string, input: unknown): Promise<BuiltToolProposalV1 | BuiltToolStagedV1>;
   /** Saves a schedule for a built tool; it waits for the owner and does not run until they turn it on. */

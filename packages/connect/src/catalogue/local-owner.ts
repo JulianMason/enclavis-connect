@@ -44,7 +44,8 @@ import { toolFiles, toolScreens, toolSkills } from "./built-tool-folder.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
 import { harnessEvents } from "./event-subscriptions.js";
-import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
+import { isBuiltToolsConnection, ownsKey } from "../internal/persistence/built-tool-store.js";
+import { queryToolData } from "../internal/persistence/built-tool-data.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
@@ -400,7 +401,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const full = runningLimitRefusal(database, place, request.attachmentId);
       if (full !== undefined) return finish(failed(invocationId, "permission_denied", full));
       const sentAt = Date.now();
-      const send = async (key: string | undefined) => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, invoke: (started) => owner.invoke(started), attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs, readArtifact: place.agentId === enclavisChatAgentId ? undefined : (artifactId) => artifacts?.readDelivery(artifactId) });
+      const send = async (key: string | undefined) => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, invoke: (started) => owner.invoke(started), attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, server: connection.server, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs, readArtifact: place.agentId === enclavisChatAgentId ? undefined : (artifactId) => artifacts?.readDelivery(artifactId) });
       // A machine to machine sign in the source refused fetches one fresh token and tries once more; a second refusal stands.
       const delivered = await withCall(invocationId, () => counted(place, request.attachmentId, async () => { const first = await send(secret); return first.outcome === "refused" && first.unauthorized === true && isClientCredentialsAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined && (await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true })).status === "refreshed" ? await send(await readConnectionSecret(credentials, connection)) : first; }));
       recordUpstreamWait(database, invocationId, Date.now() - sentAt);
@@ -443,6 +444,38 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     toolFiles: async (_attachmentId, input) => toolFiles(database, input),
     toolSkills: async (attachmentId, name, withText) => toolSkills(database, attachmentId, name, withText),
     toolScreens: async (attachmentId, name) => toolScreens(database, attachmentId, name),
+    // A screen in a harness's host reads as a call from that harness would: its tool's Toolkit and scope, one ledger row, and that tool's own data, read only.
+    screenData: async (attachmentId, name, ask) => {
+      const shown = toolScreens(database, attachmentId, name)[0];
+      if (shown === undefined) return "No screen of a tool you may call has that name.";
+      const availableTools = listCatalogueTools(database);
+      const policies = policiesFor(availableTools);
+      const capabilities = capabilitiesFor(availableTools);
+      const address = availableTools.map((row): ResourceAddressV1 => ({ schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connectionId, connectionGeneration: row.connectionGeneration, resourceKind: "tool", operationKey: row.operationKey }))
+        .find((each) => each.connectionId === shown.connectionId && ownsKey(name, each.operationKey) && visibleToAttachment(attachmentId, each, policies, capabilities));
+      if (address === undefined) return TOOLKIT_BLOCKS;
+      const requestInline = canonicalJson({ screen: name, ...ask });
+      if (requestInline === undefined || Buffer.byteLength(requestInline) > TOOL_INPUT_BYTES) return "A screen's read must be JSON of at most 64 KiB.";
+      const invocationId = randomBytes(32).toString("hex");
+      const policy = policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities));
+      beginInvocation(database, { invocationId, request: { attachmentId, clientRequestId: `screen ${invocationId}`, catalogueRevision: currentAuthorityRevision(database) }, resourceAddress: canonicalJson(address)!, inputDigest: digest(requestInline), requestInline, policyContext: policy.context }, new Date().toISOString());
+      claimInvocation(database, invocationId, new Date().toISOString());
+      let value: unknown;
+      try {
+        const row = typeof ask.key === "string" ? queryToolData(name, "SELECT value FROM connect_kv WHERE key = ?", [ask.key]).rows[0] as { value: string } | undefined : undefined;
+        value = typeof ask.key === "string" ? (row === undefined ? {} : { value: JSON.parse(row.value) as unknown }) : queryToolData(name, ask.sql, ask.params);
+      } catch (error) {
+        const message = error instanceof Error && error.name === "ConnectRefusal" ? error.message : "Connect could not read this tool's data.";
+        settleInvocation(database, failed(invocationId, "invalid_request", message), new Date().toISOString());
+        return message;
+      }
+      const canonical = canonicalJson(value)!;
+      const size = Buffer.byteLength(canonical);
+      // What a screen read is kept as its record says, as a call's answer is: a large one as an artifact.
+      if (size > maximumInlineBytes && artifacts === undefined) { settleInvocation(database, failed(invocationId, "dispatch_failed", "the answer is too large to keep"), new Date().toISOString()); return "Read fewer rows at once."; }
+      settleInvocation(database, { schema: "InvocationResultV1", status: "completed", invocationId, output: size > maximumInlineBytes ? artifacts!.putJson(canonical, new Date().toISOString()) : { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } }, new Date().toISOString());
+      return { value };
+    },
     saveTool: async (attachmentId, input) => saveBuiltTool(database, attachmentId, input, httpGate),
     proposeSchedule: async (attachmentId, request) => proposeSchedule(database, attachmentId, request),
     events: async (attachmentId, ask) => harnessEvents(database, credentials, attachmentId, ask),

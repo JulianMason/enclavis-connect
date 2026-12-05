@@ -50,7 +50,7 @@ interface Operation {
   readonly method: OpenApiMethod;
   readonly path: string;
   readonly server: string;
-  /** Other servers the description names for this operation. Connect calls the first one only. */
+  /** Other servers the description names for this operation; the owner may choose one for the source. */
   readonly others: readonly string[];
   readonly label: string;
   readonly description: string;
@@ -69,6 +69,8 @@ interface OpenApiDeliveryRecipeV1 {
   readonly method: OpenApiMethod;
   readonly path: string;
   readonly server: string;
+  /** Other servers the description names; absent when it names one, so a recipe an older build stored reads the same. */
+  readonly others?: readonly string[];
   readonly parameters: readonly Pick<Parameter, "name" | "location" | "required">[];
   readonly acceptsBody: boolean;
   readonly bodyRequired: boolean;
@@ -143,6 +145,7 @@ const recipeFor = (operation: Operation): string => JSON.stringify({
   method: operation.method,
   path: operation.path,
   server: operation.server,
+  ...(operation.others.length === 0 ? {} : { others: operation.others }),
   parameters: operation.parameters.map(({ name, location, required }) => ({ name, location, required })),
   acceptsBody: operation.acceptsBody,
   bodyRequired: operation.bodyRequired,
@@ -164,8 +167,10 @@ const recipe = (value: string | undefined, operationKey: string): OpenApiDeliver
   if (parameters.some((entry) => entry === undefined)) return undefined;
   const bodyMedia = parsed.bodyMedia ?? "json";
   const files = parsed.files ?? [];
+  const others = parsed.others ?? [];
+  if (!Array.isArray(others) || others.some((server) => typeof server !== "string" || !URL.canParse(server))) return undefined;
   if ((bodyMedia !== "json" && bodyMedia !== "form" && bodyMedia !== "multipart") || !Array.isArray(files) || files.some((name) => typeof name !== "string")) return undefined;
-  return { schema: "OpenApiDeliveryRecipeV1", operationKey, method: String(parsed.method).toUpperCase() as OpenApiMethod, path: parsed.path, server: parsed.server, parameters: parameters as OpenApiDeliveryRecipeV1["parameters"], acceptsBody: parsed.acceptsBody, bodyRequired: parsed.bodyRequired, bodyMedia, files: files as string[] };
+  return { schema: "OpenApiDeliveryRecipeV1", operationKey, method: String(parsed.method).toUpperCase() as OpenApiMethod, path: parsed.path, server: parsed.server, ...(others.length === 0 ? {} : { others: others as string[] }), parameters: parameters as OpenApiDeliveryRecipeV1["parameters"], acceptsBody: parsed.acceptsBody, bodyRequired: parsed.bodyRequired, bodyMedia, files: files as string[] };
 };
 
 const read = (source: string, document: Record<string, unknown>): readonly Operation[] | undefined => {
@@ -256,6 +261,25 @@ const externalReference = (document: Record<string, unknown>): string | undefine
   }
   return undefined;
 };
+/** Why Connect will not call `server` for this source, or undefined. A key goes only to the host it is bound to: the source's own, or its sign in's audience. */
+export const serverCallRefusal = (source: string, server: string, keyed: boolean, credentialAudience: string | undefined): string | undefined => {
+  let route: Route;
+  let bound: boolean;
+  try {
+    const origin = new URL(server).origin;
+    bound = origin === new URL(source).origin || credentialAudience !== undefined && origin === new URL(credentialAudience).origin;
+    route = serverRoute(source, server);
+  } catch { return "This OpenAPI server cannot carry the owner's credential safely."; }
+  // A recipe stored by an older build is checked again, not trusted.
+  if ("refusal" in route) return serverRefused(server, route.refusal);
+  if (keyed && !mayCarryCredential(server)) return keyOverPlainHttp(new URL(server).origin);
+  return keyed && !bound ? "This OpenAPI server cannot carry the owner's credential safely." : undefined;
+};
+
+/** The servers a source's stored recipes name, so an owner's choice is one of them. */
+export const namedServers = (recipes: readonly string[]): ReadonlySet<string> => new Set(recipes.flatMap((stored) => {
+  try { const parsed = record(JSON.parse(stored)); return parsed?.schema === "OpenApiDeliveryRecipeV1" ? [parsed.server, ...(Array.isArray(parsed.others) ? parsed.others : [])].filter((server): server is string => typeof server === "string") : []; } catch { return []; }
+}));
 const otherServers = (operation: Operation): string => operation.others.length === 0 ? "" : ` Connect calls ${operation.server}. Other servers this API names: ${operation.others.join(", ")}.`;
 
 export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
@@ -286,22 +310,13 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     }) };
   },
   callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
-    const operation = recipe(deliveryRecipe, operationKey);
-    if (operation === undefined) return { outcome: "refused", message: "This OpenAPI catalogue entry has no valid durable delivery recipe; reconnect the source." };
-    let sourceOrigin: string;
-    let serverOrigin: string;
-    let audienceOrigin: string | undefined;
-    let first: Route;
-    try {
-      sourceOrigin = new URL(source).origin;
-      serverOrigin = new URL(operation.server).origin;
-      audienceOrigin = credentialAudience === undefined ? undefined : new URL(credentialAudience).origin;
-      first = serverRoute(source, operation.server);
-    } catch { return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." }; }
-    // A recipe stored by an older build is checked again, not trusted.
-    if ("refusal" in first) return { outcome: "refused", message: serverRefused(operation.server, first.refusal) };
-    if (secret !== undefined && !mayCarryCredential(operation.server)) return { outcome: "refused", message: keyOverPlainHttp(serverOrigin) };
-    if (secret !== undefined && serverOrigin !== sourceOrigin && serverOrigin !== audienceOrigin) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
+    const stored = recipe(deliveryRecipe, operationKey);
+    if (stored === undefined) return { outcome: "refused", message: "This OpenAPI catalogue entry has no valid durable delivery recipe; reconnect the source." };
+    // The owner's chosen server, where this operation's description names it; otherwise its first.
+    const operation = context?.server !== undefined && stored.others?.includes(context.server) === true ? { ...stored, server: context.server } : stored;
+    const refusal = serverCallRefusal(source, operation.server, secret !== undefined, credentialAudience);
+    if (refusal !== undefined) return { outcome: "refused", message: refusal };
+    const first = serverRoute(source, operation.server) as Exclude<Route, { readonly refusal: string }>;
     let target: URL;
     try {
       let path = operation.path;

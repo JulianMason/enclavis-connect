@@ -7,7 +7,8 @@ import { CONNECT_CSS, firstInHead } from "../control/built-tool-screen-kit.js";
  * styles from ui/ are inlined, since the host gives it no origin to load
  * them from. It carries no session, address or key: connect.call becomes a
  * tools/call through the host, which reaches the tool by the same path as
- * any listed call, approval and ledger included. The content security
+ * any listed call, approval and ledger included; connect.query and
+ * connect.kv become a call of screen_data, which reads only this tool's data. The content security
  * policy names no domain, so the host's default keeps it off every network.
  */
 export const appMimeType = "text/html;profile=mcp-app";
@@ -39,7 +40,12 @@ const shim = (name: string, path: string): string => `(() => {
   });
   const ready = ask("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: ${JSON.stringify(name)}, version: "1" }, appCapabilities: {} })
     .then((result) => { theme(result?.hostContext?.theme); send({ method: "ui/notifications/initialized", params: {} }); });
-  const onlyInConnect = async () => { throw new Error("Reading the tool's data works only when the screen opens in Enclavis Connect."); };
+  const read = async (asked) => {
+    await ready;
+    const ran = await ask("tools/call", { name: "screen_data", arguments: { tool: ${JSON.stringify(name)}, ...asked } });
+    if (ran?.isError) throw new Error(ran.content?.[0]?.text || "Connect could not read this tool's data.");
+    return ran?.structuredContent;
+  };
   window.connect = {
     call: async (input = {}, step) => {
       await ready;
@@ -47,8 +53,8 @@ const shim = (name: string, path: string): string => `(() => {
       if (ran?.isError) throw new Error(ran.structuredContent?.message || ran.content?.[0]?.text || "The run did not finish.");
       return ran?.structuredContent?.output;
     },
-    query: onlyInConnect,
-    kv: onlyInConnect,
+    query: async (sql, ...params) => (await read({ sql, params })).rows,
+    kv: async (key) => (await read({ key })).value,
     live: (fn) => { heard.add(fn); return () => heard.delete(fn); },
   };
 })();`;

@@ -36,6 +36,7 @@ import { migrationV107 } from "./migration-v107-memory-backfill.js";
 import { migrationV108 } from "./migration-v108-backfill-run.js";
 import { migrationV109 } from "./migration-v109-memory-project-keys.js";
 import { migrationV110 } from "./migration-v110-model-holds.js";
+import { migrationV111 } from "./migration-v111-openapi-server.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -83,6 +84,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV108,
   migrationV109,
   migrationV110,
+  migrationV111,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

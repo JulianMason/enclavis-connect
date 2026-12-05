@@ -33,6 +33,8 @@ export type PlannedChange =
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft }
   /** The proxy one model connection uses: an address, "direct", or undefined to follow the owner's. */
   | { readonly kind: "proxy"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly proxy: string | undefined }
+  /** The server one OpenAPI source calls: one its description names, or undefined for each operation's first. */
+  | { readonly kind: "server"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly server: string | undefined }
   | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: EditedClientCredentialsV1 };
 
 type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" | "edit_connection" }>;
@@ -115,6 +117,16 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const targets = immutableTargets(command.targets);
     const policy = immutablePolicy(command.policy);
     return { change: { kind: "model_route", routeId, generation, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`, ...(command.policy.failover === undefined ? [] : [`move to the next target when the upstream answers ${command.policy.failover.statuses.join(", ")}${command.policy.failover.cooldownSeconds === undefined ? "" : ` and rest that target ${command.policy.failover.cooldownSeconds} seconds`}`])] };
+  }
+  if (command.kind === "edit_connection" && command.server !== undefined) {
+    const source = state.toolSources.find((row) => row.connectionId === command.connectionId);
+    const server = command.server === null ? undefined : normalizedAddress(command.server.trim());
+    if (source?.protocol !== "openapi" || command.server !== null && server === undefined || server === source.server) return { reason: "invalid_command" };
+    return {
+      change: { kind: "server", connectionId: source.connectionId, generation: source.generation, revision: source.revision, server },
+      command: { kind: "edit_connection", connectionId: source.connectionId, server: server ?? null },
+      changes: [`change ${source.label} in place`, server === undefined ? "call the first server each operation's description names again" : `call ${server} for each operation whose description names it`, "check its description names that server and your key may go there before saving anything"],
+    };
   }
   if (command.kind === "edit_connection" && command.proxy !== undefined) {
     const model = state.models.find((row) => row.connectionId === command.connectionId);

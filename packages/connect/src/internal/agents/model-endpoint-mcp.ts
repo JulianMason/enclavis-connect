@@ -60,7 +60,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
         return;
       }
       const unread = error instanceof EndpointRefusal
-        ? "Connect accepts a message of at most 1 MiB. Send a larger tool in parts: save_tool with stage: true for each part, then once without stage."
+        ? "Connect accepts a message of at most 1 MiB. Send more in parts: save_tool or artifact_create with stage: true for each part, then once without stage."
         : "Connect could not read that message.";
       send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: unread } });
       return;

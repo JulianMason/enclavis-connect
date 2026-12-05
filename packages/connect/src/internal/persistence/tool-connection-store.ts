@@ -35,6 +35,8 @@ export interface ToolConnectionRow {
   readonly packageId?: string;
   readonly packageRevision?: number;
   readonly trustGrantDigest?: string;
+  /** The server an OpenAPI source's owner chose; absent, each operation's first. */
+  readonly server?: string;
 }
 
 export interface CatalogueToolRow {
@@ -112,6 +114,7 @@ const toRow = (raw: SqliteRow): ToolConnectionRow => ({
   planId: rowText(raw, "plan_id"),
   planDigest: rowText(raw, "plan_digest"),
   ...packageBinding(raw),
+  ...(typeof raw.server === "string" ? { server: raw.server } : {}),
 });
 
 const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
@@ -156,9 +159,19 @@ const baseSelectColumns = "connection_id, protocol, source, label, enabled, gene
 const hasPackageBindingColumns = (db: DatabaseSync): boolean =>
   // SAFETY: PRAGMA table_info returns rows with the documented `name` field.
   (db.prepare("PRAGMA table_info(tool_connections)").all() as Array<{ name?: string }>).some((column) => column.name === "package_id");
-const selectColumns = (db: DatabaseSync): string => hasPackageBindingColumns(db)
-  ? `${baseSelectColumns}, package_id, package_revision, trust_grant_digest`
-  : baseSelectColumns;
+const selectColumns = (db: DatabaseSync): string => {
+  // SAFETY: PRAGMA table_info returns rows with the documented `name` field.
+  const names = new Set((db.prepare("PRAGMA table_info(tool_connections)").all() as Array<{ name?: string }>).map((column) => column.name));
+  return `${baseSelectColumns}${names.has("package_id") ? ", package_id, package_revision, trust_grant_digest" : ""}${names.has("server") ? ", server" : ""}`;
+};
+
+/** Sets or clears an OpenAPI source's chosen server as a new revision, only if the row is still the one the owner confirmed. */
+export const setToolConnectionServer = (db: DatabaseSync, row: { readonly connectionId: string; readonly generation: number; readonly currentRevision: number; readonly revision: number; readonly server: string | undefined }, at: string): void => {
+  const changes = Number(db.prepare(
+    `UPDATE tool_connections SET server = ?, revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND ${live}`,
+  ).run(row.server ?? null, row.revision, at, row.connectionId, row.generation, row.currentRevision).changes);
+  if (changes !== 1) throw new Error("connectd could not change the connection's server");
+};
 
 /** The rows that are connections. The model table's `live` predicate, for the same reasons. */
 const live = "lifecycle_state NOT IN ('staging', 'disconnected')";
