@@ -25,6 +25,25 @@ const inOneStep = <T>(database: DatabaseSync, work: () => T): T => {
   try { const done = work(); database.exec("COMMIT"); return done; } catch (error) { try { database.exec("ROLLBACK"); } catch { /* the failed statement already ended it */ } throw error; }
 };
 
+/* The owner's skill library ledger: what they did, in plain words, with the version's digest and never its text. */
+type LibraryEventKind = "source_add" | "install" | "make_live" | "decline" | "update" | "edit" | "roll_back" | "delete" | "source_remove";
+const eventWords: Record<LibraryEventKind, (name: string) => string> = {
+  source_add: (name) => `You added the skill source ${name}.`,
+  install: (name) => `You installed ${name}. It waits for you to read it before agents see it.`,
+  make_live: (name) => `You made ${name} live. Agents can read this version.`,
+  decline: (name) => `You turned down the waiting version of ${name}.`,
+  update: (name) => `A new version of ${name} came from its source. It waits for you to read it.`,
+  edit: (name) => `You wrote a new version of ${name}. Agents read it now.`,
+  roll_back: (name) => `You moved ${name} back to an earlier version. Agents read that one now.`,
+  delete: (name) => `You deleted ${name}. Agents no longer see it.`,
+  source_remove: (name) => `You removed the skill source ${name}.`,
+};
+const noteEvent = (database: DatabaseSync, kind: LibraryEventKind, name: string, digest: string | undefined, at: string): void => {
+  database.prepare("INSERT INTO skill_library_events (kind, name, digest, at) VALUES (?, ?, ?, ?)").run(kind, name.slice(0, 200), digest ?? null, at);
+};
+const libraryActivity = (database: DatabaseSync) => (database.prepare("SELECT kind, name, digest, at FROM skill_library_events ORDER BY seq DESC").all() as Row[])
+  .map((row) => ({ at: String(row.at), kind: String(row.kind), text: eventWords[row.kind as LibraryEventKind](String(row.name)), ...(text(row.digest) === undefined ? {} : { digest: text(row.digest)! }) }));
+
 /** The package that holds a library skill's versions. */
 export const skillPackageId = (skillId: string): string => `skills/${sha256(skillId).slice(0, 40)}`;
 /** A library skill's address: skill://<skillId>/SKILL.md, and skill://<skillId>/<path> for a bundled file. */
@@ -95,6 +114,7 @@ export const readSkillLibrary = (database: DatabaseSync) => ({
   schema: "ConnectSkillLibraryV1" as const,
   sources: listSkillSources(database).map((source) => ({ ...source, private: source.connectionId !== undefined })),
   skills: listSkills(database).map((skill) => summary(database, skill)),
+  activity: libraryActivity(database),
 });
 
 /** One skill: its live text, the waiting version with what changed, and every version. */
@@ -119,7 +139,10 @@ export const addSkillSource = async (database: DatabaseSync, source: SkillSource
   const sourceId = sourceIdOf(source);
   if (findSkillSource(database, sourceId) !== undefined) throw new SkillSourceRefusal("This source is already added. Look for updates on it instead.");
   const read = await readSkillSource(source, new Set(), token);
-  database.prepare("INSERT INTO skill_sources (source_id, kind, locator, path, ref, connection_id, checked_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(sourceId, source.kind, source.locator, source.path ?? null, source.ref ?? null, source.connectionId ?? null, at, at);
+  inOneStep(database, () => {
+    database.prepare("INSERT INTO skill_sources (source_id, kind, locator, path, ref, connection_id, checked_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(sourceId, source.kind, source.locator, source.path ?? null, source.ref ?? null, source.connectionId ?? null, at, at);
+    noteEvent(database, "source_add", sourceId, undefined, at);
+  });
   return { schema: "ConnectSkillSourceV1" as const, sourceId, pin: read.pin, skills: listed(database, sourceId, read.found) };
 };
 
@@ -143,6 +166,7 @@ export const installSkills = async (database: DatabaseSync, sourceId: string, na
     if (database.prepare("SELECT 1 FROM skill_library WHERE skill_id = ?").get(skillId) !== undefined) { refused.push({ name: skill.name, reason: "It is already installed. Look for updates instead." }); return []; }
     const written = writeVersion(database, skillId, skill, pinned(source, skill.pin, skill.sourcePath), skill.files, at);
     database.prepare("INSERT INTO skill_library (skill_id, source_id, source_path, name, live_revision, waiting_revision, follows_source, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, 1, ?, ?)").run(skillId, sourceId, skill.sourcePath === "" ? "." : skill.sourcePath.slice(0, 2048), skill.name, written.revision, at, at);
+    noteEvent(database, "install", skill.name, written.digest, at);
     return [{ skillId, address: skillAddress(skillId), digest: written.digest, pin: skill.pin, files: skill.files.length, size: skill.files.reduce((sum, file) => sum + file.bytes.byteLength, 0), ...(skill.leftOut.length === 0 ? {} : { leftOut: skill.leftOut }) }];
   }));
   return { schema: "ConnectSkillInstallV1" as const, installed, refused };
@@ -153,15 +177,26 @@ export const makeSkillLive = (database: DatabaseSync, skillId: string, digest: s
   const skill = findSkill(database, skillId);
   if (skill.waiting === undefined) throw new SkillSourceRefusal("Nothing is waiting for this skill.");
   if (version(database, skillId, skill.waiting).digest !== digest) throw new SkillSourceRefusal("The waiting version is not the one you read. Read it again, then make it live.");
-  database.prepare("UPDATE skill_library SET live_revision = waiting_revision, waiting_revision = NULL, updated_at = ? WHERE skill_id = ?").run(at, skillId);
+  inOneStep(database, () => {
+    database.prepare("UPDATE skill_library SET live_revision = waiting_revision, waiting_revision = NULL, updated_at = ? WHERE skill_id = ?").run(at, skillId);
+    noteEvent(database, "make_live", skill.name, digest, at);
+  });
   return readSkill(database, skillId);
 };
 
 /** Turns down the waiting version. A skill that was never live goes away. */
 export const declineSkillUpdate = (database: DatabaseSync, skillId: string, at: string) => {
   const skill = findSkill(database, skillId);
-  if (skill.live === undefined) return deleteSkill(database, skillId);
-  database.prepare("UPDATE skill_library SET waiting_revision = NULL, updated_at = ? WHERE skill_id = ?").run(at, skillId);
+  if (skill.waiting === undefined) throw new SkillSourceRefusal("Nothing is waiting for this skill.");
+  const declined = version(database, skillId, skill.waiting).digest;
+  if (skill.live === undefined) {
+    inOneStep(database, () => { removeVersions(database, skillId); noteEvent(database, "decline", skill.name, declined, at); });
+    return { schema: "ConnectSkillDeletedV1" as const, skillId };
+  }
+  inOneStep(database, () => {
+    database.prepare("UPDATE skill_library SET waiting_revision = NULL, updated_at = ? WHERE skill_id = ?").run(at, skillId);
+    noteEvent(database, "decline", skill.name, declined, at);
+  });
   return readSkill(database, skillId);
 };
 
@@ -178,6 +213,7 @@ export const checkSkillUpdates = async (database: DatabaseSync, sourceId: string
     if (version(database, skill.skillId, latest).digest === filesDigest(fetched.files)) return { skillId: skill.skillId, result: skill.waiting === undefined ? "current" : "update_waiting", resultText: skill.waiting === undefined ? "No change." : "An update is waiting for you to read." };
     const written = writeVersion(database, skill.skillId, fetched, pinned(source, fetched.pin, fetched.sourcePath), fetched.files, at);
     database.prepare("UPDATE skill_library SET waiting_revision = ?, updated_at = ? WHERE skill_id = ?").run(written.revision, at, skill.skillId);
+    noteEvent(database, "update", skill.name, written.digest, at);
     return { skillId: skill.skillId, result: "update_waiting", resultText: "An update is waiting for you to read. Agents still see the current version." };
   }));
   database.prepare("UPDATE skill_sources SET checked_at = ? WHERE source_id = ?").run(at, sourceId);
@@ -189,8 +225,9 @@ export const removeSkillSource = (database: DatabaseSync, sourceId: string, remo
   if (findSkillSource(database, sourceId) === undefined) throw new SkillSourceRefusal("There is no such source.");
   const kept = inOneStep(database, () => {
     database.prepare("DELETE FROM skill_sources WHERE source_id = ?").run(sourceId);
+    noteEvent(database, "source_remove", sourceId, undefined, at);
     return listSkills(database, sourceId).flatMap((skill) => {
-      if (skill.live === undefined || removeLiveSkills) { removeVersions(database, skill.skillId); return []; }
+      if (skill.live === undefined || removeLiveSkills) { noteEvent(database, "delete", skill.name, servedDigest(database, skill), at); removeVersions(database, skill.skillId); return []; }
       database.prepare("UPDATE skill_library SET follows_source = 0, waiting_revision = NULL, updated_at = ? WHERE skill_id = ?").run(at, skill.skillId);
       return [skill.skillId];
     });
@@ -203,9 +240,11 @@ const removeVersions = (database: DatabaseSync, skillId: string): void => {
   database.prepare("DELETE FROM package_revision_files WHERE package_id = ?").run(skillPackageId(skillId));
   database.prepare("DELETE FROM package_revisions WHERE package_id = ?").run(skillPackageId(skillId));
 };
-export const deleteSkill = (database: DatabaseSync, skillId: string) => {
-  findSkill(database, skillId);
-  inOneStep(database, () => removeVersions(database, skillId));
+const servedDigest = (database: DatabaseSync, skill: SkillRowV1): string => version(database, skill.skillId, skill.live ?? skill.waiting!).digest;
+export const deleteSkill = (database: DatabaseSync, skillId: string, at: string) => {
+  const skill = findSkill(database, skillId);
+  const digest = servedDigest(database, skill);
+  inOneStep(database, () => { removeVersions(database, skillId); noteEvent(database, "delete", skill.name, digest, at); });
   return { schema: "ConnectSkillDeletedV1" as const, skillId };
 };
 
@@ -222,6 +261,7 @@ export const createOwnSkill = (database: DatabaseSync, name: string, skillText: 
   inOneStep(database, () => {
     const written = writeVersion(database, skillId, checked, { kind: "skill_library", origin: "own", locator: skillAddress(skillId) }, [{ path: "SKILL.md", bytes: Buffer.from(skillText) }], at);
     database.prepare("INSERT INTO skill_library (skill_id, source_id, source_path, name, live_revision, waiting_revision, follows_source, created_at, updated_at) VALUES (?, NULL, NULL, ?, ?, NULL, 0, ?, ?)").run(skillId, name, written.revision, at, at);
+    noteEvent(database, "edit", name, written.digest, at);
   });
   return readSkill(database, skillId);
 };
@@ -235,15 +275,19 @@ export const editSkill = (database: DatabaseSync, skillId: string, skillText: st
   inOneStep(database, () => {
     const written = writeVersion(database, skillId, checked, { kind: "skill_library", origin: origin(skill), locator: skillAddress(skillId) }, [{ path: "SKILL.md", bytes: Buffer.from(skillText) }, ...kept], at);
     database.prepare("UPDATE skill_library SET live_revision = ?, waiting_revision = NULL, follows_source = 0, updated_at = ? WHERE skill_id = ?").run(written.revision, at, skillId);
+    noteEvent(database, "edit", skill.name, written.digest, at);
   });
   return { ...readSkill(database, skillId), ...(origin(skill) === "own" || !skill.follows ? {} : { notice: "This is now your own copy. It no longer follows its source, so updates from the source will not reach it." }) };
 };
 
 /** Serves an earlier version again, only when `digest` is the version the person read. */
 export const rollBackSkill = (database: DatabaseSync, skillId: string, revision: number, digest: string, at: string) => {
-  findSkill(database, skillId);
+  const skill = findSkill(database, skillId);
   if (version(database, skillId, revision).digest !== digest) throw new SkillSourceRefusal("That version is not the one you read. Read it again, then roll back.");
-  database.prepare("UPDATE skill_library SET live_revision = ?, updated_at = ? WHERE skill_id = ?").run(revision, at, skillId);
+  inOneStep(database, () => {
+    database.prepare("UPDATE skill_library SET live_revision = ?, updated_at = ? WHERE skill_id = ?").run(revision, at, skillId);
+    noteEvent(database, "roll_back", skill.name, digest, at);
+  });
   return readSkill(database, skillId);
 };
 
