@@ -16,6 +16,7 @@ import type { BuiltToolProposalRequestV1, BuiltToolProposalV1, BuiltToolStagedV1
 import type { PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import type { LocatedToolV1 } from "./tool-path.js";
 import type { EventsAnswer, EventsAsk } from "./event-subscriptions.js";
+import type { LibrarySkillV1 } from "../packages/skill-library.js";
 
 export interface Catalogue {
   search(query: SearchQueryV1): Promise<SearchPageV1>;
@@ -32,6 +33,8 @@ export interface Catalogue {
   toolFiles?(attachmentId: string, input: unknown): Promise<Readonly<Record<string, unknown>>>;
   /** The skills of the live built tools this harness may call; the text of the one named, or of all with `withText`. */
   toolSkills?(attachmentId: string, name?: string, withText?: boolean): Promise<readonly { readonly name: string; readonly tool: string; readonly version: number; readonly guidance?: string }[]>;
+  /** The person's live library skills: read-only guidance served to every attached harness. */
+  librarySkills?(): Promise<readonly LibrarySkillV1[]>;
   /** The live built tools this harness may call that have a screen, each with its ui/ files when named. */
   toolScreens?(attachmentId: string, name?: string): Promise<readonly { readonly name: string; readonly connectionId: string; readonly path: string; readonly files?: Readonly<Record<string, string>> }[]>;
   /** A tool's screen in a harness's host reading that tool's own data: { sql, params } gives { rows }, { key } gives { value }; or why not. */

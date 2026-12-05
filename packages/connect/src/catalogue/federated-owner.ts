@@ -99,6 +99,7 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
       return hit === undefined ? found : { status: "found", address: hit.address, catalogueRevision: remember(known.local, revisionOf(remote, "enclavis")) };
     } }),
     ...(local.toolSkills === undefined ? {} : { toolSkills: local.toolSkills }),
+    ...(local.librarySkills === undefined ? {} : { librarySkills: local.librarySkills }),
     ...(local.toolScreens === undefined ? {} : { toolScreens: local.toolScreens }),
     ...(local.screenData === undefined ? {} : { screenData: local.screenData }),
     ...(local.requests === undefined ? {} : { requests: local.requests }),

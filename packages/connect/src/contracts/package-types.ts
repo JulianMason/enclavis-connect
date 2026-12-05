@@ -100,7 +100,9 @@ export interface GeneratedPackageDescriptorSourceV1 {
 export interface PublishedIntegrationRequestV1 { readonly kind: "integrations_surface"; readonly domain: string; readonly surfaceSlug: string; readonly expectedDigest: string }
 export interface PublishedIntegrationSourceV1 extends PublishedIntegrationRequestV1 { readonly locator: string; readonly descriptor: { readonly kind: "mcp" | "openapi" | "graphql"; readonly name: string; readonly description: string; readonly source: string; readonly authStatus: "none" | "setup_required" | "unknown" } }
 export type PackageSourceInputV1 = LocalPackageSourceV1 | ClaudePluginDirectorySourceV1 | CodexPluginDirectorySourceV1 | GeneratedPackageDescriptorRequestV1 | PublishedIntegrationRequestV1 | ExternalPackageDescriptorRequestV1;
-export type PackageSourceV1 = LocalPackageSourceV1 | GeneratedPackageDescriptorSourceV1 | PublishedIntegrationSourceV1 | ExternalPackageDescriptorSourceV1;
+/** A skill library revision: an own skill, or one fetched from GitHub (pin = commit) or a web address (pin = content digest). */
+export interface SkillLibrarySourceV1 { readonly kind: "skill_library"; readonly locator: string; readonly origin: "own" | "github" | "address"; readonly pin?: string }
+export type PackageSourceV1 = LocalPackageSourceV1 | GeneratedPackageDescriptorSourceV1 | PublishedIntegrationSourceV1 | ExternalPackageDescriptorSourceV1 | SkillLibrarySourceV1;
 export interface PackageSourceCandidateRecordV1 {
   readonly capability_id: string;
   readonly category: string;
@@ -254,3 +256,17 @@ export interface RejectedPackageResultV1 { readonly schema: "PackageResultV1"; r
 /** A release_copy, or a disable letting go of edited copies first, that let go of some copies and then stopped. Connect no longer manages the released copies; it still manages the others, and a new plan lets go of them. A disable that let go of every edited copy and then could not finish the rest answers this too, with notReleased empty and the detail saying what stopped it. */
 export interface PartialPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "partially_applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"]; readonly released: readonly PackageCopyTargetV1[]; readonly notReleased: readonly PackageCopyTargetV1[]; /** What stopped it and what to do, in words the owner can act on. */ readonly detail: string }
 export type PackageResultV1 = AppliedPackageResultV1 | RejectedPackageResultV1 | PartialPackageResultV1;
+/** What a person reads in the skill library: the whole library, one skill (and one of its versions), or what a source holds now. */
+export interface SkillReadQueryV1 { readonly skillId?: string; readonly revision?: number; readonly sourceId?: string }
+/** One change to the skill library. Only the person makes these. */
+export type SkillChangeV1 =
+  | { readonly op: "add_source"; readonly kind: "github" | "address"; readonly locator: string; readonly path?: string; readonly ref?: string; readonly connectionId?: string }
+  | { readonly op: "install"; readonly sourceId: string; readonly names: readonly string[] }
+  | { readonly op: "check"; readonly sourceId: string }
+  | { readonly op: "remove_source"; readonly sourceId: string; readonly removeLiveSkills: boolean }
+  | { readonly op: "make_live"; readonly skillId: string; readonly digest: string }
+  | { readonly op: "decline"; readonly skillId: string }
+  | { readonly op: "delete"; readonly skillId: string }
+  | { readonly op: "create"; readonly name: string; readonly text: string }
+  | { readonly op: "edit"; readonly skillId: string; readonly text: string }
+  | { readonly op: "rollback"; readonly skillId: string; readonly revision: number; readonly digest: string };

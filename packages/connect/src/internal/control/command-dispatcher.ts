@@ -52,6 +52,7 @@ import { createHeldRemovals, type HeldRemovalRequestV1 } from "./held-removals.j
 import { handleBuiltTools, type WebhookPlace } from "./built-tool-commands.js";
 import { handleTrust } from "./trust-commands.js";
 import { handleMemory } from "./memory-commands.js";
+import { handleSkills } from "./skill-commands.js";
 import { handleHosted } from "./hosted-commands.js";
 
 /** The proxy setting, and the port harnesses reach Connect at from the next start. */
@@ -136,6 +137,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path.startsWith("/built-tools/")) return internal ? handleBuiltTools(path, raw, database, agents, localOwner, webhooks === undefined ? undefined : { ...webhooks, ...(enclavis === undefined ? {} : { routes: enclavis.webhookRoutes }) }) : undefined;
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
+    if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;
     if (path.startsWith("/hosted/")) return internal ? handleHosted(path, raw, { enclavis, database, status, run: (next, body) => execute(next, body, source, true, session) }) : undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };

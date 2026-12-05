@@ -20,8 +20,11 @@ const guidance = {
   },
 } as const satisfies Record<ToolSurface, Record<string, string>>;
 
-/** Connect's own skills, then those of the built tools this harness may call; a built tool skill's text only when named or `withText`. */
-export const connectSkills = async (catalogue: Catalogue, attachmentId: string, surface: ToolSurface, name?: string, withText = false): Promise<readonly { readonly name: string; readonly tool?: string; readonly guidance?: string }[]> => {
+/**
+ * Connect's own skills, those of the built tools this harness may call, then the person's live
+ * library skills, named by their skill id; a skill's text only when named or `withText`.
+ */
+export const connectSkills = async (catalogue: Catalogue, attachmentId: string, surface: ToolSurface, name?: string, withText = false): Promise<readonly { readonly name: string; readonly tool?: string; readonly guidance?: string; readonly description?: string; readonly files?: readonly string[] }[]> => {
   const words = guidance[surface];
   return [
     { name: "catalogue", guidance: words.catalogue },
@@ -30,6 +33,12 @@ export const connectSkills = async (catalogue: Catalogue, attachmentId: string, 
     { name: "tool_apps", guidance: words.tool_apps },
     { name: "tool_api", guidance: words.tool_api },
     ...await catalogue.toolSkills?.(attachmentId, name, withText) ?? [],
+    ...(await catalogue.librarySkills?.() ?? []).map((skill) => ({
+      name: skill.skillId,
+      description: skill.description,
+      files: skill.files.map((file) => file.path),
+      ...(withText || name === skill.skillId ? { guidance: skill.files.find((file) => file.path === "SKILL.md")?.text ?? "" } : {}),
+    })),
   ];
 };
 
@@ -57,11 +66,26 @@ export interface ServedSkillV1 {
   readonly frontmatter: { readonly name: string; readonly description: string };
   readonly resources: readonly { readonly uri: string; readonly digest: string; readonly size: number }[];
   readonly text: string;
+  /** A library skill's bundled files by address, read by resources/read; never listed. */
+  readonly bundled?: Readonly<Record<string, string>>;
 }
 
 export const servedSkills = async (catalogue: Catalogue, attachmentId: string, surface: ToolSurface): Promise<readonly ServedSkillV1[]> => {
   const seen = new Set<string>();
-  return (await connectSkills(catalogue, attachmentId, surface, undefined, true)).flatMap((skill) => {
+  // Library skills keep the person's SKILL.md as it is, at skill://<skill id>/SKILL.md, with each bundled file beside it.
+  const library = (await catalogue.librarySkills?.() ?? []).flatMap((skill): ServedSkillV1[] => {
+    const main = skill.files.find((file) => file.path === "SKILL.md");
+    if (main === undefined || main.size > maximumSkillBytes) return [];
+    const at = (path: string): string => `skill://${skill.skillId}/${path}`;
+    return [{
+      uri: at("SKILL.md"),
+      frontmatter: { name: skill.name, description: skill.description },
+      resources: skill.files.map((file) => ({ uri: at(file.path), digest: `sha256:${file.sha256}`, size: file.size })),
+      text: main.text,
+      bundled: Object.fromEntries(skill.files.map((file) => [at(file.path), file.text])),
+    }];
+  });
+  return [...(await connectSkills(catalogue, attachmentId, surface, undefined, true)).filter((skill) => skill.files === undefined).flatMap((skill) => {
     const own = skill.tool === undefined;
     const name = skillName(own ? skill.name : skill.name.slice(skill.tool!.length + 1));
     const uri = `skill://${own ? "connect" : `built-tools/${skill.tool}`}/${name}/SKILL.md`;
@@ -77,5 +101,5 @@ export const servedSkills = async (catalogue: Catalogue, attachmentId: string, s
     const size = Buffer.byteLength(text);
     if (size > maximumSkillBytes) return [];
     return [{ uri, frontmatter: { name, description }, resources: [{ uri, digest: `sha256:${createHash("sha256").update(text).digest("hex")}`, size }], text }];
-  });
+  }), ...library];
 };

@@ -19,7 +19,7 @@ interface SkillFrontmatterCandidateV1 {
   readonly description?: string;
 }
 
-const skillFrontmatter = (skillText: string, directoryName: string): SkillFrontmatterV1 => {
+export const skillFrontmatter = (skillText: string, directoryName: string): SkillFrontmatterV1 => {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skillText);
   if (match === null) throw new Error("an Agent Skill Package requires YAML frontmatter");
   // SAFETY: this untrusted YAML value remains a candidate until the mapping
