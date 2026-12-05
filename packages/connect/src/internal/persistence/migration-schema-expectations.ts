@@ -284,6 +284,7 @@ const v107Expectation: SchemaExpectation = { ...v106Expectation, version: 107, t
 const v108Expectation: SchemaExpectation = { ...v107Expectation, version: 108, tables: v107Expectation.tables.map((table) => table.name === "memory_backfill_sources" ? { ...table, columns: [...table.columns, "in_run"] } : table) };
 const v109Expectation: SchemaExpectation = { ...v108Expectation, version: 109 };
 const v110Expectation: SchemaExpectation = { ...v109Expectation, version: 110, tables: [...v109Expectation.tables, { name: "model_holds", columns: [...modelHoldsColumns] }] };
+const v113Expectation: SchemaExpectation = { ...v110Expectation, version: 113, tables: v110Expectation.tables.map((table) => table.name === "tool_connections" ? { ...table, columns: [...table.columns, "server"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -590,6 +591,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v108Expectation,
   v109Expectation,
   v110Expectation,
+  v113Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

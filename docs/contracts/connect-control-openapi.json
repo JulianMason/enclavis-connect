@@ -2509,6 +2509,16 @@
                   }
                 ]
               },
+              "server": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
               "authorityId": {
                 "enum": [
                   "local",

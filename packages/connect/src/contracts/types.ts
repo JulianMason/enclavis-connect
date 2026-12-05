@@ -119,8 +119,9 @@ export type ConnectionCommandV1 = (
    * Changes a connection's address or API key in place, so its history, tools and rules stay.
    * `proxy` changes on its own, for a model connection: an http, https, socks5 or socks5h proxy address with no sign in details,
    * "direct" to skip the owner's proxy, or null to follow the owner's proxy again.
+   * `server` changes on its own, for an OpenAPI source: one of the servers its description names, or null for each operation's first.
    */
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } | EditedClientCredentialsV1; readonly proxy?: string | null }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } | EditedClientCredentialsV1; readonly proxy?: string | null; readonly server?: string | null }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
   | { readonly kind: "disconnect"; readonly connectionId: string }) & { readonly authorityId?: AuthorityIdV1 };
@@ -132,7 +133,7 @@ export type RedactedConnectionCommandV1 =
   | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1; readonly packageBinding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string } }
   | { readonly kind: "add_agentcard"; readonly label: string; readonly credential: { readonly kind: "agentcard_user_token" }; readonly providerContractDigest: string; readonly purchaseStatus: "setup_required" }
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key" | "client_credentials" }; readonly proxy?: string | null }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key" | "client_credentials" }; readonly proxy?: string | null; readonly server?: string | null }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId?: AuthorityIdV1 }
   | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" } | { readonly kind: "edit_connection" } | { readonly kind: "reauthorize" }>;
 
