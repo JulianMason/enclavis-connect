@@ -2,9 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import { planOf } from "../credentials/oauth-profile.js";
+import { closedSignIn } from "../trust/trust-settings.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
+import { antigravityCall, createAntigravityUnwrap, unwrapAntigravityWhole } from "../upstream/antigravity.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import { connectionRuleHeaders, ruledBody, ruledFailure } from "../upstream/model-connection-rules.js";
 import { claudeOAuthIdentity, codexUserAgent, vertexClaudeAddress } from "../upstream/model-probe.js";
@@ -149,6 +152,11 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
           ? `The connection ${connection.label} does not serve interactions. Only a Gemini API key connection at Google's Gemini address does, so Connect did not send it.`
           : `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
     }
+    // A plan the owner must turn on in Trust is refused at the call too, so turning it off stops a connection already signed in.
+    const closed = closedSignIn(database, planOf(connection));
+    if (closed !== undefined) throw new EndpointRefusal(403, `${closed.cause} ${closed.fix}`, "sign_in_unavailable", "not_sent");
+    const antigravity = planOf(connection) === OAUTH_SUBSCRIPTIONS.antigravity;
+    if (antigravity && !/:(?:stream)?[gG]enerateContent$/.test(call.path)) throw new EndpointRefusal(400, "Antigravity has no way to count tokens before a call, so Connect did not send it.", "unsupported_model_dialect", "not_sent");
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the
     // request was still being sent, and the key must not be spent on an
@@ -201,6 +209,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     const readsWhole = connection.rules?.errors !== undefined;
     let held: { readonly status: number; readonly type: string; readonly requestId: string | undefined } | undefined;
     const heldChunks: Buffer[] = [];
+    // Cloud Code wraps each Gemini event; the agent's dialect reads the Gemini event inside.
+    const unwrap = antigravity ? createAntigravityUnwrap() : undefined;
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
     // on a clock of its own for as long as the call is out, and a call whose
@@ -210,7 +220,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     // Claude on Vertex takes Google's token as a bearer, and the version in the body, not a header.
     const vertex = connection.wireProfile === "anthropic_api" && vertexClaudeAddress.test(connection.endpoint);
     let sent: { readonly path: string; readonly body: string } | undefined;
-    try { sent = vertex ? vertexClaudeCall(call.path, ruledBody(connection.rules, call.body, call.path)) : undefined; }
+    if (antigravity && credential.accountId === undefined) throw new EndpointRefusal(401, "This Antigravity sign in has no Cloud Code project. Sign in again to Antigravity in Connect.", "subscription_unavailable", "not_sent");
+    try { sent = vertex ? vertexClaudeCall(call.path, ruledBody(connection.rules, call.body, call.path)) : antigravity ? antigravityCall(call.path, ruledBody(connection.rules, call.body, call.path), credential.accountId ?? "", call.session?.uuid) : undefined; }
     catch { throw new EndpointRefusal(400, "The request named no model, so Connect did not send it.", "invalid_request", "not_sent"); }
     try {
       const outboundBase = {
@@ -229,7 +240,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
           ...planOf(connection)?.headers,
           ...(secret === undefined
             ? {}
-            : vertex ? { authorization: `Bearer ${secret}` }
+            : vertex || antigravity ? { authorization: `Bearer ${secret}` }
             : connection.wireProfile === "gemini_api"
               ? { "x-goog-api-key": secret, "x-goog-api-client": "enclavis-connect/0.1" }
               : call.anthropic || connection.wireProfile === "anthropic_api"
@@ -313,8 +324,10 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             if (!principal.isCurrent() || (principal.kind === "grant" && grants.remainingMs(token) <= 0)) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
             if (trace !== undefined && upstreamStatus >= 200 && upstreamStatus <= 299) traceChunk(trace, bytes);
-            if (held !== undefined) { if (held.status >= 200 && held.status <= 299) heldChunks.push(bytes); return true; }
-            return relay === undefined ? true : relay.chunk(bytes);
+            const passed = unwrap !== undefined && streamed && upstreamStatus >= 200 && upstreamStatus <= 299 ? unwrap(bytes) : bytes;
+            if (passed.length === 0) return true;
+            if (held !== undefined) { if (held.status >= 200 && held.status <= 299) heldChunks.push(passed); return true; }
+            return relay === undefined ? true : relay.chunk(passed);
           },
           drain: relay?.drain,
           // An upstream may hold a finished stream open. The answer is whole,
@@ -342,7 +355,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     if (relay === undefined) {
       if (carriesSecret(answer.body, secret)) throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect withheld it.", "upstream_unsafe");
       const ruled = ruledFailure(connection.rules, answer.status, answer.body);
-      return ruled === undefined ? answer : { ...answer, status: 429, body: ruled };
+      if (ruled !== undefined) return { ...answer, status: 429, body: ruled };
+      return antigravity && answer.status >= 200 && answer.status <= 299 ? { ...answer, body: unwrapAntigravityWhole(answer.body) } : answer;
     }
     if (held !== undefined) {
       const ruled = ruledFailure(connection.rules, held.status, held.status >= 200 && held.status <= 299 ? Buffer.concat(heldChunks).toString("utf8") : answer.body);

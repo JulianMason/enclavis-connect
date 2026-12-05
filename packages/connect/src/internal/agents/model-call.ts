@@ -204,6 +204,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     if (!counted) {
       let observedFailure: ModelConversionFailure | undefined;
       let refusedDialect: string | undefined;
+      let closedSignIn: string | undefined;
       let credentialLate = false;
       const idempotencyKeyHeader = request.headers["idempotency-key"];
       const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
@@ -441,6 +442,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             if (error instanceof ModelDispatchabilityError) return { outcome: "proved_not_dispatched", reason: error.reason };
             if (error instanceof EndpointRefusal && error.kind === "unsupported_model_dialect") refusedDialect = error.plain;
+            if (error instanceof EndpointRefusal && error.kind === "sign_in_unavailable") closedSignIn = error.plain;
             if (error instanceof EndpointRefusal && error.status === 503 && (error.kind === "credential_unavailable" || error.kind === "subscription_unavailable")) credentialLate = true;
             if (error instanceof EndpointRefusal && error.dispatch === "not_sent") {
               return {
@@ -470,6 +472,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         else sendArtifact(response, artifacts, outcome.output.artifactId, outcome.output.sha256, outcome.output.size);
       } else if (outcome.status === "failed" && !response.headersSent && refusedDialect !== undefined) {
         send(response, 400, failure(refusedDialect, "unsupported_model_dialect"));
+      } else if (outcome.status === "failed" && !response.headersSent && closedSignIn !== undefined) {
+        send(response, 403, failure(closedSignIn, "sign_in_unavailable"));
       } else if (outcome.status === "failed" && !response.headersSent) {
         const settled = currentModelAttempt(database, outcome.invocationId);
         const rest = settled?.providerStatus === undefined || settled.providerStatus === 429 ? soonestRest(route!.targets) : undefined;
