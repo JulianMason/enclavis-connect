@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { holdGrant } from "../control/control-client.js";
+import { holdGrant, PROJECT_SEAT_ENV } from "../control/control-client.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
+import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments } from "../agents/adapters/codex.js";
 
 /** `enclavis-connect run <harness> [arguments]`, also served by connectd so Connect can start a harness in a Terminal window. */
 export const runAgentCommand = async (given: readonly string[]): Promise<void> => {
@@ -22,7 +23,9 @@ export const runAgentCommand = async (given: readonly string[]): Promise<void> =
   } else {
       try {
         const supplied = args.slice(1);
-        const held = await holdGrant(agentId, supplied, memoryFlag);
+        // The folder this runs in names the project the harness works in, when the person registered one that holds it.
+        const held = await holdGrant(agentId, supplied, memoryFlag, undefined, undefined, process.cwd());
+        if (held.project !== undefined) console.error(`${displayName} works in the project ${held.project.name}.`);
         // A pass this command issued and did not hand over is a pass nobody is
         // using, so it goes back at once rather than sitting live until it runs
         // out. Only a started agent keeps it, and only until that agent ends.
@@ -37,9 +40,10 @@ export const runAgentCommand = async (given: readonly string[]): Promise<void> =
           else {
                 if (!held.isCurrent()) throw new Error("connectd session grant ended before the harness could start");
                 try {
-                  const env = launchEnvironmentFor(launch, held.token, { ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }) }, ["ENCLAVIS_CONNECT_PI_EXTENSION"]);
+                  const codexSeat = agentId === "codex" ? held.project?.seat : undefined;
+                  const env = launchEnvironmentFor(launch, held.token, { ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), ...(held.project === undefined ? {} : { [PROJECT_SEAT_ENV]: `${agentId}:${held.project.seat}` }), ...(codexSeat === undefined ? {} : { [CODEX_PROJECT_TOKEN_ENV]: codexSeat }) }, ["ENCLAVIS_CONNECT_PI_EXTENSION", PROJECT_SEAT_ENV, CODEX_PROJECT_TOKEN_ENV]);
                   // The harness works in the folder the person ran this from, as if they had started it themselves.
-                  const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "inherit", cwd: process.cwd(), env });
+                  const child = spawn(launch.argv[0], [...codexSeat === undefined ? [] : codexProjectArguments, ...launch.argv.slice(1)], { stdio: "inherit", cwd: process.cwd(), env });
                   handedOver = true;
                   child.on("error", () => { held.release(); console.error(`Connect could not start ${displayName}.`); process.exitCode = 1; });
                   child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });

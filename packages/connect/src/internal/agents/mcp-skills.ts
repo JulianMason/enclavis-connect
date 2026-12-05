@@ -26,12 +26,15 @@ const guidance = {
  */
 export const connectSkills = async (catalogue: Catalogue, attachmentId: string, surface: ToolSurface, name?: string, withText = false): Promise<readonly { readonly name: string; readonly tool?: string; readonly guidance?: string; readonly description?: string; readonly files?: readonly string[] }[]> => {
   const words = guidance[surface];
-  return [
+  const own = [
     { name: "catalogue", guidance: words.catalogue },
     { name: "artifacts", guidance: `Use artifact_create, artifact_show, artifact_update, and artifact_delete for durable local artifacts${surface === "code" ? ", as catalogue.tool({ name, input }) inside execute" : ""}. Updates create immutable lineage versions; deletion tombstones the current version.` },
     { name: "composition", guidance: words.composition },
     { name: "tool_apps", guidance: words.tool_apps },
     { name: "tool_api", guidance: words.tool_api },
+  ].filter((skill) => catalogue.availableHere?.("skill", skill.name) ?? true);
+  return [
+    ...own,
     ...await catalogue.toolSkills?.(attachmentId, name, withText) ?? [],
     ...(await catalogue.librarySkills?.() ?? []).map((skill) => ({
       name: skill.skillId,

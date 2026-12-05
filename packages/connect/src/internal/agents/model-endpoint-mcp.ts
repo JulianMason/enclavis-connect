@@ -7,6 +7,7 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { markConnectionCheck } from "../persistence/invocation-store.js";
 import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
 import { codeSurfaceOn } from "../../catalogue/trust-gates.js";
+import { inProject, type Catalogue } from "../../catalogue/index.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
@@ -46,12 +47,15 @@ type McpDoorOptions = Pick<ModelEndpointOptions, "database" | "catalogue" | "art
   readonly origin: () => string;
 };
 
-export const createMcpDoor = ({ database, catalogue, artifacts, witness, observeExternalMcpHandshake, origin }: McpDoorOptions) => {
+export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witness, observeExternalMcpHandshake, origin }: McpDoorOptions) => {
   const elicitations = createElicitationBroker();
   // Tool requests still open, by caller and MCP request id, so a cancellation notice can name one.
   const openRequests = new Map<string, { readonly attachmentId: string; readonly since: string; stopped: boolean }>();
+  // A caller's project comes only from the pass Connect issued to `enclavis-connect run`, never from what the request says.
+  const projectView = (principal: McpCallV1["principal"]): Catalogue => inProject(everywhere, principal.kind === "grant" ? principal.projectId : undefined);
 
   const answerPost = async ({ request, response, principal, attachment, token, watchedStagingCredential, stopped, listed }: McpCallV1): Promise<void> => {
+    const catalogue = projectView(principal);
     let message: unknown;
     try { message = JSON.parse(await readBody(request, response)) as unknown; }
     catch (error) {
@@ -263,6 +267,7 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
    */
   const holdStream = async (call: McpCallV1): Promise<void> => {
     const { request, response, principal, attachment, stopped } = call;
+    const catalogue = projectView(principal);
     const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
     if (!call.listed || stopped !== undefined || !String(request.headers.accept ?? "").includes("text/event-stream") || (principal.kind === "attachment" && callerAttachment?.credentialToolKey !== "invoke")) { refuseStream(request, response); return; }
     const attachmentId = callerAttachment?.attachmentId ?? "local-agent";

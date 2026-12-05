@@ -10,6 +10,8 @@ export interface ResolvedToolkitPolicyV1 {
   readonly requiredCapability?: ToolkitCapabilityV1;
   readonly matchedRuleId?: string;
   readonly specificity: number;
+  /** The caller's project keeps this tool from it: blocked whatever the Toolkit says. */
+  readonly outsideProject?: true;
 }
 const restriction = (action: ToolkitPolicyActionV1): number => action === "block" ? 3 : action === "require_approval" ? 2 : 1;
 const restrictive = (left: ToolkitPolicyActionV1, right: ToolkitPolicyActionV1): ToolkitPolicyActionV1 => restriction(left) >= restriction(right) ? left : right;
@@ -31,7 +33,8 @@ const specificity = (rule: ToolkitRuleV1): number => {
   return selector.authorityId === undefined ? 0 : 1;
 };
 const later = (left: ToolkitRuleV1, right: ToolkitRuleV1): ToolkitRuleV1 => left.position !== right.position ? left.position > right.position ? left : right : left.ruleId.localeCompare(right.ruleId) >= 0 ? left : right;
-export const resolveToolkitPolicy = (toolkit: ToolkitGenerationV1, address: ResourceAddressV1, sourceMinimum: ToolkitPolicyActionV1, requiredCapability?: ToolkitCapabilityV1): ResolvedToolkitPolicyV1 => {
+/** Project scope only narrows: a tool outside the caller's project is blocked, and inside it the Toolkit decides as before. */
+export const resolveToolkitPolicy = (toolkit: ToolkitGenerationV1, address: ResourceAddressV1, sourceMinimum: ToolkitPolicyActionV1, requiredCapability?: ToolkitCapabilityV1, outsideProject = false): ResolvedToolkitPolicyV1 => {
   const candidates = toolkit.lifecycleState === "active" ? toolkit.rules.filter((rule) => matches(rule, address)) : [];
   const selected = candidates.reduce<ToolkitRuleV1 | undefined>((best, candidate) => {
     if (best === undefined) return candidate;
@@ -39,6 +42,6 @@ export const resolveToolkitPolicy = (toolkit: ToolkitGenerationV1, address: Reso
     return candidateSpecificity === bestSpecificity ? later(best, candidate) : candidateSpecificity > bestSpecificity ? candidate : best;
   }, undefined);
   const toolkitAction = toolkit.lifecycleState === "active" ? selected?.action ?? toolkit.defaultAction : "block";
-  const action = requiredCapability !== undefined && !toolkit.capabilities.includes(requiredCapability) ? "block" : restrictive(toolkitAction, sourceMinimum);
-  return { schema: "ResolvedToolkitPolicyV1", toolkitId: toolkit.toolkitId, toolkitGeneration: toolkit.generation, action, toolkitAction, sourceMinimum, ...(requiredCapability === undefined ? {} : { requiredCapability }), ...(selected === undefined ? {} : { matchedRuleId: selected.ruleId }), specificity: selected === undefined ? 0 : specificity(selected) };
+  const action = outsideProject || requiredCapability !== undefined && !toolkit.capabilities.includes(requiredCapability) ? "block" : restrictive(toolkitAction, sourceMinimum);
+  return { schema: "ResolvedToolkitPolicyV1", toolkitId: toolkit.toolkitId, toolkitGeneration: toolkit.generation, action, toolkitAction, sourceMinimum, ...(requiredCapability === undefined ? {} : { requiredCapability }), ...(selected === undefined ? {} : { matchedRuleId: selected.ruleId }), specificity: selected === undefined ? 0 : specificity(selected), ...(outsideProject ? { outsideProject: true as const } : {}) };
 };

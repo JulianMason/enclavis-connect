@@ -60,7 +60,18 @@ export interface Catalogue {
    * ones it was given but cannot use for now: turned off, paused, held or idle too long.
    */
   reach?(attachmentId: string, standing?: boolean): Promise<readonly ReachV1[]>;
+  /** The same catalogue as a caller started in this project sees it: items kept to other projects are absent and refused. */
+  forProject?(projectId: string): Catalogue;
+  /** Whether one skill, connection or built tool is available to this view's caller. */
+  availableHere?(kind: "skill" | "connection" | "built_tool", itemId: string): boolean;
 }
+
+/** A caller with a project sees only that project's view; a catalogue that cannot narrow is refused, never widened. */
+export const inProject = (catalogue: Catalogue, projectId: string | undefined): Catalogue => {
+  if (projectId === undefined) return catalogue;
+  if (catalogue.forProject === undefined) throw new Error("This catalogue cannot keep to a project");
+  return catalogue.forProject(projectId);
+};
 
 /** One connection a harness may use. `browser` is the pinned Browse program, which is an MCP source underneath. */
 export interface ReachV1 { readonly connectionId: string; readonly label: string; readonly kind: ToolProtocolV1 | "browser" }

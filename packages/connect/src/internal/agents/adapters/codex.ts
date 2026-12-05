@@ -47,6 +47,14 @@ const wordsOf = (array: string | undefined): readonly string[] => { try { const 
  */
 const headersHelperLine = (command: string, args: readonly string[]): string | undefined => tomlString([command, ...args, "--format", "http-headers"].map(shellArg).join(" "));
 /**
+ * Codex runs that headers helper with a cleared environment, so it never sees the project seat
+ * `run` hands over. A bearer named by an environment variable is read from Codex's own
+ * environment and wins over the helper's header, so a launch inside a project adds these. Codex
+ * keeps a variable named with TOKEN out of the shells it runs.
+ */
+export const CODEX_PROJECT_TOKEN_ENV = "ENCLAVIS_CONNECT_PROJECT_TOKEN";
+export const codexProjectArguments = ["-c", `mcp_servers.${ownName}.bearer_token_env_var="${CODEX_PROJECT_TOKEN_ENV}"`] as const;
+/**
  * The model provider attach writes, as overrides for one run that skips the
  * owner's config.toml. The values come from Connect's own state, not from the
  * file. The helper's arguments name no secret: it asks Connect for the pass.

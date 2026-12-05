@@ -17,6 +17,7 @@ import { memoryItemsColumns, memorySessionsColumns, memoryStateColumns, memoryTu
 import { memoryBackfillColumns, memoryBackfillSourcesColumns } from "./migration-v107-memory-backfill.js";
 import { modelHoldsColumns } from "./migration-v110-model-holds.js";
 import { skillLibraryColumns, skillSourcesColumns } from "./migration-v113-skill-library.js";
+import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v117-projects.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -288,6 +289,7 @@ const v110Expectation: SchemaExpectation = { ...v109Expectation, version: 110, t
 const v111Expectation: SchemaExpectation = { ...v110Expectation, version: 111, tables: v110Expectation.tables.map((table) => table.name === "tool_connections" ? { ...table, columns: [...table.columns, "server"] } : table) };
 const v112Expectation: SchemaExpectation = { ...v111Expectation, version: 112 };
 const v113Expectation: SchemaExpectation = { ...v112Expectation, version: 113, tables: [...v112Expectation.tables, { name: "skill_sources", columns: [...skillSourcesColumns] }, { name: "skill_library", columns: [...skillLibraryColumns] }] };
+const v117Expectation: SchemaExpectation = { ...v113Expectation, version: 117, tables: [...v113Expectation.tables, { name: "projects", columns: [...projectsColumns] }, { name: "project_scopes", columns: [...projectScopesColumns] }, { name: "project_connection_choices", columns: [...projectChoicesColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -597,6 +599,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v111Expectation,
   v112Expectation,
   v113Expectation,
+  v117Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

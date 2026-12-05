@@ -178,6 +178,8 @@ export interface HeldAgentGrant {
   readonly token: string;
   readonly pi_extension_path?: string;
   readonly launch?: AgentAttachmentLeafV1;
+  /** The registered project this launcher's folder is in, and the seat its harness hands over for it. */
+  readonly project?: { readonly name: string; readonly seat: string };
   readonly isCurrent: () => boolean;
   release(): void;
 }
@@ -195,14 +197,17 @@ const decodeLaunch = (value: unknown, token: string): AgentAttachmentLeafV1 | un
   return launchLeafIsSound(leaf, token) ? leaf : undefined;
 };
 
-export const holdGrant = (agentId: string, supplied: readonly string[] = [], memory: string | undefined = undefined, socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+/** Where `run` puts `<harness>:<seat>` for that harness's credential helper; another harness started inside it does not use it. */
+export const PROJECT_SEAT_ENV = "ENCLAVIS_CONNECT_PROJECT_SEAT";
+
+export const holdGrant = (agentId: string, supplied: readonly string[] = [], memory: string | undefined = undefined, socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs, cwd: string | undefined = undefined): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
   // The response stream is the lifetime of the held grant. A dedicated
   // keep-alive agent prevents Node's default `Connection: close` behaviour
   // from closing that stream immediately after the first line is read.
   const agent = new Agent({ keepAlive: true });
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); agent.destroy(); reject(error); } };
-  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}${memory === undefined ? "" : `&memory=${encodeURIComponent(memory)}`}`, method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}${memory === undefined ? "" : `&memory=${encodeURIComponent(memory)}`}${cwd === undefined ? "" : `&cwd=${encodeURIComponent(cwd)}`}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     // The answer is one line and the connection then stays open, so this reads
@@ -217,7 +222,7 @@ export const holdGrant = (agentId: string, supplied: readonly string[] = [], mem
       if (res.statusCode !== 200) { fail(refusal(res.statusCode ?? 0, body)); return; }
       try {
         const value: unknown = JSON.parse(body.slice(0, line));
-        if (!isRecord(value) || value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token) || (value.pi_extension_path !== undefined && (typeof value.pi_extension_path !== "string" || !value.pi_extension_path.startsWith("/")))) throw new Error();
+        if (!isRecord(value) || value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token) || (value.pi_extension_path !== undefined && (typeof value.pi_extension_path !== "string" || !value.pi_extension_path.startsWith("/"))) || (value.project_seat !== undefined && (typeof value.project_seat !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.project_seat) || value.project_seat === value.token || typeof value.project !== "string"))) throw new Error();
         settled = true;
         // The read timeout goes now. A pass that is meant to outlive a long
         // agent session must not be cut short by a clock meant for an answer.
@@ -229,7 +234,7 @@ export const holdGrant = (agentId: string, supplied: readonly string[] = [], mem
         req.once("close", () => { current = false; });
         req.once("error", () => { current = false; });
         const launch = decodeLaunch(value.launch, value.token);
-        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), ...(launch === undefined ? {} : { launch }), isCurrent: () => current && !released, release: () => { if (released) return; released = true; current = false; req.destroy(); agent.destroy(); } });
+        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), ...(launch === undefined ? {} : { launch }), ...(typeof value.project_seat === "string" ? { project: { name: String(value.project), seat: value.project_seat } } : {}), isCurrent: () => current && !released, release: () => { if (released) return; released = true; current = false; req.destroy(); agent.destroy(); } });
       } catch { fail(new Error("connectd returned an invalid session grant")); }
     });
     // A refusal is one short body with no newline, so it arrives as an end

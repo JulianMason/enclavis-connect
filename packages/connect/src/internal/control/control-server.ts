@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
+import { projectContaining } from "../persistence/project-store.js";
 import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
 import type { Connections } from "../../connections/index.js";
@@ -308,6 +309,9 @@ export const startControlServer = async ({
       let gone = false;
       res.once("close", () => { gone = true; });
       const memoryAsked = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("memory");
+      // The folder the launcher runs in names the registered project that holds it, if any. Only this
+      // socket's own user can ask, so this is the person's own choice, made by where they ran the harness.
+      const folder = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("cwd");
       const memory = memoryModeNamed(memoryAsked);
       if (memoryAsked !== null && memory === undefined) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "invalid_memory_mode" })); return; }
       void passFor(req.url, true).then((asked) => {
@@ -318,12 +322,13 @@ export const startControlServer = async ({
         // would hold a launcher's place for as long as this daemon runs.
         if (gone) return;
         let held;
-        try { held = grants.issueHeld(asked.agentId, memory); }
+        const project = folder === null ? undefined : projectContaining(database.database, folder);
+        try { held = grants.issueHeld(asked.agentId, memory, project?.projectId); }
         catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         // No content-length and no end: the body is one line now, and the rest
         // of this connection is the life of the pass.
-        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token, pi_extension_path: piExtensionPath(), launch: asked.launch })}\n`);
+        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token, pi_extension_path: piExtensionPath(), launch: asked.launch, ...(project === undefined || held.seat === undefined ? {} : { project: project.name, project_seat: held.seat }) })}\n`);
         res.once("close", () => held.release());
       });
       return;
