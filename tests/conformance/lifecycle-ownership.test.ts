@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +11,7 @@ import { openOwnerDatabase } from "../../packages/connect/src/internal/persisten
 import { latestSchemaVersion } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
 
-const root = new URL("../..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../..", import.meta.url));
 let daemon: string;
 let daemonBuildRoot: string;
 const ownershipMarker = "Enclavis Connect owned data directory v1\n";

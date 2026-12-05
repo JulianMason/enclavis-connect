@@ -3,12 +3,13 @@
 // Usage: node scripts/package-headless.mjs --target darwin-arm64|darwin-x64|linux-arm64|linux-x64 [--node-archive PATH]
 // Run on macOS (bsdtar and codesign) after pnpm run package:daemon. The Node archive is never downloaded: the maintainer gives it,
 // and it is refused unless its SHA-256 matches the pin taken from the official SHASUMS256.txt.
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const option = (name) => { const at = process.argv.indexOf(name); return at === -1 ? undefined : process.argv[at + 1]; };
 const fail = (message) => { console.error(`package-headless: ${message}`); process.exit(1); };
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");

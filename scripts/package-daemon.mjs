@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -5,7 +6,7 @@ import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { buildConductorRuntime } from "./build-conductor-runtime.mjs";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const fileDigest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 // The desktop bundle consumes the same lockfile-derived licence inventory as
 // the daemon package. Generate its canonical resource directory here so a

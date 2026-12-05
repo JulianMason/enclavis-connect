@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const pin = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).node;
 const cache = process.env.PUBLIC_SOURCE_CACHE ?? join(root, ".cache/public-sources");
 const archive = join(cache, `node-v${pin.version}-${pin.platform}-${pin.architecture}.tar.gz`);

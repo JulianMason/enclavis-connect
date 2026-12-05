@@ -1,0 +1,31 @@
+name: Windows
+
+on:
+  push:
+  pull_request:
+
+# windows-2025 is the GitHub hosted x64 Windows image named on
+# https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+# GitHub offers no hosted x64 Windows 11 image; Server 2025 is the closest.
+jobs:
+  checks:
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    env:
+      npm_config_shell_emulator: "true"
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+      - run: corepack enable; corepack install --global pnpm@10.33.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:types
+      - run: pnpm --filter @enclavis/daemon build
+      - run: pnpm --filter @enclavis/daemon typecheck
+      - run: node scripts/build-conductor-runtime.mjs --if-missing
+      - run: pnpm exec vitest run
