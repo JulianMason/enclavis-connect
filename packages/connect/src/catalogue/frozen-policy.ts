@@ -13,6 +13,8 @@ interface FrozenPolicyContextV1 {
   readonly toolkitId?: string;
   readonly toolkitGeneration?: number;
   readonly matchedRuleId?: string;
+  /** What the Toolkit said before the source minimum: allow means only the source minimum asked. */
+  readonly toolkitAction?: "allow" | "require_approval" | "block";
   /** The project the caller was started in, by id and by the name it had then. */
   readonly projectId?: string;
   readonly projectName?: string;
@@ -49,4 +51,15 @@ export const frozenProject = (context: string): string | undefined => {
 /** Why the owner's input rules asked for this call, for the approval card. */
 export const frozenInputReason = (context: string): string | undefined => {
   try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.inputReason === "string" ? parsed.inputReason : undefined; } catch { return undefined; }
+};
+/** Whether only the source minimum asked: the Toolkit allowed and no input rule asked. Older rows did not record it, so they never qualify. */
+export const frozenPlainAsk = (context: string): boolean => {
+  try {
+    const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
+    return parsed.schema === "InvocationPolicyContextV1" && parsed.version === "toolkit" && parsed.action === "require_approval" && parsed.sourceMinimum === "require_approval" && parsed.toolkitAction === "allow" && parsed.inputReason === undefined && typeof parsed.toolkitId === "string";
+  } catch { return false; }
+};
+/** The Toolkit a call began under, when it had one. */
+export const frozenToolkit = (context: string): string | undefined => {
+  try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.toolkitId === "string" ? parsed.toolkitId : undefined; } catch { return undefined; }
 };

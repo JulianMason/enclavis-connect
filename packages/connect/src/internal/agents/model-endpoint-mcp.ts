@@ -15,6 +15,7 @@ import { showsApps } from "./mcp-app-screen.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
 import { isPairedDevice } from "../persistence/paired-device-store.js";
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
+import { agentMayAnswer, answerAsAgent } from "./agent-approval.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { isWireArray, isWireObject, type WireObject } from "./wire-value.js";
 import {
@@ -186,9 +187,20 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
           if (watchedStagingCredential) markConnectionCheck(database, outcome.invocationId);
         },
         stream.elicit,
-        async (outcome) => {
+        async (outcome, decision) => {
+          const waiting = outcome.status === "continuation" && outcome.continuationKind === "approval" && outcome.authorityId !== "enclavis" ? outcome : undefined;
           // A paired device is away from the Connect window, so it hears that its call waits there.
-          if (isPairedDevice(principal.agentId) && outcome.status === "continuation" && outcome.continuationKind === "approval" && outcome.authorityId !== "enclavis") stream.say("This call waits for your approval in Connect on your Mac.");
+          if (isPairedDevice(principal.agentId) && waiting !== undefined) stream.say("This call waits for your approval in Connect on your Mac.");
+          // Only where the owner turned it on, and only for a plain change: the model's own answer through resume, or the
+          // client's elicitation reply. Text in a tool result or a model message never reaches here. The Connect window still answers too.
+          if (waiting !== undefined && decision !== undefined) await answerAsAgent(database, everywhere, waiting, principal.agentId, decision, "model");
+          else if (waiting !== undefined && stream.elicit !== undefined && agentMayAnswer(database, waiting.invocationId, principal.agentId, "harness")) {
+            void stream.elicit(`${waiting.prompt}\nYour answer here counts as your approval in Enclavis Connect.`, { type: "object", properties: { allow: { type: "boolean", title: "Allow this call" } }, required: ["allow"] })
+              .then((reply) => reply?.action === "decline" || reply?.action === "accept" && typeof reply.content.allow === "boolean"
+                ? answerAsAgent(database, everywhere, waiting, principal.agentId, reply.action === "accept" && reply.content.allow === true ? "approve" : "deny", "harness")
+                : false)
+              .catch(() => false);
+          }
           return await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped);
         },
         mcpSessionOf(request.headers["mcp-session-id"]),

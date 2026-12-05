@@ -472,6 +472,12 @@
                     "$ref": "#/components/schemas/input_rules.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/agent_approvals.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/agent_approvals.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/discover"
                   },
                   {
@@ -9649,6 +9655,88 @@
         "x-connect-owner": "Trust",
         "x-connect-window-only": "For an allow rule, and for removing an ask or block rule."
       },
+      "agent_approvals.read.query": {
+        "type": "object",
+        "title": "agent_approvals.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "agent_approvals.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "GovernanceActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "agent_approvals.change.commit": {
+        "type": "object",
+        "title": "agent_approvals.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "agent_approvals.change"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "toolkitId",
+              "on"
+            ],
+            "properties": {
+              "toolkitId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "title": "GovernanceActionV1",
+            "examples": [
+              {
+                "toolkitId": "toolkit",
+                "on": true
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust",
+        "x-connect-window-only": "To turn it on."
+      },
       "discover": {
         "type": "object",
         "title": "discover",
@@ -9793,7 +9881,9 @@
               "sets.preview",
               "sets.import",
               "input_rules.read",
-              "input_rules.change"
+              "input_rules.change",
+              "agent_approvals.read",
+              "agent_approvals.change"
             ]
           }
         }

@@ -47,6 +47,7 @@ import { startMemoryRunner } from "../agents/memory-runner.js";
 import { startModelEndpoint } from "../agents/model-endpoint.js";
 import { answerInsideExecute } from "../agents/mcp-resource.js";
 import { waitForOwner } from "../agents/approval-wait.js";
+import { agentOfAttachment, answerAsAgent } from "../agents/agent-approval.js";
 import type { ModelEndpoint } from "../agents/model-endpoint-primitives.js";
 import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
 import { createMcpProtocolAdapter, createProtocolRegistry } from "../protocols/registry.js";
@@ -230,7 +231,11 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     let authorityCatalogue: Catalogue | undefined;
     const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue,
-      connectTool: async (attachmentId, input, budgetMs, projectId) => await answerInsideExecute(inProject(authorityCatalogue ?? localCatalogue, projectId), artifacts, attachmentId, input, budgetMs, async (outcome) => await waitForOwner(database.database, outcome, budgetMs, () => false)) });
+      connectTool: async (attachmentId, input, budgetMs, projectId) => await answerInsideExecute(inProject(authorityCatalogue ?? localCatalogue, projectId), artifacts, attachmentId, input, budgetMs, async (outcome, decision) => {
+        // A program's resume may carry the model's own answer; it counts only where the owner let this Toolkit's model answer.
+        if (decision !== undefined) await answerAsAgent(database.database, authorityCatalogue ?? localCatalogue, outcome, agentOfAttachment(database.database, attachmentId), decision, "model");
+        return await waitForOwner(database.database, outcome, budgetMs, () => false);
+      }) });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);

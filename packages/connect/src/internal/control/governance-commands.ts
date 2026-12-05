@@ -5,7 +5,7 @@ import { addInputRule, listInputRules, removeInputRule, type InputRuleKindV1 } f
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 
-/** An owner governance action and the route it runs on: input rules on tools. */
+/** An owner governance action and the route it runs on: input rules on tools, and Toolkits whose model may answer its own plain asks. */
 export type GovernanceActionV1 = { readonly kind: "governance"; readonly path: `/governance/${string}`; readonly input: WireObject };
 
 const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
@@ -17,6 +17,8 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
   "input_rules.change": { operation: "commit", path: "/governance/input-rules-change", valid: (input) => input.op === "remove"
     ? keys(input, ["op", "ruleId"]) && text(input.ruleId, 64)
     : input.op === "add" && keys(input, ["op", "connectionId", "operationKey", "field", "kind", "value"]) && text(input.connectionId, 128) && text(input.operationKey, 512) && text(input.field, 300) && ruleKinds.includes(input.kind as InputRuleKindV1) && text(input.value, 300) },
+  "agent_approvals.read": { operation: "query", path: "/governance/agent-approvals", valid: (input) => keys(input, []) },
+  "agent_approvals.change": { operation: "commit", path: "/governance/agent-approvals-change", valid: (input) => keys(input, ["toolkitId", "on"]) && text(input.toolkitId, 128) && typeof input.on === "boolean" },
 };
 export const GOVERNANCE_ACTIONS = Object.keys(routes);
 export const governanceOperation = (actionId: string): "query" | "commit" => routes[actionId]!.operation;
@@ -58,5 +60,21 @@ export const handleGovernance = async (path: string, raw: string, database: Data
     projectionChanged(database);
     return answer({ schema: "InputRulesV1", rules: listInputRules(database) });
   }
+  if (path === "/governance/agent-approvals") return answer(agentApprovals(database));
+  if (path === "/governance/agent-approvals-change") {
+    if (database.prepare("SELECT 1 AS hit FROM toolkit_generations WHERE toolkit_id = ?").get(String(input.toolkitId)) === undefined) return { status: 404, body: JSON.stringify({ error: "not_found", message: "That Toolkit is not on this Mac." }) };
+    if (input.on === true && !window) return needsWindow();
+    if (input.on === true) database.prepare("INSERT INTO toolkit_agent_approvals (toolkit_id, turned_on_at) VALUES (?, ?) ON CONFLICT (toolkit_id) DO NOTHING").run(String(input.toolkitId), new Date().toISOString());
+    else database.prepare("DELETE FROM toolkit_agent_approvals WHERE toolkit_id = ?").run(String(input.toolkitId));
+    projectionChanged(database);
+    return answer(agentApprovals(database));
+  }
   return { status: 404, body: JSON.stringify({ error: "not_found" }) };
 };
+
+/* Toolkits whose harness's model may approve its own plain changes through resume. */
+const agentApprovals = (database: DatabaseSync) => ({
+  schema: "AgentApprovalsV1",
+  about: "The model behind these Toolkits may approve its own plain changes. It can be told to by anything it reads, so this is the same as not asking for those changes. Deletes, your own ask rules, Enclavis chat and paired devices still ask you.",
+  toolkits: database.prepare("SELECT toolkit_id AS toolkitId, turned_on_at AS turnedOnAt FROM toolkit_agent_approvals ORDER BY turned_on_at, toolkit_id").all(),
+});

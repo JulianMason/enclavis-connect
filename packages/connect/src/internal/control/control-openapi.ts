@@ -56,6 +56,7 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "devices.remove commit": { schema: shape({ deviceId: text(64) }), example: { deviceId: "device" } },
   "devices.relay commit": { schema: shape({ url: { anyOf: [{ type: "string", pattern: "^wss://", maxLength: 2048 }, { type: "null" }] } }), example: { url: "wss://relay.example:8443" } },
   "input_rules.change commit": { schema: { anyOf: [shape({ op: { const: "add" }, connectionId: text(128), operationKey: text(512), field: { type: "string", minLength: 1, maxLength: 300, description: "Dot separated path to the input field." }, kind: { enum: ["allow_match", "ask_above", "block_value"] }, value: { type: "string", minLength: 1, maxLength: 300, description: "The pattern, the number or the value." } }), shape({ op: { const: "remove" }, ruleId: text(64) })] }, example: { op: "add", connectionId: "connection", operationKey: "tool", field: "amount", kind: "ask_above", value: "100" } },
+  "agent_approvals.change commit": { schema: shape({ toolkitId: text(128), on: { type: "boolean" } }), example: { toolkitId: "toolkit", on: true } },
   "sets.export commit": { schema: shape({ name: text(120) }), example: { name: "Team tools" } },
   "sets.preview query": { schema: shape({ bundle: { type: "object", description: "A signed ConnectSharedSetV1 bundle." } }), example: { bundle: { schema: "ConnectSharedSetV1" } } },
   "sets.import commit": { schema: shape({ bundle: { type: "object" }, planDigest: digest, keys: { type: "object", description: "Your own key for each connection that needs one, by its ref.", additionalProperties: { type: "string" } } }, ["bundle", "planDigest"]), example: { bundle: { schema: "ConnectSharedSetV1" }, planDigest: a } },
@@ -81,6 +82,7 @@ const WINDOW: { readonly [key: string]: string } = {
   "trust.change commit": "For a change that gives less protection.",
   "memory.change commit": "For a higher spend limit.",
   "input_rules.change commit": "For an allow rule, and for removing an ask or block rule.",
+  "agent_approvals.change commit": "To turn it on.",
   "schedules.change commit": "For everything but pause, decline, remove and stop, unless the person lets schedules and events change outside the window.",
   "events.change commit": "For everything but pause and remove, unless the person lets schedules and events change outside the window.",
 };

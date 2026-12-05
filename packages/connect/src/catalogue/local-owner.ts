@@ -121,7 +121,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     if (attachment === undefined) return withoutToolkit(false);
     if (toolkit === undefined) return { action: "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: "block", sourceMinimum: source, toolkitId: attachment.toolkitId, ...project }), ...refusal };
     const resolved = resolveToolkitPolicy(toolkit, address, source, requiredCapability, outside, narrowed);
-    return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }), ...project }), ...refusal };
+    return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, toolkitAction: resolved.toolkitAction, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }), ...project }), ...refusal };
   };
   // A source that stopped answering may be back: a call to it checks it once before the call is refused.
   const checkOnce = (source: ToolConnectionRow): Promise<void> => checkAlone(database, source.connectionId, () => checkToolSource({ database, credentials, protocols, artifacts }, source)).then(() => undefined, () => undefined);

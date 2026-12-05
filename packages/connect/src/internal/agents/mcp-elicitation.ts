@@ -24,9 +24,10 @@ const maximumWaitMs = 10 * 60_000;
 /**
  * Carries server to client form elicitation over the streamable HTTP answer
  * to the tools/call that needs it. Only a client that declared elicitation in
- * its initialize request is asked, and only for inputs a call left out. An
- * approval is never asked of the client: the client is the caller, and a
- * caller cannot answer for the owner.
+ * its initialize request is asked: for inputs a call left out, and for a
+ * plain change's approval only where the owner let this harness answer in its
+ * own prompt. The client is the caller, so by default it never answers for
+ * the owner.
  */
 export const createElicitationBroker = () => {
   // Each client that declared elicitation, with how to tell its pass is still live: one whose pass ended goes at the next initialize.
