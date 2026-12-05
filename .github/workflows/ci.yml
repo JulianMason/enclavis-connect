@@ -4,33 +4,17 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  checks:
-    runs-on: macos-14
-    permissions:
-      contents: read
+  # Apple silicon. Runner labels: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+  macos-arm64:
+    runs-on: macos-15
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
-      # actions/setup-node v5.0.0 (Node 24 action runtime)
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
-        with:
-          node-version: 24.19.0
-          package-manager-cache: false
-      - run: corepack enable && corepack install --global pnpm@10.33.0
-      # Rustup installs the one pinned Rust toolchain used by Tauri (1.97.1).
-      - name: Install and assert the pinned Rust toolchain
-        run: |
-          rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-darwin
-          rustup default 1.97.1
-          test "$(rustc -V | awk '{print $2}')" = "1.97.1"
-          rustc -vV | grep -q "host: aarch64-apple-darwin"
-          cargo -V | grep -q "^cargo 1.97.1"
-      # The lightweight guard reads `cargo metadata --offline`, which needs
-      # the optional wdio crates in the cargo home as well.
-      - name: Fetch the offline cargo graph for the guard
-        run: cargo fetch --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/macos-setup
       - run: pnpm run sources:fetch
       - run: pnpm run release:preview
       - run: pnpm run ci
@@ -38,3 +22,17 @@ jobs:
       - run: pnpm run smoke:installed
       - run: pnpm run smoke:host-lifecycle
       - run: pnpm run smoke:browser
+
+  # Intel. The same build, typecheck and tests, then the Intel headless tarball and desktop app.
+  macos-intel:
+    runs-on: macos-15-intel
+    steps:
+      # actions/checkout v5.0.0 (Node 24 action runtime)
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - uses: ./.github/actions/macos-setup
+      - run: pnpm run sources:fetch
+      - run: pnpm run ci
+      - run: pnpm run package:daemon
+      - run: pnpm run package:headless --target darwin-x64
+      - run: pnpm run smoke:headless artifacts/headless/enclavis-connect-*-darwin-x64.tar.gz
+      - run: pnpm --filter @enclavis/desktop build --target x86_64-apple-darwin

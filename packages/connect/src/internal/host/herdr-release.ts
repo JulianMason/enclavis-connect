@@ -11,7 +11,7 @@ const HERDR_MANIFEST_URL = "https://herdr.dev/latest.json";
 const MINIMUM_HERDR_PROTOCOL = 22;
 export const UPDATE_INSPECTION_TTL_MS = 15_000;
 /* The vendor manifest asset name for each host Connect proves. */
-const HERDR_ASSETS: Readonly<Record<string, string>> = { "darwin-arm64": "macos-aarch64", "linux-x64": "linux-x86_64", "linux-arm64": "linux-aarch64" };
+const HERDR_ASSETS: Readonly<Record<string, string>> = { "darwin-arm64": "macos-aarch64", "darwin-x64": "macos-x86_64", "linux-x64": "linux-x86_64", "linux-arm64": "linux-aarch64" };
 
 type HerdrRelease = { readonly version: string; readonly protocol: number; readonly endpointGeneration: number; readonly assets: { readonly platform: string; readonly architecture: string; readonly url: string; readonly sha256: string } };
 type HerdrManifest = HerdrRelease & { readonly releases: readonly HerdrRelease[] };

@@ -173,7 +173,7 @@ const vacant = (path: string): void => {
 
 const targetDirectory = (root: string, record: ConnectManagedAgentAcquisition): string => join(root, record.agentId, acquisitionVersion(record));
 // The Rust target folder inside each official platform package.
-const vendorTriple: Readonly<Record<string, string>> = { "darwin-arm64": "aarch64-apple-darwin", "linux-x64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl" };
+const vendorTriple: Readonly<Record<string, string>> = { "darwin-arm64": "aarch64-apple-darwin", "darwin-x64": "x86_64-apple-darwin", "linux-x64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl" };
 const executablePath = (target: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => {
   const triple = vendorTriple[`${record.platform}-${record.architecture}`];
   if (triple === undefined) throw new Error("official package has no known native folder for this platform");

@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync } from "node:f
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const npm = execFileSync("find", [join(root, "artifacts"), "-maxdepth", "1", "-name", "enclavis-connect-*.tgz", "-print", "-quit"], { encoding: "utf8" }).trim();
+// The exact name: a glob would also match the SDK tarball beside it.
+const npm = join(root, "artifacts", `enclavis-connect-${JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8")).version}.tgz`);
 const sidecar = join(root, "artifacts/connectd-macos-arm64");
-if (!npm || !existsSync(sidecar)) throw new Error("installed package test requires the packaged npm tarball and exact daemon sidecar");
+if (!existsSync(npm) || !existsSync(sidecar)) throw new Error("installed package test requires the packaged npm tarball and exact daemon sidecar");
 // macOS's per-user temporary directory can leave too few pathname bytes for
 // the Unix-domain control socket. `/tmp` keeps this install proof within the
 // platform socket bound while still using a unique disposable directory.

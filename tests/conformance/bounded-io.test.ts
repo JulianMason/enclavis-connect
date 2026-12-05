@@ -22,7 +22,9 @@ describe("bounded observer and owned-process I/O", () => {
 
     const acquisitionScope = createLifecycleScope({ label: "real signal acquisition", deadlineMs: absoluteDeadline(undefined, 2_000, "real signal acquisition"), cleanupMs: 500 });
     const acquisitionSignals = signalChild("SIGTERM", [10, 35], "real acquisition signal child");
-    const acquisition = acquisitionScope.acquire(() => new Promise<string>((resolve) => setTimeout(() => resolve("acquired"), 100)), "acquired resource", () => undefined);
+    // The resource arrives only after the child has sent its signals and exited. A fixed delay loses
+    // the race on a runner where starting the child alone takes longer than that delay.
+    const acquisition = acquisitionScope.acquire(() => acquisitionSignals.closed.then(() => "acquired"), "acquired resource", () => undefined);
     await expect(acquisition).rejects.toMatchObject({ code: "ERR_BOUNDED_CANCELLED" });
     await expect(acquisitionScope.terminal()).resolves.toMatchObject({ quiescent: true, reason: expect.objectContaining({ message: expect.stringContaining("SIGTERM") }) });
     await acquisitionSignals.closed;

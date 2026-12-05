@@ -10,7 +10,7 @@ Find out which chip your Mac has: open the Apple menu and choose **About This Ma
 
 The download page also shows each file's SHA-256 checksum, a 64 character code.
 
-On an Intel Mac, the browser tool and Herdr are not available yet: Connect has them for Apple silicon only.
+Connect works the same on both chips. The browser tool, Herdr and the coding tools Connect installs each come from their vendor's own build for your chip, checked against a pinned SHA-256.
 
 ## 2. Check the file
 
@@ -141,7 +141,7 @@ The program is not signed yet. The first time you run it, Windows may show a blu
 
 ### npm
 
-`npm install -g enclavis-connect-headless` installs the `enclavis-connect`, `connect` and `enclavis-connectd` commands. It needs Node 18 or later to start the command. Connect itself runs on its own pinned Node.
+`npm install -g enclavis-connect-headless` installs the `enclavis-connect`, `connect` and `enclavis-connectd` commands. It needs Node 18 or later to start the command. Connect itself runs on its own pinned Node. It covers Linux and Mac. On Windows, use the zip.
 
 npm fetches the one package for your system and checks every package against the integrity hash the registry holds for it. No package runs an install script. To check the daemon against the Enclavis checksums, use the tarball.
 

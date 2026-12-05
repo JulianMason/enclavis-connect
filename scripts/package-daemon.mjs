@@ -79,7 +79,10 @@ if (!macExecutable) {
 const blobRelative = join("artifacts", "connectd-sea-prep.blob");
 const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");
-const executable = join(artifacts, "connectd-macos-arm64");
+// Named for the Mac that builds it: an Intel runner makes the x64 daemon.
+const arch = process.arch === "x64" ? "x64" : "arm64";
+const executableName = `connectd-macos-${arch}`;
+const executable = join(artifacts, executableName);
 const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (!/^[0-9a-f]{40}$/.test(sourceCommit)) throw new Error("packaging requires a concrete source commit");
 const executableEntries = [
@@ -87,7 +90,7 @@ const executableEntries = [
   { path: "artifacts/conductor-runtime.cjs", sha256: fileDigest(conductorRuntime) },
   { path: "artifacts/opencode-plugin-runtime.json", sha256: fileDigest(pluginRuntime) },
   { path: "packages/connect/src/runtime/pi-connect-extension.mjs", sha256: fileDigest(join(root, "packages/connect/src/runtime/pi-connect-extension.mjs")) },
-  { path: "runtime/node-darwin-arm64", sha256: fileDigest(seaNode) },
+  { path: `runtime/node-darwin-${arch}`, sha256: fileDigest(seaNode) },
 ];
 const executableDigest = createHash("sha256").update(JSON.stringify(executableEntries)).digest("hex");
 const suppliedExecutableDigest = process.env.ENCLAVIS_CONNECT_EXECUTABLE_DIGEST;
@@ -110,11 +113,11 @@ if (process.env.ENCLAVIS_CONNECT_SKIP_ADHOC !== "1") execFileSync("codesign", ["
 const executableBytes = readFileSync(executable);
 if (executableBytes.includes(Buffer.from(root, "utf8"))) throw new Error("packaged daemon contains absolute repository-path bytes");
 const digest = createHash("sha256").update(executableBytes).digest("hex");
-writeFileSync(`${executable}.sha256`, `${digest}  connectd-macos-arm64\n`);
+writeFileSync(`${executable}.sha256`, `${digest}  ${executableName}\n`);
 const packageRuntime = join(root, "packages/connect/dist/runtime");
 mkdirSync(packageRuntime, { recursive: true });
-copyFileSync(executable, join(packageRuntime, "connectd-macos-arm64"));
-chmodSync(join(packageRuntime, "connectd-macos-arm64"), 0o755);
+copyFileSync(executable, join(packageRuntime, executableName));
+chmodSync(join(packageRuntime, executableName), 0o755);
 copyFileSync(conductorRuntime, join(packageRuntime, "conductor-runtime.cjs"));
 copyFileSync(conductorManifestPath, join(packageRuntime, "conductor-runtime-manifest.json"));
 copyFileSync(pluginRuntime, join(packageRuntime, "opencode-plugin-runtime.json"));

@@ -5,6 +5,7 @@ import { environmentOf, parseStdioSource } from "./stdio-source.js";
 const file = (target: string, sha256: string) => ({ url: `https://anoma.ly/release/browse/files/${sha256}/opencode-browse-${target}-0.1.1.tgz`, sha256, binarySha256: BROWSE_BINARY_SHA256S[target as keyof typeof BROWSE_BINARY_SHA256S] });
 const files: Readonly<Record<string, ReturnType<typeof file>>> = {
   "darwin-arm64": file("darwin-arm64", "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484"),
+  "darwin-x64": file("darwin-x64", "d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0"),
   "linux-x64": file("linux-x64", "883b5af5bbf7f7412de1eb11543d2da576c626629edcad97a58eb561feaa9de7"),
   "linux-arm64": file("linux-arm64", "2797ef0f80ba707ce96608252a3a11c409c2d1d239bf3e21beb3861a1d2d0b5f"),
 };

@@ -148,6 +148,12 @@
           "binary": "package/bin/browse",
           "binary_sha256": "dea35f814bdec319860efdfe02e6ca687a069fbdbb212c3ccef1a129c95db8a0"
         },
+        "darwin-x64": {
+          "url": "https://anoma.ly/release/browse/files/d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0/opencode-browse-darwin-x64-0.1.1.tgz",
+          "sha256": "d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0",
+          "binary": "package/bin/browse",
+          "binary_sha256": "a0ac691e91dd145ff5dbd1021a5bdf3800f4071d154efd569e9b9072a88c2d10"
+        },
         "linux-x64": {
           "url": "https://anoma.ly/release/browse/files/883b5af5bbf7f7412de1eb11543d2da576c626629edcad97a58eb561feaa9de7/opencode-browse-linux-x64-0.1.1.tgz",
           "sha256": "883b5af5bbf7f7412de1eb11543d2da576c626629edcad97a58eb561feaa9de7",

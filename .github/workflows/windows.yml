@@ -3,6 +3,8 @@ name: Windows
 on:
   push:
   pull_request:
+  # The release workflow calls this one, so its zip is built and proved by these same steps.
+  workflow_call:
 
 # windows-2025 is the GitHub hosted x64 Windows image named on
 # https://docs.github.com/en/actions/reference/runners/github-hosted-runners

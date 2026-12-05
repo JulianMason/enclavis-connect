@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 
@@ -16,7 +16,10 @@ mkdirSync(publicDist, { recursive: true });
 rmSync(join(dist, "ui"), { recursive: true, force: true });
 cpSync(join(root, "apps/web/dist"), join(dist, "ui"), { recursive: true });
 cpSync(join(packageRoot, "src/runtime/pi-connect-extension.mjs"), join(dist, "runtime", "pi-connect-extension.mjs"));
-await build({ entryPoints: [join(packageRoot, "src/index.ts")], outfile: join(publicDist, "index.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true });
-await build({ entryPoints: [join(packageRoot, "src/client.ts")], outfile: join(publicDist, "client.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true });
-await build({ entryPoints: [join(packageRoot, "src/cli.ts")], outfile: join(publicDist, "cli.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, banner: { js: "// #!/usr/bin/env node" } });
+// npm installs the package's own dependencies beside it. Bundling them would inline CommonJS
+// (ws needs require("events")) into these ESM files, where require does not exist.
+const external = Object.keys(JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).dependencies);
+await build({ entryPoints: [join(packageRoot, "src/index.ts")], outfile: join(publicDist, "index.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, external });
+await build({ entryPoints: [join(packageRoot, "src/client.ts")], outfile: join(publicDist, "client.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, external });
+await build({ entryPoints: [join(packageRoot, "src/cli.ts")], outfile: join(publicDist, "cli.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, external, banner: { js: "// #!/usr/bin/env node" } });
 chmodSync(join(publicDist, "cli.js"), 0o755);

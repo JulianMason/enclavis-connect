@@ -16,7 +16,8 @@ import { otherRuntime, type OtherRuntimeV1 } from "../lifecycle/runtime-versions
 
 const run = promisify(execFile);
 const bundleIdentifier = "com.enclavis.connect";
-const platform = "darwin-aarch64";
+// The update list names each Mac chip the way Tauri does.
+const platform = process.arch === "x64" ? "darwin-x86_64" : "darwin-aarch64";
 const planLifetimeMs = 10 * 60_000;
 const backupsKept = 3;
 /** Servers other than the update list's own that an update may come from. None today: a release puts its download beside its list. */

@@ -1,11 +1,12 @@
 // Builds the headless Connect tarball for one platform: the daemon as a single executable on that
 // platform's pinned Node, the enclavis-connect and connect commands, and the licences.
 // Usage: node scripts/package-headless.mjs --target darwin-arm64|darwin-x64|linux-arm64|linux-x64|win32-x64 [--node-archive PATH]
-// Run after pnpm run package:daemon, on macOS (bsdtar and codesign) or Linux (GNU tar). win32-x64 also builds on Windows and makes a zip. The Node archive is never downloaded: the maintainer gives it,
-// and it is refused unless its SHA-256 matches the pin taken from the official SHASUMS256.txt.
+// Run after pnpm run package:daemon, on macOS (bsdtar and codesign) or Linux (GNU tar). win32-x64 also builds on Windows and makes a zip.
+// When no archive is given, the official Node archive and SHASUMS256.txt are downloaded from nodejs.org.
+// The archive is refused unless its SHA-256 matches both that file and the pin.
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
@@ -17,8 +18,15 @@ const pins = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "u
 const target = option("--target");
 const pin = pins.headless_node[target];
 if (typeof target !== "string" || target === "note" || pin === undefined) fail(`--target must be one of ${Object.keys(pins.headless_node).filter((key) => key !== "note").join(", ")}`);
-const archive = option("--node-archive") ?? join(root, ".cache/public-sources", pin.archive);
-if (!existsSync(archive)) fail(`Node archive ${pin.archive} is missing at ${archive}. Download https://nodejs.org/dist/v${pins.node.version}/${pin.archive} yourself and pass --node-archive.`);
+const cache = join(root, ".cache/public-sources");
+const official = `https://nodejs.org/dist/v${pins.node.version}`;
+const download = (url, path) => { if (!existsSync(path)) { mkdirSync(cache, { recursive: true }); execFileSync("curl", ["-fsSL", url, "-o", `${path}.part`]); renameSync(`${path}.part`, path); } };
+const archive = option("--node-archive") ?? join(cache, pin.archive);
+if (option("--node-archive") === undefined) download(`${official}/${pin.archive}`, archive);
+const nodeSums = join(cache, `node-v${pins.node.version}-SHASUMS256.txt`);
+download(`${official}/SHASUMS256.txt`, nodeSums);
+const listed = readFileSync(nodeSums, "utf8").split("\n").find((line) => line.endsWith(`  ${pin.archive}`))?.split("  ")[0];
+if (listed !== pin.sha256) fail(`the official SHASUMS256.txt lists ${listed ?? "nothing"} for ${pin.archive}, but the pin is ${pin.sha256}. Nothing was built.`);
 const archiveDigest = sha(archive);
 if (archiveDigest !== pin.sha256) fail(`Node archive digest mismatch for ${target}: expected ${pin.sha256}, got ${archiveDigest}. Nothing was built.`);
 

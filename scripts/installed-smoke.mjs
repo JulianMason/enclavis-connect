@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const tarball = execFileSync("find", [join(root, "artifacts"), "-maxdepth", "1", "-name", "enclavis-connect-*.tgz", "-print", "-quit"], { encoding: "utf8" }).trim();
-if (!tarball) throw new Error("installed smoke requires the packed npm release candidate");
+// The exact name: a glob would also match the SDK tarball beside it.
+const tarball = join(root, "artifacts", `enclavis-connect-${JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8")).version}.tgz`);
+if (!existsSync(tarball)) throw new Error("installed smoke requires the packed npm release candidate");
 const sea = join(root, "artifacts/connectd-macos-arm64");
 if (!existsSync(sea)) throw new Error("installed smoke requires the packaged daemon release candidate");
 const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-installed-"));
