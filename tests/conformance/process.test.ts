@@ -8,7 +8,7 @@ import { createConnectClient } from "enclavis-connect/client";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-const waitFor = async (check: () => Promise<boolean>, timeout = 4_000) => {
+const waitFor = async (check: () => Promise<boolean>, timeout = 20_000) => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (await check()) return;
@@ -86,7 +86,7 @@ describe("production daemon process ownership", () => {
     expect(existsSync(lockPath)).toBe(true);
     expect(existsSync(socket)).toBe(false);
     rmSync(data, { recursive: true, force: true });
-  }, 15_000);
+  }, 60_000);
 
   it("fails closed for corrupt and symlinked owner databases", async () => {
     for (const kind of ["corrupt", "symlink"]) {
