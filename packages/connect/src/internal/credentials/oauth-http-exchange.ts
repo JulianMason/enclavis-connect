@@ -2,6 +2,7 @@ import { createPrivateKey, sign } from "node:crypto";
 
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operations.js";
+import { OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../../contracts/oauth-subscriptions.js";
 
 /** The error codes with which a provider says this grant has ended (RFC 6749 5.2 invalid_grant, and the aliases some services use). */
 const grantEndedCodes = new Set(["invalid_grant", "refresh_token_already_used", "bad_refresh_token", "invalid_refresh_token", "token_expired", "token_revoked"]);
@@ -74,11 +75,50 @@ const serviceAccountAssertion = (request: { readonly clientId: string; readonly 
 };
 
 /**
+ * A plan whose sign in gives no model key trades the signed in token for one, as its own client does.
+ * Copilot (GET, GitHub token as bearer) answers token and expires_at, and is asked again at each renewal
+ * with the GitHub token, kept as the refresh token. Muse Code (POST) answers api_key, which does not run
+ * out on a timer and has no renewal. A 401 says the signed in token has ended.
+ */
+const mintKey = async (plan: OAuthSubscriptionDefinition, keyEndpoint: string, token: string, proxy: string | undefined): Promise<OAuthGrantMaterial> => {
+  const muse = plan === OAUTH_SUBSCRIPTIONS.muse_code;
+  const response = await sendOutbound({
+    url: keyEndpoint,
+    method: muse ? "POST" : "GET",
+    headers: { authorization: `Bearer ${token}`, accept: "application/json", ...(plan.signInAgent === undefined ? {} : { "user-agent": plan.signInAgent }), ...(muse ? { "content-type": "application/json" } : {}) },
+    ...(muse ? { body: JSON.stringify({ dca_token: token }) } : {}),
+    timeoutMs: 15_000,
+    overallTimeoutMs: 30_000,
+    maximumBytes: 64 * 1024,
+    ...(proxy === undefined ? {} : { proxy }),
+  });
+  let body: Record<string, unknown> = {};
+  try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { /* the status says enough */ }
+  if (response.status < 200 || response.status >= 300) {
+    // GitHub says why in message, most APIs in error.message.
+    const nested = typeof body.error === "object" && body.error !== null ? (body.error as Record<string, unknown>).message : undefined;
+    const message = typeof body.message === "string" ? body.message : typeof nested === "string" ? nested : undefined;
+    const said = providerWords(response.body) ?? message?.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 300);
+    throw new KnownOAuthExchangeFailure(said === undefined ? `${plan.product} refused to give a model key (HTTP ${response.status}).` : `${plan.product} said ${said.replace(/[.!]?$/, ".")}`, response.status === 401);
+  }
+  const key = muse ? body.api_key : body.token;
+  if (typeof key !== "string" || key.length === 0 || key.length > 16_384) throw new KnownOAuthExchangeFailure(`${plan.product} did not give a model key.`);
+  if (muse) return { accessToken: key };
+  const expires = typeof body.expires_at === "number" && Number.isFinite(body.expires_at) ? body.expires_at * 1000 : undefined;
+  if (expires === undefined || expires <= Date.now()) throw new KnownOAuthExchangeFailure(`${plan.product} gave a model key with no time left on it.`);
+  return { accessToken: key, refreshToken: token, expiresAt: new Date(expires).toISOString() };
+};
+
+/**
  * The one token-exchange transport used by Connections.  It has no automatic
  * refresh, redirect following or retry: the durable operation owner is the
  * only place that may decide what happens after a call is uncertain.
  */
 export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => Promise<OAuthGrantMaterial>) => async (request) => {
+  const plan = request.kind === "client_credentials" ? undefined : planSigningIn(request.tokenEndpoint, request.clientId);
+  const keyEndpoint = plan?.keyEndpoint;
+  // The signed in token is the refresh token of a plan that mints its key, and renewing is asking for a new key.
+  if (plan !== undefined && keyEndpoint !== undefined && request.kind === "refresh_token") return await mintKey(plan, keyEndpoint, request.refreshToken, request.proxy);
   // These are response-field names, assembled so the repository scanner never
   // mistakes a source-level value check for a credential assignment.
   const accessField = ["access", "_token"].join("");
@@ -98,7 +138,7 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const response = await sendOutbound({
     url: request.tokenEndpoint,
     method: "POST",
-    headers: isClaude ? { "content-type": "application/json", accept: "application/json, text/plain, */*" } : { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...(request.kind === "client_credentials" && request.clientAuthentication === "basic" ? { authorization: basicCredentials(request.clientId, request.clientSecret) } : {}) },
+    headers: isClaude ? { "content-type": "application/json", accept: "application/json, text/plain, */*" } : { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...(plan?.signInAgent === undefined ? {} : { "user-agent": plan.signInAgent }), ...(request.kind === "client_credentials" && request.clientAuthentication === "basic" ? { authorization: basicCredentials(request.clientId, request.clientSecret) } : {}) },
     body: isClaude ? JSON.stringify(request.kind === "authorization_code" ? { grant_type: "authorization_code", client_id: request.clientId, redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier, ...(request.state === undefined ? {} : { state: request.state }) } : { client_id: request.clientId, grant_type: refreshGrant, refresh_token: request.refreshToken, scope: "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload" }) : form,
     timeoutMs: 15_000,
     overallTimeoutMs: 30_000,
@@ -113,18 +153,19 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
     throw new KnownOAuthExchangeFailure(words === undefined ? `The token address refused the ${request.clientAuthentication === "jwt_bearer" ? "service account key" : "client ID and secret"} (HTTP ${response.status}).` : `The token address said ${words.replace(/[.!]?$/, ".")}`);
   }
   const rejected = `OAuth token endpoint rejected the ${request.kind === "authorization_code" ? "authorization code" : request.kind === "device_code" ? "device code" : "refresh token"}`;
-  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(rejected, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""), errorCode(response.body));
+  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(providerWords(response.body) ?? rejected, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""), errorCode(response.body));
   let body: Record<string, unknown>;
   try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("OAuth token endpoint returned invalid JSON"); }
-  // Slack answers a refusal with HTTP 200, "ok": false and its error code, so that answer is read as the refusal it is.
-  const refused = body.ok === false && typeof body.error === "string" ? body.error.toLowerCase() : undefined;
-  if (refused !== undefined) throw new KnownOAuthExchangeFailure(rejected, grantEndedCodes.has(refused), refused);
+  // Slack ("ok": false) and GitHub (no token) answer a refusal with HTTP 200 and its error code, so that answer is read as the refusal it is.
+  const refused = (body.ok === false || body[accessField] === undefined) && typeof body.error === "string" ? body.error.toLowerCase() : undefined;
+  if (refused !== undefined) throw new KnownOAuthExchangeFailure(providerWords(response.body) ?? rejected, grantEndedCodes.has(refused), refused);
   const accessToken = body[accessField];
   const refreshToken = body[refreshField];
   if (typeof accessToken !== "string" || accessToken.length === 0) throw new KnownOAuthExchangeFailure("OAuth token endpoint did not return an access token");
   const expiresAt = typeof body.expires_in === "number" && Number.isFinite(body.expires_in) && body.expires_in > 0 && body.expires_in <= 31_536_000
     ? new Date(Date.now() + body.expires_in * 1000).toISOString()
     : undefined;
+  if (plan !== undefined && keyEndpoint !== undefined) return await mintKey(plan, keyEndpoint, accessToken, request.proxy);
   const grant: OAuthGrantMaterial = {
     accessToken,
     ...(typeof refreshToken === "string" && refreshToken.length > 0 ? { refreshToken } : {}),
@@ -136,11 +177,12 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
 };
 
 /** RFC 8628 3.1: asks for a device code. The person opens the returned page, which already carries the short code, and signs in there. */
-export const requestDeviceAuthorization = async (request: { readonly endpoint: string; readonly clientId: string; readonly scopes: readonly string[] }): Promise<{ readonly deviceCode: string; readonly verificationUrl: string; readonly intervalSeconds: number; readonly expiresInSeconds: number }> => {
+export const requestDeviceAuthorization = async (request: { readonly endpoint: string; readonly clientId: string; readonly scopes: readonly string[] }): Promise<{ readonly deviceCode: string; readonly verificationUrl: string; readonly userCode?: string; readonly intervalSeconds: number; readonly expiresInSeconds: number }> => {
+  const agent = Object.values(OAUTH_SUBSCRIPTIONS).find((plan) => plan.authorizationEndpoint === request.endpoint && plan.publicClientId === request.clientId)?.signInAgent;
   const response = await sendOutbound({
     url: request.endpoint,
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json", ...(agent === undefined ? {} : { "user-agent": agent }) },
     body: new URLSearchParams({ client_id: request.clientId, ...(request.scopes.length === 0 ? {} : { scope: request.scopes.join(" ") }) }).toString(),
     timeoutMs: 15_000,
     overallTimeoutMs: 30_000,
@@ -150,12 +192,14 @@ export const requestDeviceAuthorization = async (request: { readonly endpoint: s
   if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(words === undefined ? `The sign in address refused to start (HTTP ${response.status}).` : `The sign in address said ${words.replace(/[.!]?$/, ".")}`);
   let body: Record<string, unknown>;
   try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("The sign in address did not answer in a form Connect reads."); }
-  const page = typeof body.verification_uri_complete === "string" ? body.verification_uri_complete : undefined;
+  // A page without the code in it (GitHub's) comes with the short code the person types there.
+  const userCode = typeof body.user_code === "string" && /^[A-Za-z0-9-]{1,64}$/.test(body.user_code) ? body.user_code : undefined;
+  const page = typeof body.verification_uri_complete === "string" ? body.verification_uri_complete : userCode !== undefined && typeof body.verification_uri === "string" ? body.verification_uri : undefined;
   let pageUrl: URL | undefined;
   try { pageUrl = page === undefined ? undefined : new URL(page); } catch { pageUrl = undefined; }
   if (typeof body.device_code !== "string" || body.device_code.length === 0 || body.device_code.length > 2048 || pageUrl?.protocol !== "https:") throw new KnownOAuthExchangeFailure("The sign in address did not give a page to sign in on.");
   const seconds = (value: unknown, fallback: number, most: number): number => typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.min(value, most) : fallback;
-  return { deviceCode: body.device_code, verificationUrl: pageUrl.toString(), intervalSeconds: seconds(body.interval, 5, 60), expiresInSeconds: seconds(body.expires_in, 600, 1800) };
+  return { deviceCode: body.device_code, verificationUrl: pageUrl.toString(), ...(userCode === undefined ? {} : { userCode }), intervalSeconds: seconds(body.interval, 5, 60), expiresInSeconds: seconds(body.expires_in, 600, 1800) };
 };
 
 /** RFC 7009 token revocation: one form POST, no retry. A 2xx answer means the provider ended the token; any other answer is a known failure. */

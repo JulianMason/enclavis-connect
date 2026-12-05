@@ -135,7 +135,7 @@ const answerWhole = async (c: TranslatedCallV1): Promise<ModelPhysicalResultV1> 
     answer = await forward(retry, token, principal, stop, undefined, terminal, assertDispatchable);
     c.usageRetried();
   }
-  const facts: AnswerFactsV1 = { providerRequestId: providerRequestId(answer.headers), usage: usageFromBody(answer.body), retryAfterMs: retryAfterMs(answer.headers, call.connection, answer.status) };
+  const facts: AnswerFactsV1 = { providerRequestId: providerRequestId(answer.headers), usage: usageFromBody(answer.body), retryAfterMs: retryAfterMs(answer.headers, call.connection, answer.status, answer.body) };
   if (answer.status < 200 || answer.status > 299) return providerRejected(c, answer.status, answer.body, facts);
   const lost: ModelPhysicalResultV1 = { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: facts.providerRequestId, usage: facts.usage };
   const whole = plan.upstream.decodeWhole(answer.body, dialect);

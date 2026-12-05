@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isWireArray, isWireObject, isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../contracts/types.js";
+import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import { mayCarryCredential, sendOutbound } from "./http-request.js";
 
 /**
@@ -139,6 +140,7 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
         else if (anthropicApi) { headers.set("x-api-key", secret); headers.set("anthropic-version", "2023-06-01"); }
         else if (subscription === "claude") { headers.set("authorization", `Bearer ${secret}`); headers.set("anthropic-version", "2023-06-01"); headers.set("anthropic-beta", "oauth-2025-04-20"); for (const [name, value] of Object.entries(claudeOAuthIdentity)) headers.set(name, value); headers.set("x-claude-code-session-id", randomUUID()); headers.set("x-client-request-id", randomUUID()); }
         else headers.set("authorization", `Bearer ${secret}`);
+        for (const [name, value] of Object.entries(Object.values(OAUTH_SUBSCRIPTIONS).find((plan) => plan.modelEndpoint === endpoint)?.headers ?? {})) headers.set(name, value);
         if (subscription === "codex") { headers.set("originator", "codex-tui"); headers.set("user-agent", codexUserAgent()); if (identity?.accountId !== undefined) headers.set("chatgpt-account-id", identity.accountId); }
       }
       if (vertex !== undefined) headers.set("x-goog-user-project", vertex.project);

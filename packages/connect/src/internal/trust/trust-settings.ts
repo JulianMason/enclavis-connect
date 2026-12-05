@@ -46,6 +46,8 @@ export const TRUST = {
   confirm_triggers: { label: "Confirm before a schedule or webhook trigger turns on", kind: "switch", value: false, levels: ["home", "harness"], looser: "off" },
   enclavis_chat_reads: { label: "Enclavis chat can use this Mac's tools", kind: "switch", value: true, levels: ["home"], looser: "on" },
   ask_to_connect: { label: "Harnesses can ask you to connect a service", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
+  copilot_sign_in: { label: "Sign in to GitHub Copilot through Connect", help: "GitHub's terms do not say a Copilot plan may be used through an app other than GitHub's own. Connect signs in the way the Copilot command line tool does.", kind: "switch", value: false, levels: ["home"], looser: "on" },
+  muse_code_sign_in: { label: "Sign in to Muse Code through Connect", help: "Meta's terms say a Muse Code plan works only through the Muse Code command line tool, and its sign in is for Muse Code only.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   code_mode_changes: { label: "Code mode may change things directly", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
   code_surface: { label: "Harnesses reach tools through code", help: "They see a short tool list and run your other tools from a small program. Off lists every tool to them.", kind: "switch", value: true, levels: ["home", "harness"], looser: "none" },
   idle_access_end: { label: "Tool access ends after a time without use", kind: "duration", value: null, levels: ["home", "harness", "connection"], looser: "longer" },

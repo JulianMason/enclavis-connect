@@ -109,13 +109,20 @@ const providerRequestId = (headers: Readonly<Record<string, string>>): string | 
 
 /**
  * How long the provider asked Connect to wait: Retry-After in seconds or as a date, else, on a
- * rate limit, the latest reset of a limit its headers say is used up. Held at most an hour, so a
- * longer limit is asked again hourly.
+ * rate limit, the reset its error names (Muse Code's error.resets_at, in Unix seconds) or the latest
+ * reset of a limit its headers say is used up. Held at most an hour, so a longer limit is asked
+ * again hourly.
  */
-const retryAfterMs = (headers: Readonly<Record<string, string>>, connection?: ModelConnectionRow, status?: number): number | undefined => {
+const retryAfterMs = (headers: Readonly<Record<string, string>>, connection?: ModelConnectionRow, status?: number, body?: string): number | undefined => {
   const value = headers["retry-after"]?.trim();
   const readAt = Date.now();
   let waitMs = value === undefined || value.length === 0 ? undefined : /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - readAt;
+  if ((waitMs === undefined || Number.isNaN(waitMs)) && status === 429 && body !== undefined) {
+    let error: WireValue | undefined;
+    try { error = parseWireObject(JSON.parse(body))?.error; } catch { /* not a JSON error */ }
+    const resets = isWireObject(error) && isWireNumber(error.resets_at) ? error.resets_at * 1000 - readAt : undefined;
+    if (resets !== undefined) waitMs = resets;
+  }
   if ((waitMs === undefined || Number.isNaN(waitMs)) && status === 429 && connection !== undefined) {
     const resets = providerLimitsFrom(connection, headers, readAt).filter((window) => window.usedShare >= 1 && window.resetAt !== undefined).map((window) => Date.parse(window.resetAt!) - readAt);
     waitMs = resets.length === 0 ? undefined : Math.max(...resets);

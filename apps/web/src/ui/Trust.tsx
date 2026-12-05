@@ -116,7 +116,7 @@ const SECTIONS: readonly (readonly [string, readonly string[]])[] = [
   ["Approvals", ["ask_changes", "ask_deletes", "touch_id", "press_for_yes", "approve_from_notification"]],
   ["Sending", ["hold_sends", "hold_time"]],
   ["Built tools", ["review_built_tools", "end_allow_on_change", "ask_scheduled_runs", "confirm_triggers", "window_for_power", "webhooks_from_internet", "code_mode_changes", "code_surface"]],
-  ["Connections", ["ask_to_connect"]],
+  ["Connections", ["ask_to_connect", "copilot_sign_in", "muse_code_sign_in"]],
   ["Enclavis chat", ["enclavis_chat_reads"]],
   ["Limits", []],
   ["Notifications", ["notify_approvals", "notify_needs"]],

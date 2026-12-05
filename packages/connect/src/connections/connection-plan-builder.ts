@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCredentialRefV1, EditedClientCredentialsV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel, isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
-import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
+import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition, planOf } from "../internal/credentials/oauth-profile.js";
+import { OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../contracts/oauth-subscriptions.js";
+import { TRUST, trustOn } from "../internal/trust/trust-settings.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { nextModelRouteGeneration, validateModelRouteDefinition } from "../internal/persistence/model-route-store.js";
@@ -38,7 +40,16 @@ export type PlannedChange =
   | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: EditedClientCredentialsV1 };
 
 type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" | "edit_connection" }>;
-type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" };
+type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" } | ClosedPlan;
+type ClosedPlan = { readonly reason: "sign_in_unavailable"; readonly cause: string; readonly fix: string };
+
+/** Plans whose provider's terms do not cover a sign in through Connect wait until the owner turns them on. */
+const ownerOpened = new Map<OAuthSubscriptionDefinition, "copilot_sign_in" | "muse_code_sign_in">([[OAUTH_SUBSCRIPTIONS.github_copilot, "copilot_sign_in"], [OAUTH_SUBSCRIPTIONS.muse_code, "muse_code_sign_in"]]);
+const closedPlan = (database: DatabaseSync, plan: OAuthSubscriptionDefinition | undefined): ClosedPlan | undefined => {
+  const key = plan === undefined ? undefined : ownerOpened.get(plan);
+  return plan === undefined || key === undefined || trustOn(database, key) ? undefined
+    : { reason: "sign_in_unavailable", cause: `${plan.product} sign in is off. ${TRUST[key].help}`, fix: `Turn on "${TRUST[key].label}" in Trust in the Connect window if you accept that.` };
+};
 
 /** Keeps key-shaped input out of configuration and canonicalizes local endpoints. */
 const normalizedAddress = (endpoint: string): string | undefined => {
@@ -94,6 +105,8 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     }
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
     if (row === undefined || !isOAuthAccountLabel(row.accountLabel) || row.credentialLocator === undefined) return { reason: "conflict" };
+    const closed = closedPlan(database, planOf(row));
+    if (closed !== undefined) return closed;
     return { change: { kind: "reauthorize", connectionId: row.connectionId, generation: row.generation, revision: row.revision, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command: redacted, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };
   }
   if (command.kind === "select_model") {
@@ -188,6 +201,8 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const subscription = profile === undefined ? undefined : oauthSubscriptionDefinition(profile);
     if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "agentcard_user_token" || command.credential.kind === "client_credentials" && (command.credential.deliveryAudience !== undefined || carriesSecret(command.credential.clientSecret, [provider, endpoint, label, command.credential.tokenEndpoint, command.credential.clientId, ...command.credential.scopes])) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
     if (holdsSubscription(database, state, profile)) return { reason: "already_connected" };
+    const closed = command.credential.kind === "oauth" ? closedPlan(database, planSigningIn(command.credential.tokenEndpoint, command.credential.clientId)) : undefined;
+    if (closed !== undefined) return closed;
     return {
       change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" || command.credential.kind === "client_credentials" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : command.credential.kind === "client_credentials" ? { oauth: command.credential } : {}) },
       command: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }), credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, subscriptionProfile: profile! } : command.credential.kind === "client_credentials" ? { kind: "oauth", provider: hostOf(command.credential.tokenEndpoint) ?? "token address", subscriptionProfile: "generic_oauth" } : { kind: command.credential.kind as "api_key" | "none" } },
