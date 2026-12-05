@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
 import { addInputRule, listInputRules, removeInputRule, type InputRuleKindV1 } from "../toolkits/input-rules.js";
+import { listFeedback, removeFeedback } from "../persistence/agent-feedback-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 
@@ -17,6 +18,8 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
   "input_rules.change": { operation: "commit", path: "/governance/input-rules-change", valid: (input) => input.op === "remove"
     ? keys(input, ["op", "ruleId"]) && text(input.ruleId, 64)
     : input.op === "add" && keys(input, ["op", "connectionId", "operationKey", "field", "kind", "value"]) && text(input.connectionId, 128) && text(input.operationKey, 512) && text(input.field, 300) && ruleKinds.includes(input.kind as InputRuleKindV1) && text(input.value, 300) },
+  "feedback.read": { operation: "query", path: "/governance/feedback", valid: (input) => keys(input, []) },
+  "feedback.change": { operation: "commit", path: "/governance/feedback-change", valid: (input) => keys(input, ["feedbackId"], []) && (input.feedbackId === undefined || typeof input.feedbackId === "number" && Number.isSafeInteger(input.feedbackId) && input.feedbackId > 0) },
   "agent_approvals.read": { operation: "query", path: "/governance/agent-approvals", valid: (input) => keys(input, []) },
   "agent_approvals.change": { operation: "commit", path: "/governance/agent-approvals-change", valid: (input) => keys(input, ["toolkitId", "on"]) && text(input.toolkitId, 128) && typeof input.on === "boolean" },
 };
@@ -60,6 +63,8 @@ export const handleGovernance = async (path: string, raw: string, database: Data
     projectionChanged(database);
     return answer({ schema: "InputRulesV1", rules: listInputRules(database) });
   }
+  if (path === "/governance/feedback") return answer(listFeedback(database));
+  if (path === "/governance/feedback-change") { removeFeedback(database, input.feedbackId as number | undefined); return answer(listFeedback(database)); }
   if (path === "/governance/agent-approvals") return answer(agentApprovals(database));
   if (path === "/governance/agent-approvals-change") {
     if (database.prepare("SELECT 1 AS hit FROM toolkit_generations WHERE toolkit_id = ?").get(String(input.toolkitId)) === undefined) return { status: 404, body: JSON.stringify({ error: "not_found", message: "That Toolkit is not on this Mac." }) };

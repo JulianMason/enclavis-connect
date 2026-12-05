@@ -6,6 +6,7 @@ import { endHeldCall, heldCallsSince } from "../persistence/held-call-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { markConnectionCheck } from "../persistence/invocation-store.js";
 import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js";
+import { recordFeedback } from "../persistence/agent-feedback-store.js";
 import { codeSurfaceOn } from "../../catalogue/trust-gates.js";
 import { inProject, type Catalogue } from "../../catalogue/index.js";
 import { agentDisplayName } from "./agent-adapter.js";
@@ -80,10 +81,11 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
     }
     // A grant speaks for its agent's live attachment; that attachment's Toolkit and scopes decide what it reaches.
     const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
-    // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link.
-    if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect")) {
+    // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link, and feedback only keeps a note for the owner.
+    if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect" || toolNamed(message) === "feedback")) {
       const asked = toolNamed(message) === "ask_to_connect"
         ? askToConnect(database, principal.agentId, (message as { params?: { arguments?: { service?: unknown } } }).params?.arguments?.service)
+        : toolNamed(message) === "feedback" ? recordFeedback(database, principal.agentId, (message as { params?: { arguments?: unknown } }).params?.arguments)
         : undefined;
       const answer = asked === undefined
         ? harnessWhoami(
@@ -93,7 +95,7 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
             ?? externalMcpDisplayName,
           new Set((await catalogue.reach?.(callerAttachment?.attachmentId ?? "local-agent", true) ?? []).map((item) => item.connectionId)),
         )
-        : asked.ok ? { link: asked.link, next: asked.text } : undefined;
+        : asked.ok ? ("link" in asked ? { link: asked.link, next: asked.text } : { kept: true, next: asked.text }) : undefined;
       send(response, 200, {
         jsonrpc: "2.0",
         id: (message as { id?: unknown }).id ?? null,

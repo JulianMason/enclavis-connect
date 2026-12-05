@@ -58,6 +58,7 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "sets.rotate_owner commit": { schema: shape({}), example: {} },
   "devices.relay commit": { schema: shape({ url: { anyOf: [{ type: "string", pattern: "^wss://", maxLength: 2048 }, { type: "null" }] } }), example: { url: "wss://relay.example:8443" } },
   "input_rules.change commit": { schema: { anyOf: [shape({ op: { const: "add" }, connectionId: text(128), operationKey: text(512), field: { type: "string", minLength: 1, maxLength: 300, description: "Dot separated path to the input field." }, kind: { enum: ["allow_match", "ask_above", "block_value"] }, value: { type: "string", minLength: 1, maxLength: 300, description: "The pattern, the number or the value." } }), shape({ op: { const: "remove" }, ruleId: text(64) })] }, example: { op: "add", connectionId: "connection", operationKey: "tool", field: "amount", kind: "ask_above", value: "100" } },
+  "feedback.change commit": { schema: shape({ feedbackId: { type: "integer", minimum: 1, description: "One note. Leave it out to remove every note." } }, []), example: { feedbackId: 1 } },
   "agent_approvals.change commit": { schema: shape({ toolkitId: text(128), on: { type: "boolean" } }), example: { toolkitId: "toolkit", on: true } },
   "sets.export commit": { schema: shape({ name: text(120) }), example: { name: "Team tools" } },
   "sets.preview query": { schema: shape({ bundle: { type: "object", description: "A signed ConnectSharedSetV1 bundle." } }), example: { bundle: { schema: "ConnectSharedSetV1" } } },

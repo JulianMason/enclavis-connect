@@ -26,8 +26,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "rotate-key", "projects", "rules"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|rules [...]|relay|remote pair|remote run|remote token|devices|sets|rotate-key [...]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "rotate-key", "projects", "rules", "feedback"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|rules [...]|feedback [list|remove <note>|remove all]|relay|remote pair|remote run|remote token|devices|sets|rotate-key [...]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
     process.exitCode = 2;
   } else if (command === "relay" || command === "remote" || command === "devices" || command === "sets" || command === "rotate-key") {
     process.exitCode = await runReachCommand(command, args.slice(1));
@@ -39,7 +39,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     try { process.exitCode = runResetCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "reset failed"); process.exitCode = 1; }
   } else if (command === "projects") {
     process.exitCode = await runProjectsCommand(args.slice(1));
-  } else if (command === "rules") {
+  } else if (command === "rules" || command === "feedback") {
     process.exitCode = await runGovernanceCommand(command, args.slice(1));
   } else if (command === "skills") {
     process.exitCode = await runSkillsCommand(args.slice(1));

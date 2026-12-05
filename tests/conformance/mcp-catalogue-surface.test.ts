@@ -45,7 +45,7 @@ describe("the fixed Connect MCP catalogue surface", () => {
 
     const listed = await answerMcpMessage(owner, "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const list = (listed.value as { result?: { tools?: Array<{ name?: string }> } }).result?.tools;
-    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "call", "resume", "requests", "result", "skills", "execute", "propose_tool", "tool_files", "save_tool", "propose_schedule", "events", "whoami", "ask_to_connect", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
+    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "call", "resume", "requests", "result", "skills", "execute", "propose_tool", "tool_files", "save_tool", "propose_schedule", "events", "whoami", "ask_to_connect", "feedback", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
     expect(owner.search).not.toHaveBeenCalled();
     expect(owner.describe).not.toHaveBeenCalled();
 

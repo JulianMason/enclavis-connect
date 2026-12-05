@@ -478,6 +478,12 @@
                     "$ref": "#/components/schemas/input_rules.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/feedback.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/feedback.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/agent_approvals.read.query"
                   },
                   {
@@ -1467,6 +1473,7 @@
             "enum": [
               "revoke",
               "make",
+              "rotate",
               "link_command",
               "allow_sign_in",
               "deny_sign_in"
@@ -1490,6 +1497,9 @@
           },
           "tokenId": {
             "type": "string"
+          },
+          "overlapMs": {
+            "type": "number"
           },
           "requestId": {
             "type": "string"
@@ -9739,6 +9749,80 @@
         "x-connect-owner": "Trust",
         "x-connect-window-only": "For an allow rule, and for removing an ask or block rule."
       },
+      "feedback.read.query": {
+        "type": "object",
+        "title": "feedback.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "feedback.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "GovernanceActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "feedback.change.commit": {
+        "type": "object",
+        "title": "feedback.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "feedback.change"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "feedbackId": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "One note. Leave it out to remove every note."
+              }
+            },
+            "title": "GovernanceActionV1",
+            "examples": [
+              {
+                "feedbackId": 1
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust"
+      },
       "agent_approvals.read.query": {
         "type": "object",
         "title": "agent_approvals.read query",
@@ -9968,6 +10052,8 @@
               "sets.import",
               "input_rules.read",
               "input_rules.change",
+              "feedback.read",
+              "feedback.change",
               "agent_approvals.read",
               "agent_approvals.change"
             ]
