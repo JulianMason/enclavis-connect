@@ -82,6 +82,8 @@ export interface PlanRead {
   readonly headers: Headers;
   readonly signInAccount?: string;
   readonly account?: { readonly url: string; readonly field: string; readonly header: string };
+  /** The read takes the signed in token, which a plan that mints its model key keeps as the refresh token, and not the model key. */
+  readonly signedIn?: true;
   readonly answer: (body: WireValue, readAt: number) => PlanUsageReading | undefined;
 }
 
@@ -177,6 +179,20 @@ const grokUsageRead = (body: WireValue, readAt: number): PlanUsageReading | unde
   return { ...(plan === undefined ? {} : { plan }), windows: limitWindow("plan", share, isoReset(period.end ?? config.billingPeriodEnd, readAt), minutes) };
 };
 
+/**
+ * Copilot's user answer, as CLIProxyAPI's Management Center reads it (copilot quota): quota_snapshots.premium_interactions with
+ * percent_remaining, none when unlimited. Premium requests reset on the 1st of each month at 00:00 UTC (docs.github.com, Copilot requests).
+ */
+const copilotUsageRead = (body: WireValue, readAt: number): PlanUsageReading | undefined => {
+  if (!isWireObject(body) || !isWireObject(body.quota_snapshots)) return undefined;
+  const premium = body.quota_snapshots.premium_interactions;
+  if (!isWireObject(premium) || premium.unlimited === true) return { windows: [] };
+  const left = field(premium.percent_remaining);
+  const now = new Date(readAt);
+  const reset = resetAt(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1), readAt);
+  return { windows: limitWindow("plan", left === undefined || left < 0 || left > 100 ? undefined : clamped(100 - left, 100), reset, month, { name: "Premium requests" }) };
+};
+
 /** Where Codex reads plan use: the ChatGPT backend's usage route beside its Codex route (openai/codex, backend-client). */
 const codexUsageUrl = (endpoint: string): string | undefined => /\/codex\/?$/.test(endpoint) ? endpoint.replace(/\/codex\/?$/, "/wham/usage") : undefined;
 /** Where Claude Code reads plan use for /usage, with the headers it sends there. */
@@ -193,6 +209,7 @@ export const planReadOf = (connection: PlanConnection): PlanRead | undefined => 
   if (plan === OAUTH_SUBSCRIPTIONS.codex_subscription) { const url = codexUsageUrl(connection.endpoint); return url === undefined ? undefined : { url, headers: { "user-agent": codexUserAgent() }, signInAccount: "chatgpt-account-id", answer: codexUsageRead }; }
   if (plan === OAUTH_SUBSCRIPTIONS.claude_subscription) return { url: claudeUsageUrl, answer: claudeUsageRead, headers: { "anthropic-beta": "oauth-2025-04-20", "content-type": "application/json", "user-agent": claudeOAuthIdentity["user-agent"] } };
   if (plan === OAUTH_SUBSCRIPTIONS.kimi_code) return { url: `${plan.modelEndpoint}/usages`, headers: {}, answer: kimiUsageRead };
+  if (plan === OAUTH_SUBSCRIPTIONS.github_copilot) return { url: "https://api.github.com/copilot_internal/user", headers: plan.signInAgent === undefined ? {} : { "user-agent": plan.signInAgent }, signedIn: true, answer: copilotUsageRead };
   if (plan === OAUTH_SUBSCRIPTIONS.xai_grok) return { url: `${grokProxy}/billing?format=credits`, headers: grokClient, account: { url: `${grokProxy}/user`, field: "userId", header: "x-userid" }, answer: grokUsageRead };
   return undefined;
 };

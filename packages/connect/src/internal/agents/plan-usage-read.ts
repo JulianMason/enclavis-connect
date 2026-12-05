@@ -28,7 +28,7 @@ export const createPlanUsageReader = ({ database, credentials, oauth, now = Date
       const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator }, ...proxyOf(row) });
       if (maintained.status === "unavailable") return;
     }
-    const { secret, accountId } = await readConnectionCredential(credentials, row);
+    const { secret, accountId } = await readConnectionCredential(credentials, row, read.signedIn === true);
     if (secret === undefined || ![read.url, read.account?.url ?? read.url].every(mayCarryCredential)) return;
     // The same headers the provider's own client sends on this read, and no others.
     const headers: Record<string, string> = { accept: "application/json", ...read.headers, authorization: `Bearer ${secret}` };

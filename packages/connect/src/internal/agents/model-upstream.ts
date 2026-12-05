@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
-import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
+import { modelAddressOf, OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import { planOf } from "../credentials/oauth-profile.js";
 import { closedSignIn } from "../trust/trust-settings.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
@@ -195,7 +195,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     // A key only travels where nothing in between can read it or answer in the
     // upstream's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
-    if (secret !== undefined && !mayCarryCredential(connection.endpoint)) {
+    const address = modelAddressOf(connection.endpoint, credential.accountId);
+    if (secret !== undefined && !mayCarryCredential(address)) {
       throw new EndpointRefusal(502, "This model address cannot carry your key safely, so Connect did not call it.", "insecure_endpoint", "not_sent");
     }
     // Nothing the upstream says reaches the agent unread. An upstream that
@@ -231,7 +232,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     let upgraded: { readonly socket: Duplex; readonly head: Buffer } | undefined;
     try {
       const outboundBase = {
-        url: realtime === undefined ? upstreamUrl(connection.endpoint, sent?.path ?? call.path, call.search) : `${upstreamUrl(connection.endpoint, call.path, "")}?model=${encodeURIComponent(String((JSON.parse(call.body) as { model?: unknown }).model))}`,
+        url: realtime === undefined ? upstreamUrl(address, sent?.path ?? call.path, call.search) : `${upstreamUrl(address, call.path, "")}?model=${encodeURIComponent(String((JSON.parse(call.body) as { model?: unknown }).model))}`,
         ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }),
         method: realtime === undefined ? call.method ?? "POST" as const : "GET" as const,
         headers: {
