@@ -18,6 +18,10 @@ export interface ArtifactStore {
   update(artifactId: string, bytes: Buffer, mediaType: string, label: string, at: string): InvocationArtifactOutputV1 | undefined;
   remove(artifactId: string, at: string): boolean;
   reconcile(): void;
+  /** Adds one part of a file too large for one call to an upload `holder` started, or starts one. Text is a refusal. */
+  stagePart(holder: string, uploadId: string | undefined, bytes: Buffer): { readonly uploadId: string; readonly parts: number; readonly size: number } | string;
+  /** Keeps an upload's parts, and a last part if given, as one artifact when they hash to `sha256`. Text is a refusal. */
+  finishParts(holder: string, uploadId: string, sha256: string, mediaType: string, label: string, at: string, last?: Buffer): InvocationArtifactOutputV1 | string;
 }
 
 export interface StagedArtifact {
@@ -32,6 +36,8 @@ interface Row { readonly artifact_id: string; readonly lineage_id: string; reado
 const digest = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 const validText = (value: string, maximum: number): boolean => value.length > 0 && value.length <= maximum;
 const maximumArtifactBytes = 1024 * 1024 * 1024;
+const heldMs = 10 * 60_000;
+const noUpload = "Connect holds no upload of yours with that uploadId. It lets go of parts 10 minutes after the last one; start again without uploadId.";
 
 export const createArtifactStore = (database: DatabaseSync, root: string): ArtifactStore => {
   const contentRoot = join(root, "sha256");
@@ -114,9 +120,50 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
     database.prepare("INSERT INTO artifacts (artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, label, sha256, media_type, size, created_at) VALUES (?, ?, ?, ?, 'available', ?, ?, ?, ?, ?)").run(artifactId, lineageId, version, priorArtifactId ?? null, label, sha256, mediaType, bytes.byteLength, at);
     return { kind: "artifact", artifactId, sha256, mediaType, size: bytes.byteLength };
   };
+  /*
+   * Parts of a file too large for one call, written to a staged file for the
+   * harness that sends them. All a harness holds at once stays within one
+   * artifact's bound; an upload with no part for 10 minutes is let go, and a
+   * restart lets go of every one, since reconcile removes staged bytes.
+   */
+  const uploads = new Map<string, { readonly holder: string; readonly staged: StagedArtifact; size: number; parts: number; timer?: NodeJS.Timeout }>();
+  const letGo = (uploadId: string): void => {
+    const upload = uploads.get(uploadId);
+    if (upload === undefined) return;
+    clearTimeout(upload.timer); uploads.delete(uploadId); upload.staged.discard();
+  };
+  const fits = (holder: string, more: number): boolean => [...uploads.values()].reduce((sum, upload) => upload.holder === holder ? sum + upload.size : sum, more) <= maximumArtifactBytes;
+  const tooLarge = "A harness may hold at most 1 GiB of parts at once, the most one artifact may be. Connect let go of this upload's parts.";
+  const stagePart = (holder: string, uploadId: string | undefined, bytes: Buffer): { readonly uploadId: string; readonly parts: number; readonly size: number } | string => {
+    const held = uploadId === undefined ? undefined : uploads.get(uploadId);
+    if (uploadId !== undefined && held?.holder !== holder) return noUpload;
+    if (!fits(holder, bytes.byteLength)) { if (uploadId !== undefined) letGo(uploadId); return tooLarge; }
+    const id = uploadId ?? randomUUID();
+    const upload = held ?? { holder, staged: stage(), size: 0, parts: 0 };
+    uploads.set(id, upload);
+    try { upload.staged.write(bytes); } catch (error) { letGo(id); throw error; }
+    upload.size += bytes.byteLength; upload.parts += 1;
+    clearTimeout(upload.timer);
+    upload.timer = setTimeout(() => letGo(id), heldMs).unref();
+    return { uploadId: id, parts: upload.parts, size: upload.size };
+  };
+  const finishParts = (holder: string, uploadId: string, sha256: string, mediaType: string, label: string, at: string, last?: Buffer): InvocationArtifactOutputV1 | string => {
+    const upload = uploads.get(uploadId);
+    if (upload?.holder !== holder) return noUpload;
+    if (last !== undefined && !fits(holder, last.byteLength)) { letGo(uploadId); return tooLarge; }
+    clearTimeout(upload.timer); uploads.delete(uploadId);
+    let made: InvocationArtifactOutputV1 | undefined;
+    try {
+      if (last !== undefined) upload.staged.write(last);
+      if (upload.staged.seal(mediaType, label, at, (artifact) => { made = artifact; return artifact.sha256 === sha256; })) return made!;
+      return `The parts make a file whose sha256 is ${made!.sha256}, not ${sha256}, so Connect did not keep it and let go of the parts. Send them again.`;
+    } finally { upload.staged.discard(); }
+  };
   return {
     put: (bytes, mediaType, label, at) => put(bytes, mediaType, label, at),
     stage,
+    stagePart,
+    finishParts,
     putJson: (canonicalJson, at) => put(Buffer.from(canonicalJson, "utf8"), "application/json", "Tool result", at),
     read: (artifactId) => {
       const row = byId(artifactId);
