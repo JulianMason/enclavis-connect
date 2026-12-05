@@ -1,0 +1,51 @@
+# Headless Enclavis Connect: a team server and your own relay.
+# Build the tarballs first (scripts/package-headless.mjs), then set VERSION and run: docker compose up --build
+# Put the relay's certificate and key in ./secrets, readable by user 10001 in the image. After the first start, point the server at the relay:
+#   docker compose exec connect enclavis-connect devices relay wss://relay.example.com:8443
+x-hardening: &hardening
+  read_only: true
+  tmpfs: ["/tmp:mode=1777,size=256m"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  restart: unless-stopped
+
+x-image: &image
+  image: enclavis-connect:${VERSION:?set VERSION to the Connect version}
+  build:
+    context: ../../artifacts/headless
+    dockerfile: ../../packaging/docker/Dockerfile
+    args:
+      VERSION: ${VERSION}
+
+services:
+  connect:
+    <<: [*hardening, *image]
+    volumes: ["connect-data:/data"]
+
+  relay:
+    <<: [*hardening, *image]
+    # Inside the container the relay must listen on all addresses for the published port to reach it,
+    # so it needs the certificate: it refuses a reachable address without one.
+    command: ["owner", "relay", "--host", "0.0.0.0", "--port", "8443", "--cert", "/run/secrets/relay_cert", "--key", "/run/secrets/relay_key"]
+    # Loopback on the host by default. Change it to "8443:8443" only when the relay should face other machines.
+    ports: ["127.0.0.1:8443:8443"]
+    secrets: [relay_cert, relay_key]
+    volumes: ["relay-data:/data"]
+    # -k: this checks the relay answers on loopback; the certificate names the public host, not 127.0.0.1.
+    healthcheck:
+      test: ["CMD", "curl", "-fsSk", "https://127.0.0.1:8443/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10s
+      retries: 3
+
+secrets:
+  relay_cert:
+    file: ./secrets/fullchain.pem
+  relay_key:
+    file: ./secrets/privkey.pem
+
+volumes:
+  connect-data:
+  relay-data:
