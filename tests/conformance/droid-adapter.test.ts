@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createDroidAdapter } from "../../packages/connect/src/internal/agents/adapters/droid.js";
 import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
@@ -8,8 +9,9 @@ import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/conne
 import { writeFakeBinary } from "../support/fake-binary.js";
 
 const roots: string[] = [];
-// The canary reports before the agent it ended has exited, and Windows keeps the folder of a live program.
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
+// The canary reports before the agent it ended has exited, and Windows keeps the folder of a live
+// program. Node 24's rmSync does not retry that refusal on Windows; the promise rm does, with a delay.
+afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 10 }); });
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "droid-for-test", toolUrl: "http://127.0.0.1:43123/mcp", toolKey: "invoke" };
 interface DroidFixture { readonly root: string; readonly settings: string; readonly mcp: string; readonly installation: AgentInstallationV1 }
 const fixture = (): DroidFixture => {
