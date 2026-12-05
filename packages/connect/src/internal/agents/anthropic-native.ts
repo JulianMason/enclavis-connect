@@ -9,6 +9,15 @@ export const speaksMessagesOnly = (connection: Pick<ModelConnectionRow, "wirePro
   connection.wireProfile === "anthropic_api" || connection.subscriptionProfile === "claude_subscription";
 export const translatedToMessages = (path: string): boolean => path === "/v1/chat/completions" || path === "/v1/responses";
 
+/** Claude on Vertex AI, as Google's and Anthropic's pages give it: the model named in the path, rawPredict or streamRawPredict, and the version in the body. Token counting keeps the model in the body. */
+export const vertexClaudeCall = (path: string, body: string): { readonly path: string; readonly body: string } => {
+  const asked = parseWireObject(JSON.parse(body));
+  if (asked === undefined || !isWireText(asked.model)) throw new Error("the request named no model");
+  if (path === "/messages/count_tokens") return { path: "/models/count-tokens:rawPredict", body };
+  const { model, ...rest } = asked;
+  return { path: `/models/${encodeURIComponent(model).replace(/%40/g, "@")}:${rest.stream === true ? "streamRawPredict" : "rawPredict"}`, body: JSON.stringify({ anthropic_version: "vertex-2023-10-16", ...rest }) };
+};
+
 const defaultMaxTokens = 8192;
 
 const contentText = (value: WireValue | undefined): string | undefined => {

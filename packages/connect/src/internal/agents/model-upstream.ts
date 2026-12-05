@@ -6,10 +6,12 @@ import { planOf } from "../credentials/oauth-profile.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
-import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
-import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
+import { connectionRuleHeaders, ruledBody, ruledFailure } from "../upstream/model-connection-rules.js";
+import { claudeOAuthIdentity, codexUserAgent, vertexClaudeAddress } from "../upstream/model-probe.js";
+import { speaksMessagesOnly, translatedToMessages, vertexClaudeCall } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
+import { geminiOnlyPaths, openAiOnlyPaths } from "./model-contract.js";
 import type { ModelSessionV1 } from "./model-session.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 import {
@@ -27,6 +29,9 @@ import {
   type UpstreamCallV1,
 } from "./model-endpoint-primitives.js";
 import { providerRequestId } from "./model-usage.js";
+import { debugTrace, keepDebugRecord, traceChunk, type DebugTrace } from "./model-debug-log.js";
+
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
 
 /**
  * The headers an agent may have carried upstream, by name.
@@ -98,7 +103,9 @@ const upstreamUrl = (endpoint: string, path: string, search: string): string => 
 const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
 
 const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
-  geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
+  openAiOnlyPaths[path] !== undefined ? connection.wireProfile === "openai_compatible" && connection.subscriptionProfile === "generic_oauth"
+    : geminiOnlyPaths[path] !== undefined ? connection.wireProfile === "gemini_api" && /^https:\/\/generativelanguage\.googleapis\.com\//.test(connection.endpoint)
+    : geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
     : connection.wireProfile === "gemini_api"
     ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
     : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
@@ -123,7 +130,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
   };
 
   /** The settled connection that serves this model, and the model's own name. */
-  const forwardOnce = async (
+  const sendCall = async (
+    trace: DebugTrace | undefined,
     call: UpstreamCallV1,
     token: string | undefined,
     principal: AuthenticatedPrincipal,
@@ -131,10 +139,15 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     relay?: Relay,
     wholeTerminal?: (body: string) => boolean,
     assertDispatchable?: () => void,
-  ): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
+  ): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string; media?: Buffer }> => {
     const connection = call.connection;
     if (!supportsConnectionDialect(connection, call.requestPath)) {
-      throw new EndpointRefusal(400, `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
+      const named = openAiOnlyPaths[call.requestPath];
+      throw new EndpointRefusal(400, named !== undefined
+        ? `The connection ${connection.label} does not serve ${named}. Only an OpenAI or OpenAI compatible connection with an API key does, so Connect did not send it.`
+        : geminiOnlyPaths[call.requestPath] !== undefined
+          ? `The connection ${connection.label} does not serve interactions. Only a Gemini API key connection at Google's Gemini address does, so Connect did not send it.`
+          : `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
     }
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the
@@ -162,6 +175,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     }
     const credential = await beforeDeadline(readConnectionCredential(credentials, connection), Math.min(credentialReadMs, lease), credentialUnavailable);
     const secret = credential.secret;
+    if (secret !== undefined) trace?.secrets.push(secret);
+    if (credential.accountId !== undefined) trace?.secrets.push(credential.accountId);
     // Reading the key took time out of the same pass. What is left of it now,
     // not what was left before, is what this call may have.
     const left = principal.kind === "grant" ? grants.remainingMs(token) : principal.budgetMs;
@@ -182,27 +197,39 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     let upstreamStatus = 0;
     let outboundStarted: OutboundDispatchState = "not_sent";
     let answer;
+    // With error rules, an answer that is not a stream is read whole before its status reaches the agent.
+    const readsWhole = connection.rules?.errors !== undefined;
+    let held: { readonly status: number; readonly type: string; readonly requestId: string | undefined } | undefined;
+    const heldChunks: Buffer[] = [];
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
     // on a clock of its own for as long as the call is out, and a call whose
     // authority has gone ends then, not when the next byte happens to arrive.
     const watch = setInterval(() => { if (!principal.isCurrent() || (principal.kind === "grant" ? grants.remainingMs(token) : principal.budgetMs) <= 0) { fault = "grant"; stop.abort(); } }, grantWatchMs);
     watch.unref();
+    // Claude on Vertex takes Google's token as a bearer, and the version in the body, not a header.
+    const vertex = connection.wireProfile === "anthropic_api" && vertexClaudeAddress.test(connection.endpoint);
+    let sent: { readonly path: string; readonly body: string } | undefined;
+    try { sent = vertex ? vertexClaudeCall(call.path, ruledBody(connection.rules, call.body, call.path)) : undefined; }
+    catch { throw new EndpointRefusal(400, "The request named no model, so Connect did not send it.", "invalid_request", "not_sent"); }
     try {
       const outboundBase = {
-        url: upstreamUrl(connection.endpoint, call.path, call.search),
+        url: upstreamUrl(connection.endpoint, sent?.path ?? call.path, call.search),
         ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }),
         method: "POST",
         headers: {
-          "content-type": "application/json",
+          "content-type": call.form?.type ?? "application/json",
           accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream",
-          // The agent's own named headers go first, so nothing it sends can
-          // stand in place of the credential Connect adds.
-          ...call.carried,
+          // The owner's rule headers, then the agent's own named headers, go
+          // first, so nothing either sets can stand in place of the credential
+          // Connect adds.
+          ...connectionRuleHeaders(connection.rules),
+          ...(vertex ? Object.fromEntries(Object.entries(call.carried).filter(([name]) => name !== "anthropic-version")) : call.carried),
           // A plan's own client names itself on every call, and the plan answers only that client.
           ...planOf(connection)?.headers,
           ...(secret === undefined
             ? {}
+            : vertex ? { authorization: `Bearer ${secret}` }
             : connection.wireProfile === "gemini_api"
               ? { "x-goog-api-key": secret, "x-goog-api-client": "enclavis-connect/0.1" }
               : call.anthropic || connection.wireProfile === "anthropic_api"
@@ -226,7 +253,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             }
             : {}),
         },
-        body: call.body,
+        body: call.form?.bytes ?? sent?.body ?? ruledBody(connection.rules, call.body, call.path),
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.
@@ -236,13 +263,18 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
         incremental: relay === undefined ? undefined : {
           head: (status, upstream) => {
             upstreamStatus = status;
+            if (trace !== undefined) { trace.status = status; trace.headers = upstream; }
             noteProviderLimits(connection, upstream);
             const requestId = providerRequestId(upstream);
             // Error responses are reported with their status and a generic
             // Connect-owned body. Their MIME is not part of the successful
             // model contract, so it must not decide whether their body is
             // passed through or cause the honest upstream status to be lost.
-            if (status < 200 || status > 299) { relay.head(status, "application/json", requestId); return; }
+            if (status < 200 || status > 299) {
+              if (readsWhole) held = { status, type: "application/json", requestId };
+              else relay.head(status, "application/json", requestId);
+              return;
+            }
             const type = allowedContentType(upstream["content-type"])
               ?? (upstream["content-type"] === undefined && connection.subscriptionProfile === "codex_subscription" && call.path === "/responses"
                 ? "text/event-stream"
@@ -269,6 +301,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             // arrived. An agent given a broken connection here simply asks
             // again, and again, and never gets an answer at all.
             streamed = type.startsWith("text/event-stream");
+            if (readsWhole && !streamed) { held = { status, type, requestId }; return; }
             relay.head(status, type, requestId);
           },
           chunk: (bytes) => {
@@ -279,6 +312,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             // minutes later.
             if (!principal.isCurrent() || (principal.kind === "grant" && grants.remainingMs(token) <= 0)) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
+            if (trace !== undefined && upstreamStatus >= 200 && upstreamStatus <= 299) traceChunk(trace, bytes);
+            if (held !== undefined) { if (held.status >= 200 && held.status <= 299) heldChunks.push(bytes); return true; }
             return relay === undefined ? true : relay.chunk(bytes);
           },
           drain: relay?.drain,
@@ -292,7 +327,9 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       const outbound: OutboundRequest = wholeTerminal === undefined ? outboundBase : { ...outboundBase, complete: wholeTerminal };
       assertDispatchable?.();
       outboundStarted = "possibly_sent";
+      if (trace !== undefined) trace.request = { method: outboundBase.method, url: outboundBase.url, headers: outboundBase.headers, body: outboundBase.body.toString() };
       answer = await sendOutbound(outbound);
+      if (trace !== undefined) Object.assign(trace, { status: answer.status, headers: answer.headers, body: answer.body });
       if (relay === undefined) noteProviderLimits(connection, answer.headers);
     } catch (error) {
       if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant", outboundStarted);
@@ -304,7 +341,14 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     }
     if (relay === undefined) {
       if (carriesSecret(answer.body, secret)) throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect withheld it.", "upstream_unsafe");
-      return answer;
+      const ruled = ruledFailure(connection.rules, answer.status, answer.body);
+      return ruled === undefined ? answer : { ...answer, status: 429, body: ruled };
+    }
+    if (held !== undefined) {
+      const ruled = ruledFailure(connection.rules, held.status, held.status >= 200 && held.status <= 299 ? Buffer.concat(heldChunks).toString("utf8") : answer.body);
+      if (ruled !== undefined) { relay.head(429, "application/json", held.requestId); return { ...answer, status: 429, body: ruled }; }
+      relay.head(held.status, held.type, held.requestId);
+      for (const bytes of heldChunks) relay.chunk(bytes);
     }
     // A stream that stops early and closes tidily reads as a whole answer, so
     // the end has to be said, not merely reached.
@@ -312,8 +356,59 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     return answer;
   };
 
+  /** One call, with its record kept when the owner has the connection's request log on. */
+  const forwardOnce = async (...args: Tail<Parameters<typeof sendCall>>): ReturnType<typeof sendCall> => {
+    const trace = debugTrace(database, args[0].connection);
+    if (trace === undefined) return sendCall(undefined, ...args);
+    try {
+      const answer = await sendCall(trace, ...args);
+      keepDebugRecord(database, args[0].connection.connectionId, trace);
+      return answer;
+    } catch (error) {
+      keepDebugRecord(database, args[0].connection.connectionId, trace, error);
+      throw error;
+    }
+  };
+
+  // The calls each connection with a concurrency rule has out, and those waiting their turn in arrival order.
+  const lanes = new Map<string, { out: number; readonly waiting: (() => void)[] }>();
+  /** Waits for a free place on the connection, and gives back how to free it. A place freed goes straight to the longest waiter. */
+  const turn = async (connection: ModelConnectionRow, stop: AbortSignal): Promise<() => void> => {
+    const rule = connection.rules?.concurrency;
+    if (rule === undefined) return () => {};
+    const key = `${connection.connectionId}\u0000${connection.generation}`;
+    const lane = lanes.get(key) ?? { out: 0, waiting: [] };
+    lanes.set(key, lane);
+    const free = (): void => {
+      const next = lane.waiting.shift();
+      if (next !== undefined) { next(); return; }
+      lane.out -= 1;
+      if (lane.out === 0) lanes.delete(key);
+    };
+    if (lane.out < rule.limit && lane.waiting.length === 0) { lane.out += 1; return free; }
+    await new Promise<void>((resolve, reject) => {
+      const go = (): void => { clearTimeout(timer); stop.removeEventListener("abort", quit); resolve(); };
+      const quit = (): void => {
+        const at = lane.waiting.indexOf(go);
+        if (at < 0) return;
+        lane.waiting.splice(at, 1);
+        clearTimeout(timer);
+        stop.removeEventListener("abort", quit);
+        reject(new EndpointRefusal(503, `${connection.label} already has ${rule.limit} call${rule.limit === 1 ? "" : "s"} out, the most you allowed, and none finished within ${rule.waitSeconds} second${rule.waitSeconds === 1 ? "" : "s"}.`, "connection_busy", "not_sent"));
+      };
+      const timer = setTimeout(quit, rule.waitSeconds * 1000);
+      stop.addEventListener("abort", quit, { once: true });
+      lane.waiting.push(go);
+    });
+    return free;
+  };
+
   /** A subscription whose token the provider refused renews it once and asks again; a refusal says nothing was done, so asking again is safe. */
   const forward = async (...args: Parameters<typeof forwardOnce>): ReturnType<typeof forwardOnce> => {
+    const free = await turn(args[0].connection, args[3].signal);
+    try { return await forwardRenewing(...args); } finally { free(); }
+  };
+  const forwardRenewing = async (...args: Parameters<typeof forwardOnce>): ReturnType<typeof forwardOnce> => {
     const answer = await forwardOnce(...args);
     const [{ connection }, , principal] = args;
     if (answer.status !== 401 && answer.status !== 403 || oauth === undefined || !isOAuthAccountLabel(connection.accountLabel) || connection.credentialLocator === undefined) return answer;

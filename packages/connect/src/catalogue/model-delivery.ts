@@ -66,7 +66,7 @@ interface EmittedModelOutput {
 export type ModelPhysicalResultV1 =
   | { readonly outcome: "completed"; readonly completion: "json" | "stream"; readonly providerRequestId?: string; readonly usage?: ModelUsageV1 }
   | { readonly outcome: "provider_rejected"; readonly status: number; readonly message?: string; readonly retryAfterMs?: number; readonly noEffectEvidence?: ProviderNoEffectEvidenceV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly accountLimited?: boolean }
-  | { readonly outcome: "proved_not_dispatched"; readonly reason: "cancelled_before_send" | "authority_changed_before_send" | "target_stale_before_send" | "credential_unavailable_before_send" | "unsafe_endpoint_before_send" | "unsupported_dialect_before_send" | "transport_not_sent"; readonly message?: string }
+  | { readonly outcome: "proved_not_dispatched"; readonly reason: "cancelled_before_send" | "authority_changed_before_send" | "target_stale_before_send" | "credential_unavailable_before_send" | "unsafe_endpoint_before_send" | "unsupported_dialect_before_send" | "transport_not_sent" | "connection_busy_before_send"; readonly message?: string }
   | { readonly outcome: "effect_unknown"; readonly reason: "provider_timeout" | "connection_lost" | "process_crash"; readonly outputStarted: boolean; readonly providerRequestId?: string; readonly usage?: ModelUsageV1 };
 export type ModelPhysicalTransportV1 = (lease: ModelDispatchLeaseV1, output: ModelOutputObserverV1) => Promise<ModelPhysicalResultV1>;
 
@@ -90,7 +90,7 @@ const retryableCode = (evidence: ProviderNoEffectEvidenceV1 | undefined, status:
  *  before it sent nothing, or that Connect cannot tell whether the call finished. */
 const notSentReasons: Record<Extract<ModelPhysicalResultV1, { readonly outcome: "proved_not_dispatched" }>["reason"], string> = {
   cancelled_before_send: "cancelled", authority_changed_before_send: "authority_changed", target_stale_before_send: "target_stale", credential_unavailable_before_send: "credential_unavailable",
-  unsafe_endpoint_before_send: "unsafe_endpoint", unsupported_dialect_before_send: "unsupported_model_dialect", transport_not_sent: "not_sent",
+  unsafe_endpoint_before_send: "unsafe_endpoint", unsupported_dialect_before_send: "unsupported_model_dialect", transport_not_sent: "not_sent", connection_busy_before_send: "connection_busy",
 };
 /** A wait said as a person reads it: seconds under a minute and a half, minutes after. */
 export const plainWait = (ms: number): string => {
@@ -242,9 +242,10 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
           const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { terminalClass: resultFor(physical).terminalClass, providerStatus: physical.status, providerRetryAfterMs: physical.retryAfterMs, providerNoEffect: physical.noEffectEvidence, providerRequestId: physical.providerRequestId, usage: physical.usage, failure: attemptFailure(physical, heldMs, heldModel) }, isEligible);
           if (next.status === "accepted") { current = next.target; continue; }
         }
-        if (physical.outcome === "proved_not_dispatched" && physical.reason === "transport_not_sent" && !currentModelAttempt(database, admission.invocationId)?.outputStarted) {
+        // A connection that is only busy is not rested: its calls already waiting still go when their turn comes.
+        if (physical.outcome === "proved_not_dispatched" && (physical.reason === "transport_not_sent" || physical.reason === "connection_busy_before_send") && !currentModelAttempt(database, admission.invocationId)?.outputStarted) {
           const retryAt = new Date().toISOString();
-          if (spread && !rest(current, "provider_unavailable", backoffMs(current, retryAt), retryAt)) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts);
+          if (spread && physical.reason === "transport_not_sent" && !rest(current, "provider_unavailable", backoffMs(current, retryAt), retryAt)) return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts);
           const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { terminalClass: "local_failure", failure: attemptFailure(physical) }, isEligible);
           if (next.status === "accepted") { current = next.target; continue; }
         }

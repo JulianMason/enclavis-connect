@@ -98,9 +98,10 @@ const providerRefusal = (connection: ModelConnectionRow, body: string): { readon
   };
 };
 
+/** A connection that names a cheaper model for running out of quota holds models one at a time, so that model is tried before the connection is left. */
 const limitsAccount = (connection: ModelConnectionRow, names: readonly (string | undefined)[]): boolean =>
-  connection.subscriptionProfile === "codex_subscription" || connection.subscriptionProfile === "claude_subscription"
-  || names.some((name) => name !== undefined && accountLimits.has(name));
+  connection.rules?.quotaFallbackModel === undefined && (connection.subscriptionProfile === "codex_subscription" || connection.subscriptionProfile === "claude_subscription"
+  || names.some((name) => name !== undefined && accountLimits.has(name)));
 
 const providerRequestId = (headers: Readonly<Record<string, string>>): string | undefined => {
   const value = headers["x-request-id"] ?? headers["request-id"];
@@ -143,16 +144,16 @@ const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined
   const detail = (key: string, field: string): WireValue | undefined => { const held = usage[key]; return isWireObject(held) ? held[field] : undefined; };
   const cacheRead = usage.cache_read_input_tokens, cacheWrite = usage.cache_creation_input_tokens;
   const anthropic = isWireNumber(usage.input_tokens) && (isWireNumber(cacheRead) || isWireNumber(cacheWrite));
-  copy(anthropic ? Number(usage.input_tokens) + (isWireNumber(cacheRead) ? cacheRead : 0) + (isWireNumber(cacheWrite) ? cacheWrite : 0) : usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount, "inputTokens");
-  copy(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount, "outputTokens");
+  copy(anthropic ? Number(usage.input_tokens) + (isWireNumber(cacheRead) ? cacheRead : 0) + (isWireNumber(cacheWrite) ? cacheWrite : 0) : usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount ?? usage.total_input_tokens, "inputTokens");
+  copy(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount ?? usage.total_output_tokens, "outputTokens");
   copy(usage.total_tokens ?? usage.totalTokenCount, "totalTokens");
   // DeepSeek names its cache reads prompt_cache_hit_tokens and Kimi a top level cached_tokens.
-  copy(cacheRead ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cachedContentTokenCount, "cacheReadTokens");
+  copy(cacheRead ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens ?? usage.cachedContentTokenCount ?? usage.total_cached_tokens, "cacheReadTokens");
   copy(cacheWrite ?? detail("prompt_tokens_details", "cache_write_tokens") ?? detail("input_tokens_details", "cache_write_tokens"), "cacheWriteTokens");
   // The part of the writes held longer, which costs more: Anthropic's 1 hour and OpenAI's 12 hour cache.
   const writes = detail("input_tokens_details", "cache_write_tokens_details");
   copy(detail("cache_creation", "ephemeral_1h_input_tokens") ?? (isWireObject(writes) ? writes.ttl_12h_tokens : undefined), "cacheWriteLongTokens");
-  copy(detail("output_tokens_details", "reasoning_tokens") ?? detail("completion_tokens_details", "reasoning_tokens") ?? usage.thoughtsTokenCount, "reasoningTokens");
+  copy(detail("output_tokens_details", "reasoning_tokens") ?? detail("completion_tokens_details", "reasoning_tokens") ?? usage.thoughtsTokenCount ?? usage.total_thought_tokens, "reasoningTokens");
   // OpenRouter and OpenCode report dollars as cost; xAI reports ticks, 10^10 to the dollar, or nano dollars.
   const scaled = (source: WireValue | undefined, perDollar: number): number | undefined => isWireNumber(source) ? source / perDollar : undefined;
   copy(usage.cost_usd ?? usage.cost ?? scaled(usage.cost_in_usd_ticks, 1e10) ?? scaled(usage.cost_in_nano_usd, 1e9), "costUsd");
@@ -164,6 +165,7 @@ const usageFromEventValue = (value: WireObject | undefined): ModelUsageV1 | unde
   let usage = usageFromValue(value);
   if (isWireObject(value.response)) usage = mergeUsage(usage, usageFromEventValue(value.response));
   if (isWireObject(value.message)) usage = mergeUsage(usage, usageFromEventValue(value.message));
+  if (isWireObject(value.interaction)) usage = mergeUsage(usage, usageFromEventValue(value.interaction));
   return usage;
 };
 
@@ -181,7 +183,8 @@ const usageFromBody = (body: string): ModelUsageV1 | undefined => {
     inspect(isWireObject(value.response) ? value.response : undefined);
     inspect(isWireObject(value.message) ? value.message : undefined);
   };
-  try { inspect(parseWireValue(JSON.parse(body))); } catch { /* SSE or an incomplete JSON body; inspect data records below. */ }
+  // A whole JSON answer is not a stream; read as one, an answer over the event bound would fail the call.
+  try { inspect(parseWireValue(JSON.parse(body))); return latest; } catch { /* SSE or an incomplete JSON body; inspect data records below. */ }
   const parser = createIncrementalModelEventParser((event) => { if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) inspect(parseWireValue(event.payload)); });
   parser.push(Buffer.from(body, "utf8"));
   parser.finish();

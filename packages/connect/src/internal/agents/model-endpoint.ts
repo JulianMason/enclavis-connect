@@ -19,12 +19,14 @@ import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, readBytes, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
 import { createMcpDoor } from "./model-endpoint-mcp.js";
 import { createModelCall } from "./model-call.js";
+import { readModelForm, type ModelFormV1 } from "./model-form.js";
 import { createUpstreamForward } from "./model-upstream.js";
+import { answerResponsesSocket } from "./model-endpoint-websocket.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
@@ -166,19 +168,26 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const upstreamPath = relayedPaths[path] ?? (geminiCall === undefined ? undefined : path);
       if (upstreamPath !== undefined && request.method === "POST") {
         let asked: ReturnType<typeof parseWireObject>;
-        try { asked = parseWireObject(JSON.parse(await readBody(request, response, maximumRequestBytes))); }
-        catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind), retryLater(error.status)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
+        let form: ModelFormV1 | undefined;
+        const type = request.headers["content-type"] ?? "";
+        try {
+          if (/^multipart\/form-data\s*;/i.test(type) && (path === "/v1/audio/transcriptions" || path === "/v1/images/edits")) ({ asked, form } = await readModelForm(await readBytes(request, response, maximumRequestBytes), type) ?? {});
+          else asked = parseWireObject(JSON.parse(await readBody(request, response, maximumRequestBytes)));
+        } catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind), retryLater(error.status)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (geminiCall !== undefined) asked = { ...asked, model: geminiCall.model, stream: geminiCall.method === "streamGenerateContent" };
         const normalized = geminiCall === undefined ? normalizeModelRequest(path, asked) : { model: geminiCall.model };
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
-        await modelCall.answer({ request, response, principal, attachment, token, watchedStagingCredential, path, search: askedUrl.search, upstreamPath, geminiCall, asked, requestedModel: normalized.model });
+        await modelCall.answer({ request, response, principal, attachment, token, watchedStagingCredential, path, search: askedUrl.search, upstreamPath, geminiCall, asked, requestedModel: normalized.model, ...(form === undefined ? {} : { form }) });
         return;
       }
 
       send(response, 404, failure("Connect does not serve that.", "not_found"));
     })().catch((error) => { if (!response.headersSent) send(response, error instanceof ModelInvocationConflictError ? 409 : 500, failure(error instanceof ModelInvocationConflictError ? "That idempotency key was already used for different model input." : "Connect could not answer that.", error instanceof ModelInvocationConflictError ? "invocation_conflict" : "internal")); else if (!response.writableEnded) response.destroy(); });
   });
+  // A Responses websocket runs each turn as a POST to this same door; the socket only carries events.
+  const sockets = new Set<import("node:stream").Duplex>();
+  server.on("upgrade", (request, socket, head) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); answerResponsesSocket(request, socket, head, origin); });
   server.headersTimeout = 10_000;
   server.requestTimeout = doorRequestTimeoutMs;
   server.maxHeadersCount = 64;
@@ -213,7 +222,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     moved: stranded || record.kind === "lost" || (wanted !== undefined && address.port !== wanted),
     // A call cut off by the stop settles first, as a restart would settle it, so none is left dispatching.
     close: () => new Promise<void>((resolve, reject) => {
-      try { modelCall.settleInFlight(); } finally { server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }
+      try { modelCall.settleInFlight(); } finally { for (const socket of sockets) socket.destroy(); server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }
     }),
   };
 };

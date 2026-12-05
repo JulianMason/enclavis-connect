@@ -106,6 +106,31 @@ export type EditedClientCredentialsV1 = Omit<Extract<ConnectionCredentialInputV1
 /** A machine to machine sign in as saved, without its secret. */
 export type SavedClientCredentialsV1 = { readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly audience?: string; readonly clientAuthentication: "basic" | "body" | "jwt_bearer" };
 
+/**
+ * The owner's rules for each call one model connection sends upstream.
+ * `headers` adds request headers by name; a header Connect or the credential sets always wins, and
+ * a value of null in an edit keeps the value already saved. `payload` changes body fields for models
+ * whose upstream name matches one of `models` ("*" matches any run of characters): `default` sets a
+ * field only when the body lacks it, `override` always sets it, `filter` removes it. Field names are
+ * dotted paths from the top of the JSON body.
+ * `errors` reads an answer with one of `statuses` (any 2xx or 4xx when unnamed) whose body holds
+ * `match`, case aside, as a failure: "retry" holds the model and tries the route's next target,
+ * "quota" holds the whole connection as out of quota. `quotaFallbackModel` names a model on this
+ * connection that stands in for a route target whose model is held, and holds models one at a time.
+ * `concurrency` lets at most `limit` calls out at once; the rest wait their turn in arrival order
+ * for up to `waitSeconds`, then try the route's next target.
+ */
+export interface ModelConnectionRulesV1 {
+  readonly headers?: Readonly<Record<string, string | null>>;
+  readonly payload?: readonly { readonly models: readonly string[]; readonly default?: Readonly<Record<string, unknown>>; readonly override?: Readonly<Record<string, unknown>>; readonly filter?: readonly string[] }[];
+  readonly errors?: readonly { readonly statuses?: readonly number[]; readonly match: string; readonly treatAs: "retry" | "quota" }[];
+  readonly quotaFallbackModel?: string;
+  readonly concurrency?: { readonly limit: number; readonly waitSeconds: number };
+}
+
+/** A connection's rules as a screen or plan sees them: header names, never their values. */
+export type ModelConnectionRulesViewV1 = Omit<ModelConnectionRulesV1, "headers"> & { readonly headerNames?: readonly string[] };
+
 export type ConnectionCommandV1 = (
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "configure_model_route"; readonly routeId?: string; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
@@ -120,8 +145,9 @@ export type ConnectionCommandV1 = (
    * `proxy` changes on its own, for a model connection: an http, https, socks5 or socks5h proxy address with no sign in details,
    * "direct" to skip the owner's proxy, or null to follow the owner's proxy again.
    * `server` changes on its own, for an OpenAPI source: one of the servers its description names, or null for each operation's first.
+   * `rules` changes on its own, for a model connection: the whole rule set, or null to clear it.
    */
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } | EditedClientCredentialsV1; readonly proxy?: string | null; readonly server?: string | null }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key"; readonly value: string } | EditedClientCredentialsV1; readonly proxy?: string | null; readonly server?: string | null; readonly rules?: ModelConnectionRulesV1 | null }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
   | { readonly kind: "disconnect"; readonly connectionId: string }) & { readonly authorityId?: AuthorityIdV1 };
@@ -133,7 +159,7 @@ export type RedactedConnectionCommandV1 =
   | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1; readonly packageBinding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string } }
   | { readonly kind: "add_agentcard"; readonly label: string; readonly credential: { readonly kind: "agentcard_user_token" }; readonly providerContractDigest: string; readonly purchaseStatus: "setup_required" }
-  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key" | "client_credentials" }; readonly proxy?: string | null; readonly server?: string | null }
+  | { readonly kind: "edit_connection"; readonly connectionId: string; readonly address?: string; readonly credential?: { readonly kind: "api_key" | "client_credentials" }; readonly proxy?: string | null; readonly server?: string | null; readonly rules?: ModelConnectionRulesViewV1 | null }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId?: AuthorityIdV1 }
   | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" } | { readonly kind: "edit_connection" } | { readonly kind: "reauthorize" }>;
 
@@ -212,6 +238,8 @@ export interface ConnectionModelDetailProjectionV1 {
   readonly addedAt?: string;
   /** The proxy this connection uses instead of the owner's, or "direct". Absent when it follows the owner's. */
   readonly proxy?: string;
+  /** The owner's rules for this connection's calls. Absent when it has none. */
+  readonly rules?: ModelConnectionRulesViewV1;
 }
 
 export interface ToolSourceDetailProjectionV1 {

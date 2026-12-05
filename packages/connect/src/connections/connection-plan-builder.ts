@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCredentialRefV1, EditedClientCredentialsV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCredentialRefV1, EditedClientCredentialsV1, ModelConnectionRulesV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel, isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition, planOf } from "../internal/credentials/oauth-profile.js";
 import { OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../contracts/oauth-subscriptions.js";
@@ -13,6 +13,7 @@ import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegist
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
 import { isStdioEnvironment, parseStdioSource, stdioSource } from "../internal/upstream/stdio-source.js";
 import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
+import { checkedConnectionRules, connectionRulesView } from "../internal/upstream/model-connection-rules.js";
 import type { FoundSignIn } from "../internal/credentials/oauth-discovery.js";
 
 const maximumEndpointLength = 2048;
@@ -35,6 +36,8 @@ export type PlannedChange =
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft }
   /** The proxy one model connection uses: an address, "direct", or undefined to follow the owner's. */
   | { readonly kind: "proxy"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly proxy: string | undefined }
+  /** The owner's rules for one model connection's calls, or undefined to clear them. */
+  | { readonly kind: "rules"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly rules: ModelConnectionRulesV1 | undefined }
   /** The server one OpenAPI source calls: one its description names, or undefined for each operation's first. */
   | { readonly kind: "server"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly server: string | undefined }
   | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: EditedClientCredentialsV1 };
@@ -139,6 +142,24 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
       change: { kind: "server", connectionId: source.connectionId, generation: source.generation, revision: source.revision, server },
       command: { kind: "edit_connection", connectionId: source.connectionId, server: server ?? null },
       changes: [`change ${source.label} in place`, server === undefined ? "call the first server each operation's description names again" : `call ${server} for each operation whose description names it`, "check its description names that server and your key may go there before saving anything"],
+    };
+  }
+  if (command.kind === "edit_connection" && command.rules !== undefined) {
+    const model = state.models.find((row) => row.connectionId === command.connectionId);
+    const rules = command.rules === null ? undefined : checkedConnectionRules(command.rules, model?.rules);
+    if (model === undefined || command.rules !== null && rules === undefined || command.rules === null && model.rules === undefined) return { reason: "invalid_command" };
+    const view = rules === undefined ? undefined : connectionRulesView(rules);
+    return {
+      change: { kind: "rules", connectionId: model.connectionId, generation: model.generation, revision: model.revision, rules },
+      command: { kind: "edit_connection", connectionId: model.connectionId, rules: view ?? null },
+      changes: [
+        `change ${model.label} in place`,
+        view === undefined ? "send its calls with no extra headers or body rules" : `send its calls with ${view.headerNames === undefined ? "no extra headers" : `the headers ${view.headerNames.join(", ")}`} and ${view.payload === undefined ? "no body rules" : `${view.payload.length} body ${view.payload.length === 1 ? "rule" : "rules"}`}`,
+        ...(view?.errors === undefined ? [] : [`read ${view.errors.length} kind${view.errors.length === 1 ? "" : "s"} of answer as a failure and try the next target`]),
+        ...(view?.quotaFallbackModel === undefined ? [] : [`use ${view.quotaFallbackModel} while a model on it is held for its limits`]),
+        ...(view?.concurrency === undefined ? [] : [`let ${view.concurrency.limit} call${view.concurrency.limit === 1 ? "" : "s"} out at once, and let the rest wait up to ${view.concurrency.waitSeconds} second${view.concurrency.waitSeconds === 1 ? "" : "s"} in turn`]),
+        "your key, its address and the headers Connect sets stay as they are",
+      ],
     };
   }
   if (command.kind === "edit_connection" && command.proxy !== undefined) {

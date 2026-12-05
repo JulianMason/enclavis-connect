@@ -104,6 +104,8 @@ export const plannedTableNames = [
   "model_holds",
   "skill_sources",
   "skill_library",
+  "model_debug_windows",
+  "model_debug_records",
 ] as const;
 
 const defaultDataDirectory = (): string =>

@@ -74,16 +74,20 @@ export const vertexModelGardenDiscovery = (endpoint: string): VertexModelGardenD
   } catch { return undefined; }
 };
 
-/** Reads only Gemini identities that the Vertex OpenAI endpoint can name. */
-export const parseVertexModelKeys = (body: string): readonly string[] | undefined => {
+/** Claude on Google Cloud's Agent Platform (Vertex AI): an Anthropic connection whose address ends at the Anthropic publisher. */
+export const vertexClaudeAddress = /^https:\/\/((?:[a-z0-9]+(?:-[a-z0-9]+)*-)?aiplatform\.googleapis\.com|aiplatform\.(?:us|eu)\.rep\.googleapis\.com)\/(?:v1|v1beta1)\/projects\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/locations\/[a-z0-9]+(?:-[a-z0-9]+)*\/publishers\/anthropic$/;
+
+/** Reads only Gemini identities that the Vertex OpenAI endpoint can name, or, for the Anthropic publisher, Claude's. */
+export const parseVertexModelKeys = (body: string, publisher: "google" | "anthropic" = "google"): readonly string[] | undefined => {
   try {
     const value = parseWireObject(JSON.parse(body));
     if (value === undefined || !isWireArray(value.publisherModels) || value.publisherModels.length > maximumModels) return undefined;
     const models: string[] = [];
     for (const entry of value.publisherModels) {
-      if (!isWireObject(entry) || !isWireText(entry.name) || !entry.name.startsWith("publishers/google/models/")) continue;
-      const model = entry.name.slice("publishers/google/models/".length);
-      if (vertexGeminiModelPattern.test(model)) models.push(`google/${model}`);
+      if (!isWireObject(entry) || !isWireText(entry.name) || !entry.name.startsWith(`publishers/${publisher}/models/`)) continue;
+      const model = entry.name.slice(`publishers/${publisher}/models/`.length);
+      if (publisher === "anthropic") { if (/^claude-[A-Za-z0-9._@-]{1,240}$/.test(model) && !models.includes(model)) models.push(model); }
+      else if (vertexGeminiModelPattern.test(model)) models.push(`google/${model}`);
     }
     return models;
   } catch { return undefined; }
@@ -128,8 +132,10 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       const vertex = subscription === undefined && !geminiApi ? vertexModelGardenDiscovery(endpoint) : undefined;
       // A Vertex API key speaks Gemini at the global address; its catalogue is the Model Garden list.
       const vertexKey = geminiApi && /^https:\/\/aiplatform\.googleapis\.com\/(v1|v1beta1)\/publishers\/google$/.test(endpoint);
+      // Claude on Vertex has no Models API; its catalogue is the Anthropic publisher's Model Garden list, which is v1beta1 only.
+      const vertexClaude = anthropicApi ? vertexClaudeAddress.exec(endpoint) ?? undefined : undefined;
       // Anthropic pages its list at 20 by default; one page of up to 1000 is the whole list.
-      const probeUrl = vertex?.url ?? (vertexKey ? `${endpoint}/models?listAllVersions=true&pageSize=${maximumModels}` : subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
+      const probeUrl = vertexClaude !== undefined ? `https://${vertexClaude[1]}/v1beta1/publishers/anthropic/models?pageSize=${maximumModels}` : vertex?.url ?? (vertexKey ? `${endpoint}/models?listAllVersions=true&pageSize=${maximumModels}` : subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
       // A key only travels where nothing in between can read it or answer in the
       // name of the upstream. Vertex has a documented catalogue route, so check
       // that exact derived destination rather than trusting the chat endpoint.
@@ -137,13 +143,13 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       const headers = new Map<string, string>([["accept", "application/json"]]);
       if (secret !== undefined) {
         if (geminiApi) { headers.set("x-goog-api-key", secret); headers.set("x-goog-api-client", "enclavis-connect/0.1"); }
-        else if (anthropicApi) { headers.set("x-api-key", secret); headers.set("anthropic-version", "2023-06-01"); }
+        else if (anthropicApi && vertexClaude === undefined) { headers.set("x-api-key", secret); headers.set("anthropic-version", "2023-06-01"); }
         else if (subscription === "claude") { headers.set("authorization", `Bearer ${secret}`); headers.set("anthropic-version", "2023-06-01"); headers.set("anthropic-beta", "oauth-2025-04-20"); for (const [name, value] of Object.entries(claudeOAuthIdentity)) headers.set(name, value); headers.set("x-claude-code-session-id", randomUUID()); headers.set("x-client-request-id", randomUUID()); }
         else headers.set("authorization", `Bearer ${secret}`);
         for (const [name, value] of Object.entries(Object.values(OAUTH_SUBSCRIPTIONS).find((plan) => plan.modelEndpoint === endpoint)?.headers ?? {})) headers.set(name, value);
         if (subscription === "codex") { headers.set("originator", "codex-tui"); headers.set("user-agent", codexUserAgent()); if (identity?.accountId !== undefined) headers.set("chatgpt-account-id", identity.accountId); }
       }
-      if (vertex !== undefined) headers.set("x-goog-user-project", vertex.project);
+      if (vertex !== undefined || vertexClaude !== undefined) headers.set("x-goog-user-project", vertex?.project ?? vertexClaude![2]!);
       const response = await sendOutbound({
         url: probeUrl,
         method: "GET",
@@ -164,6 +170,7 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       if (secret !== undefined && carriesSecret(response.body, secret)) return undefined;
       if (subscription === "codex") return parseCodexModelKeys(response.body);
       if (vertex !== undefined) return parseVertexModelKeys(response.body);
+      if (vertexClaude !== undefined) return parseVertexModelKeys(response.body, "anthropic");
       if (vertexKey) return parseVertexModelKeys(response.body)?.map((model) => model.slice("google/".length));
       if (geminiApi) return parseGeminiModelKeys(response.body);
       const value = parseWireObject(JSON.parse(response.body));
