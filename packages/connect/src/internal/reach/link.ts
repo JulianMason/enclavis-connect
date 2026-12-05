@@ -2,7 +2,7 @@
  * What both ends of a reach link share: reaching the relay, the pairing code, the keys
  * derived from it, and the frames that carry HTTP requests inside the sealed link.
  */
-import { hkdfSync, randomInt } from "node:crypto";
+import { createPrivateKey, createPublicKey, hkdfSync, type KeyObject, randomInt } from "node:crypto";
 import WebSocket, { type RawData } from "ws";
 import type { CipherState } from "./noise.js";
 import { NoiseFailure } from "./noise.js";
@@ -12,6 +12,19 @@ export { routeOf } from "./relay.js";
 export const LINK_PROLOGUE = "enclavis-connect-link-v1";
 export const PAIR_PROLOGUE = "enclavis-connect-pair-v1";
 export const derive = (secret: Buffer, info: string): Buffer => Buffer.from(hkdfSync("sha256", secret, Buffer.alloc(0), info, 32));
+
+/*
+ * A device's approval key: Ed25519, derived from the device's own link key, so only that device can
+ * sign. The signature covers the call, its waiting step, the digest of the card the member read, and
+ * the answer, so it fits no other approval and no other answer.
+ */
+const ed25519Private = Buffer.from("302e020100300506032b657004220420", "hex");
+export const deviceApproveKey = (linkPrivateKey: Buffer): { readonly privateKey: KeyObject; readonly approveKey: string } => {
+  const privateKey = createPrivateKey({ key: Buffer.concat([ed25519Private, derive(linkPrivateKey, "enclavis device approve")]), format: "der", type: "pkcs8" });
+  return { privateKey, approveKey: String(createPublicKey(privateKey).export({ format: "jwk" }).x) };
+};
+export const approvalSigned = (invocationId: string, continuationId: string, decisionDigest: string, decision: string): Buffer =>
+  Buffer.from(JSON.stringify(["enclavis device approval v1", invocationId, continuationId, decisionDigest, decision]));
 
 /* The pairing code: 20 symbols of Crockford base32, 100 bits, shown in groups of four. */
 const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

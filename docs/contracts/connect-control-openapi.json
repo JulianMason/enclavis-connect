@@ -9428,6 +9428,7 @@
                   "add_key",
                   "revoke_key",
                   "rule",
+                  "allow_approve",
                   "approve"
                 ]
               },

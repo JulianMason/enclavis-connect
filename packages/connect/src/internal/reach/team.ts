@@ -2,14 +2,16 @@
  * A team on one Connect. Each member is a paired device with a role; the person at this computer is
  * the owner. Every team action, from the owner here or from a member over their own sealed link,
  * runs through act(), which checks the actor's role first. The roles, in plain words:
- *   owner: everything, and the only one who changes roles, approval rules and who may approve.
+ *   owner: everything, and the only one who changes roles, approval rules and which devices may approve.
  *   admin: adds members and shared tools, models, skills and Toolkits; removes members who are not admins.
  *   member: adds their own connections and client keys, and answers approvals a rule names them for.
  * Everyone reads the member list and the approval rules. A member reads only shared connections,
  * their own connections, their own keys and their own history.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { existsSync } from "node:fs";
 import { isIP } from "node:net";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { Connections } from "../../connections/index.js";
 import { defaultToolkitId, type ResumeRequestV1 } from "../../contracts/types.js";
@@ -24,6 +26,8 @@ import { addClientKey, listPairedDevices, revokeClientKey } from "../persistence
 import { projectById } from "../persistence/project-store.js";
 import { connectionMember, memberOfAgent, teamRole, type TeamRole } from "../persistence/team-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
+import { trustOn } from "../trust/trust-settings.js";
+import { approvalSigned } from "./link.js";
 import type { MacLink } from "./mac-link.js";
 
 export class TeamRefused extends Error {}
@@ -51,6 +55,7 @@ export interface TeamOptions {
   readonly connections: Connections;
   readonly grants: GrantRegister;
   readonly resume: (request: ResumeRequestV1) => Promise<unknown>;
+  readonly dataDirectory: string;
 }
 
 export interface Team {
@@ -61,11 +66,11 @@ export interface Team {
 }
 
 export const TEAM_READS = ["members", "connections", "keys", "rules", "approvals", "history"] as const;
-export const TEAM_CHANGES = ["invite", "remove", "role", "connect", "add_model", "add_skill", "disconnect", "open_toolkit", "add_key", "revoke_key", "rule", "approve"] as const;
+export const TEAM_CHANGES = ["invite", "remove", "role", "connect", "add_model", "add_skill", "disconnect", "open_toolkit", "add_key", "revoke_key", "rule", "allow_approve", "approve"] as const;
 
 interface Pending { readonly invocationId: string; readonly continuationId: string; readonly digest: string; readonly prompt: string; readonly connectionId: string | undefined; readonly tool: string | undefined; readonly requester: string | undefined }
 
-export const createTeam = ({ database, link, connections, grants, resume }: TeamOptions): Team => {
+export const createTeam = ({ database, link, connections, grants, resume, dataDirectory }: TeamOptions): Team => {
   const confirm = (context: string) => (ready: { readonly planId: string; readonly planDigest: string }) => createOwnerConfirmation({ planId: ready.planId, planDigest: ready.planDigest, decision: "approve", confirmationContext: context, confirmedAt: new Date().toISOString() });
   const names = (): Map<string, string> => new Map(listPairedDevices(database).map((device) => [device.deviceId, device.name]));
   const keysOf = (deviceId: string): string[] => (database.prepare("SELECT key_id FROM team_client_keys WHERE device_id = ?").all(deviceId) as { key_id: string }[]).map((row) => `key-${row.key_id}`);
@@ -218,16 +223,37 @@ export const createTeam = ({ database, link, connections, grants, resume }: Team
       const mine = deviceId === undefined ? calls : calls.filter((call) => answerRefusal(deviceId, role, call) === undefined || call.requester === deviceId);
       return { schema: "TeamApprovalsV1", approvals: mine.map((call) => ({ invocationId: call.invocationId, continuationId: call.continuationId, decisionDigest: call.digest, prompt: call.prompt, tool: call.tool, yours: call.requester !== undefined && call.requester === deviceId, youMayAnswer: deviceId !== undefined && answerRefusal(deviceId, role, call) === undefined })) };
     }
+    if (action === "allow_approve") {
+      need("owner");
+      const target = text(input.deviceId, 64);
+      const targetRole = teamRole(database, target) ?? refuse("That device is not in the team.");
+      database.prepare("INSERT INTO team_members (device_id, role, may_approve, joined_at) VALUES (?, ?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET may_approve = excluded.may_approve").run(target, targetRole, input.allow === false ? 0 : 1, new Date().toISOString());
+      return { schema: "TeamChangedV1", done: input.allow === false ? "That device can no longer answer approvals." : "That device can now answer the approvals a rule names it for." };
+    }
     if (action === "approve") {
       if (deviceId === undefined) refuse("Answer approvals in the Connect window, or with enclavis-connect control on a headless Connect.");
       const invocationId = text(input.invocationId, 128);
       const continuationId = text(input.continuationId, 128);
       const decision = input.decision === "approve" || input.decision === "deny" ? input.decision : refuse("The answer is approve or deny.");
+      const member = database.prepare("SELECT may_approve, approve_key FROM team_members WHERE device_id = ?").get(deviceId!) as { may_approve: number; approve_key: string | null } | undefined;
+      if (member?.may_approve !== 1) refuse("The owner has not let this device answer approvals.");
+      // A yes the owner chose to give only in person, with Touch ID or their own press, is never given from another device. A no gives nothing away.
+      if (decision === "approve" && (existsSync(join(dataDirectory, "touch-id-on")) || trustOn(database, "press_for_yes"))) refuse("The owner answers approvals in person on this Connect. Answer it there.");
       const call = pending().find((entry) => entry.invocationId === invocationId && entry.continuationId === continuationId) ?? refuse("That approval is not waiting any more.");
       const why = answerRefusal(deviceId!, role, call);
       if (why !== undefined) refuse(why);
+      const decisionDigest = text(input.decisionDigest, 128);
+      if (decisionDigest !== call.digest) refuse("That answer was made for a different approval card. Read the approvals again.");
+      const approveKey = isWireText(input.approveKey) && /^[A-Za-z0-9_-]{43}$/.test(input.approveKey) ? input.approveKey : refuse("That answer carries no approval key.");
+      // The device's key is kept the first time it answers over its own sealed link; after that only that key signs for it.
+      if (member!.approve_key !== null && member!.approve_key !== approveKey) refuse("That answer was not signed by this device's approval key.");
+      const signature = isWireText(input.signature) && /^[A-Za-z0-9_-]{86}$/.test(input.signature) ? input.signature : refuse("That answer is not signed.");
+      let good = false;
+      try { good = verify(null, approvalSigned(invocationId, continuationId, decisionDigest, decision), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: approveKey }, format: "jwk" }), Buffer.from(signature, "base64url")); } catch { good = false; }
+      if (!good) refuse("That answer's signature does not check.");
       // One answer per approval: the key refuses a second, so an answer cannot be sent twice.
-      try { database.prepare("INSERT INTO team_approval_answers (invocation_id, continuation_id, device_id, decision, answered_at) VALUES (?, ?, ?, ?, ?)").run(invocationId, continuationId, deviceId!, decision, new Date().toISOString()); } catch { refuse("That approval was answered already."); }
+      try { database.prepare("INSERT INTO team_approval_answers (invocation_id, continuation_id, device_id, decision, signature, answered_at) VALUES (?, ?, ?, ?, ?, ?)").run(invocationId, continuationId, deviceId!, decision, signature, new Date().toISOString()); } catch { refuse("That approval was answered already."); }
+      database.prepare("UPDATE team_members SET approve_key = ? WHERE device_id = ? AND approve_key IS NULL").run(approveKey, deviceId!);
       return { schema: "TeamApprovalAnsweredV1", result: await resume({ schema: "ResumeRequestV1", invocationId, continuationId, completion: createApprovalResume({ invocationId, continuationId, decision }) }) };
     }
     if (action === "history") {

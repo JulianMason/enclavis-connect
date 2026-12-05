@@ -337,7 +337,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let team: Team | undefined;
     const macLink = createMacLink({ database: database.database, credentials, grants, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body) });
     lifetime.own("reach", () => macLink.close());
-    team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request) });
+    team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
     const reach = { link: macLink, team, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
     // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
     void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));

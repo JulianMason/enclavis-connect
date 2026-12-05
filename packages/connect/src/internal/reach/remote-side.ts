@@ -3,12 +3,12 @@
  * only this user reads. Running serves the same tool and model addresses on this device's loopback,
  * carried over one sealed link to the Mac. When the Mac cannot be reached, a caller hears so at once.
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, sign } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { CHUNK, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, routeOf, sealedLink, type SealedLink } from "./link.js";
+import { approvalSigned, CHUNK, deviceApproveKey, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, routeOf, sealedLink, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, newKeyPair } from "./noise.js";
 
 interface PairedMac { readonly relay: string; readonly route: string; readonly macKey: string; readonly privateKey: string; readonly deviceId: string; readonly pass: string }
@@ -178,8 +178,15 @@ export const runDevice = async (dataDirectory: string, port: number, log: (text:
 
 /** One team action sent over this device's own link, answered by the team's Connect. */
 export const teamAction = async (dataDirectory: string, action: string, input: unknown): Promise<{ readonly status: number; readonly body: string }> => {
-  const pass = devicePass(dataDirectory);
-  if (pass === undefined) throw new Error("This device is not paired. Run enclavis-connect remote pair first.");
+  const paired = readPaired(pairedMacFile(dataDirectory));
+  if (paired === undefined) throw new Error("This device is not paired. Run enclavis-connect remote pair first.");
+  const pass = paired.pass;
+  // An answer to an approval goes signed with this device's approval key, over the card digest the member read.
+  if (action === "approve" && typeof input === "object" && input !== null) {
+    const asked = input as Record<string, unknown>;
+    const { privateKey, approveKey } = deviceApproveKey(Buffer.from(paired.privateKey, "base64url"));
+    input = { ...asked, approveKey, signature: sign(null, approvalSigned(String(asked.invocationId), String(asked.continuationId), String(asked.decisionDigest), String(asked.decision)), privateKey).toString("base64url") };
+  }
   const device = await runDevice(dataDirectory, 0, () => undefined);
   try {
     // node:http, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
