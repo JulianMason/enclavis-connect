@@ -240,11 +240,24 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             lease.assertDispatchable();
           };
           const upstreamModelId = lease.target.upstreamModelId;
-          const outboundAsked = { ...(withMemory ? remembered! : asked), model: upstreamModelId };
+          // A route may mix Gemini and other connections: a Gemini connection takes the native call, any other takes it as Chat.
+          const native = geminiCall === undefined || targetConnection.wireProfile === "gemini_api";
+          let targetAsked = asked;
+          if (!native) {
+            try { targetAsked = modelDialects.gemini.toChat(asked); }
+            catch (error) {
+              refusedDialect = `Connect cannot carry ${error instanceof GeminiDialectRefusal ? error.message : "this request"} from a Gemini request to ${model}, so it did not send it.`;
+              return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send", message: refusedDialect };
+            }
+          }
+          const targetPath = native ? path : "/v1/chat/completions";
+          const targetGeminiCall = native ? geminiCall : undefined;
+          const targetGeminiAnswer = native ? geminiAnswer : geminiCall;
+          const outboundAsked = { ...(withMemory ? remembered! : targetAsked), model: upstreamModelId };
           const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
-          const streaming = geminiAnswer === undefined ? asked.stream === true : geminiAnswer.method === "streamGenerateContent";
-          const plan = translationFor(targetConnection, path, principal.agentId, geminiCall !== undefined, geminiAnswer !== undefined, outboundAsked);
-          const passthrough = plan === undefined ? passthroughFor(targetConnection, path, asked, outboundAsked, session.key) : undefined;
+          const streaming = targetGeminiAnswer === undefined ? targetAsked.stream === true : targetGeminiAnswer.method === "streamGenerateContent";
+          const plan = translationFor(targetConnection, targetPath, principal.agentId, targetGeminiCall !== undefined, targetGeminiAnswer !== undefined, outboundAsked);
+          const passthrough = plan === undefined ? passthroughFor(targetConnection, targetPath, targetAsked, outboundAsked, session.key) : undefined;
           let upstreamRequest: WireObject;
           let oneCall = false;
           if (plan === undefined) upstreamRequest = passthrough!.request;
@@ -275,20 +288,20 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           const chatRequest = asksStreamUsage ? upstreamRequest : undefined;
           const chatUsage = chatRequest === undefined || refusingStreamUsage.has(usageKey) ? undefined : askStreamUsage(chatRequest);
           // A streamed answer Connect rewrites carries the provider usage to the harness only when the harness asked for it.
-          const harnessAsksUsage = !askStreamUsage(asked).added;
+          const harnessAsksUsage = !askStreamUsage(targetAsked).added;
           const body = JSON.stringify(chatUsage?.request ?? upstreamRequest);
-          const call: UpstreamCallV1 = geminiCall !== undefined
+          const call: UpstreamCallV1 = targetGeminiCall !== undefined
             ? {
               connection: targetConnection,
-              requestPath: path,
-              ...geminiNativeUpstream(geminiCall, upstreamModelId, outboundAsked),
+              requestPath: targetPath,
+              ...geminiNativeUpstream(targetGeminiCall, upstreamModelId, outboundAsked),
               carried: {},
               anthropic: false,
             }
             : plan !== undefined
               ? {
                 connection: targetConnection,
-                requestPath: path,
+                requestPath: targetPath,
                 path: plan.upstream.upstreamPath(upstreamModelId, streaming),
                 search: plan.upstream.search?.(streaming) ?? (plan.answeredIn.carriesSearch ? search : ""),
                 body,
@@ -298,12 +311,12 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               }
               : {
                 connection: targetConnection,
-                requestPath: path,
+                requestPath: targetPath,
                 path: upstreamPath,
                 search,
                 body,
                 carried: { ...carriedFrom(request), ...openCodeSessionHeaders(targetConnection, session) },
-                anthropic: anthropicDialect(path),
+                anthropic: anthropicDialect(targetPath),
                 session,
               };
           // Sent once more without the usage Connect added, and only when the
@@ -331,7 +344,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 witness,
                 connection: targetConnection,
                 plan,
-                dialect: dialectCallFor(plan, { asked, model, usageKey, streaming, oneCall }, harnessAsksUsage),
+                dialect: dialectCallFor(plan, { asked: targetAsked, model, usageKey, streaming, oneCall }, harnessAsksUsage),
                 withoutStreamUsage,
                 usageRetried: () => { usageRetried = true; },
                 rememberRefusal,
@@ -340,7 +353,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               });
             }
             const through = passthrough!;
-            if (asked.stream === true) {
+            if (targetAsked.stream === true) {
               let rewrite = through.rewriter();
               // Only the harness's own request decides this, so a retry or a connection known to refuse the field still hides usage the provider sends unasked; Catalogue still counts it.
               const hideUsage = through.asksStreamUsage && !harnessAsksUsage;

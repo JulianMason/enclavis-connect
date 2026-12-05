@@ -5,6 +5,7 @@ import type { ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceD
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
+import { describedWithServer } from "../protocols/openapi.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { policyForToolRecipe } from "../catalogue/tool-policy.js";
 import { identityProjection, type ConnectionCheckRecord } from "./model-connection-store.js";
@@ -125,7 +126,7 @@ const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
   label: rowText(raw, "label"),
   sourceLabel: rowText(raw, "source_label"),
   ...(typeof raw.source_description === "string" ? { sourceDescription: raw.source_description } : {}),
-  description: rowText(raw, "description"),
+  description: describedWithServer(rowText(raw, "description"), rowText(raw, "operation_key"), rowText(raw, "delivery_recipe"), rowOptionalText(raw, "chosen_server")),
   inputSchema: rowText(raw, "input_schema"),
   deliveryRecipe: rowText(raw, "delivery_recipe"),
   appArtifactId: rowOptionalText(raw, "app_artifact_id"),
@@ -311,10 +312,10 @@ export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConne
   } catch (error) { db.exec("ROLLBACK"); throw error; }
 };
 
-/** Everything every settled source offers, in one list, for the catalogue projection. A migration before schema v85 reads it without the person's notes. `withOff` keeps the sources the owner turned off. */
+/** Everything every settled source offers, in one list, for the catalogue projection. A migration before schema v85 reads it without the person's notes or the server the owner chose. `withOff` keeps the sources the owner turned off. */
 export const listCatalogueTools = (db: DatabaseSync, withNotes = true, withOff = false): readonly CatalogueToolRow[] =>
   db.prepare(
-    `SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, ${withNotes ? "connection_notes.description" : "NULL"} AS source_description, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id`
+    `SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, ${withNotes ? "connection_notes.description" : "NULL"} AS source_description, ${withNotes ? "tool_connections.server" : "NULL"} AS chosen_server, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id`
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
     + (withNotes ? " LEFT JOIN connection_notes ON connection_notes.connection_id = tool_connections.connection_id" : "")
@@ -324,8 +325,9 @@ export const listCatalogueTools = (db: DatabaseSync, withNotes = true, withOff =
 
 /** Reads exactly one indexed candidate, rechecking its source row before use. */
 export const findCanaryTool = (db: DatabaseSync): { readonly tool: CatalogueToolRow; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean } | undefined => {
+  // The candidate digest was taken over the stored description, so the canary reads it unchanged.
   const raw = db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.revision AS connection_revision, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id, tool_canary_candidates.source AS candidate_source, tool_canary_candidates.source_revision AS candidate_source_revision, tool_canary_candidates.candidate_priority, tool_canary_candidates.input_json, tool_canary_candidates.retry_safe, tool_canary_candidates.candidate_digest"
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.revision AS connection_revision, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id, NULL AS chosen_server, tool_canary_candidates.source AS candidate_source, tool_canary_candidates.source_revision AS candidate_source_revision, tool_canary_candidates.candidate_priority, tool_canary_candidates.input_json, tool_canary_candidates.retry_safe, tool_canary_candidates.candidate_digest"
     + " FROM tool_canary_candidates JOIN tool_catalogue ON tool_catalogue.connection_id = tool_canary_candidates.connection_id"
     + " AND tool_catalogue.connection_generation = tool_canary_candidates.connection_generation AND tool_catalogue.operation_key = tool_canary_candidates.operation_key"
     + " JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation"
@@ -372,7 +374,7 @@ const health = (row: Pick<ToolConnectionRow, "enabled" | "lifecycleState">): Con
 
 export const listCatalogueToolsForConnection = (db: DatabaseSync, connectionId: string, generation: number): readonly CatalogueToolRow[] =>
   db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, tool_connections.server AS chosen_server, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
     + ` WHERE tool_connections.${live} AND tool_connections.connection_id = ? AND tool_connections.generation = ?`

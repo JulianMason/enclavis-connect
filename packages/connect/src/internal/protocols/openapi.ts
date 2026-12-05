@@ -280,7 +280,17 @@ export const serverCallRefusal = (source: string, server: string, keyed: boolean
 export const namedServers = (recipes: readonly string[]): ReadonlySet<string> => new Set(recipes.flatMap((stored) => {
   try { const parsed = record(JSON.parse(stored)); return parsed?.schema === "OpenApiDeliveryRecipeV1" ? [parsed.server, ...(Array.isArray(parsed.others) ? parsed.others : [])].filter((server): server is string => typeof server === "string") : []; } catch { return []; }
 }));
-const otherServers = (operation: Operation): string => operation.others.length === 0 ? "" : ` Connect calls ${operation.server}. Other servers this API names: ${operation.others.join(", ")}.`;
+const otherServers = (operation: { readonly server: string; readonly others?: readonly string[] }): string => (operation.others ?? []).length === 0 ? "" : ` Connect calls ${operation.server}. Other servers this API names: ${operation.others!.join(", ")}.`;
+
+/** A tool's description naming the server it calls: the owner's choice where this operation names it, else its first. */
+export const describedWithServer = (description: string, operationKey: string, deliveryRecipe: string, chosen: string | undefined): string => {
+  const stored = chosen === undefined ? undefined : recipe(deliveryRecipe, operationKey);
+  if (stored === undefined || chosen === undefined || stored.others?.includes(chosen) !== true) return description;
+  const written = otherServers(stored).trimStart();
+  if (!description.endsWith(written)) return description;
+  const now = otherServers({ server: chosen, others: [stored.server, ...stored.others.filter((server) => server !== chosen)] });
+  return `${description.slice(0, description.length - written.length).trimEnd().slice(0, 2048 - now.length)}${now}`.trim();
+};
 
 export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
   discoverTools: async (source, secret) => {

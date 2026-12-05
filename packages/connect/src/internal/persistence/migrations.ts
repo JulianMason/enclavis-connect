@@ -37,6 +37,7 @@ import { migrationV108 } from "./migration-v108-backfill-run.js";
 import { migrationV109 } from "./migration-v109-memory-project-keys.js";
 import { migrationV110 } from "./migration-v110-model-holds.js";
 import { migrationV111 } from "./migration-v111-openapi-server.js";
+import { migrationV112 } from "./migration-v112-unbounded-child-calls.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -44,6 +45,8 @@ export interface MigrationStep {
   readonly statements: readonly string[];
   /** Runs inside the step's transaction after its statements. Schema fingerprints and the C1 bridges replay statements only. */
   readonly after?: (db: DatabaseSync) => void;
+  /** A table rebuild runs with foreign keys off, as SQLite documents, and checks these tables' relations before commit. */
+  readonly foreignKeysOff?: readonly string[];
 }
 
 /** Ordered by version. A new version is one file, its import above and one line here. */
@@ -85,6 +88,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV109,
   migrationV110,
   migrationV111,
+  migrationV112,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -249,15 +253,22 @@ export const migrateOwnerDatabase = (db: DatabaseSync, currentVersion: number): 
   let version = currentVersion;
   for (const step of MIGRATION_CHAIN) {
     if (step.version <= version) continue;
+    const foreignKeysWereOn = step.foreignKeysOff !== undefined && Number(Object.values(db.prepare("PRAGMA foreign_keys").get() ?? {})[0]) === 1;
+    if (foreignKeysWereOn) db.exec("PRAGMA foreign_keys = OFF");
     db.exec("BEGIN IMMEDIATE");
     try {
       for (const statement of step.statements) db.exec(statement);
       step.after?.(db);
+      for (const table of foreignKeysWereOn ? step.foreignKeysOff ?? [] : []) {
+        if (db.prepare(`PRAGMA foreign_key_check(${table})`).get() !== undefined) throw new Error(`the rebuild left ${table} with a broken reference`);
+      }
       db.exec(`PRAGMA user_version = ${step.version}`);
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");
       throw new Error(`connectd migration to schema version ${step.version} failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      if (foreignKeysWereOn) db.exec("PRAGMA foreign_keys = ON");
     }
     version = step.version;
   }

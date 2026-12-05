@@ -7,7 +7,7 @@ import { proposalFrom } from "../../catalogue/built-tools.js";
 import { missingText, type LocatedToolV1 } from "../../catalogue/tool-path.js";
 import { ownsKey } from "../persistence/built-tool-store.js";
 import { connectSkills, servedSkills } from "./mcp-skills.js";
-import { appDocument, appMeta, appMimeType, appNameOf, appUri, showsApps } from "./mcp-app-screen.js";
+import { appDocument, appMeta, appMimeType, appNameOf, appUri, passTool, screenPass, showsApps } from "./mcp-app-screen.js";
 import { supportedProtocolVersions } from "../upstream/mcp-client.js";
 import { connectNotice, type ToolSurface } from "./connect-notice.js";
 
@@ -36,11 +36,11 @@ const serverName = "Enclavis Connect";
 const serverVersion = "0.1.0";
 /* Skills are served to every harness; a harness that asked for its tools listed one by one hears when that list changes. */
 const capabilities = (listing: boolean) => ({ tools: { listChanged: listing }, resources: {}, events: {}, extensions: { "io.modelcontextprotocol/skills": {} } });
-/* A tool's screen in a host reads its own tool's data through this; the host offers it to the screen only, as MCP Apps' app visibility says. */
+/* A tool's screen in a host reads its own tool's data through this; the host offers it to the screen only, as MCP Apps' app visibility says, and the pass in the screen's document names the tool. */
 const screenData = {
   name: "screen_data",
   description: "A tool screen's read of that tool's own data, read only: sql with params gives rows, key gives the saved value.",
-  inputSchema: { type: "object", properties: { tool: { type: "string" }, sql: { type: "string" }, params: { type: "array" }, key: { type: "string" } }, required: ["tool"], additionalProperties: false },
+  inputSchema: { type: "object", properties: { pass: { type: "string" }, sql: { type: "string" }, params: { type: "array" }, key: { type: "string" } }, required: ["pass"], additionalProperties: false },
   _meta: { ui: { visibility: ["app"] } },
 };
 /** The MCP tool names a client may send: 1 to 128 of letters, digits, _, - and . */
@@ -340,7 +340,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     const screen = appNameOf(uri);
     if (screen !== undefined) {
       const shown = (await catalogue.toolScreens?.(attachmentId, screen))?.[0];
-      return shown?.files === undefined ? error(id, -32602, "No screen of a tool you may call is at that address.") : result(id, { contents: [{ uri, mimeType: appMimeType, text: appDocument(shown.name, shown.path, shown.files), _meta: appMeta }] });
+      return shown?.files === undefined ? error(id, -32602, "No screen of a tool you may call is at that address.") : result(id, { contents: [{ uri, mimeType: appMimeType, text: appDocument(shown.name, shown.path, shown.files, screenPass(attachmentId, shown.name)), _meta: appMeta }] });
     }
     const skill = (await servedSkills(catalogue, attachmentId, surface)).find((each) => each.uri === uri);
     return skill === undefined ? error(id, -32602, "No resource is at that address.") : result(id, { contents: [{ uri, mimeType: "text/markdown", text: skill.text }] });
@@ -447,8 +447,9 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
     if (given === undefined) return error(id, -32602, "The arguments must be an object.");
     if (listing && asked === screenData.name) {
-      if (catalogue.screenData === undefined || typeof given.tool !== "string") return error(id, -32602, "Name the tool whose data the screen reads.");
-      const read = await catalogue.screenData(attachmentId, given.tool, { sql: given.sql, params: given.params, key: given.key });
+      const tool = passTool(attachmentId, given.pass);
+      if (catalogue.screenData === undefined || tool === undefined) return toolTrouble(id, "This screen's pass is not good here or has run out. Close the screen and open it again.");
+      const read = await catalogue.screenData(attachmentId, tool, { sql: given.sql, params: given.params, key: given.key });
       return typeof read === "string" ? toolTrouble(id, read) : content(id, read.value as object);
     }
     // A listed tool runs exactly as invoke runs it: found by its path, then the same policy, approval, keys and ledger.
