@@ -1,11 +1,12 @@
+import { fileURLToPath } from "node:url";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { build } from "esbuild";
 import { buildConductorRuntime } from "./build-conductor-runtime.mjs";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const fileDigest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 // The desktop bundle consumes the same lockfile-derived licence inventory as
 // the daemon package. Generate its canonical resource directory here so a
@@ -13,14 +14,20 @@ const fileDigest = (path) => createHash("sha256").update(readFileSync(path)).dig
 execFileSync(process.execPath, [join(root, "scripts/generate-rust-license-inventory.mjs")], { cwd: root, stdio: "inherit" });
 if (!existsSync(join(root, "packages/connect/THIRD_PARTY_NOTICES"))) throw new Error("packaging requires generated bundled-runtime licence notices");
 const artifacts = join(root, "artifacts");
-const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { encoding: "utf8" }).trim();
+// The Mac sidecar below needs Mach-O and codesign. Elsewhere this script builds only the shared artifacts and package-headless.mjs makes the daemon.
+const macExecutable = process.platform === "darwin";
+// verify-node-runtime.mjs unpacks a .tar.gz, so Windows checks the version of the Node it runs on; package-headless.mjs checks the Windows zip.
+const pinnedRuntime = process.platform !== "win32";
+const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? (pinnedRuntime ? execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { encoding: "utf8" }).trim() : process.execPath);
 const nodeVersion = execFileSync(seaNode, ["--version"], { encoding: "utf8" }).trim();
 const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.19.0";
 if (nodeVersion !== expectedSeaNodeVersion) throw new Error(`Node SEA packaging is pinned to ${expectedSeaNodeVersion}; got ${nodeVersion}`);
-const runtimeLicense = join(dirname(seaNode), "..", "LICENSE");
-if (!existsSync(runtimeLicense)) throw new Error(`verified Node runtime LICENSE is missing beside ${seaNode}`);
-copyFileSync(join(root, "LICENSE"), join(root, "packages/connect/LICENSE"));
-copyFileSync(runtimeLicense, join(root, "packages/connect/NODE_RUNTIME_LICENSE"));
+if (pinnedRuntime) {
+  const runtimeLicense = join(dirname(seaNode), "..", "LICENSE");
+  if (!existsSync(runtimeLicense)) throw new Error(`verified Node runtime LICENSE is missing beside ${seaNode}`);
+  copyFileSync(join(root, "LICENSE"), join(root, "packages/connect/LICENSE"));
+  copyFileSync(runtimeLicense, join(root, "packages/connect/NODE_RUNTIME_LICENSE"));
+}
 mkdirSync(artifacts, { recursive: true });
 const bundleRelative = join("artifacts", "connectd-sea-entry.cjs");
 const bundle = join(root, bundleRelative);
@@ -30,7 +37,7 @@ const pluginPackage = join(root, "node_modules", "@opencode-ai", "plugin");
 const pluginRuntime = join(artifacts, "opencode-plugin-runtime.json");
 const pluginRuntimeManifestPath = join(artifacts, "opencode-plugin-runtime-manifest.json");
 const pluginFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-  const relative = join(prefix, entry.name);
+  const relative = posix.join(prefix, entry.name);
   if (entry.isDirectory()) return pluginFiles(join(directory, entry.name), relative);
   return entry.isFile() && (relative === "package.json" || relative.endsWith(".js")) ? [[relative, readFileSync(join(directory, entry.name)).toString("base64")]] : [];
 });
@@ -41,6 +48,7 @@ const packageDirectory = (name, from) => {
     const parent = dirname(current); if (parent === current) throw new Error(`packaging cannot resolve ${name}`); current = parent;
   }
 };
+// The runtime's file names use / on every system, so its digest and the files it unpacks are the same everywhere.
 const runtimeFiles = [];
 const runtimePackages = [];
 const includePackage = (directory, target, ancestry = new Set()) => {
@@ -48,9 +56,9 @@ const includePackage = (directory, target, ancestry = new Set()) => {
   const manifest = JSON.parse(readFileSync(join(physical, "package.json"), "utf8"));
   if (typeof manifest.name !== "string" || typeof manifest.version !== "string") throw new Error("OpenCode plugin runtime package metadata is invalid");
   runtimePackages.push({ target, version: manifest.version, dependencies: manifest.dependencies ?? {} });
-  runtimeFiles.push(...pluginFiles(physical).map(([path, bytes]) => [join(target, path), bytes]));
+  runtimeFiles.push(...pluginFiles(physical).map(([path, bytes]) => [posix.join(target, path), bytes]));
   const next = new Set(ancestry); next.add(physical);
-  for (const name of Object.keys(manifest.dependencies ?? {}).sort()) includePackage(packageDirectory(name, physical), join(target, "node_modules", ...name.split("/")), next);
+  for (const name of Object.keys(manifest.dependencies ?? {}).sort()) includePackage(packageDirectory(name, physical), posix.join(target, "node_modules", ...name.split("/")), next);
 };
 includePackage(pluginPackage, "node_modules/@opencode-ai/plugin");
 if (runtimePackages[0]?.version !== "1.18.20") throw new Error("packaging requires @opencode-ai/plugin@1.18.20");
@@ -64,8 +72,10 @@ const pluginPayload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", versio
 } });
 writeFileSync(pluginRuntime, pluginPayload);
 writeFileSync(pluginRuntimeManifestPath, `${JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(pluginPayload).digest("hex"), source: { tree_sha256: runtimeSourceDigest, package_count: runtimePackages.length } }, null, 2)}\n`);
-// The Mac sidecar below needs Mach-O and codesign. Elsewhere package-headless.mjs builds the daemon from these artifacts.
-if (process.platform !== "darwin") { console.log(`created the shared daemon artifacts in ${artifacts}; run package-headless.mjs --target ${process.platform}-${process.arch} for the daemon`); process.exit(0); }
+if (!macExecutable) {
+  console.log(`created the shared daemon artifacts in ${artifacts}; run package-headless.mjs --target ${process.platform}-${process.arch} for the daemon`);
+  process.exit(0);
+}
 const blobRelative = join("artifacts", "connectd-sea-prep.blob");
 const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");

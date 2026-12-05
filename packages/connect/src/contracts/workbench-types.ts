@@ -8,7 +8,7 @@ export interface HerdrProvenanceV1 {
 export interface WorkbenchUnavailableSnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "unavailable";
-  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported" | "herdr_update_available";
+  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported" | "herdr_update_available" | "herdr_platform_asset_unavailable";
   readonly observedVersion?: string;
   readonly targetVersion?: string;
   readonly updateAvailable?: true;

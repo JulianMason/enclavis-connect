@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { existsSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -5,7 +6,7 @@ import { homedir } from "node:os";
 import { desktopBuildCommand } from "./desktop-build-command.mjs";
 import { stageDesktopInputs } from "./stage-desktop-inputs.mjs";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const cargoHome = resolve(process.env.CARGO_HOME ?? join(homedir(), ".cargo"));
 const inheritedCargoProfileVars = Object.keys(process.env).filter((name) => name.startsWith("CARGO_PROFILE_"));
 const inheritedTargetRustflagsVars = Object.keys(process.env).filter((name) => /^CARGO_TARGET_.*_RUSTFLAGS$/.test(name));

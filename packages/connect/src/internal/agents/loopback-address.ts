@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { dirname } from "node:path";
 
@@ -28,6 +28,8 @@ export const rememberedPort = (file: string | undefined): AddressRecord => {
     // daemon reads here is the file it wrote itself. A link put in its place
     // names somewhere else, and a pipe put there would hold this start open for
     // as long as nobody writes to it, which is to say for as long as it is left.
+    // ponytail: Windows has no O_NOFOLLOW, so the link is looked for first; the data folder admits only this user, so nobody can swap it in between.
+    if (process.platform === "win32" && lstatSync(file).isSymbolicLink()) return { kind: "lost" };
     handle = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     // Not there at all is the one case where nothing was kept, so nothing was
@@ -79,8 +81,11 @@ export const rememberPort = (file: string | undefined, port: number): void => {
     // avoid, and the caller gives the socket back rather than serve on an
     // address no later start may ask for. This is ordinary filesystem crash
     // consistency: it does not promise anything about a drive's own cache.
-    const folder = openSync(dirname(file), "r");
-    try { fsyncSync(folder); } finally { closeSync(folder); }
+    // Windows cannot open a folder to flush it (EPERM); NTFS journals the rename itself.
+    if (process.platform !== "win32") {
+      const folder = openSync(dirname(file), "r");
+      try { fsyncSync(folder); } finally { closeSync(folder); }
+    }
   } catch (error) {
     // Sweeping up may itself be refused, in the very case that brought us here.
     // The failure to report is the one the caller asked about, not this one.

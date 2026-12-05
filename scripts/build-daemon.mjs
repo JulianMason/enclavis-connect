@@ -1,8 +1,9 @@
+import { fileURLToPath } from "node:url";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { extname, join } from "node:path";
 import { build } from "esbuild";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const outdir = process.env.ENCLAVIS_CONNECT_DAEMON_OUTDIR ?? join(root, "apps/daemon/dist");
 const webDist = join(root, "apps/web/dist");
 rmSync(outdir, { recursive: true, force: true });

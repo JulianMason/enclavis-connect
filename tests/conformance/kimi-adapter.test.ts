@@ -46,7 +46,7 @@ describe("Kimi Code adapter", () => {
     expect(environment?.KIMI_MODEL_BASE_URL).toBe(`${surface.modelOrigin}/v1`);
   });
 
-  it("hands its MCP bearer pass to the real canary child only", async () => {
+  it.skipIf(process.platform === "win32")("hands its MCP bearer pass to the real canary child only (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-kimi-adapter-")); roots.push(root);
     const binary = join(root, "kimi");
     writeFakeBinary(binary, '#!/bin/sh\n[ "$ENCLAVIS_CONNECT_TOKEN" = "canary-pass" ] || exit 1\nprintf ok\n');
@@ -55,7 +55,7 @@ describe("Kimi Code adapter", () => {
     await expect(adapter.runCanary(request, "model")).resolves.toMatchObject({ ran: true });
   });
 
-  it("detects the current Kimi Code 0.34.x line", async () => {
+  it.skipIf(process.platform === "win32")("detects the current Kimi Code 0.34.x line (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-kimi-adapter-")); roots.push(root);
     const binary = join(root, "kimi"); writeFakeBinary(binary, "#!/bin/sh\nprintf '0.34.0\\n'\n");
     const adapter = createKimiAdapter({ searchPath: root, home: root });

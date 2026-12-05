@@ -42,14 +42,14 @@ describe("Droid adapter", () => {
     expect(collision).toBeUndefined();
   });
 
-  it("detects only the documented supported version line", async () => {
+  it.skipIf(process.platform === "win32")("detects only the documented supported version line (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const f = fixture(); const binary = join(f.root, "droid"); writeFakeBinary(binary, "#!/bin/sh\nprintf 'Droid 0.36.0\\n'\n");
     const adapter = createDroidAdapter({ searchPath: f.root, settingsPath: f.settings, mcpPath: f.mcp });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "droid", binaryPath: binary, binaryVersion: "0.36.0", supported: true });
     expect(existsSync(join(f.root, ".factory", "settings.json"))).toBe(false);
   });
 
-  it("uses the documented FACTORY_HOME override when no explicit home is supplied", async () => {
+  it.skipIf(process.platform === "win32")("uses the documented FACTORY_HOME override when no explicit home is supplied (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const f = fixture(); const binary = join(f.root, "droid"); writeFakeBinary(binary, "#!/bin/sh\nprintf 'Droid 0.36.0\\n'\n"); const previous = process.env.FACTORY_HOME; process.env.FACTORY_HOME = f.root;
     try {
       const adapter = createDroidAdapter({ searchPath: f.root });
@@ -59,7 +59,7 @@ describe("Droid adapter", () => {
     }
   });
 
-  it("drives a tool canary over Droid's stream-jsonrpc host protocol with Droid's canonical tool identity", async () => {
+  it.skipIf(process.platform === "win32")("drives a tool canary over Droid's stream-jsonrpc host protocol with Droid's canonical tool identity (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const f = fixture(); const script = join(f.root, "droid.mjs"); const binary = join(f.root, "droid");
     writeFileSync(script, [
       'import { createInterface } from "node:readline";',

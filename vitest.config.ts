@@ -15,5 +15,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     environment: "node",
     env: { ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off" },
+    // On Windows the first owner database and the first sealed key each start Windows PowerShell, which takes seconds on a cold runner.
+    ...(process.platform === "win32" ? { testTimeout: 30_000, hookTimeout: 30_000 } : {}),
   },
 });

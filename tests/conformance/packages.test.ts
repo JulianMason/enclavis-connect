@@ -55,7 +55,7 @@ describe("C2 Package and native projection foundation", () => {
     expect(() => normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///portable" })).toThrow(/match its directory/);
   });
 
-  it("preserves reviewed executable helper mode through projection and refuses mode drift", async () => {
+  it.skipIf(process.platform === "win32")("preserves reviewed executable helper mode through projection and refuses mode drift (POSIX executable bit, so not on Windows)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-executable-skill-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "exec"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("exec", "Executable skill")); const helper = join(skillRoot, "helper.sh"); writeFileSync(helper, "#!/bin/sh\nprintf ok\n"); chmodSync(helper, 0o755);
     const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
@@ -459,11 +459,11 @@ describe("C2 Package and native projection foundation", () => {
 
   it("only claims the Codex versions whose native Skills folder was proved", () => {
     const leaf = createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex");
-    expect(leaf?.discoveryRoot).toBe("/tmp/codex/skills");
+    expect(leaf?.discoveryRoot).toBe(join("/tmp/codex/skills"));
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.invocation).toBe("agent_prompt");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/codex/skills/portable/SKILL.md");
-    expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.166.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")?.discoveryRoot).toBe("/tmp/codex/skills");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe(join("/tmp/codex/skills/portable/SKILL.md"));
+    expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.166.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")?.discoveryRoot).toBe(join("/tmp/codex/skills"));
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.144.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "1.0.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
   });
@@ -485,9 +485,9 @@ describe("C2 Package and native projection foundation", () => {
   it("claims Claude Code's documented personal Skills leaf only in its proved version range", () => {
     const installation = { agentId: "claude-code", displayName: "Claude Code", binaryPath: "/usr/local/bin/claude", binaryVersion: "2.1.235", configPath: "/tmp/claude/settings.json", supported: true };
     const leaf = createClaudeNativeSkillsLeaf(installation, "/tmp/claude");
-    expect(leaf?.discoveryRoot).toBe("/tmp/claude/skills");
+    expect(leaf?.discoveryRoot).toBe(join("/tmp/claude/skills"));
     expect(leaf?.reload).toBe("live");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/claude/skills/portable/SKILL.md");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe(join("/tmp/claude/skills/portable/SKILL.md"));
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "2.1.234" }, "/tmp/claude")).toBeUndefined();
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "3.0.0" }, "/tmp/claude")).toBeUndefined();
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "unknown" }, "/tmp/claude")).toBeUndefined();
@@ -496,11 +496,11 @@ describe("C2 Package and native projection foundation", () => {
   it("claims Pi 0.80.3's own Skills root in its agent folder", () => {
     const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: "/tmp/custom-pi-agent/models.json", supported: true };
     const leaf = createPiNativeSkillsLeaf(installation, "/tmp/shared-home");
-    expect(leaf?.discoveryRoot).toBe("/tmp/custom-pi-agent/skills");
-    expect(leaf?.legacyDiscoveryRoots).toEqual(["/tmp/shared-home/.agents/skills"]);
+    expect(leaf?.discoveryRoot).toBe(join("/tmp/custom-pi-agent/skills"));
+    expect(leaf?.legacyDiscoveryRoots).toEqual([join("/tmp/shared-home/.agents/skills")]);
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.invocation).toBe("agent_prompt");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/custom-pi-agent/skills/portable/SKILL.md");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe(join("/tmp/custom-pi-agent/skills/portable/SKILL.md"));
     expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.2" }, "/tmp/shared-home")).toBeUndefined();
     expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.4" }, "/tmp/shared-home")).toBeUndefined();
     expect(createPiNativeSkillsLeaf({ ...installation, supported: false }, "/tmp/shared-home")).toBeUndefined();
@@ -509,11 +509,11 @@ describe("C2 Package and native projection foundation", () => {
   it("claims OpenCode's own global Skills root across the loader's version range", () => {
     const installation = { agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.18.30", configPath: "/tmp/home/.config/opencode/opencode.jsonc", supported: true };
     const leaf = createOpenCodeNativeSkillsLeaf(installation, "/tmp/home");
-    expect(leaf?.discoveryRoot).toBe("/tmp/home/.config/opencode/skills");
-    expect(leaf?.alsoReads).toContain("/tmp/home/.claude/skills");
+    expect(leaf?.discoveryRoot).toBe(join("/tmp/home/.config/opencode/skills"));
+    expect(leaf?.alsoReads).toContain(join("/tmp/home/.claude/skills"));
     expect(leaf?.reload).toBe("new_process");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/home/.config/opencode/skills/portable/SKILL.md");
-    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.18.20" }, "/tmp/home")?.discoveryRoot).toBe("/tmp/home/.config/opencode/skills");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe(join("/tmp/home/.config/opencode/skills/portable/SKILL.md"));
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.18.20" }, "/tmp/home")?.discoveryRoot).toBe(join("/tmp/home/.config/opencode/skills"));
     expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.9" }, "/tmp/home")).toBeUndefined();
     expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "2.0.0" }, "/tmp/home")).toBeUndefined();
     expect(createOpenCodeNativeSkillsLeaf({ ...installation, configPath: "/tmp/elsewhere/opencode.json" }, "/tmp/elsewhere")).toBeUndefined();

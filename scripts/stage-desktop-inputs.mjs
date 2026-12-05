@@ -1,7 +1,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 
 // Tauri's build script refuses to compile while any bundled resource or the
 // sidecar is missing, and all of them are generated, so a clean checkout has
@@ -56,5 +56,5 @@ export const stageDesktopInputs = (root, { stubMissing = false, target = hostTar
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const targetAt = process.argv.indexOf("--target");
-  stageDesktopInputs(new URL("..", import.meta.url).pathname, { stubMissing: process.argv.includes("--stub-missing"), target: targetAt === -1 ? undefined : process.argv[targetAt + 1] });
+  stageDesktopInputs(fileURLToPath(new URL("..", import.meta.url)), { stubMissing: process.argv.includes("--stub-missing"), target: targetAt === -1 ? undefined : process.argv[targetAt + 1] });
 }

@@ -11,6 +11,7 @@ import { validateOwnerConfirmation } from "../../packages/connect/src/contracts/
 import type { AgentAccess } from "../../packages/connect/src/agent-access/index.js";
 import type { Connections } from "../../packages/connect/src/connections/index.js";
 import type { AgentPlanV1, AgentResultV1, OwnerConfirmationV1 } from "../../packages/connect/src/contracts/types.js";
+import { controlEndpoint } from "../../packages/connect/src/internal/control/control-client.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const step of cleanup.splice(0)) await step(); });
@@ -195,7 +196,7 @@ describe("the owner socket transport of the agent command boundary", () => {
   const overSocket = (socketPath: string, path: string, payload: unknown): Promise<{ readonly status: number; readonly body: string }> =>
     new Promise((resolve, reject) => {
       const raw = body(payload);
-      const outgoing = httpRequest({ socketPath, path, method: "POST", timeout: 5_000, headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => {
+      const outgoing = httpRequest({ socketPath: controlEndpoint(socketPath), path, method: "POST", timeout: 5_000, headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => {
         let value = "";
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => { value += chunk; });
@@ -236,7 +237,7 @@ describe("the owner's door answers what it cannot read", () => {
     cleanup.push(async () => { await control.close().catch(() => undefined); rmSync(home, { recursive: true, force: true }); });
 
     const got = (path: string): Promise<number> => new Promise((resolve, reject) => {
-      const outgoing = httpRequest({ socketPath, path, method: "GET", timeout: 5_000, headers: { host: "connectd" } }, (response) => {
+      const outgoing = httpRequest({ socketPath: controlEndpoint(socketPath), path, method: "GET", timeout: 5_000, headers: { host: "connectd" } }, (response) => {
         response.resume();
         response.on("end", () => resolve(response.statusCode ?? 0));
       });
@@ -273,7 +274,7 @@ describe("a pass belongs to one agent", () => {
 
   const asked = (socketPath: string, path: string): Promise<{ readonly status: number; readonly body: string }> =>
     new Promise((resolve, reject) => {
-      const outgoing = httpRequest({ socketPath, path, method: "POST", timeout: 5_000, headers: { host: "connectd" } }, (response) => {
+      const outgoing = httpRequest({ socketPath: controlEndpoint(socketPath), path, method: "POST", timeout: 5_000, headers: { host: "connectd" } }, (response) => {
         let value = "";
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => { value += chunk; });
@@ -300,7 +301,7 @@ describe("a pass belongs to one agent", () => {
     // A held pass is a connection that stays open for as long as the agent
     // runs. Stopping must not wait for it: the owner asked the daemon to stop.
     const holding = new Promise<void>((resolve, reject) => {
-      const call = httpRequest({ socketPath, path: "/v1/control/grants/session?agent=test-agent", method: "POST", headers: { host: "connectd" } }, (answer) => {
+      const call = httpRequest({ socketPath: controlEndpoint(socketPath), path: "/v1/control/grants/session?agent=test-agent", method: "POST", headers: { host: "connectd" } }, (answer) => {
         answer.setEncoding("utf8");
         answer.once("data", () => resolve());
       });
@@ -344,7 +345,7 @@ describe("a pass belongs to one agent", () => {
     const held = new Promise<void>((resolve) => { finish = resolve; });
     const { socketPath, grants } = await served(true, async () => { arrived(); await held; });
 
-    const call = httpRequest({ socketPath, path: "/v1/control/grants/session?agent=test-agent", method: "POST", headers: { host: "connectd" } });
+    const call = httpRequest({ socketPath: controlEndpoint(socketPath), path: "/v1/control/grants/session?agent=test-agent", method: "POST", headers: { host: "connectd" } });
     call.on("error", () => undefined);
     call.end();
     await reading;

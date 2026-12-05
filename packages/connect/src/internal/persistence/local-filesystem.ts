@@ -1,6 +1,7 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
+import { windowsDriveType } from "../lifecycle/windows-host.js";
 
 const refused = new Set(["nfs", "nfs4", "smbfs", "smb3", "cifs", "afpfs", "webdav", "osxfuse", "fusefs", "fuse", "sshfs", "9p"]);
 const maximumDfOutputBytes = 64 * 1024;
@@ -53,6 +54,16 @@ const refuse = (filesystem: string): never => {
   throw new Error(`Connect refused remote filesystem type ${filesystem} before opening SQLite`);
 };
 
+/** On Windows a share path is remote, and a drive letter is local only when Windows calls the drive Fixed, Removable or Ram. */
+const assertLocalWindowsFilesystem = (ancestor: string): void => {
+  const drive = /^(?:\\\\\?\\)?([A-Za-z]):\\/.exec(ancestor)?.[1];
+  if (drive === undefined) { if (ancestor.startsWith("\\\\")) refuse("smb"); throw couldNotVerify(); }
+  let type: string;
+  try { type = windowsDriveType(drive); } catch { throw couldNotVerify(); }
+  if (type === "Network") refuse("smb");
+  if (!["Fixed", "Removable", "Ram"].includes(type)) throw couldNotVerify();
+};
+
 // GNU df names the type of the mount that holds the folder, under a "Type" header line.
 const linuxFilesystem = (ancestor: string): string => {
   const result = df(["--output=fstype", ancestor]);
@@ -65,6 +76,7 @@ const linuxFilesystem = (ancestor: string): string => {
 /** Synchronous because it guards the first filesystem mutation and SQLite open. */
 export const assertLocalFilesystem = (candidate: string): void => {
   const ancestor = existingAncestor(candidate);
+  if (process.platform === "win32") { assertLocalWindowsFilesystem(ancestor); return; }
   if (process.platform === "linux") {
     const filesystem = linuxFilesystem(ancestor);
     if (isRefused(filesystem)) refuse(filesystem);

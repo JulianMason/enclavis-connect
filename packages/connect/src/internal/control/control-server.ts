@@ -1,9 +1,10 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { dataDirectory, type OwnerDatabase } from "../persistence/owner-database.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { openControlPipe } from "../lifecycle/windows-host.js";
 import { projectContaining } from "../persistence/project-store.js";
 import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
@@ -39,7 +40,7 @@ const valueTag = (value: string | undefined) => Object.prototype.toString.call(v
 const isText = (value: string | undefined): value is string => valueTag(value) === "[object String]";
 const piExtensionPath = (): string | undefined => {
   const path = process.env.ENCLAVIS_CONNECT_PI_EXTENSION;
-  return isText(path) && path.startsWith("/") ? path : undefined;
+  return isText(path) && isAbsolute(path) ? path : undefined;
 };
 
 /**
@@ -256,6 +257,8 @@ export const startControlServer = async ({
   const routes = (req: IncomingMessage, res: ServerResponse, viaPort: boolean): void => {
     if (viaPort && !portRoutes.includes(`${req.method} ${req.url}`)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/openapi.json")) { const body = `${JSON.stringify(controlOpenApiDocument(), null, 2)}\n`; res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); return; }
+    // Windows has no signal one program can send another to end cleanly, so the owner pipe asks instead, and the daemon ends as on SIGTERM.
+    if (process.platform === "win32" && req.method === "POST" && routeIs(req.url, "/v1/control/stop")) { res.writeHead(202).end(); setImmediate(() => process.emit("SIGTERM")); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/health") && health !== undefined) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(health())); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined && attachmentCredential !== undefined) {
       const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;
@@ -398,9 +401,10 @@ export const startControlServer = async ({
   server.maxHeadersCount = 32;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(socketPath, () => resolve());
+    // A Windows pipe has no mode bits; its default access list already keeps other users from writing to it.
+    server.listen(process.platform === "win32" ? openControlPipe(socketPath) : socketPath, () => resolve());
   });
-  chmodSync(socketPath, 0o600);
+  if (process.platform !== "win32") chmodSync(socketPath, 0o600);
   if (credentials !== undefined) await startControlApi(credentials, (req, res) => routes(req, res, true));
   return {
     socketPath,

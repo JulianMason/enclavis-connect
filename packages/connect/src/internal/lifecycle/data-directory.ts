@@ -4,6 +4,7 @@ import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { assertLocalFilesystem } from "../persistence/local-filesystem.js";
 import { defaultSocketPath, serviceLogDirectory } from "./connect-environment.js";
+import { restrictToCurrentUser } from "./windows-host.js";
 
 export const ownershipMarkerName = ".connect-owner";
 export const ownershipMarker = "Enclavis Connect owned data directory v1\n";
@@ -78,6 +79,7 @@ const assertNarrowDataDirectory = (data = dataDirectory()): string => {
     normalize(join(homedir(), "Library", "Application Support")),
     normalize(join(homedir(), ".local", "share")),
     normalize("/tmp"),
+    ...(process.platform === "win32" ? [normalize(join(homedir(), "AppData")), normalize(join(homedir(), "AppData", "Local")), normalize(join(homedir(), "AppData", "Roaming"))] : []),
   ]);
   if (broad.has(path)) throw new Error(`refusing broad Connect data directory ${path}`);
   return path;
@@ -111,6 +113,8 @@ export const ensureOwnedDataDirectory = (): void => {
   assertLocalDataDirectoryFilesystem(path);
   if (existsSync(path) && !lstatSync(path).isDirectory()) throw new Error(`Connect data path is not a directory: ${path}`);
   mkdirSync(path, { recursive: true, mode: 0o700 });
+  // Windows ignores the mode above, so the folder gets an access list for this user alone.
+  if (process.platform === "win32") restrictToCurrentUser(path);
   const state = inspectConnectDataDirectory();
   if (state === "owned") return;
   if (state === "invalid") throw new Error(`Connect data directory marker is invalid: ${markerPath(path)}`);

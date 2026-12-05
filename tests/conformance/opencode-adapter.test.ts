@@ -93,7 +93,7 @@ describe("the OpenCode configuration Connect writes", () => {
     }
   });
 
-  it("returns a redacted timeout report after its child has exited", async () => {
+  it.skipIf(process.platform === "win32")("returns a redacted timeout report after its child has exited (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-timeout-"));
     const token = "t".repeat(43);
     const previous = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
@@ -131,7 +131,7 @@ describe("the OpenCode configuration Connect writes", () => {
     expect(JSON.stringify(config)).not.toContain("mcp.playwright");
   });
 
-  it("awaits the helper before applying a valid attachment credential", () => {
+  it.skipIf(process.platform === "win32")("awaits the helper before applying a valid attachment credential (runs the plugin under Bun, which the Windows runner does not have)", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-plugin-"));
     try {
       const helper = join(directory, "helper.mjs");

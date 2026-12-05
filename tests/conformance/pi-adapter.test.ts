@@ -31,7 +31,7 @@ describe("the Pi configuration Connect writes", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it("detects the real Pi version boundary and routes a tool-bearing plan through its shipped extension", async () => {
+  it.skipIf(process.platform === "win32")("detects the real Pi version boundary and routes a tool-bearing plan through its shipped extension (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     try {
       const binary = join(directory, "pi");
@@ -43,7 +43,7 @@ describe("the Pi configuration Connect writes", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it("keeps the inherited launch environment while replacing Pi's ephemeral Connect pass", async () => {
+  it.skipIf(process.platform === "win32")("keeps the inherited launch environment while replacing Pi's ephemeral Connect pass (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     const inheritedName = "ENCLAVIS_CONNECT_PI_CANARY_ENV_TEST";
     const previous = process.env[inheritedName];
