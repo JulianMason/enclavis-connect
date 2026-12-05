@@ -140,6 +140,8 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     return { ...shown, setUp: record !== undefined, paired: record?.paired === true, ...(id === undefined ? {} : { connectionId: id }) };
   };
   const check = async (): Promise<Shown> => {
+    // ponytail: setup finds browsers, their data folders and the extension file the macOS way; Windows needs registry entries instead.
+    if (process.platform === "win32") return unavailable([], undefined, "Browser is not on Windows yet", "Connect sets up Browser on macOS for now", "Use Browser from Connect on a Mac");
     const browsers = names();
     if (busy) return { schema: "BrowserSetupStatusV1", state: "setting_up", browsers };
     const record = await readRecord();

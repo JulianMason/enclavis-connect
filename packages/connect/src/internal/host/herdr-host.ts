@@ -263,6 +263,8 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       snapshotCache = undefined;
     },
     snapshot: async () => {
+      // ponytail: the pane installs and drives the macOS build only; Herdr's Windows zip (ConPTY) is not wired yet.
+      if (process.platform === "win32") return { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_platform_asset_unavailable", desktopOnly: true, provenance: HERDR_PROVENANCE };
       if (snapshotCache !== undefined && Date.now() - snapshotCache.at < UPDATE_INSPECTION_TTL_MS) return snapshotCache.value;
       const manifest = await stableManifest();
       const found = await inspectBinary();
@@ -285,6 +287,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       return value;
     },
     prepareUpdate: async (session) => {
+      if (process.platform === "win32") return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: "herdr_platform_asset_unavailable" };
       const holdNewest = supersede.claim();
       const manifest = await stableManifest();
       dropExpiredUpdates();

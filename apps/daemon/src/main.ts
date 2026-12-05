@@ -7,6 +7,7 @@ import { runAgentCommand } from "../../../packages/connect/src/internal/cli/run-
 import { runConnectCommand } from "../../../packages/connect/src/internal/cli/connect-command.js";
 import { runOwnerCommand } from "../../../packages/connect/src/internal/cli/owner-command.js";
 import { isSea } from "node:sea";
+import { isAbsolute } from "node:path";
 
 /** Started by bootstrap.ts once its bounded fatal handler is installed; `markServing` tells it the daemon has served. */
 export const startDaemon = (markServing: () => void): void => {
@@ -17,7 +18,7 @@ if (process.argv[2] === "credential-helper") {
   const format = formatAt < 0 ? "raw" : process.argv[formatAt + 1];
   const socketAt = process.argv.indexOf("--socket");
   const socket = socketAt < 0 ? undefined : process.argv[socketAt + 1];
-  if (!agent || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format) || (socket !== undefined && !socket.startsWith("/") && !socket.startsWith("\\\\.\\pipe\\"))) process.exitCode = 2;
+  if (!agent || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format) || (socket !== undefined && !isAbsolute(socket))) process.exitCode = 2;
   else requestAttachmentCredential(agent, generation, socket).then((value) => process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value)).catch(() => { process.exitCode = 1; });
 } else if (process.argv[2] === "cli") {
   void runConnectCommand(process.argv.slice(3)).then((code) => { process.exitCode = code; });

@@ -23,6 +23,7 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { writeFakeBinary } from "../support/fake-binary.js";
+import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
 /**
  * The Codex adapter, against Codex's own file and Codex's own binary.
@@ -485,7 +486,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(readFileSync(installation.configPath, "utf8")).toBe("the owner saved this a moment ago\n");
   });
 
-  it("writes the file so only the owner can read it, and leaves nothing beside it", async () => {
+  it.skipIf(process.platform === "win32")("writes the file so only the owner can read it, and leaves nothing beside it (POSIX mode bits, so not on Windows)", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
 
@@ -653,7 +654,7 @@ describe("Codex attachment canaries", () => {
         if (secret === undefined) response.writeHead(404).end(); else response.writeHead(200, { "content-type": "text/plain" }).end(secret);
       });
     });
-    await new Promise<void>((resolve) => control.listen(sidecar.socket, resolve));
+    await new Promise<void>((resolve) => control.listen(process.platform === "win32" ? openControlPipe(sidecar.socket) : sidecar.socket, resolve));
     cleanup.push(() => new Promise<void>((resolve) => { control.closeAllConnections(); control.close(() => resolve()); }));
 
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "codex" }));

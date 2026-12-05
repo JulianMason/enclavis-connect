@@ -25,6 +25,8 @@ export const probeEnvironment = (): NodeJS.ProcessEnv => ({
   PATH: [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].filter((value): value is string => value !== undefined && value.length > 0).join(delimiter),
   HOME: homedir(),
   TMPDIR: tmpdir(),
+  // Windows programs need their system folder to start, and read the home folder from USERPROFILE.
+  ...(process.platform === "win32" ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", USERPROFILE: homedir() } : {}),
 });
 
 export const versionOf = (text: string): readonly number[] | undefined => {
@@ -53,7 +55,8 @@ export const onPath = (name: string, searchPath: string, isolated = process.env.
     : [...searchPath.split(delimiter), join(homedir(), ".local", "bin"), join(homedir(), ".cargo", "bin"), join(homedir(), ".bun", "bin"), join(homedir(), ".npm-global", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
   for (const folder of new Set(folders)) {
     if (folder.length === 0) continue;
-    const candidate = join(folder, name);
+    // ponytail: on Windows only the program itself (name.exe) is run. An npm .cmd shim needs a shell, which Connect never starts.
+    const candidate = join(folder, process.platform === "win32" ? `${name}.exe` : name);
     try {
       if (!statSync(candidate).isFile()) continue;
       accessSync(candidate, constants.X_OK);

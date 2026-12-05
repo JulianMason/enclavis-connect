@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import { BROWSE_BINARY_SHA256 } from "../../contracts/browser-setup.js";
 import { environmentOf, parseStdioSource } from "./stdio-source.js";
 
@@ -43,7 +43,7 @@ export const browsePathRefusal = (source: string, secret: string | undefined, to
   if (!isBrowseSource(source)) return undefined;
   const folder = environmentOf(secret).OPENCODE_BROWSER_FILE_ROOTS;
   const named = (paths[tool] ?? []).flatMap((key) => [input[key]].flat()).filter((value) => value !== undefined);
-  const inside = (value: unknown) => folder !== undefined && typeof value === "string" && isAbsolute(value) && resolve(value).startsWith(`${folder}/`);
+  const inside = (value: unknown) => folder !== undefined && typeof value === "string" && isAbsolute(value) && resolve(value).startsWith(`${folder}${sep}`);
   if (named.every(inside)) return undefined;
   return folder === undefined
     ? "Browser has no file folder yet. Remove Browser and set it up again."

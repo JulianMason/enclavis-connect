@@ -55,7 +55,7 @@ describe("C2 Package and native projection foundation", () => {
     expect(() => normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///portable" })).toThrow(/match its directory/);
   });
 
-  it("preserves reviewed executable helper mode through projection and refuses mode drift", async () => {
+  it.skipIf(process.platform === "win32")("preserves reviewed executable helper mode through projection and refuses mode drift (POSIX executable bit, so not on Windows)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-executable-skill-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "exec"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("exec", "Executable skill")); const helper = join(skillRoot, "helper.sh"); writeFileSync(helper, "#!/bin/sh\nprintf ok\n"); chmodSync(helper, 0o755);
     const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());

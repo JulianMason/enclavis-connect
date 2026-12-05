@@ -28,4 +28,17 @@ jobs:
       - run: pnpm --filter @enclavis/daemon build
       - run: pnpm --filter @enclavis/daemon typecheck
       - run: node scripts/build-conductor-runtime.mjs --if-missing
-      - run: pnpm exec vitest run
+      # One vitest run per file while the Windows suite settles, so one file that ends its worker cannot hide the rest.
+      - name: vitest, file by file
+        run: |
+          $failed = @()
+          foreach ($file in Get-ChildItem tests -Recurse -Filter *.test.ts) {
+            $relative = Resolve-Path -Relative $file.FullName
+            Write-Host "::group::$relative"
+            pnpm exec vitest run $relative
+            if ($LASTEXITCODE -ne 0) { $failed += $relative }
+            Write-Host "::endgroup::"
+          }
+          Write-Host "Failed files: $($failed.Count)"
+          $failed | ForEach-Object { Write-Host "FAILED $_" }
+          if ($failed.Count -gt 0) { exit 1 }

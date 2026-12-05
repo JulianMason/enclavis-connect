@@ -16,6 +16,7 @@ import { createLocalConnections } from "../../packages/connect/src/connections/l
 import { insertStagedModelConnection, listStagedModelConnections } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import type { ConnectionPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
+import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
 // Every host composed here launches each agent binary its discovery finds.
 // Searching only the system folders keeps this machine's agents out of it.
@@ -44,7 +45,7 @@ describe("sole C0 composition path", () => {
       response.end(kind === "malformed JSON" ? "{" : JSON.stringify({ product: {}, browser: {} }));
     });
     try {
-      await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+      await new Promise<void>((resolve) => server.listen(process.platform === "win32" ? openControlPipe(socketPath) : socketPath, resolve));
       await expect(requestStatus(socketPath, 100)).rejects.toThrow();
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -329,7 +330,7 @@ describe("a model connection survives a daemon restart", () => {
   });
 });
 
-describe("the macOS credential adapter", () => {
+describe.skipIf(process.platform === "win32")("the macOS credential adapter (macOS Keychain, so not on Windows)", () => {
   it("stores, reads back and removes credential material", async () => {
     const store = createOsCredentialStore();
     const locator = credentialLocator(`conformance-${process.pid}`, "api_key", 1);

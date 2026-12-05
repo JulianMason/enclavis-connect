@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { controlSocketPath, requestControl, requestGrant } from "../control/control-client.js";
+import { controlEndpoint, controlSocketPath, requestControl, requestGrant } from "../control/control-client.js";
 import { AGENT_METADATA, agentIdNamed } from "../agents/agent-adapter.js";
 
 /*
@@ -53,7 +53,7 @@ const viaSocket = (bearer: string, message: object): Promise<{ readonly status: 
   const raw = JSON.stringify(message);
   const size = Buffer.byteLength(raw);
   if (size > MOST_BYTES) { reject(new Refusal(`This message is ${Math.ceil(size / 1024)} KiB, and Connect takes at most 1024 KiB in one message. Make the program, input or files smaller, then try again.`, "message_too_large")); return; }
-  const req = request({ socketPath: controlSocketPath(), path: "/v1/control/mcp", method: "POST", headers: { "content-type": "application/json", "content-length": size, authorization: `Bearer ${bearer}` } }, (res) => {
+  const req = request({ socketPath: controlEndpoint(controlSocketPath()), path: "/v1/control/mcp", method: "POST", headers: { "content-type": "application/json", "content-length": size, authorization: `Bearer ${bearer}` } }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     res.on("data", (chunk: string) => { body += chunk; });

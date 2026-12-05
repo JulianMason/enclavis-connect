@@ -4,7 +4,7 @@ import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { dataDirectory, type OwnerDatabase } from "../persistence/owner-database.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
-import { isWindowsPipe } from "../lifecycle/windows-host.js";
+import { openControlPipe } from "../lifecycle/windows-host.js";
 import { projectContaining } from "../persistence/project-store.js";
 import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
@@ -77,8 +77,6 @@ export interface ControlServer {
 }
 
 export const removeStaleControlSocket = (socketPath: string): void => {
-  // A Windows pipe is gone once its server closes, so there is no file to remove.
-  if (isWindowsPipe(socketPath)) return;
   try { unlinkSync(socketPath); } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
@@ -401,10 +399,10 @@ export const startControlServer = async ({
   server.maxHeadersCount = 32;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(socketPath, () => resolve());
+    // A Windows pipe has no mode bits; its default access list already keeps other users from writing to it.
+    server.listen(process.platform === "win32" ? openControlPipe(socketPath) : socketPath, () => resolve());
   });
-  // A Windows pipe has no mode bits; its default access list already keeps other users from writing to it.
-  if (!isWindowsPipe(socketPath)) chmodSync(socketPath, 0o600);
+  if (process.platform !== "win32") chmodSync(socketPath, 0o600);
   if (credentials !== undefined) await startControlApi(credentials, (req, res) => routes(req, res, true));
   return {
     socketPath,
@@ -419,7 +417,7 @@ export const startControlServer = async ({
       // it is enough to keep the daemon serving.
       server.close((error) => {
         if (error) { reject(error); return; }
-        if (!isWindowsPipe(socketPath) && existsSync(socketPath)) unlinkSync(socketPath);
+        if (existsSync(socketPath)) unlinkSync(socketPath);
         resolve();
       });
       server.closeAllConnections();

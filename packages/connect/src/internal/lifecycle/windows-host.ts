@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const system32 = (): string => join(process.env.SystemRoot ?? "C:\\Windows", "System32");
@@ -65,23 +65,24 @@ export const restrictToCurrentUser = (folder: string): void => {
   if (result.error !== undefined || result.status !== 0) throw new Error(`Connect could not limit ${folder} to the current Windows user: ${(result.stdout || result.stderr || "").trim().slice(0, 300)}`);
 };
 
-export const pipePrefix = "\\\\.\\pipe\\";
-export const isWindowsPipe = (path: string): boolean => path.startsWith(pipePrefix);
+const pipePrefix = "\\\\.\\pipe\\";
 const pipeNamePattern = /^\\\\\.\\pipe\\enclavis-connect-[0-9a-f]{32}$/;
 
 /**
- * The owner pipe's name. Pipe names are one namespace for the whole machine and anyone can list
- * them, so the name is random and kept in a file in the data folder, which only this user can
- * read. It is made once and then kept, since agent settings carry it. With no data folder yet
- * there is no daemon either: the answer is a fresh name nobody listens on, so a client never
- * talks to a pipe another user made first.
+ * On Windows the control socket path names a small file in the data folder, which only this user
+ * can read, and the file names the pipe. Pipe names are one namespace for the whole machine and
+ * anyone can list them, so the name is random and made fresh each time the daemon starts. Agent
+ * settings carry the file's path, as they carry the socket's path on macOS.
  */
-export const windowsControlPipe = (data: string): string => {
-  const file = join(data, "connectd.pipe");
-  if (existsSync(data)) {
-    try { writeFileSync(file, `${pipePrefix}enclavis-connect-${randomBytes(16).toString("hex")}\n`, { flag: "wx", mode: 0o600 }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-    try { const name = readFileSync(file, "utf8").trim(); if (pipeNamePattern.test(name)) return name; } catch { /* unreadable: answer a name nobody holds */ }
-  }
-  return `${pipePrefix}enclavis-connect-${randomBytes(16).toString("hex")}`;
+export const openControlPipe = (file: string): string => {
+  const name = `${pipePrefix}enclavis-connect-${randomBytes(16).toString("hex")}`;
+  writeFileSync(file, `${name}\n`, { flag: "wx", mode: 0o600 });
+  return name;
+};
+
+/** The pipe a control socket file names. A file that is missing or names anything else is answered as itself, which no client can connect to. */
+export const controlPipeOf = (file: string): string => {
+  if (file.startsWith(pipePrefix)) return file;
+  try { const name = readFileSync(file, "utf8").trim(); if (pipeNamePattern.test(name)) return name; } catch { /* no daemon: nothing to connect to */ }
+  return file;
 };

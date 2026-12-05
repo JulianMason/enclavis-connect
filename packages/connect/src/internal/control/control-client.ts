@@ -3,14 +3,17 @@ import { join } from "node:path";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
-import { windowsControlPipe } from "../lifecycle/windows-host.js";
+import { controlPipeOf } from "../lifecycle/windows-host.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import { agentDisplayName, launchLeafIsSound } from "../agents/agent-adapter.js";
 
 export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
-  (process.platform === "win32" ? windowsControlPipe(dataDirectory()) : join(dataDirectory(), "connectd.sock"));
+  join(dataDirectory(), "connectd.sock");
+
+/** What a client connects to for a control socket path: the path itself, or on Windows the pipe its file names. */
+export const controlEndpoint = (socketPath: string): string => process.platform === "win32" ? controlPipeOf(socketPath) : socketPath;
 
 // A session grant may perform one native attachment probe. Keep its client
 // deadline bounded, but give that probe the same order of time as --version.
@@ -20,7 +23,7 @@ const sessionGrantTimeoutMs = 12_000;
 export interface ConnectHealth { readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number; readonly environment?: readonly { readonly name: string; readonly used: boolean }[] }
 
 export const readHealth = (socketPath: string): Promise<ConnectHealth | undefined> => new Promise((resolve) => {
-  const req = request({ socketPath, path: "/v1/health", method: "GET", timeout: 3_000 }, (res) => {
+  const req = request({ socketPath: controlEndpoint(socketPath), path: "/v1/health", method: "GET", timeout: 3_000 }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     res.on("data", (chunk: string) => { body += chunk; if (body.length > 4096) req.destroy(); });
@@ -42,7 +45,7 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
     let settled = false;
     const fail = (error: Error): void => { if (settled) return; settled = true; req.destroy(); reject(error); };
     const envelope = JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
-    const req = request({ socketPath, path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope) } }, (res) => {
+    const req = request({ socketPath: controlEndpoint(socketPath), path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope) } }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => { body += chunk; if (body.length > 1_048_576) fail(new Error("connectd status response exceeded 1 MiB")); });
@@ -71,7 +74,7 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
 /** `confirm` is the owner's explicit yes, which a headless Connect takes in place of its window. */
 export const requestControl = (actionId: string, operation: "query" | "prepare" | "commit", input: object, socketPath = controlSocketPath(), timeoutMs = 120_000, confirm = false): Promise<unknown> => new Promise((resolve, reject) => {
   const envelope = JSON.stringify({ schema: "connect.control.v1", actionId, operation, input });
-  const req = request({ socketPath, path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope), ...confirm ? { "x-connect-confirm": "yes" } : {} } }, (res) => {
+  const req = request({ socketPath: controlEndpoint(socketPath), path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope), ...confirm ? { "x-connect-confirm": "yes" } : {} } }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     res.on("data", (chunk: string) => { body += chunk; });
@@ -85,7 +88,7 @@ export const requestControl = (actionId: string, operation: "query" | "prepare" 
 export const requestBrowserTicket = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<{ origin: string } & IssuedBrowserTicket> => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
-  const req = request({ socketPath, path: "/v1/control/browser-ticket", method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ socketPath: controlEndpoint(socketPath), path: "/v1/control/browser-ticket", method: "POST", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("browser ticket response exceeded limit")); });
     res.on("end", () => { if (settled) return; if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; } try { const value = JSON.parse(body) as { origin?: unknown; ticket?: unknown; ticket_sha256?: unknown; issued_at?: unknown }; if (typeof value.origin !== "string" || typeof value.ticket !== "string" || typeof value.ticket_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.ticket_sha256) || typeof value.issued_at !== "string") throw new Error(); settled = true; resolve({ origin: value.origin, ticket: value.ticket, ticket_sha256: value.ticket_sha256, issued_at: value.issued_at }); } catch { fail(new Error("connectd returned invalid browser ticket")); } });
   });
@@ -97,7 +100,7 @@ export const requestBrowserReceipt = (ticketSha256: string, socketPath = control
   if (!/^[0-9a-f]{64}$/.test(ticketSha256)) { reject(new Error("connectd browser receipt requires a SHA-256 ticket identifier")); return; }
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
-  const req = request({ socketPath, path: `/v1/control/browser-receipt?ticket_sha256=${ticketSha256}`, method: "GET", timeout: timeoutMs }, (res) => {
+  const req = request({ socketPath: controlEndpoint(socketPath), path: `/v1/control/browser-receipt?ticket_sha256=${ticketSha256}`, method: "GET", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("browser receipt response exceeded limit")); });
     res.on("end", () => { if (settled) return; if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; } try { const value = JSON.parse(body) as Partial<BrowserReceiptStatus>; if (value.schema !== "BrowserReceiptStatusV1" || value.ticket_sha256 !== ticketSha256 || !["pending", "redeemed", "expired", "unknown"].includes(String(value.state)) || typeof value.session_issued !== "boolean" || (value.issued_at !== undefined && typeof value.issued_at !== "string") || (value.redeemed_at !== undefined && typeof value.redeemed_at !== "string")) throw new Error(); settled = true; resolve(value as BrowserReceiptStatus); } catch { fail(new Error("connectd returned invalid browser receipt")); } });
   });
@@ -110,7 +113,7 @@ export const requestAttachmentCredential = (agentId: string, generation: number,
   const trace = (event: string, status?: number): void => console.error(JSON.stringify({ event, agent: "internal", generation: Number.isSafeInteger(generation) ? generation : "invalid", elapsedMs: Date.now() - startedAt, ...(status === undefined ? {} : { status }) }));
   trace("credential_helper_start");
   const suffix = `&generation=${generation}`;
-  const req = request({ socketPath, path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}${suffix}`, method: "GET", timeout: timeoutMs }, (res) => {
+  const req = request({ socketPath: controlEndpoint(socketPath), path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}${suffix}`, method: "GET", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 32_768) req.destroy(new Error("credential response exceeded limit")); });
     res.on("end", () => {
       trace("credential_helper_response_status", res.statusCode ?? 0);
@@ -150,7 +153,7 @@ const refusal = (status: number, body: string): Error => {
 export const requestGrant = (agentId: string, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<AgentGrantV1> => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
-  const req = request({ socketPath, path: `/v1/control/grants?agent=${encodeURIComponent(agentId)}`, method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ socketPath: controlEndpoint(socketPath), path: `/v1/control/grants?agent=${encodeURIComponent(agentId)}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("grant response exceeded limit")); });
     res.on("end", () => {
       if (settled) return;
@@ -209,7 +212,7 @@ export const holdGrant = (agentId: string, supplied: readonly string[] = [], mem
   const agent = new Agent({ keepAlive: true });
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); agent.destroy(); reject(error); } };
-  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}${memory === undefined ? "" : `&memory=${encodeURIComponent(memory)}`}${cwd === undefined ? "" : `&cwd=${encodeURIComponent(cwd)}`}`, method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ agent, socketPath: controlEndpoint(socketPath), path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}${memory === undefined ? "" : `&memory=${encodeURIComponent(memory)}`}${cwd === undefined ? "" : `&cwd=${encodeURIComponent(cwd)}`}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     // The answer is one line and the connection then stays open, so this reads

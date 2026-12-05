@@ -23,6 +23,7 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { writeFakeBinary } from "../support/fake-binary.js";
+import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
 /**
  * The Claude Code adapter, against Claude Code's own files and its own binary.
@@ -316,7 +317,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).apiKeyHelper).toBe("/usr/local/bin/their-helper");
   });
 
-  it("keeps the permissions the owner set on their own file", async () => {
+  it.skipIf(process.platform === "win32")("keeps the permissions the owner set on their own file (POSIX mode bits, so not on Windows)", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     const path = join(home, "settings.json");
@@ -554,7 +555,7 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
         if (secret === undefined) response.writeHead(404).end(); else response.writeHead(200, { "content-type": "text/plain" }).end(secret);
       });
     });
-    await new Promise<void>((resolve) => control.listen(sidecar.socket, resolve));
+    await new Promise<void>((resolve) => control.listen(process.platform === "win32" ? openControlPipe(sidecar.socket) : sidecar.socket, resolve));
     cleanup.push(() => new Promise<void>((resolve) => { control.closeAllConnections(); control.close(() => resolve()); }));
 
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "claude-code" }));
