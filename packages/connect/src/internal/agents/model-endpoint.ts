@@ -19,7 +19,7 @@ import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, headers, send, failure, bearer, readBody, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
 import { createMcpDoor } from "./model-endpoint-mcp.js";
@@ -105,9 +105,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 300_000, isCurrent: attachmentStaysCurrent(database, attachment.attachmentId, attachment.generation) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
-        const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
-        response.writeHead(401, { ...headers, ...isMcpRequest ? { "www-authenticate": signInChallenge(origin) } : {}, "content-length": Buffer.byteLength(body) });
-        response.end(body);
+        send(response, 401, failure("This request carried no live Connect grant.", "invalid_grant"), isMcpRequest ? { "www-authenticate": signInChallenge(origin) } : {});
         return;
       }
 

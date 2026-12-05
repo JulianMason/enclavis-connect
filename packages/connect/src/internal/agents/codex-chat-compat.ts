@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createIncrementalModelEventParser, type IncrementalModelEventV1 } from "./model-contract.js";
-import { responseContent, type ModelConversionFailure, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import { chatCitation, DialectRefusal, responseContent, type ModelConversionFailure, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireInput, type WireObject, type WireValue } from "./wire-value.js";
 
 /** Convert OpenCode's standard Chat Completions request to Codex Responses. */
@@ -53,6 +53,18 @@ export const chatRequestToResponses = (asked: WireObject): WireObject => {
     if (isWireText(fn.description)) tool.description = fn.description;
     return [tool];
   });
+  // Chat's web search is the hosted web_search tool, which Codex runs as CLIProxyAPI maps Claude's to it.
+  const search = asked.web_search_options;
+  if (isWireObject(search)) {
+    if (search.blocked_domains !== undefined) throw new DialectRefusal("a web search that leaves out chosen sites");
+    const place = isWireObject(search.user_location) && isWireObject(search.user_location.approximate) ? search.user_location.approximate : undefined;
+    converted.tools = [...(isWireArray(converted.tools) ? converted.tools : []), {
+      type: "web_search",
+      ...(search.allowed_domains === undefined ? {} : { filters: { allowed_domains: search.allowed_domains } }),
+      ...(place === undefined ? {} : { user_location: { ...place, type: "approximate" } }),
+      ...(isWireText(search.search_context_size) ? { search_context_size: search.search_context_size } : {}),
+    }];
+  }
   if (isWireNumber(asked.max_tokens)) converted.max_output_tokens = asked.max_tokens;
   if (isWireText(asked.reasoning_effort)) converted.reasoning = { effort: asked.reasoning_effort };
   if (asked.tool_choice === "auto" || asked.tool_choice === "none" || asked.tool_choice === "required") converted.tool_choice = asked.tool_choice;
@@ -163,6 +175,18 @@ export const completedCodexResponse = (body: string): WireObject | undefined => 
 };
 
 const responseItemText = (item: WireObject): string => responseContent(item.content);
+
+/** A Responses message's url citations as Chat's, its text placed at `start` in the Chat answer. */
+const itemCitations = (item: WireObject, start: number): WireObject[] => {
+  let at = start;
+  return (isWireArray(item.content) ? item.content : []).flatMap((part) => {
+    if (!isWireObject(part)) return [];
+    const offset = at;
+    at += isWireText(part.text) ? part.text.length : 0;
+    return (isWireArray(part.annotations) ? part.annotations : []).flatMap((note) => isWireObject(note) && note.type === "url_citation" && isWireText(note.url) && isWireNumber(note.start_index) && isWireNumber(note.end_index)
+      ? [chatCitation(note.url, isWireText(note.title) ? note.title : "", note.start_index + offset, note.end_index + offset)] : []);
+  });
+};
 const responseCompletionUsage = (value: WireValue | undefined): WireObject | undefined => {
   if (!isWireObject(value)) return undefined;
   const input = value.input_tokens;
@@ -220,6 +244,7 @@ interface CollectedResponse {
   readonly calls: readonly { readonly id?: string; readonly name?: string; readonly arguments: string }[];
   readonly usage?: WireObject;
   readonly finishReason: string;
+  readonly cited: readonly WireObject[];
   readonly failure?: WireObject;
 }
 
@@ -245,6 +270,7 @@ const collectResponse = (body: string, asked: WireObject, state?: ModelConversio
   const model = isWireText(response?.model) ? response.model : isWireText(asked.model) ? asked.model : "unknown";
   const createdAt = isWireNumber(response?.created_at) ? response.created_at : Math.floor(Date.now() / 1000);
   const text = new Map<number, string>();
+  const messages = new Map<number, WireObject>();
   const calls = new Map<number, { id?: string; name?: string; arguments: string }>();
   let usage: WireObject | undefined;
   let incomplete: WireValue | undefined;
@@ -263,6 +289,7 @@ const collectResponse = (body: string, asked: WireObject, state?: ModelConversio
     if (event.name === "response.output_item.done" && isWireObject(value.item)) {
       const item = value.item;
       if (item.type === "message" && !text.has(index)) text.set(index, responseItemText(item));
+      if (item.type === "message") messages.set(index, item);
       if (item.type === "function_call") {
         const call = calls.get(index) ?? { arguments: "" };
         if (isWireText(item.call_id)) call.id = item.call_id;
@@ -277,7 +304,14 @@ const collectResponse = (body: string, asked: WireObject, state?: ModelConversio
     }
   }
   const ordered = <Value>(entries: Map<number, Value>): Value[] => [...entries.entries()].sort(([left], [right]) => left - right).map(([, value]) => value);
-  const answer = { id, model, created: createdAt, text: ordered(text).join(""), calls: ordered(calls), finishReason: incomplete === "max_output_tokens" ? "length" : incomplete === "content_filter" ? "content_filter" : calls.size > 0 ? "tool_calls" : "stop", ...(usage === undefined ? {} : { usage }) };
+  let at = 0;
+  const cited = [...text.entries()].sort(([left], [right]) => left - right).flatMap(([index, said]) => {
+    const item = messages.get(index);
+    const notes = item === undefined ? [] : itemCitations(item, at);
+    at += said.length;
+    return notes;
+  });
+  const answer = { id, model, created: createdAt, text: ordered(text).join(""), cited, calls: ordered(calls), finishReason: incomplete === "max_output_tokens" ? "length" : incomplete === "content_filter" ? "content_filter" : calls.size > 0 ? "tool_calls" : "stop", ...(usage === undefined ? {} : { usage }) };
   if (answer.calls.some((call) => !isWireText(call.id) || !isWireText(call.name))) {
     if (state !== undefined) state.failed = true;
     return { ...answer, failure: { message: "the model returned an incomplete tool call", type: "upstream_invalid" } };
@@ -297,7 +331,7 @@ export const responsesToChatCompletions = (body: string, asked: WireObject, stat
   const event = (value: WireObject): string => `data: ${JSON.stringify(value)}\n\n`;
   if (answer.failure !== undefined) return event({ error: answer.failure });
   const chunk = (value: WireObject): string => event({ id: answer.id, object: "chat.completion.chunk", created: answer.created, model: answer.model, ...value });
-  let output = answer.text.length > 0 ? chunk({ choices: [{ index: 0, delta: { role: "assistant", content: answer.text }, finish_reason: null }] }) : "";
+  let output = answer.text.length > 0 ? chunk({ choices: [{ index: 0, delta: { role: "assistant", content: answer.text, ...(answer.cited.length === 0 ? {} : { annotations: answer.cited }) }, finish_reason: null }] }) : "";
   answer.calls.forEach((call, index) => { output += chunk({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index, id: call.id ?? null, type: "function", function: { name: call.name ?? null, arguments: call.arguments } }] }, finish_reason: null }] }); });
   output += chunk({ choices: [{ index: 0, delta: {}, finish_reason: answer.finishReason }] });
   if (withUsage && answer.usage !== undefined) output += chunk({ choices: [], usage: answer.usage });
@@ -309,6 +343,7 @@ export const responsesToChatCompletion = (body: string, asked: WireObject, state
   const answer = collectResponse(body, asked, state);
   if (answer.failure !== undefined) return { error: answer.failure };
   const message: WireObject = { role: "assistant", content: answer.text.length === 0 && answer.calls.length > 0 ? null : answer.text };
+  if (answer.cited.length > 0) message.annotations = [...answer.cited];
   if (answer.calls.length > 0) message.tool_calls = answer.calls.map((call) => ({ id: call.id ?? null, type: "function", function: { name: call.name ?? null, arguments: call.arguments } }));
   return { id: answer.id, object: "chat.completion", created: answer.created, model: answer.model, choices: [{ index: 0, message, finish_reason: answer.finishReason }], ...(answer.usage === undefined ? {} : { usage: answer.usage }) };
 };
@@ -335,6 +370,9 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
   let usage: WireObject | undefined;
   let eventDriven = false;
   const textStarted = new Set<number>();
+  // Where each message's text begins in the Chat answer, which joins every message's text, so its citations land on their span.
+  const textAt = new Map<number, number>();
+  let said = 0;
   // Responses output indexes identify items in the upstream response. Chat
   // tool indexes identify tool calls within its one assistant choice. They are
   // not interchangeable: a reasoning item can occupy output index zero.
@@ -403,6 +441,8 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
     if (name === "response.output_text.delta" && isWireText(payload.delta)) {
       const first = !textStarted.has(index);
       textStarted.add(index);
+      if (!textAt.has(index)) textAt.set(index, said);
+      said += payload.delta.length;
       const delta: WireObject = { content: payload.delta };
       if (first) delta.role = "assistant";
       return Buffer.from(chunk({ index: 0, delta, finish_reason: null }), "utf8");
@@ -430,12 +470,12 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
     }
     if (name === "response.output_item.done" && isWireObject(payload.item)) {
       const item = payload.item;
-      if (item.type === "message" && !textStarted.has(index)) {
-        const text = responseItemText(item);
-        if (text.length > 0) {
-          textStarted.add(index);
-          return Buffer.from(chunk({ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }), "utf8");
-        }
+      if (item.type === "message") {
+        const text = textStarted.has(index) ? "" : responseItemText(item);
+        if (text.length > 0) { textStarted.add(index); textAt.set(index, said); said += text.length; }
+        const cited = itemCitations(item, textAt.get(index) ?? said);
+        const delta: WireObject = { ...(text.length > 0 ? { role: "assistant", content: text } : {}), ...(cited.length > 0 ? { annotations: cited } : {}) };
+        if (Object.keys(delta).length > 0) return Buffer.from(chunk({ index: 0, delta, finish_reason: null }), "utf8");
       }
       if (item.type === "function_call") {
         const call = callFor(index);

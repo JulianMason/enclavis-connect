@@ -51,6 +51,7 @@ const quietFailure = (inner: ModelStreamRewriter): ModelStreamRewriter => {
     finish: () => pass(inner.finish()),
     done: () => inner.done(),
     succeeded: () => inner.succeeded(),
+    failure: () => inner.failure?.(),
   };
 };
 
@@ -115,8 +116,10 @@ const answerStreaming = async (c: TranslatedCallV1): Promise<ModelPhysicalResult
   }
   // A stream that failed before any output went out is a refusal, as the buffered call reads it.
   if (!relayed.outputStarted && (relayed.failure !== undefined || rewrite.done() && !rewrite.succeeded())) {
-    const failure = responseFailureOf(relayed.failure);
-    if (c.plan.upstream.showsFailure) c.observeFailure(failure);
+    // Connect's own words for the failure, when it wrote them, are shown as a provider's would be.
+    const own = rewrite.failure?.();
+    const failure = own ?? responseFailureOf(relayed.failure);
+    if (c.plan.upstream.showsFailure || own !== undefined) c.observeFailure(failure);
     return refusedBeforeOutput(c, failure, facts);
   }
   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: facts.providerRequestId, usage: facts.usage };

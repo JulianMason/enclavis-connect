@@ -6,6 +6,37 @@ import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, par
 export class DialectRefusal extends Error {}
 
 /**
+ * A hosted web search as Chat's web_search_options. Chat has no field for the sites a search keeps to
+ * or leaves out, so they ride along under Connect's own names for each upstream to carry or refuse.
+ */
+export const searchOptions = (location: WireValue | undefined, allowed: WireValue | undefined, blocked: WireValue | undefined, size?: WireValue): WireObject => {
+  const options: WireObject = {};
+  if (isWireObject(location)) { const { type: _type, ...approximate } = location; options.user_location = { type: "approximate", approximate }; }
+  if (isWireArray(allowed) && allowed.length > 0) options.allowed_domains = allowed;
+  if (isWireArray(blocked) && blocked.length > 0) options.blocked_domains = blocked;
+  if (isWireText(size)) options.search_context_size = size;
+  return options;
+};
+
+/** A Chat url citation as each client dialect's encoder reads it: the span of the answer it cites, in UTF-16 units. */
+export interface ChatCitation { readonly url: string; readonly title: string; readonly start: number; readonly end: number; readonly quote?: string }
+export const chatCitations = (value: WireValue | undefined): ChatCitation[] => (isWireArray(value) ? value : []).flatMap((note) => {
+  const cited = isWireObject(note) && note.type === "url_citation" && isWireObject(note.url_citation) ? note.url_citation : undefined;
+  if (cited === undefined || !isWireText(cited.url)) return [];
+  const start = isWireNumber(cited.start_index) ? cited.start_index : 0;
+  return [{ url: cited.url, title: isWireText(cited.title) ? cited.title : "", start, end: isWireNumber(cited.end_index) ? cited.end_index : start, ...(isWireText(cited.content) ? { quote: cited.content } : {}) }];
+});
+/** A cited span of the answer as Chat writes it. */
+export const chatCitation = (url: string, title: string, start: number, end: number, quote?: string): WireObject =>
+  ({ type: "url_citation", url_citation: { url, title, start_index: start, end_index: end, ...(quote === undefined ? {} : { content: quote }) } });
+
+/** The words a Chat error event states, bounded, or the default when it states none. */
+const chatErrorText = (payload: WireObject | undefined, fallback: string): string => {
+  const error = isWireObject(payload?.error) ? payload.error : undefined;
+  return isWireText(error?.message) && error.message.length > 0 ? error.message.slice(0, 512) : fallback;
+};
+
+/**
  * Whether this approved provider needs the explicit Chat Completions seam.
  *
  * OpenCode's ordinary endpoint exposes Chat Completions, so it needs the seam
@@ -265,6 +296,8 @@ export interface ModelStreamRewriter {
   done(): boolean;
   /** True only when the upstream ended with a non-error terminal event. */
   succeeded(): boolean;
+  /** Connect's own words for why the answer failed, when it wrote them. */
+  failure?(): ModelConversionFailure | undefined;
 }
 
 export interface ModelConversionState {
@@ -282,7 +315,7 @@ export interface ModelConversionFailure {
 }
 
 /** Where a rewriter stands: `finished` once it wrote its last event, `succeeded` when that event ended the answer well. */
-export interface RewriterState { finished: boolean; succeeded: boolean }
+export interface RewriterState { finished: boolean; succeeded: boolean; failure?: ModelConversionFailure }
 
 /** A rewriter from two steps: `process` answers each event as it comes, `end` answers a stream that stopped before its terminal. */
 export const eventRewriter = (state: RewriterState, process: (event: IncrementalModelEventV1) => string, end: () => string): ModelStreamRewriter => {
@@ -295,6 +328,7 @@ export const eventRewriter = (state: RewriterState, process: (event: Incremental
     finish: () => { parser.finish(); if (!state.finished) output += end(); return take(); },
     done: () => state.finished,
     succeeded: () => state.succeeded,
+    failure: () => state.failure,
   };
 };
 
@@ -309,6 +343,7 @@ export const composeRewriters = (first: ModelStreamRewriter, second: ModelStream
     finish: () => { const head = through(first.finish()); parser.finish(); return Buffer.concat([head, ...output.splice(0), second.finish()]); },
     done: () => second.done(),
     succeeded: () => first.succeeded() && second.succeeded(),
+    failure: () => first.failure?.() ?? second.failure?.(),
   };
 };
 
@@ -318,7 +353,7 @@ export const rewriteWhole = (rewriter: ModelStreamRewriter, body: string): strin
 const chatIndex = (value: WireValue | undefined): number => isWireNumber(value) && Number.isInteger(value) && value >= 0 ? value : 0;
 
 /** Convert the interoperable Anthropic Messages subset Claude Code sends into Chat Completions. */
-export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMarks = false, keepSearch = false): WireObject => {
+export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMarks = false): WireObject => {
   const messages: WireValue[] = [];
   // A cache mark rides on the Chat part made from its block; where Chat has no part for the block, the mark goes.
   const marked = (part: WireObject, block: WireObject): WireObject => keepCacheMarks && block.cache_control !== undefined ? { ...part, cache_control: block.cache_control } : part;
@@ -378,8 +413,8 @@ export const messagesToChat = (asked: WireObject, keepTopK = false, keepCacheMar
   if (isWireArray(asked.tools)) converted.tools = asked.tools.flatMap((value) => {
     if (!isWireObject(value)) throw new Error("invalid Anthropic tool declaration");
     const tool = value;
-    // Anthropic's web search becomes Chat's, for an upstream that runs a search of its own.
-    if (keepSearch && isWireText(tool.type) && tool.type.startsWith("web_search_")) { converted.web_search_options = {}; return []; }
+    // Anthropic's web search becomes Chat's; each upstream carries it or refuses it. Chat has no field for max_uses.
+    if (isWireText(tool.type) && tool.type.startsWith("web_search_")) { converted.web_search_options = searchOptions(tool.user_location, tool.allowed_domains, tool.blocked_domains); return []; }
     if (tool.type !== undefined) throw new DialectRefusal(`the Anthropic tool ${String(tool.name ?? tool.type).slice(0, 80)}, which only Anthropic runs`);
     if (!isWireText(tool.name)) throw new Error("Anthropic tool declaration has no name");
     const functionValue: WireObject = { name: tool.name, parameters: tool.input_schema ?? { type: "object", properties: {} } };
@@ -420,6 +455,7 @@ export const createChatToMessagesStreamRewriter = (asked: WireObject): ModelStre
   let index = -1;
   let open: string | undefined;
   let stop = "end_turn";
+  const said = new Map<number, string>();
   // The message starts with its first block, so a stream that fails before it says anything writes only the error.
   const begin = (): string => {
     if (started) return "";
@@ -450,7 +486,7 @@ export const createChatToMessagesStreamRewriter = (asked: WireObject): ModelStre
     if (state.finished || source.kind === "comment") return "";
     if (source.kind === "malformed") return fail("the upstream sent an event that is not JSON");
     if (source.kind === "terminal") return complete();
-    if (source.event === "error" || isWireObject(source.payload.error)) return fail("the upstream returned an error event");
+    if (source.event === "error" || isWireObject(source.payload.error)) return fail(chatErrorText(source.payload, "the upstream returned an error event"));
     const chunk = source.payload;
     first ??= chunk.id;
     let output = "";
@@ -463,7 +499,15 @@ export const createChatToMessagesStreamRewriter = (asked: WireObject): ModelStre
       const reasoning = delta.reasoning_content ?? delta.reasoning;
       // Chat gives no signature for its reasoning, so the block carries an empty one.
       if (choiceIndex === 0 && isWireText(reasoning) && reasoning.length > 0) output += into("thinking", { type: "thinking", thinking: "", signature: "" }) + event("content_block_delta", { index, delta: { type: "thinking_delta", thinking: reasoning } });
-      if (isWireText(delta.content) && delta.content.length > 0) output += into(`text:${choiceIndex}`, { type: "text", text: "" }) + event("content_block_delta", { index, delta: { type: "text_delta", text: delta.content } });
+      if (isWireText(delta.content) && delta.content.length > 0) {
+        said.set(choiceIndex, (said.get(choiceIndex) ?? "") + delta.content);
+        output += into(`text:${choiceIndex}`, { type: "text", text: "" }) + event("content_block_delta", { index, delta: { type: "text_delta", text: delta.content } });
+      }
+      // A citation goes on the text block it came after. Connect has no index to the search behind it, so encrypted_index is empty.
+      for (const cited of chatCitations(delta.annotations)) {
+        const cited_text = (cited.quote ?? (said.get(choiceIndex) ?? "").slice(cited.start, cited.end)).slice(0, 150);
+        output += into(`text:${choiceIndex}`, { type: "text", text: "" }) + event("content_block_delta", { index, delta: { type: "citations_delta", citation: { type: "web_search_result_location", url: cited.url, title: cited.title, cited_text, encrypted_index: "" } } });
+      }
       for (const candidate of isWireArray(delta.tool_calls) ? delta.tool_calls : []) {
         if (!isWireObject(candidate)) continue;
         const key = `call:${choiceIndex}:${chatIndex(candidate.index)}`;
@@ -523,6 +567,7 @@ export const chatToMessage = (body: string, asked: WireObject): WireObject => {
       if (block === undefined) continue;
       const delta = event.payload.delta;
       if (block.type === "text" && isWireText(delta.text)) block.text = `${isWireText(block.text) ? block.text : ""}${delta.text}`;
+      if (block.type === "text" && isWireObject(delta.citation)) block.citations = [...(isWireArray(block.citations) ? block.citations : []), delta.citation];
       if (block.type === "thinking" && isWireText(delta.thinking)) block.thinking = `${isWireText(block.thinking) ? block.thinking : ""}${delta.thinking}`;
       if (block.type === "tool_use" && isWireText(delta.partial_json)) partialInputs.set(index, `${partialInputs.get(index) ?? ""}${delta.partial_json}`);
     }
@@ -567,7 +612,7 @@ export const createChatToResponsesStreamRewriter = (asked: WireObject, conversio
   const event = (type: string, value: WireObject): string => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: ++sequence, ...value })}\n\n`;
   let base: WireObject | undefined;
   let id = "";
-  const items: Array<{ readonly kind: "reasoning" | "message" | "function_call"; readonly item: WireObject; text: string }> = [];
+  const items: Array<{ readonly kind: "reasoning" | "message" | "function_call"; readonly item: WireObject; text: string; readonly cited: WireObject[] }> = [];
   const slots = new Map<string, number>();
   // Chat completions may stream several function calls in one delta, and its
   // tool index belongs to a choice. A call is keyed by both, so two calls at
@@ -599,7 +644,7 @@ export const createChatToResponsesStreamRewriter = (asked: WireObject, conversio
   const add = (slot: string, kind: "reasoning" | "message" | "function_call", item: WireObject): string => {
     const announcement = begin();
     slots.set(slot, items.length);
-    items.push({ kind, item, text: "" });
+    items.push({ kind, item, text: "", cited: [] });
     const at = { output_index: items.length - 1, item_id: item.id };
     return announcement + event("response.output_item.added", { output_index: at.output_index, item })
       + (kind === "reasoning" ? event("response.reasoning_summary_part.added", { ...at, summary_index: 0, part: { type: "summary_text", text: "" } })
@@ -614,15 +659,21 @@ export const createChatToResponsesStreamRewriter = (asked: WireObject, conversio
       : held.kind === "message" ? event("response.output_text.delta", { ...at, content_index: 0, delta })
         : event("response.function_call_arguments.delta", { ...at, call_id: held.item.call_id, delta });
   };
-  const text = (choiceIndex: number, delta: string): string => {
-    const slot = `text:${choiceIndex}`;
-    const opened = slots.has(slot) ? "" : add(slot, "message", { id: choiceIndex === 0 ? `msg_${id}` : `msg_${id}_${choiceIndex}`, type: "message", role: "assistant", status: "in_progress", content: [] });
-    return opened + append(slot, delta);
+  const message = (choiceIndex: number): string => slots.has(`text:${choiceIndex}`) ? ""
+    : add(`text:${choiceIndex}`, "message", { id: choiceIndex === 0 ? `msg_${id}` : `msg_${id}_${choiceIndex}`, type: "message", role: "assistant", status: "in_progress", content: [] });
+  const text = (choiceIndex: number, delta: string): string => message(choiceIndex) + append(`text:${choiceIndex}`, delta);
+  const cite = (choiceIndex: number, cited: ChatCitation): string => {
+    const opened = message(choiceIndex);
+    const index = slots.get(`text:${choiceIndex}`)!;
+    const held = items[index]!;
+    const annotation = { type: "url_citation", start_index: cited.start, end_index: cited.end, url: cited.url, title: cited.title };
+    held.cited.push(annotation);
+    return opened + event("response.output_text.annotation.added", { output_index: index, item_id: held.item.id, content_index: 0, annotation_index: held.cited.length - 1, annotation });
   };
   const complete = (): string => {
     if ([...calls.values()].some((call) => !call.opened)) return fail("invalid_tool_call", "the compatible upstream returned an incomplete tool call", true);
     let output = begin() + (items.length === 0 ? text(0, "") : "");
-    const done = items.map(({ kind, item, text: whole }, index): WireObject => {
+    const done = items.map(({ kind, item, text: whole, cited }, index): WireObject => {
       const at = { output_index: index, item_id: item.id };
       if (kind === "reasoning") {
         const part = { type: "summary_text", text: whole };
@@ -631,7 +682,7 @@ export const createChatToResponsesStreamRewriter = (asked: WireObject, conversio
         return finished;
       }
       if (kind === "message") {
-        const part = { type: "output_text", text: whole, annotations: [] };
+        const part = { type: "output_text", text: whole, annotations: cited };
         const finished = { ...item, status: "completed", content: [part] };
         output += event("response.output_text.done", { ...at, content_index: 0, text: whole }) + event("response.content_part.done", { ...at, content_index: 0, part }) + event("response.output_item.done", { output_index: index, item: finished });
         return finished;
@@ -649,7 +700,7 @@ export const createChatToResponsesStreamRewriter = (asked: WireObject, conversio
     if (state.finished || source.kind === "comment") return "";
     if (source.kind === "malformed") return fail("upstream_stream_error", "the upstream sent an event that is not JSON", false);
     if (source.kind === "terminal") return complete();
-    if (source.event === "error" || isWireObject(source.payload.error)) return fail("upstream_stream_error", "the upstream returned an error event", false);
+    if (source.event === "error" || isWireObject(source.payload.error)) return fail("upstream_stream_error", chatErrorText(source.payload, "the upstream returned an error event"), false);
     const chunk = source.payload;
     identify(chunk);
     let output = "";
@@ -662,6 +713,7 @@ export const createChatToResponsesStreamRewriter = (asked: WireObject, conversio
       // A Chat provider's reasoning is a Responses reasoning item with the text as its summary.
       if (choiceIndex === 0 && isWireText(reasoning) && reasoning.length > 0) output += (slots.has("reasoning") ? "" : add("reasoning", "reasoning", { id: `rs_${id}`, type: "reasoning", summary: [] })) + append("reasoning", reasoning);
       if (isWireText(delta.content) && delta.content.length > 0) output += text(choiceIndex, delta.content);
+      for (const cited of chatCitations(delta.annotations)) output += cite(choiceIndex, cited);
       for (const candidate of isWireArray(delta.tool_calls) ? delta.tool_calls : []) {
         if (!isWireObject(candidate)) continue;
         const key = `call:${choiceIndex}:${chatIndex(candidate.index)}`;

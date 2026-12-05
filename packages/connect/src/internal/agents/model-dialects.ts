@@ -4,6 +4,8 @@ import {
   anthropicToChatCompletion,
   chatToAnthropic,
   createAnthropicToChatStreamRewriter,
+  pausedAnswer,
+  pausedTurn,
   speaksMessagesOnly,
   translatedToMessages,
 } from "./anthropic-native.js";
@@ -30,11 +32,13 @@ import {
   chatToResponse,
   createChatToMessagesStreamRewriter,
   createChatToResponsesStreamRewriter,
+  DialectRefusal,
   hasAdditionalTools,
   lowerOllamaAdditionalTools,
   messagesToChat,
   needsChatCompatibility,
   responsesToChat,
+  searchOptions,
   type ModelConversionFailure,
   type ModelConversionState,
   type ModelStreamRewriter,
@@ -246,21 +250,53 @@ const geminiThinking = (request: WireObject, model: WireValue | undefined, effor
   return { ...request, generationConfig: { ...(isWireObject(request.generationConfig) ? request.generationConfig : {}), thinkingConfig } };
 };
 
-/** OpenAI's reasoning models take reasoning_effort as asked; OpenRouter takes it as reasoning.effort; other Chat upstreams are not known to take it. */
-const chatEffort = (request: WireObject, call: RequestCallV1): WireObject => {
-  if (request.reasoning_effort === undefined) return request;
-  const { reasoning_effort: effort, ...rest } = request;
-  const host = hostOf(call.endpoint);
-  if (host === "api.openai.com" && /^(o\d|gpt-5)/.test(String(request.model))) return request;
-  return host === "openrouter.ai" ? { ...rest, reasoning: { effort } } : rest;
+/**
+ * The efforts Google's OpenAI compatible Chat endpoints take in reasoning_effort for a Gemini model. Gemini API's
+ * compatibility page takes the model's thinking levels, and none on Gemini 2.5 but its Pro; Vertex AI's OpenAI page
+ * takes minimal to high.
+ */
+const googleChatEfforts = (model: string, vertex: boolean): readonly string[] => {
+  const id = model.replace(/^(models|google)\//, "");
+  const levels = geminiLevels.find(([prefix]) => id.startsWith(prefix))?.[1];
+  if (levels !== undefined) return vertex ? levels.filter((level) => level !== "xhigh") : levels;
+  if (vertex || !id.startsWith("gemini-2.5-")) return ["low", "medium", "high"];
+  return id.startsWith("gemini-2.5-pro") ? ["minimal", "low", "medium", "high"] : ["none", "minimal", "low", "medium", "high"];
 };
 
-/** Upstreams that run a hosted web search for Chat's web_search_options. */
-const searchesFor = (upstream: ModelDialectV1 | undefined): boolean => upstream === messages || upstream === gemini;
+/**
+ * Effort and web search as each Chat upstream's docs name them. OpenAI's reasoning models take reasoning_effort as
+ * asked; Google's endpoints at a level the model takes; OpenRouter as reasoning.effort. Other Chat upstreams are not
+ * known to take it. Web search goes as OpenRouter's server tool, as Vertex AI's web_search_options with no
+ * sub-options, or as asked to OpenAI; another Chat upstream runs no search, so the request is refused.
+ */
+const chatFromChat = (request: WireObject, call: RequestCallV1): WireObject => {
+  const { reasoning_effort: effort, web_search_options: search, ...rest } = request;
+  const host = hostOf(call.endpoint);
+  const vertex = /(^|-)aiplatform\.googleapis\.com$/.test(host);
+  const model = String(request.model);
+  const level = effort === undefined ? undefined
+    : host === "api.openai.com" && /^(o\d|gpt-5)/.test(model) ? { reasoning_effort: effort }
+      : vertex || host === "generativelanguage.googleapis.com" ? { reasoning_effort: nearest(effort, googleChatEfforts(model, vertex)) }
+        : host === "openrouter.ai" ? { reasoning: { effort } } : {};
+  const searched = (): WireObject => {
+    if (!isWireObject(search)) return {};
+    if (host === "openrouter.ai") {
+      const { user_location: place, blocked_domains: excluded_domains, ...parameters } = search;
+      const where = isWireObject(place) && isWireObject(place.approximate) ? { user_location: { type: "approximate", ...place.approximate } } : {};
+      return { tools: [...(isWireArray(rest.tools) ? rest.tools : []), { type: "openrouter:web_search", parameters: { ...parameters, ...where, ...(excluded_domains === undefined ? {} : { excluded_domains }) } }] };
+    }
+    if (vertex && Object.keys(search).length === 0) return { web_search_options: {} };
+    if (vertex) throw new DialectRefusal("a web search with a place, sites or a context size, which Vertex AI's search takes without");
+    if (host === "api.openai.com" && search.allowed_domains === undefined && search.blocked_domains === undefined) return { web_search_options: search };
+    if (host === "api.openai.com") throw new DialectRefusal("a web search limited to chosen sites, which OpenAI's Chat search has no field for");
+    throw new DialectRefusal("a request to search the web, which this provider's Chat API does not run");
+  };
+  return { ...rest, ...level, ...searched() };
+};
 
 const chat: ModelDialectV1 = {
   toChat: (request) => request,
-  fromChat: chatEffort,
+  fromChat: chatFromChat,
   decoder: () => undefined,
   encoder: () => undefined,
   decodeWhole: (body) => ({ kind: "chat", sse: body }),
@@ -282,7 +318,7 @@ const messages: ModelDialectV1 = {
     const config = isWireObject(request.output_config) ? request.output_config : {};
     const thinking = isWireObject(request.thinking) ? request.thinking : {};
     const effort = isWireText(config.effort) ? config.effort : thinking.type === "enabled" ? budgetEffort(thinking.budget_tokens) : undefined;
-    return withEffort(messagesToChat(request, upstream?.takesTopK, upstream === chat && call?.cacheMarks === true, searchesFor(upstream)), effort);
+    return withEffort(messagesToChat(request, upstream?.takesTopK, upstream === chat && call?.cacheMarks === true), effort);
   },
   fromChat: (request, call) => {
     const anthropic = chatToAnthropic(request, call.longCache);
@@ -292,7 +328,7 @@ const messages: ModelDialectV1 = {
   },
   decoder: (call) => createAnthropicToChatStreamRewriter(call.model, call.withUsage),
   encoder: (call) => createChatToMessagesStreamRewriter(call.asked),
-  decodeWhole: (body, call) => wholeFromChat(anthropicToChatCompletion(body, call.model), call),
+  decodeWhole: (body, call) => pausedAnswer(body) ? { kind: "rejected", failure: pausedTurn } : wholeFromChat(anthropicToChatCompletion(body, call.model), call),
   encodeWhole: (whole, call) => answerFrom(chatToMessage(whole.sse, call.asked)),
   upstreamPath: () => "/messages",
   search: () => "",
@@ -309,12 +345,14 @@ const messages: ModelDialectV1 = {
 };
 
 const responses: ModelDialectV1 = {
-  toChat: (request, upstream) => {
+  toChat: (request) => {
     const asChat = responsesToChat(request);
     const effort = isWireObject(request.reasoning) && isWireText(request.reasoning.effort) ? request.reasoning.effort : undefined;
-    // Responses' hosted web search becomes Chat's for an upstream that runs one; a Chat upstream goes without, as before.
-    const search = isWireArray(request.tools) && request.tools.some((tool) => isWireObject(tool) && isWireText(tool.type) && tool.type.startsWith("web_search"));
-    return withEffort(search && searchesFor(upstream) ? { ...asChat, web_search_options: {} } : asChat, effort);
+    // Responses' hosted web search becomes Chat's; each upstream carries it or refuses it.
+    const search = isWireArray(request.tools) ? request.tools.find((tool) => isWireObject(tool) && isWireText(tool.type) && tool.type.startsWith("web_search")) : undefined;
+    if (!isWireObject(search)) return withEffort(asChat, effort);
+    const filters = isWireObject(search.filters) ? search.filters : {};
+    return withEffort({ ...asChat, web_search_options: searchOptions(search.user_location, filters.allowed_domains, undefined, search.search_context_size) }, effort);
   },
   fromChat: (request, call) => normalizeCodexSubscriptionRequest(chatRequestToResponses(request), call.session),
   decoder: (call) => createResponsesToChatCompletionsStreamRewriter(call.asked, call.withUsage),
@@ -440,15 +478,23 @@ export interface PassthroughV1 {
 /**
  * Thinking Connect wrote from a Chat upstream's reasoning carries no signature, and Anthropic refuses a
  * conversation that sends one back. The text is the model's own scratch work, so it goes, as Anthropic
- * drops a block it cannot read.
+ * drops a block it cannot read. A citation Connect wrote has no encrypted index to a search Anthropic ran,
+ * so it goes too and its text stays.
  */
 const withoutUnsignedThinking = (asked: WireObject): WireObject => {
   if (!isWireArray(asked.messages)) return asked;
   const unsigned = (block: WireValue): boolean => isWireObject(block) && block.type === "thinking" && !(isWireText(block.signature) && block.signature.length > 0);
-  if (!asked.messages.some((turn) => isWireObject(turn) && isWireArray(turn.content) && turn.content.some(unsigned))) return asked;
+  const unindexed = (cited: WireValue): boolean => isWireObject(cited) && cited.type === "web_search_result_location" && !(isWireText(cited.encrypted_index) && cited.encrypted_index.length > 0);
+  const cites = (block: WireValue): boolean => isWireObject(block) && isWireArray(block.citations) && block.citations.some(unindexed);
+  if (!asked.messages.some((turn) => isWireObject(turn) && isWireArray(turn.content) && turn.content.some((block) => unsigned(block) || cites(block)))) return asked;
   return { ...asked, messages: asked.messages.map((turn) => {
     if (!isWireObject(turn) || !isWireArray(turn.content)) return turn;
-    const kept = turn.content.filter((block) => !unsigned(block));
+    const kept = turn.content.filter((block) => !unsigned(block)).map((block) => {
+      if (!isWireObject(block) || !cites(block) || !isWireArray(block.citations)) return block;
+      const { citations, ...rest } = block;
+      const indexed = isWireArray(citations) ? citations.filter((cited) => !unindexed(cited)) : [];
+      return indexed.length === 0 ? rest : { ...rest, citations: indexed };
+    });
     return kept.length === 0 ? turn : { ...turn, content: kept };
   }) };
 };
