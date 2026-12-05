@@ -29,6 +29,7 @@ import { readModelForm, type ModelFormV1 } from "./model-form.js";
 import { createUpstreamForward } from "./model-upstream.js";
 import { answerResponsesSocket } from "./model-endpoint-websocket.js";
 import { answerRealtimeSocket, realtimeBridge } from "./model-endpoint-realtime.js";
+import { answerInteraction } from "./gemini-interactions.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
@@ -172,6 +173,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      const interaction = /^\/v1beta\/interactions\/([^/]+?)(\/cancel)?$/.exec(path);
+      if (interaction !== null) {
+        let id: string;
+        try { id = decodeURIComponent(interaction[1]!); } catch { id = ""; }
+        await answerInteraction({ database, forward, response, method: request.method ?? "", principal, token, id, cancel: interaction[2] !== undefined, search: askedUrl.searchParams });
+        return;
+      }
       const geminiCall = geminiNativeCall(path);
       const upstreamPath = relayedPaths[path] ?? (geminiCall === undefined ? undefined : path);
       if (upstreamPath !== undefined && request.method === "POST") {

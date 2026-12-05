@@ -322,6 +322,8 @@ interface UpstreamCallV1 {
   readonly session?: ModelSessionV1;
   /** A Realtime session: the upstream websocket is handed here once it opens, and its summary is the answer. */
   readonly socket?: RealtimeBridgeV1;
+  /** A read, cancel or delete of something the provider keeps, sent with this method and no body. */
+  readonly method?: "GET" | "POST" | "DELETE";
 }
 
 /** Joins a harness's Realtime websocket to the upstream's, and resolves with the session's summed usage as JSON when either side ends. */

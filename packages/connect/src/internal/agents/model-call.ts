@@ -5,7 +5,7 @@ import { listCatalogueModels, listModelConnections, readModelTargetEligibility }
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
-import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
+import type { AttachmentRow } from "../persistence/attachment-store.js";
 import { availableIn, projectLabel, projectRefusal } from "../persistence/project-store.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
 import { DialectRefusal, takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
@@ -46,6 +46,7 @@ import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { ownEndpoint, withUpstreamModel } from "./model-contract.js";
 import { allowedContentType } from "./egress-guard.js";
 import { modelFormFor, type ModelFormV1 } from "./model-form.js";
+import { callerOf, continuesOthers, madeOn, noteMadeStreamed, noteMadeWhole } from "./gemini-interactions.js";
 
 /**
  * The answer to a call that names a model this caller cannot reach: the name it asked for, and the
@@ -233,10 +234,15 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const stop = new AbortController();
     const halt = (): void => { if (!response.writableEnded) stop.abort(); };
     response.once("close", halt);
-    const attachmentId = principal.kind === "attachment"
-      ? principal.attachmentId
-      : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId)
-        ?? `grant:${principal.agentId ?? "local"}`;
+    const attachmentId = callerOf(database, principal);
+    // An interaction continues only for the caller that made the one before, and on the connection that holds it.
+    const interacting = path === "/v1beta/interactions";
+    if (interacting && continuesOthers(database, principal, asked.previous_interaction_id)) {
+      send(response, 404, failure("No interaction with that id was made by this caller through Connect.", "not_found"));
+      response.off("close", halt);
+      return;
+    }
+    const pinned = interacting ? madeOn(database, principal, asked.previous_interaction_id) : undefined;
     const session = modelSessionFor(request, asked, attachmentId);
     const memory = ownEndpoint(path) !== undefined ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
     const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
@@ -276,7 +282,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         attachmentId,
         attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
         affinityKey: affinityKey ?? session.key,
-        allowsTarget: here,
+        allowsTarget: (target) => here(target) && (pinned === undefined || target.connectionId === pinned),
         transport: (lease, output) => withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
           observedFailure = undefined;
@@ -408,8 +414,9 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               let rewrite = through.rewriter();
               // Only the harness's own request decides this, so a retry or a connection known to refuse the field still hides usage the provider sends unasked; Catalogue still counts it.
               const hideUsage = through.asksStreamUsage && !harnessAsksUsage;
+              const watched = interacting ? noteMadeStreamed(database, principal, targetConnection.connectionId, targetConnection.generation, output) : output;
               const relay = (sent: UpstreamCallV1) =>
-                relayModelAnswer(forward, response, sent, token, principal, stop, rewrite, output, assertDispatchable, hideUsage);
+                relayModelAnswer(forward, response, sent, token, principal, stop, rewrite, watched, assertDispatchable, hideUsage);
               let relayed = await relay(call);
               const retry = relayed.outputStarted ? undefined : withoutStreamUsage(relayed.status, relayed.body);
               if (retry !== undefined) {
@@ -454,6 +461,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             // A provider's own endpoints answer as audio and text as well as JSON, so the answer is kept as it came, up to the answer bound.
             if (ownEndpoint(targetPath) !== undefined) {
+              if (interacting) noteMadeWhole(database, principal, targetConnection.connectionId, targetConnection.generation, answer.body);
               output.emit(answer.media ?? Buffer.from(answer.body, "utf8"), () => true);
               output.finishStream(answer.media !== undefined ? answer.headers["content-type"]!.split(";")[0]!.trim().toLowerCase() : allowedContentType(answer.headers["content-type"]) ?? "text/plain; charset=utf-8");
               witness?.saw(token, "model", model);

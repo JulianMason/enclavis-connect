@@ -82,7 +82,8 @@ const openCodeSessionHeaders = (connection: ModelConnectionRow, session: ModelSe
  * an agent sent for another API does not reach them.
  */
 const upstreamQueryNames = (path: string): readonly string[] =>
-  path === "/messages" || path === "/messages/count_tokens" ? ["beta"] : path.endsWith(":streamGenerateContent") ? ["alt"] : [];
+  path === "/messages" || path === "/messages/count_tokens" ? ["beta"] : path.endsWith(":streamGenerateContent") ? ["alt"]
+    : /^\/interactions\/[^/]+$/.test(path) ? ["stream", "last_event_id"] : [];
 
 /**
  * The upstream call address. The endpoint the owner approved is never
@@ -232,10 +233,10 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       const outboundBase = {
         url: realtime === undefined ? upstreamUrl(connection.endpoint, sent?.path ?? call.path, call.search) : `${upstreamUrl(connection.endpoint, call.path, "")}?model=${encodeURIComponent(String((JSON.parse(call.body) as { model?: unknown }).model))}`,
         ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }),
-        method: realtime === undefined ? "POST" as const : "GET" as const,
+        method: realtime === undefined ? call.method ?? "POST" as const : "GET" as const,
         headers: {
           ...(realtime === undefined
-            ? { "content-type": call.form?.type ?? "application/json", accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream" }
+            ? { ...(call.method === undefined ? { "content-type": call.form?.type ?? "application/json" } : {}), accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream" }
             : { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": socketKey }),
           // The owner's rule headers, then the agent's own named headers, go
           // first, so nothing either sets can stand in place of the credential
@@ -270,7 +271,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             }
             : {}),
         },
-        body: realtime !== undefined ? undefined : call.form?.bytes ?? sent?.body ?? ruledBody(connection.rules, call.body, call.path),
+        body: realtime !== undefined || call.method !== undefined ? undefined : call.form?.bytes ?? sent?.body ?? ruledBody(connection.rules, call.body, call.path),
         ...(realtime === undefined ? {} : { upgrade: (socket: Duplex, head: Buffer) => { upgraded = { socket, head }; } }),
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
