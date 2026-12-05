@@ -147,6 +147,13 @@
         "binary": "package/bin/browse",
         "binary_sha256": "dea35f814bdec319860efdfe02e6ca687a069fbdbb212c3ccef1a129c95db8a0"
       },
+      "windows_release_artifact": {
+        "url": "https://anoma.ly/release/browse/files/d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a/opencode-browse-windows-x64-0.1.1.tgz",
+        "sha256": "d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a",
+        "binary": "package/bin/browse.exe",
+        "binary_sha256": "d0013e4364f4f289fb1c1c8eed533d3d3f55d220c055f1504ddf4e1474898e5c",
+        "note": "Pinned for Windows; Browser setup refuses on Windows until it registers the extension the Windows way (docs/platforms/windows.md)."
+      },
       "used_for": [
         "Browser stdio MCP connection fetched at setup and checksum checked",
         "extension pairing link and relay state"

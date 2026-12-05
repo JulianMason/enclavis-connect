@@ -37,7 +37,8 @@ The runner evidence is under Evidence from the runner, below.
 
 - macOS: `~/Library/Application Support/Enclavis Connect`. Linux: the XDG data folder. Windows: `%LOCALAPPDATA%\Enclavis Connect`, or `%USERPROFILE%\AppData\Local\Enclavis Connect` when `LOCALAPPDATA` is not set. `ENCLAVIS_CONNECT_DATA_DIR` still wins.
 - Local, not Roaming, because the folder holds sealed secrets and a database tied to this machine.
-- Windows ignores the 0700 mode. Connect runs `icacls <folder> /inheritance:r /grant:r *<user SID>:(OI)(CI)F` when it creates the folder. The folder stops inheriting from its parent and only the current user has access, passed down to every file in it. The SID comes from `whoami /user`.
+- Windows ignores the 0700 mode. Each time the daemon starts, Connect writes the folder's whole access list as one entry, `D:PAI(A;OICI;FA;;;<user SID>)`, through Windows PowerShell 5.1 (`DirectorySecurity.SetSecurityDescriptorSddlForm` and `Directory.SetAccessControl`). The folder stops inheriting from its parent and only the current user has access, passed down to every file in it. The SID is the process's own, from `WindowsIdentity.GetCurrent()`.
+- The list is written whole on purpose. A process started as administrator creates folders with an extra entry for the Administrators group, and granting the user alone would leave that entry in place. The first runner pass showed exactly that.
 - The checks that refuse a data folder inside a shared or system folder also refuse `AppData`, `AppData\Local` and `AppData\Roaming` themselves.
 
 ### Secrets
@@ -48,7 +49,7 @@ Windows uses the same AES-256-GCM file store, but the key is sealed with DPAPI f
 
 - The key file is `credential-key.dpapi`. It holds 32 random bytes sealed with `ProtectedData.Protect` in `CurrentUser` scope, with the extra entropy `Enclavis Connect credential key v1`.
 - Only the same Windows user, signed in on the same machine, can unseal it. Another user, or a copy of the file on another machine, gets an error and Connect refuses to start its store.
-- Connect calls DPAPI through the Windows PowerShell 5.1 that ships in System32. The script is fixed and the bytes go in on standard input, so no data is ever part of a command line. No new dependency is added. The key is unsealed once per process and kept in memory.
+- Connect calls DPAPI through the Windows PowerShell 5.1 that ships in System32, started without any `PSModulePath` it inherited, since one from PowerShell 7 points 5.1 at modules it cannot load. The script is fixed and the bytes go in on standard input, so no data is ever part of a command line. No new dependency is added. The key is unsealed once per process and kept in memory.
 - The mode bit check that refuses a key file others can read is skipped on Windows. Connect checks only that the path is a file. The folder's access list is the boundary.
 
 ### File permission checks
@@ -78,6 +79,8 @@ macOS uses a LaunchAgent. Linux uses a systemd user service. On Windows:
 - `service stop`, `restart`, `status` and `uninstall` do what they say. `uninstall` keeps the data. `service unit` prints the Run key value without writing it.
 - A Scheduled Task would also work but needs more moving parts. A Windows Service runs as a service account, not as the user, so DPAPI CurrentUser would not apply. Neither is used.
 
+`connectd lifecycle` drives the macOS LaunchAgent. On Windows it refuses and names the `service` commands instead.
+
 Known gaps: the short starter process at sign in can flash a console window for a moment, and a custom `ENCLAVIS_CONNECT_DATA_DIR` is not written into the Run key value.
 
 ### Approvals
@@ -103,6 +106,10 @@ There is no Connect window on Windows yet. The daemon runs headless, so window o
 ### Line endings
 
 Connect reads and writes LF. The repo's `.gitattributes` sets `* text=auto eol=lf`, so Git on Windows checks text out with LF too and pinned source digests match. The `.cmd` shims the packager writes use CRLF, which `cmd.exe` needs.
+
+### Links in place of Connect's own files
+
+On macOS and Linux Connect opens the file that records its agent address with `O_NOFOLLOW`. Windows has no such flag, so Connect checks for a link first and treats a linked record as lost. The data folder admits only the current user, so nobody else can swap the file in between.
 
 ### Folder flush
 
@@ -149,7 +156,14 @@ Each skip is `it.skipIf(process.platform === "win32")` with the reason in the te
 | Process: the install script's zsh gate | macOS install script. |
 | Process: "allows one owner" | POSIX mode bits and SIGTERM. `scripts/headless-smoke.mjs` proves one owner on Windows. |
 | Bounded IO: real signal handlers and "settles a real signal" | A child signals the test process, and on Windows that ends it. |
-| Bounded IO: scope deadline wrapper and TERM resistant descendant | POSIX process groups. |
+| Bounded IO: SIGKILL escalation, scope cancellation into a child, separately grouped descendants, the Chrome observer shutdown | A child that catches SIGTERM, and on Windows SIGTERM ends a process at once. |
+| Bounded IO: scope deadline wrapper, TERM resistant descendant, the owned group ended once | POSIX process groups. |
+| Codex "does not attach merely because Codex listed the MCP tool" | The stand in Codex is a shell script. |
+| Agent endpoint "gives the address back when it cannot write down where it is serving" | Makes the folder read only with POSIX mode bits. |
+
+These helpers end child processes only in the Mac package sandbox, which Connect does not start on Windows. On Windows Connect ends the child it started, not that child's own children. A Job Object would close that gap when Windows needs it.
+
+Windows also gets `testTimeout` and `hookTimeout` of 30 seconds in `vitest.config.ts`, because the first owner database and the first sealed key in each test file start Windows PowerShell, which takes seconds on a cold runner. No other platform changes.
 
 ## The workflow
 

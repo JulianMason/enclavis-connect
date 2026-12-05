@@ -17,9 +17,13 @@ Write-Host "Data folder $Data"
 $folder = Get-Acl $Data
 Write-Host "  inheritance from the parent blocked: $($folder.AreAccessRulesProtected)"
 foreach ($rule in $folder.Access) { Write-Host "  $($rule.AccessControlType) $($rule.IdentityReference): $($rule.FileSystemRights)" }
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$others = @($folder.Access | Where-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value -ne $me })
+if (-not $folder.AreAccessRulesProtected -or $others.Count -gt 0) { Write-Host 'The data folder admits someone other than the current user.'; exit 1 }
 
 $user = 'connectprobe'
-$password = 'Cp!9' + [guid]::NewGuid().ToString('N').Substring(0, 20)
+# net user asks a yes or no question for passwords over 14 characters, so this one is 14.
+$password = 'Cp!9' + [guid]::NewGuid().ToString('N').Substring(0, 10)
 $shared = Join-Path $env:SystemDrive 'connect-probe'
 New-Item -ItemType Directory -Force $shared | Out-Null
 & icacls.exe $shared /grant '*S-1-1-0:(OI)(CI)M' /q | Out-Null
@@ -36,6 +40,7 @@ foreach ($direction in 'InOut', 'Out', 'In') {
 Set-Content $Result $lines
 '@
 & net.exe user $user $password /add | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Host "Second user: Windows would not add the local user $user here. The access lists above are the evidence."; exit 0 }
 try {
   $credential = New-Object System.Management.Automation.PSCredential(".\$user", (ConvertTo-SecureString $password -AsPlainText -Force))
   try {

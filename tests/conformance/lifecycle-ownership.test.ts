@@ -159,7 +159,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")("deregisters owned registration files before refusing foreign removal (macOS LaunchAgent registration files, so not on Windows)", async () => {
+  it.skipIf(process.platform === "win32")("deregisters owned registration files before refusing foreign removal (macOS start at login registration files, so not on Windows)", async () => {
     await withDataDirectory(async (data) => {
       const suffix = "deregister-before-refuse";
       const home = join(data, "home");

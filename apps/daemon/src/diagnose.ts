@@ -2,7 +2,6 @@ import { accessSync, appendFileSync, closeSync, constants as fsConstants, exists
 import { request } from "node:http";
 import { join } from "node:path";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
-import { controlEndpoint } from "../../../packages/connect/src/internal/control/control-client.js";
 
 /**
  * Why the window cannot reach the service, read from launchd, the socket and the logs.
@@ -36,7 +35,7 @@ const modified = (path: string): number => { try { return statSync(path).mtimeMs
 
 type Health = { readonly version: string } | { readonly error: string };
 const health = (socket: string): Promise<Health> => new Promise((resolve) => {
-  const asked = request({ socketPath: controlEndpoint(socket), path: "/v1/health", method: "GET", timeout: 2_000 }, (response) => {
+  const asked = request({ socketPath: socket, path: "/v1/health", method: "GET", timeout: 2_000 }, (response) => {
     let body = ""; response.setEncoding("utf8");
     response.on("data", (chunk: string) => { body += chunk; if (body.length > 4096) asked.destroy(); });
     response.on("end", () => { try { const value = JSON.parse(body) as { version?: unknown }; resolve(typeof value.version === "string" ? { version: value.version } : { error: "invalid" }); } catch { resolve({ error: "invalid" }); } });

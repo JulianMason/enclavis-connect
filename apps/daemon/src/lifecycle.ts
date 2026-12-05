@@ -628,6 +628,7 @@ const settled = <T>(operation: () => Promise<T>): Promise<T> => withLifecycleLoc
 /** The only host lifecycle interface. */
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
+  if (process.platform === "win32") throw new Error("connectd lifecycle runs the macOS LaunchAgent. On Windows use enclavis-connect service install, start, stop or uninstall.");
   const command = args[1] ?? "status";
   if (command === "schedule") await scheduleLifecycleAction(lifecycleAction(args[2] ?? ""));
   else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");

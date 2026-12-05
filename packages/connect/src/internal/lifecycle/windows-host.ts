@@ -46,24 +46,23 @@ export const windowsDriveType = (letter: string): string => {
   return type;
 };
 
-let currentSid: string | undefined;
-/** The security identifier of the user this process runs as. */
-export const currentUserSid = (): string => {
-  if (currentSid !== undefined) return currentSid;
-  const result = spawnSync(join(system32(), "whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
-  const sid = /"(S-1-[0-9-]+)"/.exec(result.stdout ?? "")?.[1];
-  if (sid === undefined) throw new Error("Connect could not read the current Windows user");
-  currentSid = sid;
-  return sid;
-};
-
 /**
- * The Windows form of chmod 0700: the folder stops inheriting from its parent and grants full
- * control to the current user alone, passed down to every file and folder in it.
+ * The Windows form of chmod 0700: the folder's access list becomes one entry, full control for the
+ * current user, passed down to every file and folder in it. It is written whole, so nothing the
+ * creating process or the parent folder put there stays, the Administrators group included.
  */
 export const restrictToCurrentUser = (folder: string): void => {
-  const result = spawnSync(join(system32(), "icacls.exe"), [folder, "/inheritance:r", "/grant:r", `*${currentUserSid()}:(OI)(CI)F`, "/q"], { encoding: "utf8", windowsHide: true, timeout: 30_000 });
-  if (result.error !== undefined || result.status !== 0) throw new Error(`Connect could not limit ${folder} to the current Windows user: ${(result.stdout || result.stderr || "").trim().slice(0, 300)}`);
+  try {
+    runPowerShell([
+      "$ErrorActionPreference = 'Stop'",
+      "$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+      "$access = New-Object System.Security.AccessControl.DirectorySecurity",
+      "$access.SetSecurityDescriptorSddlForm(\"D:PAI(A;OICI;FA;;;$sid)\", [System.Security.AccessControl.AccessControlSections]::Access)",
+      "[IO.Directory]::SetAccessControl($env:CONNECT_FOLDER, $access)",
+    ].join("\n"), "", { CONNECT_FOLDER: folder });
+  } catch (error) {
+    throw new Error(`Connect could not limit ${folder} to the current Windows user: ${(error as Error).message}`);
+  }
 };
 
 const pipePrefix = "\\\\.\\pipe\\";
