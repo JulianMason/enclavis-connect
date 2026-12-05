@@ -6,8 +6,8 @@ import type { ModelConnectionRow } from "../persistence/model-connection-store.j
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import { connectionRuleHeaders, ruledBody, ruledFailure } from "../upstream/model-connection-rules.js";
-import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
-import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
+import { claudeOAuthIdentity, codexUserAgent, vertexClaudeAddress } from "../upstream/model-probe.js";
+import { speaksMessagesOnly, translatedToMessages, vertexClaudeCall } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
 import { openAiOnlyPaths } from "./model-contract.js";
@@ -203,9 +203,14 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     // authority has gone ends then, not when the next byte happens to arrive.
     const watch = setInterval(() => { if (!principal.isCurrent() || (principal.kind === "grant" ? grants.remainingMs(token) : principal.budgetMs) <= 0) { fault = "grant"; stop.abort(); } }, grantWatchMs);
     watch.unref();
+    // Claude on Vertex takes Google's token as a bearer, and the version in the body, not a header.
+    const vertex = connection.wireProfile === "anthropic_api" && vertexClaudeAddress.test(connection.endpoint);
+    let sent: { readonly path: string; readonly body: string } | undefined;
+    try { sent = vertex ? vertexClaudeCall(call.path, ruledBody(connection.rules, call.body, call.path)) : undefined; }
+    catch { throw new EndpointRefusal(400, "The request named no model, so Connect did not send it.", "invalid_request", "not_sent"); }
     try {
       const outboundBase = {
-        url: upstreamUrl(connection.endpoint, call.path, call.search),
+        url: upstreamUrl(connection.endpoint, sent?.path ?? call.path, call.search),
         ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }),
         method: "POST",
         headers: {
@@ -215,9 +220,10 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
           // first, so nothing either sets can stand in place of the credential
           // Connect adds.
           ...connectionRuleHeaders(connection.rules),
-          ...call.carried,
+          ...(vertex ? Object.fromEntries(Object.entries(call.carried).filter(([name]) => name !== "anthropic-version")) : call.carried),
           ...(secret === undefined
             ? {}
+            : vertex ? { authorization: `Bearer ${secret}` }
             : connection.wireProfile === "gemini_api"
               ? { "x-goog-api-key": secret, "x-goog-api-client": "enclavis-connect/0.1" }
               : call.anthropic || connection.wireProfile === "anthropic_api"
@@ -241,7 +247,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             }
             : {}),
         },
-        body: call.form?.bytes ?? ruledBody(connection.rules, call.body, call.path),
+        body: call.form?.bytes ?? sent?.body ?? ruledBody(connection.rules, call.body, call.path),
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.
