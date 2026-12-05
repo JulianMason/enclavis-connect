@@ -865,6 +865,36 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "agentId",
+              "label",
+              "files"
+            ],
+            "properties": {
+              "op": {
+                "const": "executor_import"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "files": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "name": {
+                "type": "string"
+              }
+            }
           }
         ],
         "title": "BuiltToolSourceChangeV1"

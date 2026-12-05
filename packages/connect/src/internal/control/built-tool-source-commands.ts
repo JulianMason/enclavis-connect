@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolProposalRequestV1, BuiltToolSourceChangedV1, BuiltToolSourceChangeV1 } from "../../contracts/built-tool-types.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { githubOrigin, githubProposal, githubUpdate } from "../../catalogue/built-tool-sources.js";
+import { executorProposal } from "../../catalogue/built-tool-executor.js";
 import { folderOf } from "../../catalogue/built-tool-folder.js";
 import { SkillSourceRefusal } from "../../packages/skill-fetch.js";
 import { type WireValue, isWireObject, isWireText } from "../agents/wire-value.js";
@@ -24,6 +25,10 @@ export const parseToolSource = (value: WireValue | undefined): BuiltToolSourceCh
     && (item.path === undefined || text(item.path, 1024)) && (item.ref === undefined || text(item.ref, 256)) && (item.connectionId === undefined || text(item.connectionId, 128)))
     return { op: "github_add", agentId: item.agentId, locator: item.locator, ...(item.path === undefined ? {} : { path: item.path }), ...(item.ref === undefined ? {} : { ref: item.ref }), ...(item.connectionId === undefined ? {} : { connectionId: item.connectionId }) };
   if (item.op === "github_check" && only(item, ["op", "name"]) && toolName(item.name)) return { op: "github_check", name: item.name };
+  const files = item.files;
+  if (item.op === "executor_import" && only(item, ["op", "agentId", "label", "files", "name"]) && text(item.agentId, 64) && text(item.label, 120) && (item.name === undefined || toolName(item.name))
+    && isWireObject(files) && Object.keys(files).length <= 400 && Object.entries(files).every(([path, body]) => path.length <= 200 && isWireText(body)))
+    return { op: "executor_import", agentId: item.agentId, label: item.label, files: files as Record<string, string>, ...(item.name === undefined ? {} : { name: item.name }) };
   return undefined;
 };
 
@@ -39,15 +44,17 @@ export const handleToolSource = async (raw: string, database: DatabaseSync, cred
   if (catalogue?.propose === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
   try {
     const before = change.op === "github_check" ? githubOrigin(database, change.name) : undefined;
-    const agentId = change.op === "github_add" ? change.agentId : before?.proposerAgent;
+    const agentId = change.op === "github_check" ? before?.proposerAgent : change.agentId;
     const attachmentId = agentId === undefined ? undefined : attachedAs(database, agentId);
     if (change.op === "github_check" && before === undefined) return refused("This tool did not come from GitHub.");
     if (attachmentId === undefined) return refused("Choose a harness that is attached. The tool is saved for it.");
-    const token = await gitHubKey(database, credentials, change.op === "github_add" ? change.connectionId : before?.origin.connectionId);
-    const request: BuiltToolProposalRequestV1 | { readonly current: string } | string = change.op === "github_add" ? await githubProposal(database, attachmentId, change, token) : await githubUpdate(database, attachmentId, change.name, token);
+    const imported = change.op === "executor_import" ? await executorProposal(attachmentId, change.files, change.label, change.name) : undefined;
+    if (typeof imported === "string") return refused(imported);
+    const token = change.op === "executor_import" ? undefined : await gitHubKey(database, credentials, change.op === "github_add" ? change.connectionId : before?.origin.connectionId);
+    const request: BuiltToolProposalRequestV1 | { readonly current: string } | string = imported?.request ?? (change.op === "github_add" ? await githubProposal(database, attachmentId, change, token) : await githubUpdate(database, attachmentId, before!.name, token));
     if (typeof request === "string") return refused(request);
     if ("current" in request) return { status: 200, body: JSON.stringify({ schema: "BuiltToolSourceChangedV1", op: change.op, name: before!.name, message: request.current } satisfies BuiltToolSourceChangedV1) };
-    if (change.op === "github_add" && listBuiltTools(database).some((tool) => tool.name === request.name)) return refused("A built tool here has that name. Rename it, or check that tool for an update instead.");
+    if (change.op !== "github_check" && listBuiltTools(database).some((tool) => tool.name === request.name)) return refused(change.op === "executor_import" ? "A built tool here has that name. Bring it in under another name." : "A built tool here has that name. Rename it, or check that tool for an update instead.");
     const saved = await catalogue.propose(request);
     if (saved.status === "refused") return refused(saved.message);
     projectionChanged(database);
@@ -57,7 +64,7 @@ export const handleToolSource = async (raw: string, database: DatabaseSync, cred
     const theirs = against === undefined ? {} : folderOf(against);
     const mine = folderOf(now);
     const changed = against === undefined ? undefined : [...new Set([...Object.keys(mine), ...Object.keys(theirs)])].filter((path) => mine[path] !== theirs[path]).sort();
-    const answer: BuiltToolSourceChangedV1 = { schema: "BuiltToolSourceChangedV1", op: change.op, name: saved.name, version: saved.version, ...(against === undefined ? {} : { against: against.version }), ...(changed === undefined ? {} : { changed }), message: `${now.message ?? "Saved"}. Version ${saved.version} waits for you to read it and make it live.` };
+    const answer: BuiltToolSourceChangedV1 = { schema: "BuiltToolSourceChangedV1", op: change.op, name: saved.name, version: saved.version, ...(against === undefined ? {} : { against: against.version }), ...(changed === undefined ? {} : { changed }), ...(imported === undefined ? {} : { report: imported.report }), message: `${now.message ?? "Saved"}. Version ${saved.version} waits for you to read it and make it live.` };
     return { status: 200, body: JSON.stringify(answer) };
   } catch (error) {
     if (error instanceof SkillSourceRefusal) return refused(error.message);

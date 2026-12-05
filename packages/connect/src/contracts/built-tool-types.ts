@@ -45,7 +45,15 @@ export interface BuiltToolOriginV1 {
 /** The person brings a tool in from somewhere else, or checks its source for an update. Each new version waits for their Make live. */
 export type BuiltToolSourceChangeV1 =
   | { readonly op: "github_add"; readonly agentId: string; readonly locator: string; readonly path?: string; readonly ref?: string; readonly connectionId?: string }
-  | { readonly op: "github_check"; readonly name: string };
+  | { readonly op: "github_check"; readonly name: string }
+  /** An Executor app folder the CLI read: its text files by path, and its folder name. */
+  | { readonly op: "executor_import"; readonly agentId: string; readonly label: string; readonly files: Readonly<Record<string, string>>; readonly name?: string };
+
+/** What an import brought over and what it left, in words for the person. */
+export interface BuiltToolSourceReportV1 {
+  readonly brought: readonly string[];
+  readonly left: readonly string[];
+}
 
 /** What a source change saved: the new version and the one to compare it with, or why nothing changed. */
 export interface BuiltToolSourceChangedV1 {
@@ -56,6 +64,7 @@ export interface BuiltToolSourceChangedV1 {
   /** The version the files view compares with, so the person reads what changed: the live one, else the one before. */
   readonly against?: number;
   readonly changed?: readonly string[];
+  readonly report?: BuiltToolSourceReportV1;
   readonly message: string;
 }
 
