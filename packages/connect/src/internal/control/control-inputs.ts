@@ -10,6 +10,7 @@ import type { PolicyExplanationQueryV1 } from "../../catalogue/policy-explanatio
 import type { RoomWakeChangeV1 } from "../adapters/enclavis/room-wake-project.js";
 import type { WorkspaceOpenInput } from "../host/herdr-workspaces.js";
 import type { HeldRemovalRequestV1 } from "./held-removals.js";
+import type { ProjectChangeV1 } from "./project-commands.js";
 import type { ControlApiChangeV1 } from "./control-api-port.js";
 import type { ProductControlActionV1 } from "./product-control.js";
 import type { CommunityChangeV1, FeedbackNoteV1 } from "../../contracts/hosted-types.js";
@@ -32,6 +33,7 @@ export type ControlInputTypesV1 = {
   "trust.change commit": TrustChangeV1;
   "memory.read query": Fields<"memory_read">;
   "memory.change commit": MemoryChangeV1;
+  "projects.change commit": ProjectChangeV1;
   "skills.read query": SkillReadQueryV1;
   "skills.change commit": SkillChangeV1;
   "events.change commit": EventHookChangeV1;

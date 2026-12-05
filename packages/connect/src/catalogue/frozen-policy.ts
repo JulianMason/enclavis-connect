@@ -13,9 +13,12 @@ interface FrozenPolicyContextV1 {
   readonly toolkitId?: string;
   readonly toolkitGeneration?: number;
   readonly matchedRuleId?: string;
+  /** The project the caller was started in, by id and by the name it had then. */
+  readonly projectId?: string;
+  readonly projectName?: string;
 }
 
-export interface AttachmentPolicyV1 { readonly action: FrozenPolicyContextV1["action"]; readonly context: string; }
+export interface AttachmentPolicyV1 { readonly action: FrozenPolicyContextV1["action"]; readonly context: string; readonly refusal?: string }
 export const policyContext = (value: Omit<FrozenPolicyContextV1, "policyDigest">): string => {
   const canonical = JSON.stringify(value);
   return JSON.stringify({ ...value, policyDigest: createHash("sha256").update(canonical).digest("hex") } satisfies FrozenPolicyContextV1);
@@ -36,4 +39,8 @@ export const frozenAttachmentBound = (context: string): boolean => {
     const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
     return parsed.schema !== "InvocationPolicyContextV1" || parsed.attachmentBound !== false;
   } catch { return true; }
+};
+/** The project a call began in, so a resumed or held call runs in it again. */
+export const frozenProject = (context: string): string | undefined => {
+  try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.projectId === "string" ? parsed.projectId : undefined; } catch { return undefined; }
 };

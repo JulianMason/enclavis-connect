@@ -24,6 +24,8 @@ export interface ToolCallLogEntryV1 {
   readonly upstreamMs?: number;
   readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered"; readonly via?: "notification" };
   readonly parentInvocationId?: string;
+  /** The project the harness was started in with enclavis-connect run, by the name it had then. */
+  readonly project?: string;
   /** A tool a harness built: the version a run used, or what happened to the tool. */
   readonly builtTool?: { readonly event: BuiltToolEventKindV1; readonly version: number };
   /** A schedule started this call, as the harness it belongs to. */

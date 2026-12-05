@@ -18,7 +18,7 @@ import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-aut
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
-  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number; readonly isCurrent: () => boolean }
+  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number; readonly isCurrent: () => boolean; readonly projectId?: string | undefined }
   | { readonly kind: "token"; readonly agentId: string; readonly tokenId: string; readonly budgetMs: number; readonly isCurrent: () => boolean };
 /**
  * The endpoint an attached agent talks to.

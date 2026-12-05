@@ -11,8 +11,10 @@ import { webhookActivity } from "./webhook-activity.js";
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
   readonly failure_reason: string | null; readonly failure_message: string | null; readonly effect_reason: string | null; readonly continuation_kind: "approval" | "authorization" | null;
-  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null;
+  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null; readonly policy_context: string;
 };
+/** The project a call was made in, by the name it had then, from the call's own ledger row. */
+const projectNamed = (context: string): string | undefined => { try { const name = (JSON.parse(context) as { projectName?: unknown }).projectName; return typeof name === "string" ? name : undefined; } catch { return undefined; } };
 type Address = { readonly schema?: unknown; readonly operationKey?: unknown; readonly connectionId?: unknown; readonly resourceKind?: unknown };
 
 export const toolCallLogDefaultLimit = 50;
@@ -58,7 +60,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   // Stop works at a step, wait or sleep, so only a run that has reached one offers it.
   const stepping = new Set((database.prepare("SELECT DISTINCT invocation_id FROM built_tool_steps").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
   const started = startedByAll(database);
-  const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, (SELECT via FROM approval_answers WHERE approval_answers.invocation_id = invocations.invocation_id) AS answered_via, parent_invocation_id, created_at, updated_at, upstream_ms
+  const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, (SELECT via FROM approval_answers WHERE approval_answers.invocation_id = invocations.invocation_id) AS answered_via, parent_invocation_id, created_at, updated_at, upstream_ms, policy_context
     FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
   const wanted = query.tool?.trim().toLowerCase();
@@ -79,6 +81,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     if (wanted !== undefined && wanted.length > 0 && !referenced && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(label?.toLowerCase().includes(wanted)) && !(code && "run code".includes(wanted))) continue;
     const approval = approvalOf(row);
     const durationMs = duration(row);
+    const project = projectNamed(row.policy_context);
     entries.push({
       invocationId: row.invocation_id,
       occurredAt: row.created_at,
@@ -93,6 +96,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(durationMs === undefined || row.upstream_ms === null ? {} : { upstreamMs: Math.min(row.upstream_ms, durationMs) }),
       ...(approval === undefined ? {} : { approval }),
       ...(row.parent_invocation_id === null ? {} : { parentInvocationId: row.parent_invocation_id }),
+      ...(project === undefined ? {} : { project }),
       ...(started.get(row.invocation_id) === "schedule" ? { scheduled: true as const } : {}),
       ...(started.has(row.invocation_id) ? { startedBy: started.get(row.invocation_id)! } : {}),
       ...(outcome === "running" && connectionId !== undefined && built.has(connectionId) && stepping.has(row.invocation_id) ? { stoppable: true as const } : {}),

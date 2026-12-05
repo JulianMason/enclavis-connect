@@ -6,7 +6,7 @@ import { createAgentImports } from "../agents/agent-imports.js";
 import { createBrowserSetup } from "../browser/browser-setup.js";
 import { createAppUpdater } from "../update/app-updater.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
-import type { Catalogue } from "../../catalogue/index.js";
+import { inProject, type Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createModelDelivery } from "../../catalogue/model-delivery.js";
 import { startScheduleRunner } from "../../catalogue/schedules.js";
@@ -230,7 +230,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     let authorityCatalogue: Catalogue | undefined;
     const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue,
-      connectTool: async (attachmentId, input, budgetMs) => await answerInsideExecute(authorityCatalogue ?? localCatalogue, artifacts, attachmentId, input, budgetMs, async (outcome) => await waitForOwner(database.database, outcome, budgetMs, () => false)) });
+      connectTool: async (attachmentId, input, budgetMs, projectId) => await answerInsideExecute(inProject(authorityCatalogue ?? localCatalogue, projectId), artifacts, attachmentId, input, budgetMs, async (outcome) => await waitForOwner(database.database, outcome, budgetMs, () => false)) });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);

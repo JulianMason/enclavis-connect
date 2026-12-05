@@ -136,6 +136,12 @@
                     "$ref": "#/components/schemas/memory.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/projects.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/projects.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/skills.read.query"
                   },
                   {
@@ -1062,6 +1068,123 @@
         ],
         "title": "MemoryChangeV1"
       },
+      "ProjectChangeV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "name",
+              "folder"
+            ],
+            "properties": {
+              "op": {
+                "const": "add"
+              },
+              "name": {
+                "type": "string"
+              },
+              "folder": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "project",
+              "name"
+            ],
+            "properties": {
+              "op": {
+                "const": "rename"
+              },
+              "project": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "project"
+            ],
+            "properties": {
+              "op": {
+                "const": "remove"
+              },
+              "project": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "kind",
+              "item",
+              "projects"
+            ],
+            "properties": {
+              "op": {
+                "const": "scope"
+              },
+              "kind": {
+                "enum": [
+                  "connection",
+                  "skill",
+                  "built_tool"
+                ]
+              },
+              "item": {
+                "type": "string"
+              },
+              "projects": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "project",
+              "connectionId"
+            ],
+            "properties": {
+              "op": {
+                "const": "choose"
+              },
+              "project": {
+                "type": "string"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "clear": {
+                "type": "boolean"
+              }
+            }
+          }
+        ],
+        "title": "ProjectChangeV1"
+      },
       "SkillReadQueryV1": {
         "type": "object",
         "properties": {
@@ -1288,9 +1411,9 @@
           "op": {
             "enum": [
               "add",
+              "remove",
               "pause",
               "resume",
-              "remove",
               "new_secret"
             ]
           },
@@ -1365,12 +1488,12 @@
           "op": {
             "enum": [
               "create",
+              "remove",
               "make_live",
               "decline",
               "edit",
               "pause",
               "resume",
-              "remove",
               "new_secret",
               "run_now",
               "stop",
@@ -5057,6 +5180,66 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Trust",
         "x-connect-window-only": "For a higher spend limit."
+      },
+      "projects.read.query": {
+        "type": "object",
+        "title": "projects.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "projects.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "ProjectsQueryV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Packages"
+      },
+      "projects.change.commit": {
+        "type": "object",
+        "title": "projects.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "projects.change"
+          },
+          "input": {
+            "$ref": "#/components/schemas/ProjectChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Packages"
       },
       "skills.read.query": {
         "type": "object",
@@ -9379,6 +9562,8 @@
               "trust.change",
               "memory.read",
               "memory.change",
+              "projects.read",
+              "projects.change",
               "skills.read",
               "skills.change",
               "events.read",

@@ -1,7 +1,7 @@
 import { createConnectClient } from "../../client.js";
 import { invokePackagedLifecycle } from "../host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "../../contracts/validation.js";
-import { requestControl, requestGrant, requestAttachmentCredential, requestBrowserTicket } from "../control/control-client.js";
+import { PROJECT_SEAT_ENV, requestControl, requestGrant, requestAttachmentCredential, requestBrowserTicket } from "../control/control-client.js";
 import { AGENT_METADATA } from "../agents/agent-adapter.js";
 import { runAgentCommand } from "./run-command.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../contracts/types.js";
@@ -14,6 +14,7 @@ import { runMcpCommand } from "./mcp-command.js";
 import { runResetCommand } from "./reset-command.js";
 import { runSkillsCommand } from "./skills-command.js";
 import { runReachCommand } from "./reach-command.js";
+import { runProjectsCommand } from "./projects-command.js";
 
 /** The owner command: the npm bin and the app's enclavis-connect both run this, with the words after the command name. */
 export const runOwnerCommand = async (args: readonly string[]): Promise<void> => {
@@ -24,8 +25,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "projects"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
     process.exitCode = 2;
   } else if (command === "relay" || command === "remote" || command === "devices" || command === "sets") {
     process.exitCode = await runReachCommand(command, args.slice(1));
@@ -35,6 +36,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     try { process.exitCode = await runModelLogCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "model log failed"); process.exitCode = 1; }
   } else if (command === "reset") {
     try { process.exitCode = runResetCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "reset failed"); process.exitCode = 1; }
+  } else if (command === "projects") {
+    process.exitCode = await runProjectsCommand(args.slice(1));
   } else if (command === "skills") {
     process.exitCode = await runSkillsCommand(args.slice(1));
   } else if (command === "mcp") {
@@ -51,7 +54,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     const socketPath = args[5] === "--socket" ? args[6] : undefined;
     const format = args.includes("--format") ? args[args.indexOf("--format") + 1] : "raw";
     if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
-    else { try { const value = await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
+    // Started by `enclavis-connect run` inside a project, the harness hands over the seat Connect issued for that run; a seat that ended is refused, so this fails closed.
+    else { try { const seat = process.env[PROJECT_SEAT_ENV]?.startsWith(`${agentId}:`) === true ? process.env[PROJECT_SEAT_ENV]!.slice(agentId.length + 1) : undefined; const value = seat !== undefined && /^[A-Za-z0-9_-]{43}$/.test(seat) ? seat : await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
   } else if (command === "run") {
     await runAgentCommand(args.slice(1));
   } else if (command === "open") {

@@ -21,6 +21,7 @@ import { proposeSchedule } from "./schedules.js";
 import { decodeConductorResourceAddress, decodeConductorSearchQuery, type MutableSearchQueryV1 } from "./catalogue-input.js";
 import { hostedProjection, hostedProjectionReceipt, isHostedProjectionReceipt, parseHostedProjectionReceipt, type ConductorHostedProjectionReceiptV1, type HostedProjectionV1 } from "./hosted-projection.js";
 import { noToolkitPolicyContext, policyContext } from "./frozen-policy.js";
+import { projectLabel } from "../internal/persistence/project-store.js";
 import type { LocalCatalogueOptions } from "./local-owner.js";
 
 /* A code mode program run for the local catalogue. The program is one durable invocation. Each
@@ -47,13 +48,15 @@ export interface ProgramOwner {
   /** Whether a tool only reads, by its source's policy. */
   readonly reads: (address: ResourceAddressV1) => boolean;
   readonly lineage: ProgramLineage;
+  /** The project the program's caller was started in, kept on its ledger row so a resumed program runs there again. */
+  readonly projectId?: string | undefined;
 }
 
 const maximumConductorOutputBytes = maximumInlineBytes;
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
 const loadConductor = (): Promise<ConductorRuntime> => loadConductorRuntime();
 
-export const runProgram = async ({ database, credentials, artifacts, egress, connectTool, catalogue, local, httpGate, checkOnce, reads, lineage }: ProgramOwner, request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
+export const runProgram = async ({ database, credentials, artifacts, egress, connectTool, catalogue, local, httpGate, checkOnce, reads, lineage, projectId }: ProgramOwner, request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
   const code = request.code;
   const codeDigest = typeof code === "string" ? digest(code) : "";
   const invocationId = conductorInvocationName(request, codeDigest);
@@ -63,7 +66,7 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
   const catalogueRevision = currentAuthorityRevision(database);
   const identityRequest = { attachmentId: request.attachmentId, clientRequestId: request.clientRequestId, catalogueRevision };
   if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit. Send a larger file to artifact_create in parts, one part in each program");
-  const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval", attachmentBound: findAttachedById(database, request.attachmentId) !== undefined }) }, new Date().toISOString());
+  const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval", attachmentBound: findAttachedById(database, request.attachmentId) !== undefined, ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }) }) }, new Date().toISOString());
   if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
   const parentStoredOutput = started.status === "replay" ? storedInlineOutput(database, started.outcome) : undefined;
   if (parentStoredOutput?.status === "invalid") return failed(invocationId, "dispatch_failed", "the stored Conductor result is not a canonical JSON receipt");
@@ -196,7 +199,7 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
     propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
     proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),
     // Connect's own tools, for a harness that sees only the code surface. Kept like a read, so a resumed program gets the first answer.
-    ...(connectTool === undefined || !codeSurfaceOn(database, trustPlaceFor(database, request.attachmentId)) ? {} : { tool: async (input: unknown) => readCallback("tool", { schema: "ConductorToolCallbackIdentityV1", call: input ?? null }, () => connectTool(request.attachmentId, input, Math.max(1, deadline - Date.now()))) }),
+    ...(connectTool === undefined || !codeSurfaceOn(database, trustPlaceFor(database, request.attachmentId)) ? {} : { tool: async (input: unknown) => readCallback("tool", { schema: "ConductorToolCallbackIdentityV1", call: input ?? null }, () => connectTool(request.attachmentId, input, Math.max(1, deadline - Date.now()), projectId)) }),
     search: async (input) => {
       const record = asRecord(input);
       const query = decodeConductorSearchQuery(record);

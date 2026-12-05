@@ -54,7 +54,7 @@ const collect = async (owner: Catalogue, query: Omit<SearchQueryV1, "cursor">): 
   }
 };
 
-export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue): Catalogue => {
+export const createFederatedCatalogue = (root: Catalogue, enclavis: Catalogue): Catalogue => {
   let revision = 0; let currentDigest = ""; const revisions = new Map<number, RevisionSet>(); const remoteInvocations = createExpiringMap<true>(openInvocationLifetimeMs, maximumRemoteInvocations);
   const remember = (localRevision: number, enclavisRevision: number): number => {
     const nextDigest = digest(JSON.stringify({ localRevision, enclavisRevision }));
@@ -66,49 +66,55 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
   // last real revision lets a models page and a tools page of one catalogue share a composite.
   const known = { local: 0, enclavis: 0 };
   const revisionOf = (page: SearchPageV1, authority: keyof typeof known): number => page.status === "empty" ? known[authority] : (known[authority] = page.authorityRevision);
-  const ownerForAddress = (address: ResourceAddressV1): Catalogue => address.authorityId === "enclavis" ? enclavis : local;
   const track = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => { remoteInvocations.set(outcome.invocationId, true, outcome.status === "completed" ? settledInvocationLifetimeMs : openInvocationLifetimeMs); return outcome.status === "continuation" ? { ...outcome, authorityId: "enclavis" } : outcome.status === "completed" && outcome.output.kind === "artifact" ? { ...outcome, output: { ...outcome.output, authorityId: "enclavis" } } : outcome; };
   const useRemote = (request: { readonly authorityId?: string; readonly invocationId?: string }): boolean => request.authorityId === "enclavis" || request.invocationId !== undefined && remoteInvocations.has(request.invocationId);
-  return {
-    search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
-      const supplied = query.cursor === undefined ? undefined : decode(query.cursor); const baseQuery = supplied?.query ?? Object.fromEntries(Object.entries(query).filter(([name]) => name !== "cursor"));
-      if (query.cursor !== undefined && supplied === undefined) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
-      const [localPage, remotePage] = await Promise.all([collect(local, baseQuery), collect(enclavis, baseQuery)]);
-      const composite = remember(revisionOf(localPage, "local"), revisionOf(remotePage, "enclavis")); const set = setFor(composite)!;
-      if (supplied !== undefined && (supplied.revision !== composite || supplied.digest !== set.digest)) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: composite };
-      const items = ordered([...localPage.items, ...remotePage.items.map(withPath)]); const offset = supplied?.offset ?? 0; const page = items.slice(offset, offset + Math.min(Math.max(baseQuery.limit ?? pageSize, 1), pageSize)); const nextOffset = offset + page.length; const nextCursor = nextOffset < items.length ? encode({ schema: "FederatedSearchCursorV1", revision: composite, digest: set.digest, offset: nextOffset, query: baseQuery }) : null;
-      if (items.length === 0 && localPage.status === "empty" && remotePage.status === "empty") return { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
-      const degraded = localPage.status === "degraded" || remotePage.status === "degraded";
-      return degraded ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: composite, degradation: localPage.status === "degraded" ? localPage.degradation : remotePage.status === "degraded" ? remotePage.degradation : "partial_catalogue" } : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: composite };
-    },
-    describe: async (address, requestedRevision, attachmentId) => { const set = setFor(requestedRevision); if (set === undefined) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "stale_revision" }; return ownerForAddress(address).describe(address, address.authorityId === "enclavis" ? set.enclavis : set.local, attachmentId); },
-    explainPolicy: async (query) => { const set = setFor(query.catalogueRevision); if (set === undefined) return { schema: "PolicyExplanationV1", status: "failed", agentId: query.agentId, catalogueRevision: query.catalogueRevision, address: query.address, reason: "stale_catalogue", message: "The federated catalogue changed" }; return ownerForAddress(query.address).explainPolicy({ ...query, catalogueRevision: query.address.authorityId === "enclavis" ? set.enclavis : set.local }); },
-    invoke: async (request: InvocationRequestV1, budgetMs?: number) => { const set = setFor(request.catalogueRevision); if (set === undefined) return { schema: "InvocationResultV1", status: "failed", invocationId: digest(JSON.stringify(request)), reason: "stale_address", message: "The federated catalogue changed" }; const outcome = await ownerForAddress(request.address).invoke({ ...request, catalogueRevision: request.address.authorityId === "enclavis" ? set.enclavis : set.local }, budgetMs); return request.address.authorityId === "enclavis" ? track(outcome) : outcome; },
-    execute: (request, budgetMs) => local.execute(request, budgetMs),
-    ...(local.propose === undefined ? {} : { propose: local.propose }),
-    ...(local.proposeSchedule === undefined ? {} : { proposeSchedule: local.proposeSchedule }),
-    ...(local.toolFiles === undefined || local.saveTool === undefined ? {} : { toolFiles: local.toolFiles, saveTool: local.saveTool }),
-    // Found at the local revision now, then named by the composite revision invoke and describe read.
-    // An Enclavis path is found in that authority's own search for this harness, so a listed Enclavis tool is called as search shows it.
-    ...(local.locate === undefined ? {} : { locate: async (target, attachmentId) => {
-      const found = await local.locate!(target, attachmentId);
-      if (found.status === "found") return { ...found, catalogueRevision: remember(found.catalogueRevision, known.enclavis) };
-      if (typeof target !== "string" || !target.startsWith("enclavis.")) return found;
-      const remote = await collect(enclavis, { resourceKind: "tool", attachmentId });
-      const hit = remote.status === "catalogue_changed" ? undefined : remote.items.find((item) => remotePath(item) === target);
-      return hit === undefined ? found : { status: "found", address: hit.address, catalogueRevision: remember(known.local, revisionOf(remote, "enclavis")) };
-    } }),
-    ...(local.toolSkills === undefined ? {} : { toolSkills: local.toolSkills }),
-    ...(local.librarySkills === undefined ? {} : { librarySkills: local.librarySkills }),
-    ...(local.toolScreens === undefined ? {} : { toolScreens: local.toolScreens }),
-    ...(local.screenData === undefined ? {} : { screenData: local.screenData }),
-    ...(local.requests === undefined ? {} : { requests: local.requests }),
-    ...(local.reach === undefined ? {} : { reach: local.reach }),
-    ...(local.events === undefined ? {} : { events: local.events }),
-    resume: async (request: ResumeRequestV1) => useRemote(request) ? track(await enclavis.resume(request)) : local.resume(request),
-    inspect: (request: InvocationInspectRequestV1) => useRemote(request) ? enclavis.inspect(request) : local.inspect(request),
-    cancel: async (request) => { const outcome = useRemote(request) ? await enclavis.cancel(request) : await local.cancel(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },
-    retry: async (request) => { const outcome = useRemote(request) ? await enclavis.retry(request) : await local.retry(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },
-    result: async (invocationId, continuationId, attachmentId) => remoteInvocations.has(invocationId) ? track(await enclavis.result(invocationId, continuationId, attachmentId)) : local.result(invocationId, continuationId, attachmentId),
+  // A project's view shares this revision state; its local side is the local owner's view of that project. Enclavis tools are not kept to projects.
+  const view = (local: Catalogue): Catalogue => {
+    const ownerForAddress = (address: ResourceAddressV1): Catalogue => address.authorityId === "enclavis" ? enclavis : local;
+    return {
+      search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
+        const supplied = query.cursor === undefined ? undefined : decode(query.cursor); const baseQuery = supplied?.query ?? Object.fromEntries(Object.entries(query).filter(([name]) => name !== "cursor"));
+        if (query.cursor !== undefined && supplied === undefined) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
+        const [localPage, remotePage] = await Promise.all([collect(local, baseQuery), collect(enclavis, baseQuery)]);
+        const composite = remember(revisionOf(localPage, "local"), revisionOf(remotePage, "enclavis")); const set = setFor(composite)!;
+        if (supplied !== undefined && (supplied.revision !== composite || supplied.digest !== set.digest)) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: composite };
+        const items = ordered([...localPage.items, ...remotePage.items.map(withPath)]); const offset = supplied?.offset ?? 0; const page = items.slice(offset, offset + Math.min(Math.max(baseQuery.limit ?? pageSize, 1), pageSize)); const nextOffset = offset + page.length; const nextCursor = nextOffset < items.length ? encode({ schema: "FederatedSearchCursorV1", revision: composite, digest: set.digest, offset: nextOffset, query: baseQuery }) : null;
+        if (items.length === 0 && localPage.status === "empty" && remotePage.status === "empty") return { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
+        const degraded = localPage.status === "degraded" || remotePage.status === "degraded";
+        return degraded ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: composite, degradation: localPage.status === "degraded" ? localPage.degradation : remotePage.status === "degraded" ? remotePage.degradation : "partial_catalogue" } : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: composite };
+      },
+      describe: async (address, requestedRevision, attachmentId) => { const set = setFor(requestedRevision); if (set === undefined) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "stale_revision" }; return ownerForAddress(address).describe(address, address.authorityId === "enclavis" ? set.enclavis : set.local, attachmentId); },
+      explainPolicy: async (query) => { const set = setFor(query.catalogueRevision); if (set === undefined) return { schema: "PolicyExplanationV1", status: "failed", agentId: query.agentId, catalogueRevision: query.catalogueRevision, address: query.address, reason: "stale_catalogue", message: "The federated catalogue changed" }; return ownerForAddress(query.address).explainPolicy({ ...query, catalogueRevision: query.address.authorityId === "enclavis" ? set.enclavis : set.local }); },
+      invoke: async (request: InvocationRequestV1, budgetMs?: number) => { const set = setFor(request.catalogueRevision); if (set === undefined) return { schema: "InvocationResultV1", status: "failed", invocationId: digest(JSON.stringify(request)), reason: "stale_address", message: "The federated catalogue changed" }; const outcome = await ownerForAddress(request.address).invoke({ ...request, catalogueRevision: request.address.authorityId === "enclavis" ? set.enclavis : set.local }, budgetMs); return request.address.authorityId === "enclavis" ? track(outcome) : outcome; },
+      execute: (request, budgetMs) => local.execute(request, budgetMs),
+      ...(local.propose === undefined ? {} : { propose: local.propose }),
+      ...(local.proposeSchedule === undefined ? {} : { proposeSchedule: local.proposeSchedule }),
+      ...(local.toolFiles === undefined || local.saveTool === undefined ? {} : { toolFiles: local.toolFiles, saveTool: local.saveTool }),
+      // Found at the local revision now, then named by the composite revision invoke and describe read.
+      // An Enclavis path is found in that authority's own search for this harness, so a listed Enclavis tool is called as search shows it.
+      ...(local.locate === undefined ? {} : { locate: async (target, attachmentId) => {
+        const found = await local.locate!(target, attachmentId);
+        if (found.status === "found") return { ...found, catalogueRevision: remember(found.catalogueRevision, known.enclavis) };
+        if (typeof target !== "string" || !target.startsWith("enclavis.")) return found;
+        const remote = await collect(enclavis, { resourceKind: "tool", attachmentId });
+        const hit = remote.status === "catalogue_changed" ? undefined : remote.items.find((item) => remotePath(item) === target);
+        return hit === undefined ? found : { status: "found", address: hit.address, catalogueRevision: remember(known.local, revisionOf(remote, "enclavis")) };
+      } }),
+      ...(local.toolSkills === undefined ? {} : { toolSkills: local.toolSkills }),
+      ...(local.librarySkills === undefined ? {} : { librarySkills: local.librarySkills }),
+      ...(local.toolScreens === undefined ? {} : { toolScreens: local.toolScreens }),
+      ...(local.screenData === undefined ? {} : { screenData: local.screenData }),
+      ...(local.requests === undefined ? {} : { requests: local.requests }),
+      ...(local.reach === undefined ? {} : { reach: local.reach }),
+      ...(local.events === undefined ? {} : { events: local.events }),
+      resume: async (request: ResumeRequestV1) => useRemote(request) ? track(await enclavis.resume(request)) : local.resume(request),
+      inspect: (request: InvocationInspectRequestV1) => useRemote(request) ? enclavis.inspect(request) : local.inspect(request),
+      cancel: async (request) => { const outcome = useRemote(request) ? await enclavis.cancel(request) : await local.cancel(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },
+      retry: async (request) => { const outcome = useRemote(request) ? await enclavis.retry(request) : await local.retry(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },
+      result: async (invocationId, continuationId, attachmentId) => remoteInvocations.has(invocationId) ? track(await enclavis.result(invocationId, continuationId, attachmentId)) : local.result(invocationId, continuationId, attachmentId),
+      ...(local.forProject === undefined ? {} : { forProject: (projectId: string) => view(local.forProject!(projectId)) }),
+      ...(local.availableHere === undefined ? {} : { availableHere: local.availableHere }),
+    };
   };
+  return view(root);
 };

@@ -109,6 +109,9 @@ export const plannedTableNames = [
   "paired_devices",
   "reach_identity",
   "imported_sets",
+  "projects",
+  "project_scopes",
+  "project_connection_choices",
 ] as const;
 
 const defaultDataDirectory = (): string =>

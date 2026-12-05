@@ -34,6 +34,12 @@ export interface IssuedGrant {
  */
 export interface HeldGrant {
   readonly token: string;
+  /**
+   * For a launcher started inside a registered project: a second value that speaks for this pass
+   * and carries its project. The harness's credential helper hands it over in place of the
+   * attachment credential, so the project rides on what Connect issued and nothing a caller says.
+   */
+  readonly seat?: string;
   release(): void;
 }
 
@@ -55,7 +61,7 @@ export interface GrantRegister {
    * agent it started goes away. If the launcher is killed, the socket it held
    * closes, and the pass ends with it.
    */
-  issueHeld(agentId: string, memory?: MemorySessionMode): HeldGrant;
+  issueHeld(agentId: string, memory?: MemorySessionMode, projectId?: string): HeldGrant;
   /**
    * The strictest Brain mode a live launcher pass gives this agent. Claude Code,
    * Codex and OpenCode call with their attachment credential, not the pass, so a
@@ -64,6 +70,8 @@ export interface GrantRegister {
   launchedMemoryMode(agentId: string): MemorySessionMode | undefined;
   /** True while this token is one this daemon issued and has not expired. */
   holds(token: string | undefined): boolean;
+  /** The project a live launcher pass, or its seat, was issued in. */
+  projectOf(token: string | undefined): string | undefined;
   /** The attached agent a live token was issued for, when it is still live. */
   ownerOf(token: string | undefined): string | undefined;
   /** How much longer this token may be used, in milliseconds. Zero when it may not. */
@@ -122,12 +130,18 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
   const owners = new Map<string, string>();
   // The Brain mode a launcher asked for, by held pass. Gone with the pass.
   const memoryModes = new Map<string, MemorySessionMode>();
+  // The project a held pass was issued in, and the seat that speaks for that pass. Gone with the pass.
+  const projects = new Map<string, string>();
+  const seats = new Map<string, string>();
+  const passOf = (token: string): string => seats.get(token) ?? token;
+  const forget = (token: string): void => { projects.delete(token); for (const [seat, pass] of seats) if (pass === token) seats.delete(seat); };
   const sweep = (): void => {
     const at = elapsed();
     for (const [token, endsAt] of grants) if (endsAt <= at) { grants.delete(token); owners.delete(token); }
   };
-  const left = (token: string | undefined): number => {
-    if (token === undefined) return 0;
+  const left = (given: string | undefined): number => {
+    if (given === undefined) return 0;
+    const token = passOf(given);
     // A held pass has no end, so what it reports is not a lifetime: it is how
     // long a single call made on it may take. The pass itself outlives it.
     if (held.has(token)) return lifetime();
@@ -157,13 +171,15 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       owners.set(token, agentId);
       return { token, expires_at: new Date(stamp() + lasts).toISOString() };
     },
-    issueHeld: (agentId, memory) => {
+    issueHeld: (agentId, memory, projectId) => {
       if (held.size >= maximumHeldGrants) throw new Error("connectd is holding as many launcher passes as it can");
       const token = randomBytes(32).toString("base64url");
       held.add(token);
       owners.set(token, agentId);
       if (memory !== undefined) memoryModes.set(token, memory);
-      return { token, release: () => { held.delete(token); owners.delete(token); memoryModes.delete(token); } };
+      const seat = projectId === undefined ? undefined : randomBytes(32).toString("base64url");
+      if (seat !== undefined) { projects.set(token, projectId!); seats.set(seat, token); }
+      return { token, ...(seat === undefined ? {} : { seat }), release: () => { held.delete(token); owners.delete(token); memoryModes.delete(token); forget(token); } };
     },
     launchedMemoryMode: (agentId) => {
       let strictest: MemorySessionMode | undefined;
@@ -177,14 +193,15 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
     ownerOf: (token) => {
       if (token === undefined) return undefined;
       left(token);
-      return owners.get(token);
+      return owners.get(passOf(token));
     },
-    revoke: (token) => { grants.delete(token); held.delete(token); owners.delete(token); },
+    projectOf: (token) => token === undefined || left(token) === 0 ? undefined : projects.get(passOf(token)),
+    revoke: (token) => { const pass = passOf(token); grants.delete(pass); held.delete(pass); owners.delete(pass); forget(pass); },
     revokeFor: (agentId) => {
       revocations.set(agentId, (revocations.get(agentId) ?? 0n) + 1n);
-      for (const [token, owner] of owners) if (owner === agentId) { grants.delete(token); held.delete(token); owners.delete(token); }
+      for (const [token, owner] of owners) if (owner === agentId) { grants.delete(token); held.delete(token); owners.delete(token); forget(token); }
     },
-    revokeAll: () => { sweeps += 1n; grants.clear(); held.clear(); owners.clear(); },
+    revokeAll: () => { sweeps += 1n; grants.clear(); held.clear(); owners.clear(); projects.clear(); seats.clear(); },
     timesRevoked: (agentId) => sweeps + (revocations.get(agentId) ?? 0n),
     remainingMs: left,
     live: () => { sweep(); return grants.size + held.size; },
