@@ -41,6 +41,7 @@ import { locateTool, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, digest, failed, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
 import { toolFiles, toolScreens, toolSkills } from "./built-tool-folder.js";
+import { liveLibrarySkills } from "../packages/skill-library.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
 import { harnessEvents } from "./event-subscriptions.js";
@@ -443,6 +444,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     propose: async (request) => proposeBuiltTool(database, request, httpGate),
     toolFiles: async (_attachmentId, input) => toolFiles(database, input),
     toolSkills: async (attachmentId, name, withText) => toolSkills(database, attachmentId, name, withText),
+    librarySkills: async () => liveLibrarySkills(database),
     toolScreens: async (attachmentId, name) => toolScreens(database, attachmentId, name),
     // A screen in a harness's host reads as a call from that harness would: its tool's Toolkit and scope, one ledger row, and that tool's own data, read only.
     screenData: async (attachmentId, name, ask) => {

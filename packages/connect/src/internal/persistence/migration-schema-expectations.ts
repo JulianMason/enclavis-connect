@@ -16,6 +16,7 @@ import { modelPricesColumns, pricedAttemptsColumns, pricedAttemptsInsertTrigger,
 import { memoryItemsColumns, memorySessionsColumns, memoryStateColumns, memoryTurnsColumns } from "./migration-v106-memory.js";
 import { memoryBackfillColumns, memoryBackfillSourcesColumns } from "./migration-v107-memory-backfill.js";
 import { modelHoldsColumns } from "./migration-v110-model-holds.js";
+import { skillLibraryColumns, skillSourcesColumns } from "./migration-v113-skill-library.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -286,6 +287,7 @@ const v109Expectation: SchemaExpectation = { ...v108Expectation, version: 109 };
 const v110Expectation: SchemaExpectation = { ...v109Expectation, version: 110, tables: [...v109Expectation.tables, { name: "model_holds", columns: [...modelHoldsColumns] }] };
 const v111Expectation: SchemaExpectation = { ...v110Expectation, version: 111, tables: v110Expectation.tables.map((table) => table.name === "tool_connections" ? { ...table, columns: [...table.columns, "server"] } : table) };
 const v112Expectation: SchemaExpectation = { ...v111Expectation, version: 112 };
+const v113Expectation: SchemaExpectation = { ...v112Expectation, version: 113, tables: [...v112Expectation.tables, { name: "skill_sources", columns: [...skillSourcesColumns] }, { name: "skill_library", columns: [...skillLibraryColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -594,6 +596,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v110Expectation,
   v111Expectation,
   v112Expectation,
+  v113Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
