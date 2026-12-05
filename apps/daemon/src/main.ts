@@ -17,7 +17,7 @@ if (process.argv[2] === "credential-helper") {
   const format = formatAt < 0 ? "raw" : process.argv[formatAt + 1];
   const socketAt = process.argv.indexOf("--socket");
   const socket = socketAt < 0 ? undefined : process.argv[socketAt + 1];
-  if (!agent || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format) || (socket !== undefined && !socket.startsWith("/"))) process.exitCode = 2;
+  if (!agent || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format) || (socket !== undefined && !socket.startsWith("/") && !socket.startsWith("\\\\.\\pipe\\"))) process.exitCode = 2;
   else requestAttachmentCredential(agent, generation, socket).then((value) => process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value)).catch(() => { process.exitCode = 1; });
 } else if (process.argv[2] === "cli") {
   void runConnectCommand(process.argv.slice(3)).then((code) => { process.exitCode = code; });

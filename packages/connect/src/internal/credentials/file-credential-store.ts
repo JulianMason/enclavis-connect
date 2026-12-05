@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { join } from "node:path";
 
 import type { CredentialStore } from "./os-credential-store.js";
+import { dpapiProtect, dpapiUnprotect } from "../lifecycle/windows-host.js";
 
 /**
  * The credential store where there is no Mac keychain: a Linux server, or a Mac the owner runs
@@ -10,18 +11,34 @@ import type { CredentialStore } from "./os-credential-store.js";
  * sealed values live in one more file. Both files belong to the owner and nobody else may read
  * them: Connect refuses either one when its group or other bits are set or another user owns it.
  * The locator is the sealed value's associated data, so a value moved to another locator does not open.
+ * Windows has no owner mode bits: there the key file holds the key sealed with DPAPI for the current
+ * user, and the data folder's access list admits only that user (see windows-host.ts).
  */
 const fail = (reason: string): never => { throw new Error(`the file credential store ${reason}`); };
 
+const windows = process.platform === "win32";
+
 const ownerOnly = (path: string): void => {
   const stat = statSync(path);
+  if (windows) { if (!stat.isFile()) fail(`refused ${path} because it is not a file`); return; }
   if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.()) fail(`refused ${path} because someone other than its owner can read or change it`);
 };
 
 export const createFileCredentialStore = (folder: string): CredentialStore => {
   const keyPath = join(folder, "credential-key");
   const sealedPath = join(folder, "credentials.sealed");
-  const key = (): Buffer => {
+  let windowsKey: Buffer | undefined;
+  const key = (): Buffer => windows ? (windowsKey ??= dpapiKey()) : fileKey();
+  const dpapiKey = (): Buffer => {
+    const path = join(folder, "credential-key.dpapi");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    try { writeFileSync(path, dpapiProtect(randomBytes(32)), { flag: "wx", mode: 0o600 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    ownerOnly(path);
+    let bytes: Buffer;
+    try { bytes = dpapiUnprotect(readFileSync(path)); } catch { return fail("could not open its key: Windows did not unseal it for this user"); }
+    return bytes.length === 32 ? bytes : fail("found a key file of the wrong length");
+  };
+  const fileKey = (): Buffer => {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     try { writeFileSync(keyPath, randomBytes(32), { flag: "wx", mode: 0o600 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     ownerOnly(keyPath);

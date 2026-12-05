@@ -45,9 +45,10 @@ export const connectEnvironment = {
   noMacDesktop: (): boolean => process.platform !== "darwin" || read("headless") === "on",
 };
 
-/** Where Connect keeps its data when no folder is named: Application Support on a Mac, the XDG data folder elsewhere. */
+/** Where Connect keeps its data when no folder is named: Application Support on a Mac, the local app data folder on Windows, the XDG data folder elsewhere. */
 export const defaultDataDirectory = (): string => process.platform === "darwin"
   ? join(homedir(), "Library", "Application Support", "Enclavis Connect")
+  : process.platform === "win32" ? join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "Enclavis Connect")
   : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "enclavis-connect");
 
 /**

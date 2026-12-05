@@ -14,14 +14,18 @@ const fileDigest = (path) => createHash("sha256").update(readFileSync(path)).dig
 execFileSync(process.execPath, [join(root, "scripts/generate-rust-license-inventory.mjs")], { cwd: root, stdio: "inherit" });
 if (!existsSync(join(root, "packages/connect/THIRD_PARTY_NOTICES"))) throw new Error("packaging requires generated bundled-runtime licence notices");
 const artifacts = join(root, "artifacts");
-const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { encoding: "utf8" }).trim();
+// Off macOS this script builds only the shared artifacts; package-headless.mjs makes that platform's executable.
+const macExecutable = process.platform === "darwin";
+const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? (macExecutable ? execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { encoding: "utf8" }).trim() : process.execPath);
 const nodeVersion = execFileSync(seaNode, ["--version"], { encoding: "utf8" }).trim();
 const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.19.0";
 if (nodeVersion !== expectedSeaNodeVersion) throw new Error(`Node SEA packaging is pinned to ${expectedSeaNodeVersion}; got ${nodeVersion}`);
-const runtimeLicense = join(dirname(seaNode), "..", "LICENSE");
-if (!existsSync(runtimeLicense)) throw new Error(`verified Node runtime LICENSE is missing beside ${seaNode}`);
-copyFileSync(join(root, "LICENSE"), join(root, "packages/connect/LICENSE"));
-copyFileSync(runtimeLicense, join(root, "packages/connect/NODE_RUNTIME_LICENSE"));
+if (macExecutable) {
+  const runtimeLicense = join(dirname(seaNode), "..", "LICENSE");
+  if (!existsSync(runtimeLicense)) throw new Error(`verified Node runtime LICENSE is missing beside ${seaNode}`);
+  copyFileSync(join(root, "LICENSE"), join(root, "packages/connect/LICENSE"));
+  copyFileSync(runtimeLicense, join(root, "packages/connect/NODE_RUNTIME_LICENSE"));
+}
 mkdirSync(artifacts, { recursive: true });
 const bundleRelative = join("artifacts", "connectd-sea-entry.cjs");
 const bundle = join(root, bundleRelative);
@@ -65,6 +69,10 @@ const pluginPayload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", versio
 } });
 writeFileSync(pluginRuntime, pluginPayload);
 writeFileSync(pluginRuntimeManifestPath, `${JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(pluginPayload).digest("hex"), source: { tree_sha256: runtimeSourceDigest, package_count: runtimePackages.length } }, null, 2)}\n`);
+if (!macExecutable) {
+  console.log(`created the shared daemon artifacts in ${artifacts}; run package-headless.mjs for the ${process.platform} executable`);
+  process.exit(0);
+}
 const blobRelative = join("artifacts", "connectd-sea-prep.blob");
 const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");

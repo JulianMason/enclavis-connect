@@ -3,13 +3,14 @@ import { join } from "node:path";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { windowsControlPipe } from "../lifecycle/windows-host.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import { agentDisplayName, launchLeafIsSound } from "../agents/agent-adapter.js";
 
 export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
-  join(dataDirectory(), "connectd.sock");
+  (process.platform === "win32" ? windowsControlPipe(dataDirectory()) : join(dataDirectory(), "connectd.sock"));
 
 // A session grant may perform one native attachment probe. Keep its client
 // deadline bounded, but give that probe the same order of time as --version.

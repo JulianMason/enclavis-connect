@@ -1,6 +1,7 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
+import { windowsDriveType } from "../lifecycle/windows-host.js";
 
 const refused = new Set(["nfs", "nfs4", "smbfs", "cifs", "afpfs", "webdav", "osxfuse", "fusefs", "fuse", "sshfs"]);
 const maximumDfOutputBytes = 64 * 1024;
@@ -53,9 +54,20 @@ const refuse = (filesystem: string): never => {
   throw new Error(`Connect refused remote filesystem type ${filesystem} before opening SQLite`);
 };
 
+/** On Windows a share path is remote, and a drive letter is local only when Windows calls the drive Fixed, Removable or Ram. */
+const assertLocalWindowsFilesystem = (ancestor: string): void => {
+  const drive = /^(?:\\\\\?\\)?([A-Za-z]):\\/.exec(ancestor)?.[1];
+  if (drive === undefined) { if (ancestor.startsWith("\\\\")) refuse("smb"); throw couldNotVerify(); }
+  let type: string;
+  try { type = windowsDriveType(drive); } catch { throw couldNotVerify(); }
+  if (type === "Network") refuse("smb");
+  if (!["Fixed", "Removable", "Ram"].includes(type)) throw couldNotVerify();
+};
+
 /** Synchronous because it guards the first filesystem mutation and SQLite open. */
 export const assertLocalFilesystem = (candidate: string): void => {
   const ancestor = existingAncestor(candidate);
+  if (process.platform === "win32") { assertLocalWindowsFilesystem(ancestor); return; }
   const local = df(["--libxo=json", "-P", "-l", "-Y", ancestor]);
   if (!completedWithoutDiagnostics(local)) throw couldNotVerify();
   const localRecords = parseFilesystemRecords(local.stdout);
