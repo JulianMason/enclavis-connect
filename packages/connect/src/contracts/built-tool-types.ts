@@ -26,6 +26,61 @@ export interface BuiltToolV1 {
   readonly files: Readonly<Record<string, string>>;
   /** What changed, in the words of whoever saved this version. */
   readonly message?: string;
+  /** Where this version came from when it was not written here: a GitHub folder at one commit, or an Executor app. */
+  readonly origin?: BuiltToolOriginV1;
+}
+
+/** Where a version came from. A GitHub origin is pinned to one commit, so a check for an update compares commits. */
+export interface BuiltToolOriginV1 {
+  readonly kind: "github" | "executor";
+  /** owner/name for GitHub; the app's folder name for an Executor import. */
+  readonly locator: string;
+  readonly path?: string;
+  readonly ref?: string;
+  readonly commit?: string;
+  /** The GitHub connection whose key reads a private repository. */
+  readonly connectionId?: string;
+}
+
+/** The person brings a tool in from somewhere else, or checks its source for an update. Each new version waits for their Make live. */
+export type BuiltToolSourceChangeV1 =
+  | { readonly op: "github_add"; readonly agentId: string; readonly locator: string; readonly path?: string; readonly ref?: string; readonly connectionId?: string }
+  | { readonly op: "github_check"; readonly name: string }
+  /** An Executor app folder the CLI read: its text files by path, and its folder name. */
+  | { readonly op: "executor_import"; readonly agentId: string; readonly label: string; readonly files: Readonly<Record<string, string>>; readonly name?: string }
+  /** The person's own change on top of the newest version: files to write, null to remove one, and what changed in words. */
+  | { readonly op: "edit"; readonly name: string; readonly baseVersion: number; readonly message: string; readonly files: Readonly<Record<string, string | null>>; readonly description?: string; readonly inputSchema?: Readonly<Record<string, unknown>> };
+
+/** What an import brought over and what it left, in words for the person. */
+export interface BuiltToolSourceReportV1 {
+  readonly brought: readonly string[];
+  readonly left: readonly string[];
+}
+
+/** What a source change saved: the new version and the one to compare it with, or why nothing changed. */
+export interface BuiltToolSourceChangedV1 {
+  readonly schema: "BuiltToolSourceChangedV1";
+  readonly op: BuiltToolSourceChangeV1["op"];
+  readonly name: string;
+  readonly version?: number;
+  /** The version the files view compares with, so the person reads what changed: the live one, else the one before. */
+  readonly against?: number;
+  readonly changed?: readonly string[];
+  readonly report?: BuiltToolSourceReportV1;
+  readonly message: string;
+}
+
+/** One npm package a version loads, as the owner sees it before Make live. */
+export interface BuiltToolPackageV1 {
+  readonly name: string;
+  readonly version: string;
+  /** The size of the package as the registry sent it. */
+  readonly bytes: number;
+  readonly description: string;
+  /** The package names an install script. Connect never runs it. */
+  readonly installScript: boolean;
+  /** The live version does not load it, so Make live must approve it by name@version. */
+  readonly isNew: boolean;
 }
 
 /** One action a tool's operations.json names. A harness calls it by its own path, tool.action, with its own input and its own read or write mark. */
@@ -67,6 +122,8 @@ export interface BuiltToolFilesV1 {
   readonly actions?: readonly BuiltToolActionV1[];
   /** The connections needs.json names, when it names any. */
   readonly needs?: readonly BuiltToolNeedV1[];
+  /** The npm packages package-lock.json pins, when it pins any. */
+  readonly packages?: readonly BuiltToolPackageV1[];
   /** main.js first, then every other file: its path, its size in bytes and a short digest, so two versions compare without their text. */
   readonly files: readonly (readonly [path: string, bytes: number, digest: string])[];
   /** Files left off the list for room. */
@@ -222,6 +279,8 @@ export interface BuiltToolProposalRequestV1 {
   /** Other files of the folder, by path; main.js is source. */
   readonly files?: unknown;
   readonly message?: unknown;
+  /** Set by Connect alone, for a version it read from GitHub or an Executor app. */
+  readonly origin?: BuiltToolOriginV1;
 }
 
 /** A schedule change done. A webhook trigger's address and secret come back once, when it is made or given a new secret. */

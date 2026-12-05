@@ -47,6 +47,7 @@ import { proposeSchedule } from "./schedules.js";
 import { harnessEvents } from "./event-subscriptions.js";
 import { isBuiltToolsConnection, ownsKey } from "../internal/persistence/built-tool-store.js";
 import { queryToolData } from "../internal/persistence/built-tool-data.js";
+import { screenEvents } from "./tool-events.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
@@ -479,7 +480,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         let value: unknown;
         try {
           const row = typeof ask.key === "string" ? queryToolData(name, "SELECT value FROM connect_kv WHERE key = ?", [ask.key]).rows[0] as { value: string } | undefined : undefined;
-          value = typeof ask.key === "string" ? (row === undefined ? {} : { value: JSON.parse(row.value) as unknown }) : queryToolData(name, ask.sql, ask.params);
+          value = typeof ask.key === "string" ? (row === undefined ? {} : { value: JSON.parse(row.value) as unknown }) : ask.events !== undefined ? screenEvents(database, name, ask.events) : queryToolData(name, ask.sql, ask.params);
         } catch (error) {
           const message = error instanceof Error && error.name === "ConnectRefusal" ? error.message : "Connect could not read this tool's data.";
           settleInvocation(database, failed(invocationId, "invalid_request", message), new Date().toISOString());

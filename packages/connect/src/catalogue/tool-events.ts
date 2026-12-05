@@ -59,9 +59,21 @@ export const eventRecorder = (database: DatabaseSync, tool: Pick<BuiltToolV1, "n
     if (tool.status !== "live" || waiting.length === 0) return;
     let added = false;
     for (const row of waiting) added = insert(database, { ...row, invocation_id: invocationId }) || added;
-    if (added) projectionChanged(database);
+    if (added) { projectionChanged(database); dataChanges.emit("sent", tool.name); }
   };
   return { emit, keep };
+};
+
+/**
+ * A screen's read of its own tool's events, oldest first: those after the one it saw last, a
+ * page at a time. A negative number gives none, and the number of the newest, so a screen
+ * that just opened hears only what comes next.
+ */
+export const screenEvents = (database: DatabaseSync, tool: string, after: unknown): { readonly events: readonly { readonly seq: number; readonly name: string; readonly data: unknown; readonly at: string }[]; readonly last: number } => {
+  if (typeof after !== "number" || !Number.isSafeInteger(after)) throw refusal("events takes the number of the last event the screen saw, or -1 for none yet.");
+  if (after < 0) return { events: [], last: (database.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM tool_events WHERE tool_name = ?").get(tool) as { seq: number }).seq };
+  const rows = database.prepare("SELECT seq, name, data_json, occurred_at FROM tool_events WHERE tool_name = ? AND seq > ? ORDER BY seq LIMIT 100").all(tool, after) as Array<{ seq: number; name: string; data_json: string; occurred_at: string }>;
+  return { events: rows.map((row) => ({ seq: row.seq, name: row.name, data: JSON.parse(row.data_json) as unknown, at: row.occurred_at })), last: rows.at(-1)?.seq ?? after };
 };
 
 const builtToolsConnection = (database: DatabaseSync) => listToolConnections(database).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");

@@ -52,7 +52,39 @@ export const CONNECT_CSS = `:root { ${LIGHT} --ease: cubic-bezier(0.32, 0.9, 0.3
 :where(.count) { font-size: 11.5px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 `;
 
-/* The screen's calls by paths relative to its session, and the theme the Connect window shows. */
+/*
+ * window.connect, the same in the Connect window and in a harness's host. Each
+ * place gives it a way to call the tool, a way to read the tool's own data and
+ * events, and a way to hear that something changed; the kit adds the rest:
+ * call, query, kv, events, live, watch (a read kept up to date, as
+ * { data, pending, error }), on (each new event of this tool) and theme.
+ */
+export const KIT_CORE = `(place) => {
+  const heard = new Set(); let listening = false;
+  const changed = () => { for (const fn of [...heard]) fn(); };
+  const live = (fn) => { heard.add(fn); if (!listening) { listening = true; place.listen(changed); } return () => heard.delete(fn); };
+  const read = (ask) => place.read(ask);
+  window.connect = {
+    call: async (input = {}, action) => { try { return await place.call(input, action); } finally { setTimeout(changed); } },
+    query: async (sql, ...params) => (await read({ sql, params })).rows,
+    kv: async (key) => (await read({ key })).value,
+    events: async (after = -1) => read({ events: after }),
+    live,
+    watch: (reader, onState) => {
+      let state = { data: undefined, pending: true }; let turn = 0;
+      const run = async () => { const mine = ++turn; try { const data = await reader(); if (mine === turn) onState(state = { data, pending: false }); } catch (error) { if (mine === turn) onState(state = { data: state.data, pending: false, error: String(error && error.message || error) }); } };
+      run(); return live(run);
+    },
+    on: (onEvent) => {
+      let after; let chain = Promise.resolve();
+      const pull = () => { chain = chain.then(async () => { const got = await read({ events: after === undefined ? -1 : after }); if (after !== undefined) for (const event of got.events) onEvent(event); after = got.last; if (got.events.length > 0 && after !== undefined) pull(); }).catch(() => {}); };
+      pull(); return live(pull);
+    },
+    theme: () => document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+  };
+}`;
+
+/* The window's place: paths relative to the screen's session, and the theme the Connect window shows. */
 export const CONNECT_JS = `(() => {
   if (window.connect !== undefined) return;
   const theme = (value) => { if (value === "light" || value === "dark") document.documentElement.dataset.theme = value; else delete document.documentElement.dataset.theme; };
@@ -65,17 +97,16 @@ export const CONNECT_JS = `(() => {
     if (!response.ok) throw new Error(answer.message || "Connect refused this.");
     return answer;
   };
-  window.connect = {
-    call: async (input = {}, action) => {
+  (${KIT_CORE})({
+    call: async (input, action) => {
       const ran = await post("call", action === undefined ? { input } : { input, action });
       if (ran.status !== "completed") throw new Error(ran.message || "The run did not finish.");
       if (ran.result === undefined) return undefined;
       try { return JSON.parse(ran.result); } catch { return ran.result; }
     },
-    query: async (sql, ...params) => (await post("query", { sql, params })).rows,
-    kv: async (key) => (await post("kv", { key })).value,
-    live: (onChange) => { const source = new EventSource(root + "live"); source.addEventListener("changed", () => onChange()); return () => source.close(); },
-  };
+    read: (ask) => post(ask.key !== undefined ? "kv" : ask.events !== undefined ? "events" : "query", ask),
+    listen: (fn) => { const source = new EventSource(root + "live"); source.addEventListener("changed", () => fn()); },
+  });
 })();
 `;
 
