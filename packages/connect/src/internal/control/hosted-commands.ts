@@ -9,6 +9,7 @@ import type { ControlStatusV1 } from "../../contracts/types.js";
 import { catalogueFeed } from "../../packages/catalogue-feed.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import { connectVersion } from "../host/runtime-identity.js";
+import { serviceLogDirectory } from "../lifecycle/connect-environment.js";
 import { findBuiltTool } from "../persistence/built-tool-store.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { writePrivateFile } from "../persistence/private-file.js";
@@ -44,7 +45,7 @@ const scrub = (value: unknown): unknown => typeof value === "string" ? redact(va
 
 /** The last lines of the service's error log, at most 20. */
 const errorLines = (): string[] => {
-  const path = join(dataDirectory(), "connectd.error.log");
+  const path = join(serviceLogDirectory(dataDirectory()), "connectd.error.log");
   try {
     const size = statSync(path).size; const length = Math.min(size, 16_384); const bytes = Buffer.alloc(length);
     const file = openSync(path, "r");

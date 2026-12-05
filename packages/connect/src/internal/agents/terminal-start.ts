@@ -21,6 +21,7 @@ export const startInTerminal = async (agentId: string, attached: boolean): Promi
   const name = agentDisplayName(agentId);
   if (name === undefined) return refused("unknown_agent", "Connect does not know that harness.", "Pick a harness from the list in Connect.");
   if (!attached) return refused("not_attached", `${name} is not attached to Connect.`, `Attach ${name} in Connect first. Then start it in Terminal.`);
+  if (process.platform !== "darwin") return refused("terminal_failed", `Connect opens a Terminal window only on a Mac.`, `Open your own terminal and type enclavis-connect run "${name}".`);
   const sidecar = packagedHelperCommand();
   if (sidecar === undefined) return refused("not_installed", `This copy of Connect is not installed, so it cannot start ${name} in Terminal.`, `Install Connect. Or open Terminal and type enclavis-connect run "${name}".`);
   const folder = join(dataDirectory(), "agents", "terminal-start");

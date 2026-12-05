@@ -20,7 +20,7 @@ const launchAgentLabel = (() => {
   return candidate;
 })();
 export const registrationDirectoryForHome = (home: string): string => join(home, "Library", "LaunchAgents");
-const socketPath = (): string => process.env.ENCLAVIS_CONNECT_SOCKET ?? join(dataDirectory(), "connectd.sock");
+const socketPath = controlSocketPath;
 const launchAgentPath = (): string => join(registrationDirectoryForHome(homedir()), `${launchAgentLabel}.plist`);
 const launchDomain = (): string => `gui/${process.getuid?.() ?? ""}`;
 const handoffLabelPattern = (): RegExp => new RegExp(`^${launchAgentLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.handoff-\\d+-\\d+$`);
@@ -629,6 +629,8 @@ const settled = <T>(operation: () => Promise<T>): Promise<T> => withLifecycleLoc
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
   const command = args[1] ?? "status";
+  // These commands drive a Mac launch agent. Elsewhere the systemd user service does this work.
+  if (process.platform !== "darwin" && command !== "version") throw new Error("connectd lifecycle runs only on a Mac. Use enclavis-connect service unit, install, start, stop, status or uninstall.");
   if (command === "schedule") await scheduleLifecycleAction(lifecycleAction(args[2] ?? ""));
   else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");
   else if (command === "install") { ensureOwnedDataDirectory(); await settled(install); }

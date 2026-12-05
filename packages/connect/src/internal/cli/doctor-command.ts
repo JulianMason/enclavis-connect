@@ -19,7 +19,8 @@ const since = (startedAt: string): string => {
 export const runDoctorCommand = async (args: readonly string[]): Promise<number> => {
   if (args.some((arg) => arg !== "--json")) { console.error("Usage: enclavis-connect doctor [--json]"); return 2; }
   const health = await readHealth(controlSocketPath());
-  const startAtLogin = await readStartAtLogin();
+  // Only a Mac has the launch agent. Elsewhere the systemd user service starts Connect at login.
+  const startAtLogin = process.platform === "darwin" ? await readStartAtLogin() : undefined;
   if (args.includes("--json")) {
     process.stdout.write(`${JSON.stringify({ schema: "ConnectDoctorV1", running: health !== undefined, ...(health === undefined ? {} : { startedAt: health.startedAt, version: health.version, processId: health.processId, setByEnvironment: health.environment ?? [] }), ...(startAtLogin === undefined ? {} : { startAtLogin }) }, null, 2)}\n`);
     return health === undefined ? 1 : 0;
@@ -28,7 +29,8 @@ export const runDoctorCommand = async (args: readonly string[]): Promise<number>
     ? ["Connect is not running."]
     : ["Connect is running.", `Running since ${since(health.startedAt)}.`, `Version ${health.version}.`, ...(health.environment ?? []).map((item) => item.used ? `Set by environment: ${item.name}.` : `Set by environment but not in use: ${item.name}. A setting saved in Connect wins.`)];
   const { installed, loaded } = startAtLogin ?? { installed: false, loaded: false };
-  lines.push(startAtLogin === undefined ? "Connect could not check whether it starts at login."
+  lines.push(process.platform !== "darwin" ? "Run enclavis-connect service status to see whether Connect starts at login."
+    : startAtLogin === undefined ? "Connect could not check whether it starts at login."
     : installed && loaded ? "Start at login is installed. Connect starts when you log in and restarts if it stops unexpectedly."
     : installed ? "Start at login is installed but not active. It takes effect at your next login."
     : loaded ? "Connect is registered with the system for this session only. It will not start at your next login."

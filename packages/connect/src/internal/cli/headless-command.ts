@@ -9,8 +9,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isSea } from "node:sea";
 import { promisify } from "node:util";
-import { requestControl } from "../control/control-client.js";
-import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { controlCommandOperations, controlSocketPath, requestControl, type ControlCommandOperation } from "../control/control-client.js";
+import { connectEnvironment, serviceLogDirectory } from "../lifecycle/connect-environment.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 
 const said = (error: unknown): string => {
@@ -19,14 +19,14 @@ const said = (error: unknown): string => {
   return /"message":"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? text;
 };
 
-/** enclavis-connect control <action> <query|prepare|commit> [input as JSON] [--confirm] */
+/** enclavis-connect control <action> <query|prepare|commit|resume|cancel|retry> [input as JSON] [--confirm]. An approval is invocations.resume resume. */
 export const runControlCommand = async (args: readonly string[]): Promise<number> => {
   const confirm = args.includes("--confirm");
   const [actionId, operation, input = "{}"] = args.filter((arg) => arg !== "--confirm");
-  if (actionId === undefined || !(operation === "query" || operation === "prepare" || operation === "commit")) { console.error("Usage: enclavis-connect control <action> <query|prepare|commit> [input as JSON] [--confirm]"); return 2; }
+  if (actionId === undefined || !controlCommandOperations.includes(operation as ControlCommandOperation)) { console.error(`Usage: enclavis-connect control <action> <${controlCommandOperations.join("|")}> [input as JSON] [--confirm]`); return 2; }
   let value: object;
   try { value = JSON.parse(input) as object; } catch { console.error("The input is not JSON."); return 2; }
-  try { process.stdout.write(`${JSON.stringify(await requestControl(actionId, operation, value, undefined, undefined, confirm), null, 2)}\n`); return 0; } catch (error) { console.error(said(error)); return 1; }
+  try { process.stdout.write(`${JSON.stringify(await requestControl(actionId, operation as ControlCommandOperation, value, undefined, undefined, confirm), null, 2)}\n`); return 0; } catch (error) { console.error(said(error)); return 1; }
 };
 
 /**
@@ -55,13 +55,21 @@ const quoted = (value: string): string => {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/%/g, "%%")}"`;
 };
 /** The settings this command was given travel into the unit, except the telemetry headers, which carry a secret. */
-const carried = ["ENCLAVIS_CONNECT_HEADLESS", "ENCLAVIS_CONNECT_HARNESS_PORT", "ENCLAVIS_CONNECT_API_PORT", "ENCLAVIS_CONNECT_SOCKET", "ENCLAVIS_CONNECT_DATABASE", "OTEL_EXPORTER_OTLP_ENDPOINT"];
+const carried = ["ENCLAVIS_CONNECT_HEADLESS", "ENCLAVIS_CONNECT_HARNESS_PORT", "ENCLAVIS_CONNECT_API_PORT", "ENCLAVIS_CONNECT_DATABASE", "OTEL_EXPORTER_OTLP_ENDPOINT", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+const logFile = (name: string): string => {
+  const path = join(serviceLogDirectory(dataDirectory()), name);
+  if (/[\r\n]/.test(path)) throw new Error("A setting for the service has a line break.");
+  return path.replace(/%/g, "%%");
+};
 export const systemdUnit = (): string => {
   const start = isSea() ? [process.execPath] : [process.execPath, "--jitless", process.argv[1]!];
-  const environment = [["ENCLAVIS_CONNECT_DATA_DIR", dataDirectory()], ...carried.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]!]])];
+  // The data folder and socket this command uses, so the service listens where this command line looks.
+  const environment = [["ENCLAVIS_CONNECT_DATA_DIR", dataDirectory()], ["ENCLAVIS_CONNECT_SOCKET", controlSocketPath()], ...carried.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]!]])];
   return [
     "[Unit]", "Description=Enclavis Connect", "After=network-online.target", "",
     "[Service]", `ExecStart=${start.map(quoted).join(" ")}`, ...environment.map(([name, value]) => `Environment=${quoted(`${name}=${value}`)}`),
+    // The same two logs a Mac keeps, so recent errors and the log trim read them. systemd takes the rest of the line as the path.
+    `StandardOutput=append:${logFile("connectd.log")}`, `StandardError=append:${logFile("connectd.error.log")}`,
     "Restart=on-failure", "UMask=0077", "NoNewPrivileges=yes",
     // Seccomp settings work in a user service. The namespace ones (ProtectSystem, PrivateTmp, ProtectHome)
     // need unprivileged user namespaces, which many hosts turn off, so the service would not start there.
@@ -84,6 +92,8 @@ export const runSystemdService = async (verb: string): Promise<number> => {
     if (verb === "install") {
       if (!connectEnvironment.noMacDesktop()) { console.error("On a Mac with its window Connect runs as a launch agent: use enclavis-connect install."); return 1; }
       mkdirSync(join(unitPath(), ".."), { recursive: true, mode: 0o700 });
+      // systemd makes the log files but not their folder.
+      mkdirSync(serviceLogDirectory(dataDirectory()), { recursive: true, mode: 0o700 });
       writeFileSync(unitPath(), systemdUnit(), { mode: 0o600 });
       process.stdout.write(`The service is written at ${unitPath()}.\n`);
       await systemctl("daemon-reload");

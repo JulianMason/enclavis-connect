@@ -7,7 +7,7 @@ import { controlSocketPath, readHealth } from "../control/control-client.js";
 import { credentialChunkVersion, credentialLocator, credentialServiceName, listCredentialAccounts, removeCredentialAccount } from "../credentials/os-credential-store.js";
 import { readDatabase } from "../persistence/database-access.js";
 import { databasePath } from "../persistence/owner-database.js";
-import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { connectEnvironment, serviceCommand } from "../lifecycle/connect-environment.js";
 
 type Row = Record<string, SQLOutputValue>;
 const baseName = /^[a-f0-9]{64}$/;
@@ -98,7 +98,7 @@ export const runCredentialsCommand = async (args: readonly string[]): Promise<nu
   const apply = args.includes("--apply");
   const path = databasePath();
   if (!existsSync(path)) { console.error("Connect has no saved data here, so it cannot tell which keychain items are in use."); return 1; }
-  if (apply && await readHealth(controlSocketPath()) !== undefined) { console.error("Connect is running. Stop it with enclavis-connect stop, then run this again."); return 1; }
+  if (apply && await readHealth(controlSocketPath()) !== undefined) { console.error(`Connect is running. Stop it with ${serviceCommand("stop")}, then run this again.`); return 1; }
   const found = await survey(path);
   const lines = [
     `Keychain service ${credentialServiceName()} holds ${plural(found.total, "item", "items")}.`,

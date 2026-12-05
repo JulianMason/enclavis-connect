@@ -142,6 +142,8 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
       if (command.kind === "revoke") { if (!id(command.deliveryId, 128) || findChannelDelivery(database, command.deliveryId) === undefined) return reject("channel_delivery_not_found"); }
       else {
         if (command.provider === undefined || !id(command.connectionId, 128) || !Number.isSafeInteger(command.connectionGeneration) || command.connectionGeneration! < 1 || !id(command.accountId) || !id(command.conversationId) || !id(command.senderId) || !id(command.agentId, 64) || !Number.isSafeInteger(command.allFanoutLimit ?? 5) || (command.allFanoutLimit ?? 5) < 1 || (command.allFanoutLimit ?? 5) > 10 || !validQuietHours(command.quietHours)) return reject("invalid_channel_binding");
+        // iMessage reads and sends through the Messages app, which only a Mac has.
+        if (command.provider === "imessage" && process.platform !== "darwin") return reject("imessage_needs_mac");
         const connection = listToolConnections(database).find((row) => row.connectionId === command.connectionId && row.generation === command.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
         if (connection === undefined || (command.provider !== "imessage" && (connection.credentialKind !== "api_key" || connection.credentialLocator === undefined))) return reject("channel_connection_not_ready");
         const attachment = findLiveAttachment(database, command.agentId); if (attachment?.lifecycleState !== "attached" || attachment.modelCanary !== "pass") return reject("agent_not_attached");
