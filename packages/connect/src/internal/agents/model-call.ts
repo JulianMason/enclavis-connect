@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { DatabaseSync } from "node:sqlite";
 import { listCatalogueModels, listModelConnections, readModelTargetEligibility } from "../persistence/model-connection-store.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
-import { readDefaultModelRoute } from "../persistence/model-route-store.js";
+import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
 import { availableIn, projectLabel, projectRefusal } from "../persistence/project-store.js";
@@ -44,6 +45,32 @@ import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { ownEndpoint } from "./model-contract.js";
 import { allowedContentType } from "./egress-guard.js";
 import { modelFormFor, type ModelFormV1 } from "./model-form.js";
+
+/**
+ * The answer to a call that names a model this caller cannot reach: the name it asked for, and the
+ * models it can use now, read the way a call is admitted (offered, not switched off, and in the
+ * caller's project), so an agent pinned to a retired model can pick one that works.
+ */
+export const unknownModelText = (database: DatabaseSync, asked: string, projectId: string | undefined): string => {
+  const shown = asked.replace(/[^\x20-\x7e]+/g, " ").trim().slice(0, 120) || "that name";
+  const names = [...new Set([...listCatalogueModels(database).map((row) => row.operationKey), ...listCurrentModelRoutes(database).map((route) => route.modelId)])].sort();
+  const usable = names.filter((name) => {
+    const route = modelRouteFor(database, name);
+    return typeof route === "object" && (route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId))
+      && route.targets.some((target) => availableIn(database, "model_connection", target.connectionId, projectId));
+  });
+  if (usable.length === 0) return `No connected model is named ${shown}, and no model is available to this harness now. The person can connect or turn on a model in Connect under Models.`;
+  // Bounded by length, not by a count: the list stops near 600 characters and says how many it left out.
+  let listed = "";
+  let shownCount = 0;
+  for (const name of usable) {
+    if (listed.length + name.length > 600) break;
+    listed += `${shownCount === 0 ? "" : ", "}${name}`;
+    shownCount += 1;
+  }
+  const rest = usable.length - shownCount;
+  return `No connected model is named ${shown}. Models you can use now: ${listed}${rest === 0 ? "" : ` and ${rest} more`}.`;
+};
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
 export interface AdmittedModelCallV1 {
@@ -142,6 +169,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } finally { response.off("close", halt); }
       return;
     }
+    const projectId = principal.kind === "grant" ? principal.projectId : undefined;
     const way = modelRouteFor(database, model);
     const route = way === "off" ? undefined : way;
     // A count goes where a call by this name would go: an owner's named route first, then the catalogue.
@@ -163,17 +191,16 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       send(
         response,
         way === "off" ? 403 : 404,
-        way === "off" ? failure(modelSwitchedOffText, "model_disabled") : failure("No connected model of that name.", "unknown_model"),
+        way === "off" ? failure(modelSwitchedOffText, "model_disabled") : failure(unknownModelText(database, requestedModel, projectId), "unknown_model"),
       );
       return;
     }
     if (model !== requestedModel) asked = { ...asked, model };
     if (counted && connection === undefined) {
-      send(response, 404, failure("No connected model of that name.", "unknown_model"));
+      send(response, 404, failure(unknownModelText(database, requestedModel, projectId), "unknown_model"));
       return;
     }
     // A project only narrows: the owner's own route, and each model connection behind it, may be kept to named projects.
-    const projectId = principal.kind === "grant" ? principal.projectId : undefined;
     const here = (target: { readonly connectionId: string }): boolean => availableIn(database, "model_connection", target.connectionId, projectId);
     const routeHere = route === undefined || route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId);
     if (!routeHere || (counted ? !here(connection!) : !route!.targets.some(here))) {
