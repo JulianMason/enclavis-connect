@@ -218,7 +218,7 @@ So another user cannot read the pipe name and cannot open the pipe to send a req
 
 Run https://github.com/JulianMason/enclavis-connect/actions/runs/47561225372 (commit `208d7e09`) showed the data folder before it was written whole: it also listed `BUILTIN\Administrators: FullControl`, which is why Connect now writes the list whole. The second user probe in that run never ran, because `net user` stops to ask a yes or no question for passwords over 14 characters and the script gave no answer.
 
-Run https://github.com/JulianMason/enclavis-connect/actions/runs/47562785960 (commit `9b0ecf44`) is the last full pass. Its `checks` job ran 61 test files on Windows: 414 tests passed, 77 skipped, 0 failed. Its first attempt failed once: `package-mcp-journey` passed its own 20 second limit on a runner that ran the whole suite about half again slower than usual. The same test takes about 1.3 seconds on other runs, and the rerun passed it in 1.2 seconds. The slow runner is the likely cause. The logs do not prove it.
+Run https://github.com/JulianMason/enclavis-connect/actions/runs/47576705783 (commit `6125a140`) is the last full pass. Its `checks` job ran 61 test files on Windows: 452 tests passed, 39 skipped, 0 failed. Before the stand in, run 47569395319 skipped 91.
 
 ## The desktop app
 
