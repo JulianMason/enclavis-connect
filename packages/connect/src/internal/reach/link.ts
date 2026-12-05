@@ -10,6 +10,8 @@ import { RELAY_MAXIMUM_FRAME, routeClaimSigned, routeOf } from "./relay.js";
 export { routeOf } from "./relay.js";
 
 export const LINK_PROLOGUE = "enclavis-connect-link-v1";
+/** What a device that holds no member key yet says first, so the Mac answers it with sign in alone. */
+export const SIGN_IN_HELLO = "enclavis team sign in";
 export const PAIR_PROLOGUE = "enclavis-connect-pair-v1";
 export const derive = (secret: Buffer, info: string): Buffer => Buffer.from(hkdfSync("sha256", secret, Buffer.alloc(0), info, 32));
 

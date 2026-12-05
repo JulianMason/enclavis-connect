@@ -28,6 +28,7 @@ import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persist
 import { createMacLink } from "../reach/mac-link.js";
 import { createSharedSets } from "../reach/shared-sets.js";
 import { createTeam, type Team } from "../reach/team.js";
+import { createTeamSso, type TeamSso } from "../reach/team-sso.js";
 import { compactOwnerDatabase } from "../persistence/owner-database-compaction.js";
 import { connectPaused, heldLabel } from "../persistence/connect-hold-store.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
@@ -340,10 +341,12 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // A paired device dials out through the relay to this Mac; nothing here listens for it.
     // The link carries a member's team action to the team, and the team invites through the link.
     let team: Team | undefined;
-    const macLink = createMacLink({ database: database.database, credentials, grants, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body) });
+    let sso: TeamSso | undefined;
+    const macLink = createMacLink({ database: database.database, credentials, grants, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body) });
     lifetime.own("reach", () => macLink.close());
     team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
-    const reach = { link: macLink, team, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
+    sso = createTeamSso({ database: database.database, credentials, link: macLink });
+    const reach = { link: macLink, team, sso, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
     // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
     void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));
     // An agent holds this address in its own configuration file. If another

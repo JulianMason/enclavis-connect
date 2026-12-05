@@ -14,7 +14,7 @@ import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { addPairedDevice, listPairedDevices, pairedDeviceByKey, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
 import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
-import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, routeKey, type RouteKey, sealedLink, showCode, type SealedLink } from "./link.js";
+import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, SIGN_IN_HELLO, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, routeKey, type RouteKey, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 
 const codeLifetimeMs = 5 * 60_000;
@@ -38,6 +38,8 @@ const reachable = (method: string, path: string): boolean =>
   || (/^\/v1beta\/models([/:].*)?$/.test(path) && (method === "GET" || method === "POST"));
 
 const teamBodyBytes = 2 * 1024 * 1024;
+const signInBodyBytes = 64 * 1024;
+const signInIdleMs = 30_000;
 const refusedText = JSON.stringify({ error: { message: "This needs the Connect window on your Mac. A paired device reaches tools and models only.", code: "connect_window_required" } });
 
 export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[] }
@@ -57,6 +59,10 @@ export interface MacLink {
    * again as the same device. The old key never vouches for the new one, so a stolen key cannot.
    */
   rotate(deviceId: string): Promise<{ readonly code: string; readonly expiresAt: string } | undefined>;
+  /** Makes a member who signed in, or moves one who signed in again to this key, ending the old key's links. */
+  admit(key: string, name: string, role: TeamRole | undefined, deviceId?: string): string;
+  /** What a member's device dials to sign in: the relay, this Mac's route and its link key. None of it is secret. */
+  address(): Promise<string | undefined>;
   /** The root every reach key derives from. Made on first use, kept in the keychain. */
   root(): Promise<Buffer>;
   close(): Promise<void>;
@@ -70,9 +76,17 @@ export interface MacLinkOptions {
   readonly log?: (line: Record<string, string | number>) => void;
   /** A team action a member sent over their own link, answered by the team owner. */
   readonly team?: (deviceId: string, body: Buffer) => Promise<{ readonly status: number; readonly body: string }>;
+  /** A sign in step from a device that holds no member key yet, named by the key of its link. */
+  readonly signIn?: (linkKey: string, body: Buffer) => Promise<{ readonly status: number; readonly body: string }>;
 }
 
 const locator = credentialLocator("reach", "reach_key", 0);
+
+const answerOn = (link: SealedLink, stream: number, status: number, body: string): void => {
+  link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers: { "content-type": "application/json" } })));
+  link.send(Frame.ResponseBody, stream, Buffer.from(body));
+  link.send(Frame.ResponseEnd, stream);
+};
 
 export const createMacLink = (options: MacLinkOptions): MacLink => {
   const { database, credentials, grants } = options;
@@ -152,11 +166,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       requests.clear();
       sessions.get(device.deviceId)?.delete(link);
     });
-    const answerWith = (stream: number, status: number, body: string): void => {
-      link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers: { "content-type": "application/json" } })));
-      link.send(Frame.ResponseBody, stream, Buffer.from(body));
-      link.send(Frame.ResponseEnd, stream);
-    };
+    const answerWith = (stream: number, status: number, body: string): void => answerOn(link, stream, status, body);
     const start = (stream: number, payload: Buffer): void => {
       let head: { method?: unknown; path?: unknown; headers?: unknown };
       try { head = JSON.parse(payload.toString("utf8")) as typeof head; } catch { link.end(); return; }
@@ -206,6 +216,29 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     idle = setTimeout(() => link.end(), idleMs);
   };
 
+  /** A device that is not a member may only sign in: one small request on this link, answered, then the link ends. */
+  const signInLink = (socket: WebSocket, finished: ReturnType<Handshake["finish"]>, early: Buffer[], linkKey: string): void => {
+    const parts: Buffer[] = [];
+    let size = 0;
+    let asked = false;
+    let idle: NodeJS.Timeout | undefined;
+    const link: SealedLink = sealedLink(socket, finished, early, (type, stream, payload) => {
+      if (type === Frame.RequestHead) {
+        let head: { method?: unknown; path?: unknown } = {};
+        try { head = JSON.parse(payload.toString("utf8")) as typeof head; } catch { /* refused below */ }
+        if (asked || head.method !== "POST" || head.path !== "/team/sso") { link.end(); return; }
+        asked = true;
+      } else if (type === Frame.RequestBody) {
+        size += payload.length;
+        if (size > signInBodyBytes) link.end(); else parts.push(payload);
+      } else if (type === Frame.RequestEnd && asked) {
+        clearTimeout(idle);
+        void options.signIn!(linkKey, Buffer.concat(parts)).then((answer) => answerOn(link, stream, answer.status, answer.body), () => answerOn(link, stream, 500, JSON.stringify({ error: { message: "Connect could not finish that sign in.", code: "sign_in_failed" } }))).finally(() => link.end());
+      }
+    }, () => clearTimeout(idle));
+    idle = setTimeout(() => link.end(), signInIdleMs);
+  };
+
   const answerLink = async (url: string, channel: string): Promise<void> => {
     let opened: Awaited<ReturnType<typeof openRelay>>;
     try { opened = await openRelay(url, { type: "accept", channel }, "connected"); } catch { return; }
@@ -214,11 +247,12 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     try {
       const { route, link } = await keys();
       const handshake = new Handshake("IK", false, link, Buffer.from(`${LINK_PROLOGUE} ${route}`));
-      handshake.read(await messages.next());
+      const hello = handshake.read(await messages.next());
       socket.send(handshake.write(), { binary: true });
       const finished = handshake.finish();
       const device = pairedDeviceByKey(database, finished.remoteStatic.toString("base64url"));
       const early = messages.stop();
+      if (device === undefined && options.signIn !== undefined && hello.toString("utf8") === SIGN_IN_HELLO) { signInLink(socket, finished, early, finished.remoteStatic.toString("base64url")); return; }
       if (device === undefined) {
         // A removed or unknown key learns only that, sealed, and the link closes.
         const told = sealedLink(socket, finished, [], () => undefined, () => undefined);
@@ -325,6 +359,19 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (!rekeyPairedDevice(database, deviceId, randomBytes(32).toString("base64url"), new Date().toISOString())) return undefined;
       cut(deviceId);
       return await openCode(undefined, undefined, deviceId);
+    },
+    admit: (key, name, role, deviceId) => {
+      const at = new Date().toISOString();
+      if (deviceId === undefined) return addPairedDevice(database, name, key, at, role);
+      if (!rekeyPairedDevice(database, deviceId, key, at)) throw new Error("That member was removed.");
+      cut(deviceId);
+      return deviceId;
+    },
+    address: async () => {
+      const relay = identity()?.relay_url;
+      if (relay === undefined || relay === null) return undefined;
+      const { route, link } = await keys();
+      return Buffer.from(JSON.stringify({ relay, route, key: link.publicKey.toString("base64url") })).toString("base64url");
     },
     root,
     close: async () => {
