@@ -21,3 +21,6 @@ apps/desktop/src-tauri/gen/
 *.key
 *.p12
 id_rsa*
+
+# Local work logs stay out of the repository
+tasks/
