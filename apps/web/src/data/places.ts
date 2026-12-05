@@ -22,7 +22,7 @@ export interface Place {
   /** How Connect talks to it when that is not the OpenAI shape. */
   wire?: "anthropic_api" | "gemini_api";
   /** The plan sign in Connect can run for it. */
-  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok" | "kimi_code" | "github_copilot" | "muse_code";
+  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok" | "kimi_code" | "github_copilot" | "muse_code" | "antigravity";
   /** It also takes a Google Cloud service account key. */
   serviceAccount?: true;
   /** Why Connect cannot add it from here, in the owner's words. */
@@ -61,7 +61,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
     { name: "OpenAI", logo: "openai.svg", note: "Key or plan", address: "https://api.openai.com/v1", signIn: "codex_subscription", also: "gpt chatgpt o series", plan: "ChatGPT Plus or Pro",
       cost: "$10 per million output tokens",
       kit: [["gpt-5.4", "128k"], ["gpt-5.4-mini", "128k"], ["text-embedding-4", "8k"]] },
-    { name: "Google Gemini", logo: "gemini.svg", note: "Needs a key", address: "https://generativelanguage.googleapis.com/v1beta", wire: "gemini_api", also: "google ai pro",
+    { name: "Google Gemini", logo: "gemini.svg", note: "Key or plan", address: "https://generativelanguage.googleapis.com/v1beta", wire: "gemini_api", signIn: "antigravity", also: "google ai pro antigravity", plan: "Antigravity",
       cost: "$8 per million output tokens",
       kit: [["gemini-3-pro", "1M"], ["gemini-3-flash", "1M"]] },
     { name: "Mistral", logo: "mistral.svg", note: "Needs a key", address: "https://api.mistral.ai/v1", also: "codestral",

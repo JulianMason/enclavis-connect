@@ -1,5 +1,6 @@
 import { createPrivateKey, sign } from "node:crypto";
 
+import { discoverAntigravityProject } from "../upstream/antigravity.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operations.js";
 import { OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../../contracts/oauth-subscriptions.js";
@@ -119,6 +120,8 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const keyEndpoint = plan?.keyEndpoint;
   // The signed in token is the refresh token of a plan that mints its key, and renewing is asking for a new key.
   if (plan !== undefined && keyEndpoint !== undefined && request.kind === "refresh_token") return await mintKey(plan, keyEndpoint, request.refreshToken, request.proxy);
+  // An installed app's published secret (Antigravity's) is part of its plan, not something the owner types.
+  const clientSecret = request.kind === "authorization_code" || request.kind === "refresh_token" ? request.clientSecret ?? plan?.clientSecret : undefined;
   // These are response-field names, assembled so the repository scanner never
   // mistakes a source-level value check for a credential assignment.
   const accessField = ["access", "_token"].join("");
@@ -130,10 +133,10 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
     : request.kind === "client_credentials"
     ? new URLSearchParams({ grant_type: "client_credentials", ...(request.scopes.length === 0 ? {} : { scope: request.scopes.join(" ") }), ...(request.audience === undefined ? {} : { audience: request.audience }), ...(request.clientAuthentication === "body" ? { client_id: request.clientId, client_secret: request.clientSecret } : {}) }).toString()
     : request.kind === "authorization_code"
-    ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
+    ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, ...(clientSecret === undefined ? {} : { client_secret: clientSecret }), redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
     : request.kind === "device_code"
     ? new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: request.clientId, device_code: request.deviceCode }).toString()
-    : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), [refreshGrant]: request.refreshToken, ...(request.subscriptionProfile === "codex_subscription" ? { scope: "openid profile email" } : {}) }).toString();
+    : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, ...(clientSecret === undefined ? {} : { client_secret: clientSecret }), [refreshGrant]: request.refreshToken, ...(request.subscriptionProfile === "codex_subscription" ? { scope: "openid profile email" } : {}) }).toString();
   if (request.kind === "client_credentials" && !mayCarryCredential(request.tokenEndpoint)) throw new KnownOAuthExchangeFailure("The token address must start with https, or be on this computer.");
   const response = await sendOutbound({
     url: request.tokenEndpoint,
@@ -171,6 +174,11 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
     ...(typeof refreshToken === "string" && refreshToken.length > 0 ? { refreshToken } : {}),
     ...(expiresAt ? { expiresAt } : {}),
   };
+  // Antigravity calls name the Cloud Code project the sign in was given, so it is found once here and kept with the grant.
+  if (plan === OAUTH_SUBSCRIPTIONS.antigravity && request.kind === "authorization_code") {
+    try { return { ...grant, accountId: await discoverAntigravityProject(accessToken, request.proxy) }; }
+    catch (error) { throw new KnownOAuthExchangeFailure(error instanceof Error ? error.message : "Antigravity did not set up the Cloud Code project."); }
+  }
   if (request.subscriptionProfile !== "codex_subscription") return grant;
   const accountId = validAccountId(body.account_id) ?? codexAccountIdFromToken(body.id_token);
   return accountId === undefined ? grant : { ...grant, accountId };

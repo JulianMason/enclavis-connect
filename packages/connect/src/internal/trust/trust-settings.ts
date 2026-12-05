@@ -48,6 +48,7 @@ export const TRUST = {
   ask_to_connect: { label: "Harnesses can ask you to connect a service", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
   copilot_sign_in: { label: "Sign in to GitHub Copilot through Connect", help: "GitHub's terms do not say a Copilot plan may be used through an app other than GitHub's own. Connect signs in the way the Copilot command line tool does.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   muse_code_sign_in: { label: "Sign in to Muse Code through Connect", help: "Meta's terms say a Muse Code plan works only through the Muse Code command line tool, and its sign in is for Muse Code only.", kind: "switch", value: false, levels: ["home"], looser: "on" },
+  antigravity_sign_in: { label: "Sign in to Antigravity through Connect", help: "Google's Antigravity terms do not allow its sign in to be used in other software, and Google has suspended accounts, paid ones too, for using it this way.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   code_mode_changes: { label: "Code mode may change things directly", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
   code_surface: { label: "Harnesses reach tools through code", help: "They see a short tool list and run your other tools from a small program. Off lists every tool to them.", kind: "switch", value: true, levels: ["home", "harness"], looser: "none" },
   idle_access_end: { label: "Tool access ends after a time without use", kind: "duration", value: null, levels: ["home", "harness", "connection"], looser: "longer" },
@@ -110,6 +111,11 @@ export const trustValue = (db: DatabaseSync, key: TrustKey, place: TrustPlace = 
 export const trustOn = (db: DatabaseSync, key: TrustKey, place: TrustPlace = {}): boolean => trustValue(db, key, place) === true;
 /** A duration or count in force, or undefined for Never or no limit. */
 export const trustAmount = (db: DatabaseSync, key: TrustKey, place: TrustPlace = {}): number | undefined => { const value = trustValue(db, key, place); return typeof value === "number" ? value : undefined; };
+
+/** Why a plan sign in whose provider's terms do not cover Connect is closed, and how the owner opens it, while its switch is off. */
+export const closedSignIn = (db: DatabaseSync, plan: { readonly product: string; readonly ownerSwitch?: "copilot_sign_in" | "muse_code_sign_in" | "antigravity_sign_in" } | undefined): { readonly cause: string; readonly fix: string } | undefined =>
+  plan?.ownerSwitch === undefined || trustOn(db, plan.ownerSwitch) ? undefined
+    : { cause: `${plan.product} sign in is off. ${TRUST[plan.ownerSwitch].help}`, fix: `Turn on "${TRUST[plan.ownerSwitch].label}" in Trust in the Connect window if you accept that.` };
 
 /** Calls Connect's own schedule runner started, by request id, so a harness cannot pass its call off as a scheduled run. */
 export const scheduledCalls = new Map<string, string>();
