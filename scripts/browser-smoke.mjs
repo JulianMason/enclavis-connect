@@ -54,13 +54,18 @@ try {
   const session = json(sessionResponse).token;
   const replay = await http(`${origin}/v1/ui/session`, { method: "POST", headers: ticketHeader });
   if (replay.status !== 401) throw new Error(`replayed ticket was accepted: ${replay.status}`);
-  const getRejected = await http(`${origin}/v1/ui/status`, { headers: { Authorization: `Bearer ${session}`, Origin: origin, Host: parsed.host } });
-  if (getRejected.status !== 405) throw new Error(`browser status GET was not rejected: ${getRejected.status}`);
-  const authorized = await http(`${origin}/v1/ui/status`, { method: "POST", headers: { Authorization: `Bearer ${session}`, Origin: origin, Host: parsed.host } });
+  // The page reads status as a control action on /v1/ui/action. The old status route stays closed.
+  const statusAction = JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
+  const sessionHeader = { Authorization: `Bearer ${session}`, Origin: origin, Host: parsed.host, "Content-Type": "application/json" };
+  const retired = await http(`${origin}/v1/ui/status`, { method: "POST", headers: sessionHeader });
+  if (retired.status !== 410) throw new Error(`retired browser status route answered: ${retired.status}`);
+  const getRejected = await http(`${origin}/v1/ui/action`, { headers: sessionHeader });
+  if (getRejected.status === 200) throw new Error("browser action GET was not rejected");
+  const authorized = await http(`${origin}/v1/ui/action`, { method: "POST", headers: sessionHeader, body: statusAction });
   if (authorized.status !== 200 || json(authorized).database.owner !== "connectd") throw new Error("authorized browser status did not reach connectd");
-  const hostileSession = await http(`${origin}/v1/ui/status`, { method: "POST", headers: { Authorization: `Bearer ${session}`, Origin: "http://localhost", Host: parsed.host } });
+  const hostileSession = await http(`${origin}/v1/ui/action`, { method: "POST", headers: { ...sessionHeader, Origin: "http://localhost" }, body: statusAction });
   if (hostileSession.status !== 403) throw new Error(`session accepted hostile Origin: ${hostileSession.status}`);
-  const report = { schema: "BrowserHostSmokeV1", status: "pass", origin, loopback_only: true, shared_index_sha256: createHash("sha256").update(staticPage.body).digest("hex"), checks: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_or_replayed_ticket: "rejected", authorized_status: "connectd" } };
+  const report = { schema: "BrowserHostSmokeV1", status: "pass", origin, loopback_only: true, shared_index_sha256: createHash("sha256").update(staticPage.body).digest("hex"), checks: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_or_replayed_ticket: "rejected", retired_status_route: "gone", authorized_status: "connectd" } };
   console.log(JSON.stringify(report));
 } finally {
   daemon.kill("SIGTERM");

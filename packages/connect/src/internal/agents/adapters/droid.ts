@@ -89,7 +89,6 @@ const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Pro
     completed = true;
     clearTimeout(timer);
     child.kill("SIGTERM");
-    rmSync(cwd, { recursive: true, force: true });
     resolve(value);
   };
   const detail = (): string => [canaryError(stderr, request.grantToken), canaryError(stdout, request.grantToken)].filter((value) => value.length > 0).join("; ");
@@ -143,7 +142,8 @@ const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Pro
   });
   child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
   child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
-  child.on("close", (code) => { if (!completed) { const output = detail(); finish({ ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); } });
+  // Windows will not remove a folder a live process works in, so it goes once the child has closed.
+  child.on("close", (code) => { rmSync(cwd, { recursive: true, force: true }); if (!completed) { const output = detail(); finish({ ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); } });
   write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "request", id: "initialize", method: "droid.initialize_session", params: { machineId: "enclavis-connect", cwd, modelId: `custom:${ownName.replaceAll(" ", "-")}-0`, autonomyLevel: "high", mcpServers: request.surface.toolUrl === undefined ? [] : [{ type: "http", name: ownServer, url: request.surface.toolUrl, headers: [{ name: "Authorization", value: `Bearer ${request.grantToken}` }], oauth: false }] } });
 });
 
@@ -222,7 +222,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     }
     return new Promise((resolve) => {
     const cwd = mkdtempSync(join(tmpdir(), "enclavis-droid-canary-"));
-    let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); rmSync(cwd, { recursive: true, force: true }); resolve(value); } };
+    let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     const prompt = "Reply with the single word ok.";
     let stdout = ""; let stderr = "";
     const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--auto", "high", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
@@ -231,7 +231,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     const detail = (): string => [canaryError(stderr, request.grantToken), canaryError(stdout, request.grantToken)].filter((value) => value.length > 0).join("; ");
     const timer = setTimeout(() => { child.kill("SIGKILL"); const output = detail(); finish({ ran: false, detail: `the harness did not finish in the time allowed${output.length === 0 ? "" : `: ${output}`}` }); }, request.budgetMs); timer.unref();
     child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
-    child.on("close", (code) => { const output = detail(); finish(code === 0 ? { ran: true, detail: "the harness ran and finished" } : { ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); });
+    child.on("close", (code) => { rmSync(cwd, { recursive: true, force: true }); const output = detail(); finish(code === 0 ? { ran: true, detail: "the harness ran and finished" } : { ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); });
     });
   };
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {

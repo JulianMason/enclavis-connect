@@ -31,11 +31,10 @@ describe("the Pi configuration Connect writes", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it.skipIf(process.platform === "win32")("detects the real Pi version boundary and routes a tool-bearing plan through its shipped extension (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("detects the real Pi version boundary and routes a tool-bearing plan through its shipped extension", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     try {
-      const binary = join(directory, "pi");
-      writeFakeBinary(binary, '#!/bin/sh\n[ "$1" = "--version" ] && echo "0.80.3"\n');
+      writeFakeBinary(join(directory, "pi"), '#!/bin/sh\n[ "$1" = "--version" ] && echo "0.80.3"\n');
       const adapter = createPiAdapter({ searchPath: directory, agentDir: directory });
       expect((await adapter.detect())?.supported).toBe(true);
       const compiled = adapter.compileManagedFragment(installation(join(directory, "models.json")), undefined, { ...surface, toolUrl: "http://127.0.0.1:43121/mcp" });
@@ -43,13 +42,16 @@ describe("the Pi configuration Connect writes", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it.skipIf(process.platform === "win32")("keeps the inherited launch environment while replacing Pi's ephemeral Connect pass (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("keeps the inherited launch environment while replacing Pi's ephemeral Connect pass", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     const inheritedName = "ENCLAVIS_CONNECT_PI_CANARY_ENV_TEST";
     const previous = process.env[inheritedName];
     try {
-      const binary = join(directory, "pi");
-      writeFakeBinary(binary, `#!/bin/sh\n[ "\$${inheritedName}" = "kept" ] && [ "\$ENCLAVIS_CONNECT_MODEL_ORIGIN" = "${surface.modelOrigin}" ] && [ "\$ENCLAVIS_CONNECT_TOKEN" = "test-pass" ] && [ "\$PI_CODING_AGENT_DIR" = "${directory}" ] && [ "\$(/bin/pwd -P)" = "${realpathSync(directory)}" ]\n`);
+      // The Git for Windows shell names folders its own way, so on Windows Node compares the working folder.
+      const inAgentFolder = process.platform === "win32"
+        ? `'${process.execPath}' -e 'const { realpathSync } = require("node:fs"); process.exit(realpathSync.native(process.cwd()) === realpathSync.native(${JSON.stringify(directory)}) ? 0 : 1)'`
+        : `[ "\$(/bin/pwd -P)" = "${realpathSync(directory)}" ]`;
+      const binary = writeFakeBinary(join(directory, "pi"), `#!/bin/sh\n[ "\$${inheritedName}" = "kept" ] && [ "\$ENCLAVIS_CONNECT_MODEL_ORIGIN" = "${surface.modelOrigin}" ] && [ "\$ENCLAVIS_CONNECT_TOKEN" = "test-pass" ] && [ "\$PI_CODING_AGENT_DIR" = "${directory}" ] && ${inAgentFolder}\n`);
       process.env[inheritedName] = "kept";
       const adapter = createPiAdapter({ agentDir: directory });
       await expect(adapter.runCanary({ installation: { ...installation(join(directory, "models.json")), binaryPath: binary }, surface, grantToken: "test-pass", budgetMs: 5_000 }, "model")).resolves.toMatchObject({ ran: true });

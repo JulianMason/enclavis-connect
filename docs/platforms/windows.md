@@ -148,7 +148,6 @@ Each skip is `it.skipIf(process.platform === "win32")`, or `!== "darwin"` for a 
 
 | Tests | Reason |
 | --- | --- |
-| Adapter stand in tests for Claude, Codex, Cursor, DeepSeek, Droid, Grok, Hermes, Kilo, Kimi, OpenClaw, Pi and the OpenCode timeout test | The stand in agents are shell scripts, and Connect on Windows runs only `.exe` agents. |
 | OpenCode "awaits the helper" | Runs the plugin under Bun, which the Windows runner does not have. |
 | Agent endpoint FIFO test | No FIFOs on Windows. |
 | Daemon LaunchAgent plist render | A macOS LaunchAgent plist. |
@@ -160,12 +159,16 @@ Each skip is `it.skipIf(process.platform === "win32")`, or `!== "darwin"` for a 
 | Bounded IO: real signal handlers and "settles a real signal" | A child signals the test process, and on Windows that ends it. |
 | Bounded IO: SIGKILL escalation, scope cancellation into a child, separately grouped descendants, the Chrome observer shutdown | A child that catches SIGTERM, and on Windows SIGTERM ends a process at once. |
 | Bounded IO: scope deadline wrapper, TERM resistant descendant, the owned group ended once | POSIX process groups. |
-| Codex "does not attach merely because Codex listed the MCP tool" | The stand in Codex is a shell script. |
+| Codex "does not attach merely because Codex listed the MCP tool" | The stand in sidecar asks a Unix socket with `curl`, and the headers helper runs under `/bin/sh`. |
 | Agent endpoint "gives the address back when it cannot write down where it is serving" | Makes the folder read only with POSIX mode bits. |
+
+The adapter stand in tests run on Windows. Their stand in agents are shell scripts, and Connect on Windows starts only `name.exe`. So the workflow builds `tests/support/stand-in.rs` with the runner's `rustc` and names it in `ENCLAVIS_CONNECT_TEST_STAND_IN`. `tests/support/fake-binary.ts` copies it to `name.exe`, and it runs `name.script` with the Git for Windows shell. The shell's runtime reads its command line with its own quoting rules, so the stand in hands the arguments over in one environment variable, each in single quotes, and the shell sets them back as `"$@"`. It holds that shell in a Job Object, so when Connect ends the stand in, the script and its children end too, as a real agent would. On macOS and Linux nothing changed: the stand in is still a link to one shell launcher.
 
 These helpers end child processes only in the Mac package sandbox, which Connect does not start on Windows. On Windows Connect ends the child it started, not that child's own children. A Job Object would close that gap when Windows needs it.
 
 Windows also gets `testTimeout` and `hookTimeout` of 30 seconds in `vitest.config.ts`, because the first owner database and the first sealed key in each test file start Windows PowerShell, which takes seconds on a cold runner. No other platform changes.
+
+Every platform runs `tests/support/event-loop-turn.ts` after each test. Vitest moves from test to test on promises alone, so a file of synchronous tests never read the main process's replies, and Vitest 3 gives each reply 60 seconds. `packages.test.ts` ran 66 seconds on one Windows runner and failed with `Timeout calling "onTaskUpdate"` although every test passed. One turn of the event loop after each test reads the replies.
 
 ## The workflow
 
@@ -215,7 +218,7 @@ So another user cannot read the pipe name and cannot open the pipe to send a req
 
 Run https://github.com/JulianMason/enclavis-connect/actions/runs/47561225372 (commit `208d7e09`) showed the data folder before it was written whole: it also listed `BUILTIN\Administrators: FullControl`, which is why Connect now writes the list whole. The second user probe in that run never ran, because `net user` stops to ask a yes or no question for passwords over 14 characters and the script gave no answer.
 
-Run https://github.com/JulianMason/enclavis-connect/actions/runs/47562785960 (commit `9b0ecf44`) is the last full pass. Its `checks` job ran 61 test files on Windows: 414 tests passed, 77 skipped, 0 failed. Its first attempt failed once: `package-mcp-journey` passed its own 20 second limit on a runner that ran the whole suite about half again slower than usual. The same test takes about 1.3 seconds on other runs, and the rerun passed it in 1.2 seconds. The slow runner is the likely cause. The logs do not prove it.
+Run https://github.com/JulianMason/enclavis-connect/actions/runs/47576705783 (commit `6125a140`) is the last full pass. Its `checks` job ran 61 test files on Windows: 452 tests passed, 39 skipped, 0 failed. Before the stand in, run 47569395319 skipped 91.
 
 ## The desktop app
 

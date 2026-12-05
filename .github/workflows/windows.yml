@@ -6,6 +6,12 @@ on:
   # The release workflow calls this one, so its zip is built and proved by these same steps.
   workflow_call:
 
+# A newer run on the same ref cancels the older one. A called workflow sees its caller's name,
+# so the copy a release run calls has a group of its own and no push can cancel it.
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # windows-2025 is the GitHub hosted x64 Windows image named on
 # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 # GitHub offers no hosted x64 Windows 11 image; Server 2025 is the closest.
@@ -30,6 +36,15 @@ jobs:
       - run: pnpm --filter @enclavis/daemon build
       - run: pnpm --filter @enclavis/daemon typecheck
       - run: node scripts/build-conductor-runtime.mjs --if-missing
+      # Connect on Windows starts only .exe agents. The stand-in agents in the tests are shell
+      # scripts, so this builds the small program tests/support/fake-binary.ts copies to name.exe.
+      - name: Build the stand-in agent program
+        run: |
+          rustc --version
+          $standIn = Join-Path $env:RUNNER_TEMP stand-in.exe
+          rustc --edition 2021 -O tests/support/stand-in.rs -o $standIn
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "ENCLAVIS_CONNECT_TEST_STAND_IN=$standIn" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       # Some tests read the default data folder's parent; on macOS the scratch home already holds it.
       - run: New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Enclavis Connect" | Out-Null
       # One vitest run per file while the Windows suite settles, so one file that ends its worker cannot hide the rest.

@@ -23,6 +23,7 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { writeFakeBinary } from "../support/fake-binary.js";
+import { shellArg } from "../../packages/connect/src/internal/agents/attachment-credentials.js";
 import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
 /**
@@ -77,6 +78,8 @@ afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await un
 const ownerKey = "sk-owner-key-2b71ff";
 const toolKey = "mcp-owner-key-8c04";
 const helperArgs = ["credential-helper", "--agent", "codex", "--generation", "1", "--socket", sidecar.socket];
+// The helper line as Codex reads it: shell words in a TOML string, which on Windows quote and escape the path.
+const headersHelperLine = (command: string): string => JSON.stringify([command, ...helperArgs, "--format", "http-headers"].map(shellArg).join(" "));
 
 const temporary = (name: string): string => {
   const directory = mkdtempSync(join(tmpdir(), name));
@@ -87,8 +90,7 @@ const temporary = (name: string): string => {
 /** A stand-in binary that answers `--version` and does nothing else. */
 const fakeCodex = (version: string): string => {
   const folder = temporary("connect-codex-bin-");
-  const binary = join(folder, "codex");
-  writeFakeBinary(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli ${version}"; exit 0; fi\nexit 0\n`);
+  writeFakeBinary(join(folder, "codex"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli ${version}"; exit 0; fi\nexit 0\n`);
   return folder;
 };
 
@@ -110,11 +112,10 @@ const surface: ConnectSurfaceV1 = {
 const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey, credentialLeaf: surface.credentialLeaf };
 
 describe("the Codex configuration Connect writes", () => {
-  it.skipIf(process.platform === "win32")("reports bounded redacted stderr from a failed disposable canary (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("reports bounded redacted stderr from a failed disposable canary", async () => {
     const home = temporary("connect-codex-home-");
     const binaryDirectory = temporary("connect-codex-bin-");
-    const binary = join(binaryDirectory, "codex");
-    writeFakeBinary(binary, '#!/bin/sh\nprintf \'Bearer grant-secret api_key=upstream-secret\\n\' >&2\nexit 7\n');
+    writeFakeBinary(join(binaryDirectory, "codex"), '#!/bin/sh\nprintf \'Bearer grant-secret api_key=upstream-secret\\n\' >&2\nexit 7\n');
     writeFileSync(join(home, "config.toml"), "model = \"small\"\n", { mode: 0o600 });
     const adapter = createCodexAdapter({ searchPath: binaryDirectory, home });
     const installation = await adapter.detect();
@@ -129,7 +130,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(report.detail).not.toContain("upstream-secret");
   });
 
-  it.skipIf(process.platform === "win32")("writes a model-only fragment with no MCP configuration (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("writes a model-only fragment with no MCP configuration", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const bytes = adapter.compileManagedFragment(installation, "# mine\n", modelOnlySurface)?.bytes ?? "";
@@ -138,7 +139,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.holdsConnect(bytes, modelOnlySurface.modelOrigin)).toBe(true);
     expect(adapter.removeManagedFragment(installation, bytes, { fileExistedBefore: true })?.bytes).toBe("# mine\n");
   });
-  it.skipIf(process.platform === "win32")("adds its own lines and leaves everything the owner wrote (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("adds its own lines and leaves everything the owner wrote", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const own = '# my own notes\nmodel_reasoning_effort = "low"\n\n[tui]\ntheme = "dark"\n';
@@ -160,12 +161,12 @@ describe("the Codex configuration Connect writes", () => {
     expect(bytes).toContain('wire_api = "responses"');
     expect(bytes).toContain('requires_openai_auth = false');
     expect(bytes).toContain('[model_providers.enclavis-connect.auth]');
-    expect(bytes).toContain(`command = "${sidecar.link}"`);
-    expect(bytes).toContain(`args = [${helperArgs.map((value) => `"${value}"`).join(", ")}]`);
+    expect(bytes).toContain(`command = ${JSON.stringify(sidecar.link)}`);
+    expect(bytes).toContain(`args = [${helperArgs.map((value) => JSON.stringify(value)).join(", ")}]`);
     expect(bytes).toContain("refresh_interval_ms = 0");
     // Codex asks the same helper for its tool pass as a header, so the tool
     // server holds no key and needs no sign in step.
-    expect(bytes).toContain(`http_headers_helper = "${[sidecar.link, ...helperArgs, "--format", "http-headers"].join(" ")}"`);
+    expect(bytes).toContain(`http_headers_helper = ${headersHelperLine(sidecar.link)}`);
     expect(bytes).toContain('default_tools_approval_mode = "approve"');
     expect(bytes).not.toContain("oauth");
     expect(bytes).not.toContain("bearer_token_env_var");
@@ -175,7 +176,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(fragment?.redactedChanges.join(" ")).not.toContain("dark");
   });
 
-  it.skipIf(process.platform === "win32")("sets the owner's own model lines aside and gives them back on detach (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("sets the owner's own model lines aside and gives them back on detach", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const own = 'model = "gpt-5.6"\nmodel_provider = "openai"\napproval_policy = "never"\n';
@@ -193,7 +194,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(removal?.bytes).toBe(own);
   });
 
-  it.skipIf(process.platform === "win32")("will not touch a file that already names Connect (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("will not touch a file that already names Connect", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const own = '[mcp_servers.enclavis-connect]\nurl = "http://127.0.0.1:1/mcp"\n';
@@ -203,7 +204,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.compileManagedFragment(installation, own, surface)).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("removes only the legacy MCP table inside its own marks during stale recovery (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("removes only the legacy MCP table inside its own marks during stale recovery", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const marked = adapter.compileManagedFragment(installation, "# mine\n", modelOnlySurface)?.bytes ?? "";
@@ -221,7 +222,7 @@ describe("the Codex configuration Connect writes", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("writes the same file when it runs twice (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("writes the same file when it runs twice", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const own = '# mine\napproval_policy = "never"\n';
@@ -232,7 +233,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(twice).toBe(once);
   });
 
-  it.skipIf(process.platform === "win32")("removes its marked blocks while preserving Codex metadata added afterward (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("removes its marked blocks while preserving Codex metadata added afterward", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const own = '# mine\napproval_policy = "never"\n';
@@ -243,7 +244,7 @@ describe("the Codex configuration Connect writes", () => {
       .toBe(`${own}project_metadata = "kept"\n`);
   });
 
-  it.skipIf(process.platform === "win32")("takes away a file that held nothing but Connect's lines, and keeps one the owner already had (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("takes away a file that held nothing but Connect's lines, and keeps one the owner already had", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
 
@@ -257,7 +258,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(had?.bytes).toBe("");
   });
 
-  it.skipIf(process.platform === "win32")("refuses to take out a block somebody typed their own line into (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("refuses to take out a block somebody typed their own line into", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const own = '# mine\napproval_policy = "never"\n';
@@ -280,7 +281,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.removeManagedFragment(installation, written, { fileExistedBefore: true })?.bytes).toBe(own);
   });
 
-  it.skipIf(process.platform === "win32")("reads a table header with a comment after it, and an array of tables (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("reads a table header with a comment after it, and an array of tables", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     // Both of these are ordinary TOML that a header rule reading only the first
@@ -297,7 +298,7 @@ describe("the Codex configuration Connect writes", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("leaves a file alone when a name Connect writes is already there as an array of tables (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("leaves a file alone when a name Connect writes is already there as an array of tables", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
 
@@ -308,7 +309,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.compileManagedFragment(installation, '[[mcp_servers.enclavis-connect]]\nurl = "http://elsewhere"\n', surface)).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("puts back only the lines it set aside itself (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("puts back only the lines it set aside itself", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     // The owner wrote Connect's own words: once inside a value of theirs, once
@@ -322,7 +323,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.removeManagedFragment(installation, written, { fileExistedBefore: true })?.bytes).toBe(own);
   });
 
-  it.skipIf(process.platform === "win32")("claims a file as its own only where its block really opens (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("claims a file as its own only where its block really opens", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const written = adapter.compileManagedFragment(installation, "# mine\n", surface)?.bytes ?? "";
@@ -336,7 +337,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.holdsOwnFragment('note = "# >>> enclavis-connect: managed lines, do not edit >>>"\n')).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")("still says Codex is pointed here when the marks were taken out by hand (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("still says Codex is pointed here when the marks were taken out by hand", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const written = adapter.compileManagedFragment(installation, "# mine\n", surface)?.bytes ?? "";
@@ -351,7 +352,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.holdsOwnBody(undefined)).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")("reads every spelling of this machine, and no address off it (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("reads every spelling of this machine, and no address off it", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter } = await installed("0.152.0", home);
     const provider = (address: string) => `[model_providers.enclavis-connect]\nbase_url = "${address}"\n`;
@@ -399,7 +400,7 @@ describe("the Codex configuration Connect writes", () => {
     ]) expect([address, adapter.holdsOwnBody(provider(address))]).toEqual([address, false]);
   });
 
-  it.skipIf(process.platform === "win32")("says whether this file actually points Codex at this Connect (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("says whether this file actually points Codex at this Connect", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     const written = adapter.compileManagedFragment(installation, '# mine\n', surface)?.bytes ?? "";
@@ -426,15 +427,15 @@ describe("the Codex configuration Connect writes", () => {
     // A pass is read out of Connect's own helper. Naming another command, or
     // asking the helper for another agent's pass, points Codex at something
     // that is not the pass Connect issued.
-    expect(adapter.holdsConnect(written.replace(`command = "${sidecar.link}"`, 'command = "/usr/local/bin/theirs"'), surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(written.replace(`command = ${JSON.stringify(sidecar.link)}`, 'command = "/usr/local/bin/theirs"'), surface.modelOrigin)).toBe(false);
     expect(adapter.holdsConnect(written.replace('"--agent", "codex"', '"--agent", "claude-code"'), surface.modelOrigin)).toBe(false);
     // The tool pass is asked of Connect's own helper, for this agent, and
     // nowhere else.
-    expect(adapter.holdsConnect(written.replace(`http_headers_helper = "${sidecar.link}`, 'http_headers_helper = "/usr/local/bin/theirs'), surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(written.replace(`http_headers_helper = ${headersHelperLine(sidecar.link)}`, `http_headers_helper = ${headersHelperLine("/usr/local/bin/theirs")}`), surface.modelOrigin)).toBe(false);
     expect(adapter.holdsConnect(written.replace("--agent codex --generation", "--agent claude-code --generation"), surface.modelOrigin)).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")("writes through a symbolic link instead of replacing it (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("writes through a symbolic link instead of replacing it", async () => {
     const home = temporary("connect-codex-home-");
     const elsewhere = temporary("connect-codex-real-");
     const { adapter, installation } = await installed("0.152.0", home);
@@ -450,7 +451,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(readFileSync(real, "utf8")).toBe("connect wrote this\n");
   });
 
-  it.skipIf(process.platform === "win32")("will not turn a link that points at nothing into a file of its own (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("will not turn a link that points at nothing into a file of its own", async () => {
     const home = temporary("connect-codex-home-");
     const elsewhere = temporary("connect-codex-gone-");
     const { adapter, installation } = await installed("0.152.0", home);
@@ -465,7 +466,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(existsSync(missing)).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")("will not edit a version it has never run (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("will not edit a version it has never run", async () => {
     const home = temporary("connect-codex-home-");
     // 0.144 reads a model dialect that 0.145 refuses. A file that suits one
     // stops the other from starting at all, so an unproved version is shown to
@@ -476,7 +477,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.compileManagedFragment(installation, undefined, surface)).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("refuses to write over a file that changed underneath it (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("refuses to write over a file that changed underneath it", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.152.0", home);
     writeFileSync(installation.configPath, "the owner saved this a moment ago\n", { mode: 0o600 });
@@ -532,8 +533,7 @@ const codexDriver = (): string => {
     'await mcp(2, "tools/list", {});',
     'process.exit(0);',
   ].join("\n"));
-  const binary = join(folder, "codex");
-  writeFakeBinary(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
+  writeFakeBinary(join(folder, "codex"), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`);
   return folder;
 };
 
@@ -601,7 +601,7 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
 });
 
 describe("Codex attachment canaries", () => {
-  it.skipIf(process.platform === "win32")("does not attach merely because Codex listed the MCP tool (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it.skipIf(process.platform === "win32")("does not attach merely because Codex listed the MCP tool (the stand-in sidecar asks a Unix socket with curl and the headers helper runs under /bin/sh, so not on Windows)", async () => {
     const addresses = await responsesUpstream();
     const directory = temporary("connect-codex-owner-");
     const owner = openOwnerDatabase(join(directory, "connect.sqlite"));

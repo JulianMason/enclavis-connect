@@ -261,11 +261,16 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("enclavis-connect-sidecar-group-{}", std::process::id()));
         let sidecar = directory.join("helper.sh");
         std::fs::create_dir_all(&directory).expect("test directory should be created");
-        std::fs::write(&sidecar, b"#!/bin/sh\ntest \"$(ps -o pgid= -p $$ | tr -d ' ')\" = \"$$\"\n").expect("helper should be written");
-        let mut permissions = std::fs::metadata(&sidecar).expect("helper metadata should be readable").permissions();
-        use std::os::unix::fs::PermissionsExt;
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&sidecar, permissions).expect("helper should be executable");
+        // A shell writes the helper, not this process. Other tests here start processes on their
+        // own threads, and a child forked while this process held the helper open for writing
+        // keeps that handle until it execs, so running the helper could fail with ETXTBSY on Linux.
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%s\\n' \"$2\" \"$3\" > \"$1\" && chmod 700 \"$1\"", "sh"])
+            .arg(&sidecar)
+            .args(["#!/bin/sh", "test \"$(ps -o pgid= -p $$ | tr -d ' ')\" = \"$$\""])
+            .status()
+            .expect("shell should write the helper");
+        assert!(written.success(), "helper should be written and executable");
         let result = super::invoke_sidecar_process(sidecar, &[], directory.clone(), directory.join("connectd.sock"), None);
         std::fs::remove_dir_all(&directory).expect("test directory should be removed");
         assert!(result.is_ok(), "sidecar should observe a PGID equal to its PID: {result:?}");

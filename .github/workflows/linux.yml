@@ -6,6 +6,12 @@ on:
   # The release workflow calls this one, so its headless tarballs are built and proved by these same steps.
   workflow_call:
 
+# A newer run on the same ref cancels the older one. A called workflow sees its caller's name,
+# so the copy a release run calls has a group of its own and no push can cancel it.
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # ubuntu-24.04 (x64) and ubuntu-24.04-arm (arm64) are the GitHub hosted Linux labels named on
 # https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 jobs:

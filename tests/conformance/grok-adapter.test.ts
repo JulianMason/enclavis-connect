@@ -66,10 +66,9 @@ describe("Grok Build adapter", () => {
     expect(adapter.removeManagedFragment(installation(path), adjusted, { fileExistedBefore: true, sourceMatchesManaged: false, restoreBytes: owner })).toMatchObject({ bytes: `${owner}[marketplace]\ndefault_skills_installs_purged = true\n` });
   });
 
-  it.skipIf(process.platform === "win32")("accepts the current Grok Build 1.x line and refuses pre-release builds (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("accepts the current Grok Build 1.x line and refuses pre-release builds", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-grok-adapter-")); roots.push(root);
-    const binary = join(root, "grok");
-    writeFakeBinary(binary, '#!/bin/sh\ncase "$1" in version) printf "grok 1.0.5\\n" ;; *) printf "grok 0.1.0\\n" ;; esac\n');
+    const binary = writeFakeBinary(join(root, "grok"), '#!/bin/sh\ncase "$1" in version) printf "grok 1.0.5\\n" ;; *) printf "grok 0.1.0\\n" ;; esac\n');
     const adapter = createGrokAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "grok-build", binaryPath: binary, binaryVersion: "1.0.5", supported: true, configPath: join(root, "config.toml") });
   });
