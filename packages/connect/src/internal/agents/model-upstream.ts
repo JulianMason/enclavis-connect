@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { planOf } from "../credentials/oauth-profile.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
@@ -198,6 +199,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
           // The agent's own named headers go first, so nothing it sends can
           // stand in place of the credential Connect adds.
           ...call.carried,
+          // A plan's own client names itself on every call, and the plan answers only that client.
+          ...planOf(connection)?.headers,
           ...(secret === undefined
             ? {}
             : connection.wireProfile === "gemini_api"

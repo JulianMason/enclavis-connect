@@ -388,7 +388,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             const answer = await forward(call, token, principal, stop, undefined, undefined, assertDispatchable);
             const answered = { providerRequestId: providerRequestId(answer.headers), usage: usageFromBody(answer.body) };
-            const answerRetryAfterMs = retryAfterMs(answer.headers, targetConnection, answer.status);
+            const answerRetryAfterMs = retryAfterMs(answer.headers, targetConnection, answer.status, answer.body);
             if (answer.status < 200 || answer.status > 299) {
               const refusal = providerRefusal(targetConnection, answer.body);
               observedFailure = refusal.said;

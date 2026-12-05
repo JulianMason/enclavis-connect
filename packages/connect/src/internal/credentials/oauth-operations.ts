@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "./os-credential-store.js";
 import { KnownOAuthExchangeFailure, requestDeviceAuthorization, revokeOAuthToken } from "./oauth-http-exchange.js";
 import { normalizeOAuthSubscriptionProfile } from "./oauth-profile.js";
+import { createExpiringMap } from "../expiring-map.js";
 import type { OAuthAuthorizationParametersV1, OAuthSubscriptionProfile } from "../../contracts/types.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -77,12 +78,14 @@ export type OAuthMaintenanceResult =
 export type OAuthOperationStatus =
   | { readonly status: "authorization_pending"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly expiresAt: string }
   | { readonly status: "succeeded"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile }
-  | { readonly status: "failed"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly reason: "provider_denied" | "exchange_failed" | "expired" }
+  | { readonly status: "failed"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly reason: "provider_denied" | "exchange_failed" | "expired"; /** The provider's own words, while this run of Connect still has them. */ readonly detail?: string }
   | { readonly status: "effect_unknown"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile }
   | { readonly status: "rejected"; readonly reason: "invalid_callback" | "unknown_operation" };
 
 export interface OAuthChallenge extends Extract<OAuthOperationStatus, { readonly status: "authorization_pending" }> {
   readonly authorizationUrl: string;
+  /** The short code a device sign in page asks the person to type, when the page does not already carry it. */
+  readonly userCode?: string;
 }
 
 /** A durable expiry could not remove its short-lived OS-store state. */
@@ -278,9 +281,13 @@ const validClientCredentials = (value: Partial<Record<keyof OAuthClientCredentia
 export const createOAuthOperations = ({ database, credentials, exchange, now = () => new Date(), newId = randomUUID, random = randomBytes }: OAuthOperationsOptions): OAuthOperations => {
   // The client ID of each grant an owner's own app signed in, so a snapshot asks the keychain once per grant. A new grant forgets its entry.
   const ownClientIds = new Map<string, { readonly clientId?: string }>();
+  // ponytail: kept in memory for half an hour, so a restart forgets the words and the failure stays.
+  const failureWords = createExpiringMap<string>(30 * 60_000, 512);
   const status = async (operationId: string): Promise<OAuthOperationStatus> => {
     const row = rowFor(database, operationId);
-    return row === undefined ? { status: "rejected", reason: "unknown_operation" } : publicStatus(row);
+    const found: OAuthOperationStatus = row === undefined ? { status: "rejected", reason: "unknown_operation" } : publicStatus(row);
+    const words = failureWords.get(operationId);
+    return found.status === "failed" && words !== undefined ? { ...found, detail: words } : found;
   };
 
   const pendingSubscriptionProfiles = (): readonly OAuthSubscriptionProfile[] => {
@@ -499,7 +506,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       nextDevicePoll.delete(operationId);
       try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* the durable fence remains */ }
       if (writing && !servesConnection(row.grantLocator)) try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
-      const known =error instanceof KnownOAuthExchangeFailure;
+      const known = error instanceof KnownOAuthExchangeFailure;
+      if (known) failureWords.set(operationId, error.message);
       if (code === "expired_token") mark(operationId, "expired", undefined, ["dispatching"]);
       else mark(operationId, known ? "failed" : "effect_unknown", !known ? "effect_unknown" : code === "access_denied" ? "provider_denied" : "exchange_failed", ["dispatching"]);
     }
@@ -536,14 +544,14 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
         database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, subscription_profile, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'authorize', ?, ?, 'staging', ?, ?, ?, ?, ?, NULL, ?, ?)")
           .run(operationId, request.connectionId ?? null, prepared.provider, prepared.subscriptionProfile, operationLocator.account, grantLocator.account, digest(state), requestDigest, expiresAt, stamp, stamp);
         try {
-          await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, ...(device === undefined ? {} : { grant: "device_code", deviceCode: device.deviceCode, verificationUrl: device.verificationUrl, intervalSeconds: device.intervalSeconds }), authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, ...(prepared.clientSecret === undefined ? {} : { clientSecret: prepared.clientSecret }), ...(prepared.revocation === undefined ? {} : { revocationEndpoint: prepared.revocation.toString() }), redirectUri: prepared.redirect.toString(), scopes: prepared.scopes, authorizationParameters: prepared.authorizationParameters, ...(request.ownClient === true ? { ownClient: true } : {}) }));
+          await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, ...(device === undefined ? {} : { grant: "device_code", deviceCode: device.deviceCode, verificationUrl: device.verificationUrl, ...(device.userCode === undefined ? {} : { userCode: device.userCode }), intervalSeconds: device.intervalSeconds }), authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, ...(prepared.clientSecret === undefined ? {} : { clientSecret: prepared.clientSecret }), ...(prepared.revocation === undefined ? {} : { revocationEndpoint: prepared.revocation.toString() }), redirectUri: prepared.redirect.toString(), scopes: prepared.scopes, authorizationParameters: prepared.authorizationParameters, ...(request.ownClient === true ? { ownClient: true } : {}) }));
           if (!mark(operationId, "pending_callback", undefined, ["staging"])) throw new Error("Connect could not start its OAuth operation");
         } catch (error) {
           try { await credentials.remove(operationLocator); } catch { /* original durable failure is clearer */ }
           mark(operationId, "failed", "exchange_failed", ["staging"]);
           throw error;
         }
-        if (device !== undefined) return { status: "authorization_pending", operationId, provider: prepared.provider, subscriptionProfile: prepared.subscriptionProfile, expiresAt, authorizationUrl: device.verificationUrl };
+        if (device !== undefined) return { status: "authorization_pending", operationId, provider: prepared.provider, subscriptionProfile: prepared.subscriptionProfile, expiresAt, authorizationUrl: device.verificationUrl, ...(device.userCode === undefined ? {} : { userCode: device.userCode }) };
         prepared.authorization.searchParams.set("response_type", "code");
         prepared.authorization.searchParams.set("client_id", prepared.clientId);
         prepared.authorization.searchParams.set("redirect_uri", prepared.redirect.toString());
@@ -585,9 +593,9 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const subscriptionProfile = normalizeOAuthSubscriptionProfile(typeof raw?.subscription_profile === "string" ? raw.subscription_profile : undefined);
       if (typeof raw?.operation_id !== "string" || typeof raw.provider !== "string" || subscriptionProfile === undefined || typeof raw.expires_at !== "string" || typeof raw.operation_locator !== "string") return undefined;
       const privateValue = await credentials.read({ kind: "oauth_operation", account: raw.operation_locator });
-      let privateState: { state?: unknown; codeVerifier?: unknown; authorizationEndpoint?: unknown; clientId?: unknown; redirectUri?: unknown; scopes?: unknown; authorizationParameters?: unknown; grant?: unknown; verificationUrl?: unknown };
+      let privateState: { state?: unknown; codeVerifier?: unknown; authorizationEndpoint?: unknown; clientId?: unknown; redirectUri?: unknown; scopes?: unknown; authorizationParameters?: unknown; grant?: unknown; verificationUrl?: unknown; userCode?: unknown };
       try { privateState = JSON.parse(privateValue ?? "{}") as typeof privateState; } catch { return undefined; }
-      if (privateState.grant === "device_code") return typeof privateState.verificationUrl === "string" ? { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, subscriptionProfile, expiresAt: raw.expires_at, authorizationUrl: privateState.verificationUrl } : undefined;
+      if (privateState.grant === "device_code") return typeof privateState.verificationUrl === "string" ? { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, subscriptionProfile, expiresAt: raw.expires_at, authorizationUrl: privateState.verificationUrl, ...(typeof privateState.userCode === "string" ? { userCode: privateState.userCode } : {}) } : undefined;
       if (typeof privateState.state !== "string" || typeof privateState.codeVerifier !== "string" || typeof privateState.authorizationEndpoint !== "string" || typeof privateState.clientId !== "string" || typeof privateState.redirectUri !== "string" || !Array.isArray(privateState.scopes) || !privateState.scopes.every((scope) => typeof scope === "string")) return undefined;
       const parameterRecord = privateState.authorizationParameters !== undefined && typeof privateState.authorizationParameters === "object" && privateState.authorizationParameters !== null && !Array.isArray(privateState.authorizationParameters)
         ? Object.fromEntries(Object.entries(privateState.authorizationParameters).map(([name, value]) => [name, typeof value === "string" ? value : ""]))

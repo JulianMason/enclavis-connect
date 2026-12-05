@@ -22,7 +22,7 @@ export interface Place {
   /** How Connect talks to it when that is not the OpenAI shape. */
   wire?: "anthropic_api" | "gemini_api";
   /** The plan sign in Connect can run for it. */
-  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok" | "kimi_code";
+  signIn?: "claude_subscription" | "codex_subscription" | "xai_grok" | "kimi_code" | "github_copilot" | "muse_code";
   /** It also takes a Google Cloud service account key. */
   serviceAccount?: true;
   /** Why Connect cannot add it from here, in the owner's words. */
@@ -83,7 +83,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
       kit: [["command-a", "256k"], ["command-r-plus", "128k"], ["command-r7b", "128k"], ["embed-v4", "128k"]] },
     { name: "Perplexity", logo: "perplexity.svg", note: "Needs a key", address: "https://api.perplexity.ai", unavailable: "Connect cannot add Perplexity yet. It lists its models and answers at two different addresses.", also: "sonar", cost: "$1 per million output tokens",
       kit: [["sonar", "128k"], ["sonar-pro", "200k"], ["sonar-reasoning-pro", "128k"]] },
-    { name: "Meta", note: "Needs a key", address: "https://api.llama.com/compat/v1", also: "llama", cost: "$0.60 per million output tokens",
+    { name: "Meta", note: "Key or plan", address: "https://api.llama.com/compat/v1", signIn: "muse_code", also: "llama muse code", plan: "Muse Code", cost: "$0.60 per million output tokens",
       kit: [["llama-4-maverick", "1M"], ["llama-4-scout", "10M"], ["llama-3.3-70b", "128k"]] },
     { name: "Writer", mark: "writer.com.jpg", note: "Needs a key", address: "https://api.writer.com/v1", also: "palmyra", cost: "$8 per million output tokens",
       kit: [["palmyra-x5", "1M"], ["palmyra-x4", "128k"], ["palmyra-med", "32k"]] },
@@ -133,7 +133,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
       kit: [["claude-sonnet-4.5", "200k"], ["gpt-5.1", "400k"], ["gemini-3-pro", "1M"], ["grok-4", "256k"], ["llama-4-maverick", "1M"]] },
     { name: "Hugging Face", logo: "huggingface.svg", note: "Needs a key", address: "https://router.huggingface.co/v1", also: "hf", cost: "$0.90 per million output tokens",
       kit: [["Llama-4-Maverick", "1M"], ["Qwen3-235B", "128k"], ["DeepSeek-V3.2", "164k"], ["Mistral-Small-3.2", "128k"], ["gemma-3-27b", "128k"]] },
-    { name: "GitHub Copilot", logo: "copilot.svg", note: "Sign in", address: "https://api.githubcopilot.com", unavailable: "Connect cannot sign in to GitHub Copilot yet.", cost: "On a plan",
+    { name: "GitHub Copilot", logo: "copilot.svg", note: "Sign in", address: "https://api.githubcopilot.com", signIn: "github_copilot", cost: "On a plan",
       plan: "GitHub Copilot", noKey: true,
       kit: [["claude-sonnet-4.5", "200k"], ["gpt-5.1", "128k"], ["gpt-5.1-mini", "128k"], ["gemini-3-pro", "1M"], ["o4-mini", "200k"]] },
     { name: "Cloudflare Workers AI", logo: "cloudflare.svg", note: "Needs a key", address: "https://api.cloudflare.com/client/v4", unavailable: "Connect cannot add Cloudflare Workers AI yet. Its address holds your account, and it does not list its models there.", cost: "$0.75 per million output tokens",
