@@ -451,6 +451,9 @@
                     "$ref": "#/components/schemas/devices.remove.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.reach.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/devices.rotate.commit"
                   },
                   {
@@ -9306,6 +9309,59 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Reach"
       },
+      "devices.reach.commit": {
+        "type": "object",
+        "title": "devices.reach commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.reach"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "deviceId",
+              "reach"
+            ],
+            "properties": {
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "reach": {
+                "enum": [
+                  "reads",
+                  "full"
+                ]
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "deviceId": "device",
+                "reach": "reads"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "To let a device reach more than read tools."
+      },
       "devices.rotate.commit": {
         "type": "object",
         "title": "devices.rotate commit",
@@ -10043,6 +10099,7 @@
               "devices.pair",
               "devices.rename",
               "devices.remove",
+              "devices.reach",
               "devices.rotate",
               "sets.rotate_owner",
               "devices.relay",

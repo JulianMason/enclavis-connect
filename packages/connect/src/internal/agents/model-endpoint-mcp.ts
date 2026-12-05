@@ -14,7 +14,7 @@ import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
 import { showsApps } from "./mcp-app-screen.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
-import { isPairedDevice } from "../persistence/paired-device-store.js";
+import { DEVICE_READS_ONLY, deviceReadsOnly, isPairedDevice } from "../persistence/paired-device-store.js";
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
 import { agentMayAnswer, answerAsAgent } from "./agent-approval.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
@@ -83,7 +83,8 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
     const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
     // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link, and feedback only keeps a note for the owner.
     if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect" || toolNamed(message) === "feedback")) {
-      const asked = toolNamed(message) === "ask_to_connect"
+      const asked = toolNamed(message) !== "whoami" && deviceReadsOnly(database, principal.agentId) ? { ok: false as const, text: DEVICE_READS_ONLY }
+        : toolNamed(message) === "ask_to_connect"
         ? askToConnect(database, principal.agentId, (message as { params?: { arguments?: { service?: unknown } } }).params?.arguments?.service)
         : toolNamed(message) === "feedback" ? recordFeedback(database, principal.agentId, (message as { params?: { arguments?: unknown } }).params?.arguments)
         : undefined;

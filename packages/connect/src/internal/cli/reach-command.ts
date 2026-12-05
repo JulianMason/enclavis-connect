@@ -21,7 +21,7 @@ const said = (error: unknown): string => {
 const usage: Record<string, string> = {
   relay: "Usage: enclavis-connect relay --cert <file> --key <file> --port <number> [--host <address>]",
   remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote run [--port <number>] | remote token",
-  devices: "Usage: enclavis-connect devices list | pair [--name <name>] | rename <device> <name> | remove <device> | relay <wss address | none>",
+  devices: "Usage: enclavis-connect devices list | pair [--name <name>] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
   "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> | rotate-key owner",
   sets: "Usage: enclavis-connect sets list | export <name> [--out <file>] | preview <file> | import <file> [--key-file <ref>=<file>]... [--yes]",
 };
@@ -67,6 +67,15 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       return 0;
     }
     if (command === "devices" && verb === "rename" && first !== undefined && second !== undefined) { out(await requestControl("devices.rename", "commit", { deviceId: first, name: args.slice(2).join(" ") })); return 0; }
+    if (command === "devices" && verb === "reach" && first !== undefined && (second === "reads" || second === "full")) {
+      try { await requestControl("devices.reach", "commit", { deviceId: first, reach: second }); }
+      catch (error) {
+        if (String(error).includes("connect_window_required")) { console.error("Letting a device reach more is done in the Connect window on your Mac. Nothing changed."); return 1; }
+        throw error;
+      }
+      out(second === "reads" ? "This device now reaches read tools only, from its next call." : "This device now reaches what any harness on its Toolkit may, from its next call.");
+      return 0;
+    }
     if (command === "devices" && verb === "remove" && first !== undefined) { out(await requestControl("devices.remove", "commit", { deviceId: first })); return 0; }
     if (command === "devices" && verb === "relay" && first !== undefined) { out(await requestControl("devices.relay", "commit", { url: first === "none" ? null : first })); return 0; }
     // Each rotation says what it does to what is running now.

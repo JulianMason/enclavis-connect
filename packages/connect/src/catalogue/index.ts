@@ -64,6 +64,8 @@ export interface Catalogue {
   forProject?(projectId: string): Catalogue;
   /** Whether one skill, connection or built tool is available to this view's caller. */
   availableHere?(kind: "skill" | "connection" | "built_tool", itemId: string): boolean;
+  /** Whether this caller is a paired device the owner keeps to read tools: it may not write, propose or subscribe. */
+  readsOnly?(attachmentId: string): boolean;
 }
 
 /** A caller with a project sees only that project's view; a catalogue that cannot narrow is refused, never widened. */

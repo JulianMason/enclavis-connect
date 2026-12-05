@@ -754,6 +754,8 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "notices_read") return (await execute("/notices", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_changes") return (await execute("/changes", JSON.stringify(typed.after ?? null))) ?? error(404, "not_found");
   // Pairing, removing and importing are the person's own choices; a harness and a paired device only read.
+  // Letting a device reach more than reads gives less protection, so it takes the Connect window.
+  if (typed.kind === "reach" && typed.path === "/devices/reach" && typed.input.reach === "full" && !seat) return error(403, "connect_window_required");
   if (typed.kind === "reach") return typed.path.endsWith("/read") || caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined ? (await execute(typed.path, JSON.stringify(typed.input))) ?? error(404, "not_found") : error(403, "local_user_required");
   // Only the person sets governance; the handler asks for the window when a change gives less protection.
   if (typed.kind === "governance") return caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined ? (await execute(typed.path, JSON.stringify({ input: typed.input, window: seat }))) ?? error(404, "not_found") : error(403, "local_user_required");

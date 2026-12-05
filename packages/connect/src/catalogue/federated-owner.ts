@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Catalogue } from "./index.js";
 import { toolPath } from "./tool-path.js";
 import { createExpiringMap } from "../internal/expiring-map.js";
+import { DEVICE_READS_ONLY } from "../internal/persistence/paired-device-store.js";
 import type { InvocationInspectRequestV1, InvocationOutcomeV1, InvocationRequestV1, ResourceAddressV1, ResourceSummaryV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../contracts/types.js";
 
 interface RevisionSet { readonly local: number; readonly enclavis: number; readonly digest: string }
@@ -85,7 +86,7 @@ export const createFederatedCatalogue = (root: Catalogue, enclavis: Catalogue): 
       },
       describe: async (address, requestedRevision, attachmentId) => { const set = setFor(requestedRevision); if (set === undefined) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "stale_revision" }; return ownerForAddress(address).describe(address, address.authorityId === "enclavis" ? set.enclavis : set.local, attachmentId); },
       explainPolicy: async (query) => { const set = setFor(query.catalogueRevision); if (set === undefined) return { schema: "PolicyExplanationV1", status: "failed", agentId: query.agentId, catalogueRevision: query.catalogueRevision, address: query.address, reason: "stale_catalogue", message: "The federated catalogue changed" }; return ownerForAddress(query.address).explainPolicy({ ...query, catalogueRevision: query.address.authorityId === "enclavis" ? set.enclavis : set.local }); },
-      invoke: async (request: InvocationRequestV1, budgetMs?: number) => { const set = setFor(request.catalogueRevision); if (set === undefined) return { schema: "InvocationResultV1", status: "failed", invocationId: digest(JSON.stringify(request)), reason: "stale_address", message: "The federated catalogue changed" }; const outcome = await ownerForAddress(request.address).invoke({ ...request, catalogueRevision: request.address.authorityId === "enclavis" ? set.enclavis : set.local }, budgetMs); return request.address.authorityId === "enclavis" ? track(outcome) : outcome; },
+      invoke: async (request: InvocationRequestV1, budgetMs?: number) => { const set = setFor(request.catalogueRevision); if (set === undefined) return { schema: "InvocationResultV1", status: "failed", invocationId: digest(JSON.stringify(request)), reason: "stale_address", message: "The federated catalogue changed" }; if (request.address.authorityId === "enclavis" && local.readsOnly?.(request.attachmentId) === true) return { schema: "InvocationResultV1", status: "failed", invocationId: digest(JSON.stringify(request)), reason: "permission_denied", message: DEVICE_READS_ONLY }; const outcome = await ownerForAddress(request.address).invoke({ ...request, catalogueRevision: request.address.authorityId === "enclavis" ? set.enclavis : set.local }, budgetMs); return request.address.authorityId === "enclavis" ? track(outcome) : outcome; },
       execute: (request, budgetMs) => local.execute(request, budgetMs),
       ...(local.propose === undefined ? {} : { propose: local.propose }),
       ...(local.proposeSchedule === undefined ? {} : { proposeSchedule: local.proposeSchedule }),
@@ -114,6 +115,7 @@ export const createFederatedCatalogue = (root: Catalogue, enclavis: Catalogue): 
       result: async (invocationId, continuationId, attachmentId) => remoteInvocations.has(invocationId) ? track(await enclavis.result(invocationId, continuationId, attachmentId)) : local.result(invocationId, continuationId, attachmentId),
       ...(local.forProject === undefined ? {} : { forProject: (projectId: string) => view(local.forProject!(projectId)) }),
       ...(local.availableHere === undefined ? {} : { availableHere: local.availableHere }),
+      ...(local.readsOnly === undefined ? {} : { readsOnly: local.readsOnly }),
     };
   };
   return view(root);

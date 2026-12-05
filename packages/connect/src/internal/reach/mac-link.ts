@@ -12,7 +12,7 @@ import type { RawData } from "ws";
 import type { GrantRegister } from "../agents/grants.js";
 import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { addPairedDevice, listPairedDevices, pairedDeviceByKey, rekeyPairedDevice, removePairedDevice, renamePairedDevice, type PairedDevice } from "../persistence/paired-device-store.js";
+import { addPairedDevice, listPairedDevices, pairedDeviceByKey, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
 import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, routeOf, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 
@@ -46,6 +46,8 @@ export interface MacLink {
   /** A new one time code. It replaces any code still open. */
   pair(name: string | undefined): Promise<{ readonly code: string; readonly expiresAt: string }>;
   rename(deviceId: string, name: string): boolean;
+  /** Keeps the device to read tools, or lets it reach what any harness on its Toolkit may. Its next call follows. */
+  setReach(deviceId: string, reach: DeviceReach): boolean;
   /** Removes the device, ends its pass and closes every link it holds, at once. */
   remove(deviceId: string): boolean;
   /**
@@ -283,6 +285,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     },
     pair: (name) => openCode(name, undefined),
     rename: (deviceId, name) => renamePairedDevice(database, deviceId, name),
+    setReach: (deviceId, reach) => setPairedDeviceReach(database, deviceId, reach),
     remove: (deviceId) => {
       const removed = removePairedDevice(database, deviceId, new Date().toISOString());
       cut(deviceId);

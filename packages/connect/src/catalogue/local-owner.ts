@@ -50,6 +50,7 @@ import { queryToolData } from "../internal/persistence/built-tool-data.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
+import { DEVICE_READS_ONLY, deviceReadsOnly } from "../internal/persistence/paired-device-store.js";
 import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
@@ -368,6 +369,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (policy.action === "block") return finish(failed(invocationId, "permission_denied", policy.refusal ?? TOOLKIT_BLOCKS));
         const codeMode = lineage === undefined ? undefined : codeModeRefusal(database, place, policyForToolRecipe(offered.deliveryRecipe) === "allow");
         if (codeMode !== undefined) return finish(failed(invocationId, "permission_denied", codeMode));
+        if (policyForToolRecipe(offered.deliveryRecipe) !== "allow" && deviceReadsOnly(database, place.agentId)) return finish(failed(invocationId, "permission_denied", DEVICE_READS_ONLY));
         const outOfScope = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow", new Date().toISOString());
         if (outOfScope !== undefined) return finish(failed(invocationId, "permission_denied", outOfScope));
         const inputError = prepareInput(input, offered.inputSchema);
@@ -590,6 +592,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       },
       forProject: (id) => ownerFor(id),
       availableHere: here,
+      readsOnly: (attachmentId) => deviceReadsOnly(database, trustPlaceFor(database, attachmentId).agentId),
       result: async (invocationId, continuationId, attachmentId): Promise<InvocationOutcomeV1> => replayInvocationForAttachment(database, invocationId, continuationId, attachmentId) ?? failed(invocationId, "invalid_request", "this invocation result is not available to this attachment"),
     };
     return owner;

@@ -10,6 +10,7 @@ import { connectSkills, servedSkills } from "./mcp-skills.js";
 import { appDocument, appMeta, appMimeType, appNameOf, appUri, passTool, screenPass, showsApps } from "./mcp-app-screen.js";
 import { supportedProtocolVersions } from "../upstream/mcp-client.js";
 import { connectNotice, type ToolSurface } from "./connect-notice.js";
+import { DEVICE_READS_ONLY } from "../persistence/paired-device-store.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -219,7 +220,9 @@ const insideExecute = catalogueTools.filter((tool) => !codeSurface.has(tool.name
 const hiddenHere = (name: string): string =>
   `${name} is not offered here. Do this work inside one execute program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
 const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool is replayable like invoke, and catalogue.tool({ name: "resume", input: { requestId } }) waits for the person's answer.`;
-const listed = (surface: ToolSurface, searchKinds: string) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name)))
+// A paired device the owner keeps to reads may not write, propose, subscribe or leave notes: these refuse it, and its list leaves them out.
+const notForReadsOnly: ReadonlySet<string> = new Set(["propose_tool", "tool_files", "save_tool", "propose_schedule", "events", "ask_to_connect", "feedback", "artifact_create", "artifact_update", "artifact_delete"]);
+const listed = (surface: ToolSurface, searchKinds: string, readsOnly = false) => (surface === "full" ? catalogueTools : catalogueTools.filter((tool) => codeSurface.has(tool.name))).filter((tool) => !readsOnly || !notForReadsOnly.has(tool.name))
   .map((tool) => tool.name === "search" ? { ...tool, description: `${surface === "code" ? tool.description.replace("that describe, invoke and call take.", "that describe and catalogue.invoke inside execute take.") : tool.description} ${searchKinds}` }
     : surface === "code" && tool.name === "execute" ? { ...tool, description: `${tool.description} ${codeExecute}` } : tool);
 
@@ -362,6 +365,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
 
   // Events as Executor's MCP server answers them: webhook delivery only, no replay cursor.
   if (method === "events/list" || method === "events/subscribe" || method === "events/unsubscribe") {
+    if (catalogue.readsOnly?.(attachmentId) === true) return error(id, -32003, DEVICE_READS_ONLY);
     if (catalogue.events === undefined) return error(id, -32601, "This Connect has no events.");
     const delivery = asRecord(params.delivery) ?? {};
     if (method === "events/subscribe" && delivery.mode !== "webhook") return error(id, -32602, "Connect delivers events by webhook only.");
@@ -372,7 +376,8 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
 
   if (method === "tools/list") {
     const { searchKinds } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface);
-    if (!listing) return result(id, { tools: listed(surface, searchKinds), nextCursor: undefined });
+    const readsOnly = catalogue.readsOnly?.(attachmentId) === true;
+    if (!listing) return result(id, { tools: listed(surface, searchKinds, readsOnly), nextCursor: undefined });
     // Connect's own tools on the first page, then each tool this harness may call, a page of search at a time.
     if (params.cursor !== undefined && typeof params.cursor !== "string") return error(id, -32602, "The cursor must be the one Connect gave.");
     const page = await catalogue.search({ attachmentId, resourceKind: "tool", ...(typeof params.cursor === "string" ? { cursor: params.cursor } : {}) });
@@ -384,7 +389,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
       const screen = screens.find((each) => each.connectionId === item.address.connectionId && ownsKey(each.name, item.address.operationKey));
       return [{ name: item.path!, title: described.label, description: described.description, inputSchema: described.inputSchema.type === "object" ? described.inputSchema : { type: "object" }, ...(screen === undefined ? {} : { _meta: { ui: { resourceUri: appUri(screen.name) } } }) }];
     }));
-    return result(id, { tools: [...(params.cursor === undefined ? [...listed(surface, searchKinds), ...(screens.length === 0 ? [] : [screenData])] : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
+    return result(id, { tools: [...(params.cursor === undefined ? [...listed(surface, searchKinds, readsOnly), ...(screens.length === 0 ? [] : [screenData])] : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
   }
 
   // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
@@ -461,6 +466,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     }
     const arguments_ = withoutEmptyOptionals(asked, given);
     if (asking === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked));
+    if (notForReadsOnly.has(asked) && catalogue.readsOnly?.(attachmentId) === true) return toolTrouble(id, DEVICE_READS_ONLY);
     if (asked.startsWith("artifact_")) {
       const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;
       const bytes = artifactBytes(arguments_);
