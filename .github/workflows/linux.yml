@@ -1,0 +1,138 @@
+name: Linux
+
+on:
+  push:
+  pull_request:
+
+# ubuntu-24.04 (x64) and ubuntu-24.04-arm (arm64) are the GitHub hosted Linux labels named on
+# https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+      - run: corepack enable && corepack install --global pnpm@10.33.0
+      # The desktop crate's cargo test, in pnpm run ci, links against the Tauri Linux libraries.
+      - name: Install the Tauri Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libxdo-dev libssl-dev pkg-config build-essential
+      - name: Install and assert the pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+          test "$(rustc -V | awk '{print $2}')" = "1.97.1"
+          cargo -V | grep -q "^cargo 1.97.1"
+      - name: Fetch the offline cargo graph for the guard
+        run: cargo fetch --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run sources:fetch
+      # Install, generate, typecheck, cargo test, the full vitest suite, the guard and the generated file check.
+      - run: pnpm run ci
+      # The official Node archive, checked against the pin and against SHASUMS256.txt from nodejs.org.
+      - name: Fetch and check the official Node archive
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/verify-node-runtime.mjs
+          archive=$(node -p "require('./sources/runtime-pins.json').headless_node['linux-${{ matrix.arch }}'].archive")
+          curl -fsSL "https://nodejs.org/dist/v24.19.0/SHASUMS256.txt" -o .cache/public-sources/SHASUMS256.txt
+          grep "  ${archive}\$" .cache/public-sources/SHASUMS256.txt > .cache/public-sources/want.txt
+          test "$(awk '{print $1}' .cache/public-sources/want.txt)" = "$(node -p "require('./sources/runtime-pins.json').headless_node['linux-${{ matrix.arch }}'].sha256")"
+          (cd .cache/public-sources && sha256sum -c want.txt)
+      - name: Build the headless tarball
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm run package:daemon
+          node scripts/package-headless.mjs --target linux-${{ matrix.arch }}
+          cat artifacts/headless/SHA256SUMS
+      # A user manager for this runner user, so the smoke can install and run the systemd user service.
+      - name: Start the systemd user manager
+        if: ${{ !cancelled() }}
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for attempt in $(seq 1 30); do test -S "/run/user/$(id -u)/bus" && break; sleep 1; done
+          test -S "/run/user/$(id -u)/bus"
+      - name: Live smoke on loopback
+        id: smoke
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_REQUIRE_SYSTEMD: "1"
+        run: node scripts/linux-smoke.mjs artifacts/headless/enclavis-connect-*-linux-${{ matrix.arch }}.tar.gz
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: connect-headless-linux-${{ matrix.arch }}
+          path: |
+            artifacts/headless/*.tar.gz
+            artifacts/headless/SHA256SUMS
+          if-no-files-found: error
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ failure() && steps.smoke.outputs.logs != '' }}
+        with:
+          name: linux-smoke-logs-${{ matrix.arch }}
+          path: ${{ steps.smoke.outputs.logs }}
+
+  docker:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # actions/download-artifact v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: connect-headless-linux-${{ matrix.arch }}
+          path: artifacts/headless
+      # A throwaway certificate for the loopback relay. The image runs as user 10001, so it must read the key.
+      - name: Make the relay certificate
+        run: |
+          mkdir -p packaging/docker/secrets
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout packaging/docker/secrets/privkey.pem -out packaging/docker/secrets/fullchain.pem
+          chmod 0644 packaging/docker/secrets/*.pem
+      - name: Build, start and check health
+        working-directory: packaging/docker
+        run: |
+          export VERSION=$(node -p "require('../../packages/connect/package.json').version")
+          docker compose up -d --build --wait --wait-timeout 240
+          docker compose ps
+          curl -fsSk https://127.0.0.1:8443/health
+          docker compose exec -T connect enclavis-connect status
+          docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q connect)" | grep -x healthy
+          docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q relay)" | grep -x healthy
+      - name: Stop on SIGTERM
+        working-directory: packaging/docker
+        run: |
+          export VERSION=$(node -p "require('../../packages/connect/package.json').version")
+          docker compose stop --timeout 30
+          docker compose logs connect | tee connect.log
+          grep -q "connectd stopped signal=SIGTERM" connect.log
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps -aq connect)")" = 0
+          docker compose down -v
