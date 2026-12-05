@@ -15,7 +15,9 @@ try {
   const top = join(staging, basename(tarball, ".tar.gz"));
   const data = join(staging, "data");
   const env = { ...process.env, HOME: staging, ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "c.sock") };
-  const daemon = spawn(join(top, "connectd"), [], { cwd: staging, env, stdio: ["ignore", "inherit", "inherit"] });
+  const daemon = spawn(join(top, "connectd"), [], { cwd: staging, env, stdio: ["ignore", "inherit", "inherit"], detached: true });
+  // The daemon's own probes (agent version checks) can outlive it, so the smoke ends its whole process group.
+  const groupAlive = () => { try { process.kill(-daemon.pid, 0); return true; } catch { return false; } };
   try {
     let status;
     const deadline = Date.now() + 60_000;
@@ -30,6 +32,10 @@ try {
     const exitDeadline = Date.now() + 10_000;
     while (daemon.exitCode === null && daemon.signalCode === null && Date.now() < exitDeadline) await new Promise((done) => setTimeout(done, 50));
     if (daemon.exitCode === null && daemon.signalCode === null) { daemon.kill("SIGKILL"); throw new Error("the headless daemon did not stop on SIGTERM"); }
+    if (groupAlive()) process.kill(-daemon.pid, "SIGTERM");
+    const groupDeadline = Date.now() + 5_000;
+    while (groupAlive() && Date.now() < groupDeadline) await new Promise((done) => setTimeout(done, 50));
+    if (groupAlive()) process.kill(-daemon.pid, "SIGKILL");
   }
 } finally {
   rmSync(staging, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
