@@ -34,6 +34,7 @@ import { STEP_RUN_MS, usesSteps } from "../../catalogue/built-tool-steps.js";
 import { actionKey } from "../../catalogue/built-tool-folder.js";
 import type { CommandResponse } from "./connection-commands.js";
 import { handleToolData } from "./built-tool-data-commands.js";
+import { handleToolSource } from "./built-tool-source-commands.js";
 import { moveToolData } from "../persistence/built-tool-data.js";
 import { packagesOf } from "../persistence/npm-package-store.js";
 import { openScreen } from "./built-tool-screen.js";
@@ -71,6 +72,7 @@ export type WebhookPlace = { readonly credentials: CredentialStore; readonly ori
 export const handleBuiltTools = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess, catalogue?: Pick<Catalogue, "invoke" | "propose">, webhooks?: WebhookPlace): Promise<CommandResponse | undefined> => {
   if (path === "/built-tools/tokens" || path === "/built-tools/tokens-change") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleTokens(path, raw, database);
   if (path === "/built-tools/data" || path === "/built-tools/data-change") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleToolData(path, raw, database);
+  if (path === "/built-tools/source") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleToolSource(raw, database, webhooks?.credentials, catalogue);
   if (path !== "/built-tools/query" && path !== "/built-tools/files" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/skill" && path !== "/built-tools/run" && path !== "/built-tools/screen") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
   if (path === "/built-tools/copy" || path === "/built-tools/import") {

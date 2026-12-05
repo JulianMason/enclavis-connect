@@ -45,7 +45,7 @@ export const parseSkillChange = (value: WireValue | undefined): SkillChangeV1 | 
 };
 
 /* A private repository is read with a GitHub connection the person already made; the key is read for the call and never kept. */
-const gitHubKey = async (database: DatabaseSync, credentials: CredentialStore | undefined, connectionId: string | undefined): Promise<string | undefined> => {
+export const gitHubKey = async (database: DatabaseSync, credentials: CredentialStore | undefined, connectionId: string | undefined): Promise<string | undefined> => {
   if (connectionId === undefined) return undefined;
   const connection = listToolConnections(database).find((row) => row.connectionId === connectionId && row.enabled && row.lifecycleState === "connected");
   if (connection === undefined || !needsConnectionSecret(connection) || !declaredHosts(database, connection).some((host) => /(^|\.)github(copilot)?\.com$/.test(host))) throw new SkillSourceRefusal("That connection is not a GitHub connection with a key. Connect GitHub first, then try again.");

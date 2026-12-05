@@ -13,6 +13,7 @@ import { runDocsCommand } from "./docs-command.js";
 import { runMcpCommand } from "./mcp-command.js";
 import { runResetCommand } from "./reset-command.js";
 import { runSkillsCommand } from "./skills-command.js";
+import { runToolsCommand } from "./tools-command.js";
 import { runReachCommand } from "./reach-command.js";
 import { runProjectsCommand } from "./projects-command.js";
 
@@ -25,8 +26,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "projects"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "tools", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "projects"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
     process.exitCode = 2;
   } else if (command === "relay" || command === "remote" || command === "devices" || command === "sets") {
     process.exitCode = await runReachCommand(command, args.slice(1));
@@ -40,6 +41,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     process.exitCode = await runProjectsCommand(args.slice(1));
   } else if (command === "skills") {
     process.exitCode = await runSkillsCommand(args.slice(1));
+  } else if (command === "tools") {
+    process.exitCode = await runToolsCommand(args.slice(1));
   } else if (command === "mcp") {
     process.exitCode = await runMcpCommand(args.slice(1));
   } else if (command === "docs") {

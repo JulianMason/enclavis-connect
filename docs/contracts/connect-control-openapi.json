@@ -106,6 +106,9 @@
                     "$ref": "#/components/schemas/built_tools.run.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/built_tools.source.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/built_tools.restore.commit"
                   },
                   {
@@ -817,6 +820,54 @@
           }
         ],
         "title": "BuiltToolAddV1"
+      },
+      "BuiltToolSourceChangeV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "agentId",
+              "locator"
+            ],
+            "properties": {
+              "op": {
+                "const": "github_add"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "locator": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "connectionId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "name"
+            ],
+            "properties": {
+              "op": {
+                "const": "github_check"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "title": "BuiltToolSourceChangeV1"
       },
       "TrustChangeV1": {
         "anyOf": [
@@ -4787,6 +4838,34 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "BuiltTools",
         "x-connect-window-only": "Always."
+      },
+      "built_tools.source.commit": {
+        "type": "object",
+        "title": "built_tools.source commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "built_tools.source"
+          },
+          "input": {
+            "$ref": "#/components/schemas/BuiltToolSourceChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "BuiltTools"
       },
       "built_tools.restore.commit": {
         "type": "object",
@@ -9561,6 +9640,7 @@
               "connections.rename",
               "built_tools.trial",
               "built_tools.run",
+              "built_tools.source",
               "built_tools.restore",
               "built_tools.data",
               "built_tools.data_change",

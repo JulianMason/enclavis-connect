@@ -38,6 +38,25 @@ export interface BuiltToolOriginV1 {
   readonly path?: string;
   readonly ref?: string;
   readonly commit?: string;
+  /** The GitHub connection whose key reads a private repository. */
+  readonly connectionId?: string;
+}
+
+/** The person brings a tool in from somewhere else, or checks its source for an update. Each new version waits for their Make live. */
+export type BuiltToolSourceChangeV1 =
+  | { readonly op: "github_add"; readonly agentId: string; readonly locator: string; readonly path?: string; readonly ref?: string; readonly connectionId?: string }
+  | { readonly op: "github_check"; readonly name: string };
+
+/** What a source change saved: the new version and the one to compare it with, or why nothing changed. */
+export interface BuiltToolSourceChangedV1 {
+  readonly schema: "BuiltToolSourceChangedV1";
+  readonly op: BuiltToolSourceChangeV1["op"];
+  readonly name: string;
+  readonly version?: number;
+  /** The version the files view compares with, so the person reads what changed: the live one, else the one before. */
+  readonly against?: number;
+  readonly changed?: readonly string[];
+  readonly message: string;
 }
 
 /** One npm package a version loads, as the owner sees it before Make live. */
@@ -249,6 +268,8 @@ export interface BuiltToolProposalRequestV1 {
   /** Other files of the folder, by path; main.js is source. */
   readonly files?: unknown;
   readonly message?: unknown;
+  /** Set by Connect alone, for a version it read from GitHub or an Executor app. */
+  readonly origin?: BuiltToolOriginV1;
 }
 
 /** A schedule change done. A webhook trigger's address and secret come back once, when it is made or given a new secret. */

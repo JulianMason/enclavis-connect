@@ -104,7 +104,7 @@ export const proposeBuiltTool = async (database: DatabaseSync, request: BuiltToo
   /* Each npm package its package-lock.json pins is fetched and checked now, so the person sees what it holds before Make live. */
   const packages = await packagesFor(database, files);
   if (typeof packages === "string") return refused(packages);
-  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, files, ...(message === undefined ? {} : { message }), hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString(), request.byPerson ? "owner" : attachment.agentId);
+  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, files, ...(message === undefined ? {} : { message }), ...(request.origin === undefined ? {} : { origin: request.origin }), hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString(), request.byPerson ? "owner" : attachment.agentId);
   // With Review off, a harness's new version goes live at once, and Activity says it went live without review. A copy the person makes waits for their own Make live.
   const live = !saved.again && request.byPerson !== true && !trustOn(database, "review_built_tools", { agentId: attachment.agentId }) && decideBuiltTool(database, name, saved.version, "make_live", new Date().toISOString(), NO_REVIEW_ACTOR) === undefined;
   if (!saved.again) projectionChanged(database);
