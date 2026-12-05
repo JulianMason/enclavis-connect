@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: [connect/plat-mac-release]
 
 permissions:
   contents: read
@@ -20,6 +21,7 @@ jobs:
   # tarballs at its root and headless tarballs under headless/. The assemble job takes every
   # release-* artifact, so a new platform job only has to follow that shape.
   darwin-arm64:
+    if: github.ref_type == 'tag' || github.event_name != 'push'
     runs-on: macos-15
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)
@@ -43,6 +45,7 @@ jobs:
           if-no-files-found: error
 
   darwin-x64:
+    if: github.ref_type == 'tag' || github.event_name != 'push'
     runs-on: macos-15-intel
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)
