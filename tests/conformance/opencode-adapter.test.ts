@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, materializeOpenCodePluginRuntime, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
 const credentialLeaf: ConnectSurfaceV1["credentialLeaf"] = { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: ["credential-helper", "--agent", "opencode"], refreshBehavior: "cached", removal: "revoke_store_entry" };
@@ -93,14 +94,15 @@ describe("the OpenCode configuration Connect writes", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("returns a redacted timeout report after its child has exited (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("returns a redacted timeout report after its child has exited", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-timeout-"));
     const token = "t".repeat(43);
     const previous = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
     try {
       process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR = sealedPluginRuntime(join(directory, "runtime"));
-      const binary = join(directory, "hang.cjs");
-      writeFileSync(binary, `#!${process.execPath}\nconst { writeFileSync } = require("node:fs"); const { dirname, join } = require("node:path"); writeFileSync(join(dirname(process.argv[1]), "pid"), String(process.pid)); process.stdout.write(JSON.stringify({ type: "step_start", part: { text: "private body ${token}" } }) + "\\n"); process.stderr.write("/private/path private body ${token}\\n"); setInterval(() => {}, 1000);\n`, { mode: 0o700 });
+      const script = join(directory, "hang.cjs");
+      writeFileSync(script, `const { writeFileSync } = require("node:fs"); const { dirname, join } = require("node:path"); writeFileSync(join(dirname(process.argv[1]), "pid"), String(process.pid)); process.stdout.write(JSON.stringify({ type: "step_start", part: { text: "private body ${token}" } }) + "\\n"); process.stderr.write("/private/path private body ${token}\\n"); setInterval(() => {}, 1000);\n`);
+      const binary = writeFakeBinary(join(directory, "hang"), `#!/bin/sh\nexec '${process.execPath}' '${script}'\n`);
       const adapter = createOpenCodeAdapter();
       // The budget also pays for the sealed 888 file plugin runtime the canary
       // writes first, which takes over a second when the whole suite runs.

@@ -114,8 +114,7 @@ const fakeClaude = (version: string): string => {
     'writeFileSync(file, JSON.stringify({ ...held, mcpServers: servers }, null, 2));',
     'process.exit(0);',
   ].join("\n"));
-  const binary = join(folder, "claude");
-  writeFakeBinary(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
+  writeFakeBinary(join(folder, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`);
   return folder;
 };
 
@@ -150,7 +149,7 @@ const halves = (bytes: string | undefined): { readonly settings: Record<string, 
 };
 
 describe("the Claude Code settings Connect writes", () => {
-  it.skipIf(process.platform === "win32")("adds its own keys and leaves every setting the owner made (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("adds its own keys and leaves every setting the owner made", async () => {
     const home = claudeHome();
     const own = `{\n  "theme": "dark",\n  "env": {\n    "MY_OWN": "keep me"\n  }\n}\n`;
     writeFileSync(join(home, "settings.json"), own, { mode: 0o600 });
@@ -172,7 +171,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(fragment?.redactedChanges.join(" ")).not.toContain("dark");
   });
 
-  it.skipIf(process.platform === "win32")("will not write over a setting the owner already made (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("will not write over a setting the owner already made", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     for (const own of [
@@ -187,7 +186,7 @@ describe("the Claude Code settings Connect writes", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("will not rewrite a settings file it cannot read whole (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("will not rewrite a settings file it cannot read whole", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     for (const own of ['{ // my own note\n  "theme": "dark"\n}\n', '{ "theme": "dark", }\n', '[]\n', '{ "env": "not an object" }\n']) {
@@ -196,7 +195,7 @@ describe("the Claude Code settings Connect writes", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32")("keeps the owner's own spacing (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("keeps the owner's own spacing", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     writeFileSync(join(home, "settings.json"), `{\n    "theme": "dark"\n}\n`, { mode: 0o600 });
@@ -204,7 +203,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(JSON.parse(fragment?.bytes ?? "{}").settings).toContain(`\n    "theme": "dark"`);
   });
 
-  it.skipIf(process.platform === "win32")("gives the settings file back exactly as it was found (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("gives the settings file back exactly as it was found", async () => {
     const home = claudeHome();
     const own = `{\n  "theme": "dark",\n  "env": {\n    "MY_OWN": "keep me"\n  }\n}\n`;
     writeFileSync(join(home, "settings.json"), own, { mode: 0o600 });
@@ -226,7 +225,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(JSON.parse(readFileSync(toolsFile(home), "utf8")).mcpServers["enclavis-connect"]).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("leaves an unmarked tool server where it stands after a stop between the two writes (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("leaves an unmarked tool server where it stands after a stop between the two writes", async () => {
     const home = claudeHome();
     const own = `{\n  "theme": "dark"\n}\n`;
     writeFileSync(join(home, "settings.json"), own, { mode: 0o600 });
@@ -249,7 +248,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(JSON.parse(readFileSync(toolsFile(home), "utf8")).mcpServers["enclavis-connect"]).toStrictEqual(server);
   });
 
-  it.skipIf(process.platform === "win32")("says a file holds nothing of Connect's when neither of its two files is marked (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("says a file holds nothing of Connect's when neither of its two files is marked", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     const theirs = { type: "http", url: "http://127.0.0.1:9/theirs", headers: { Authorization: "Bearer a key of their own" } };
@@ -259,7 +258,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(adapter.holdsOwnFragment(await adapter.readSource(installation))).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")("still says Claude Code is pointed here when the mark was taken out by hand (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("still says Claude Code is pointed here when the mark was taken out by hand", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     const fragment = adapter.compileManagedFragment(installation, await adapter.readSource(installation), surface);
@@ -278,7 +277,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(adapter.holdsOwnBody(unmarked)).toBe(true);
   });
 
-  it.skipIf(process.platform === "win32")("will not take out keys it did not put there (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("will not take out keys it did not put there", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     // Every key Connect writes, and no marker to say Connect wrote them.
@@ -287,7 +286,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(adapter.removeManagedFragment(installation, await adapter.readSource(installation), { fileExistedBefore: true })).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("will not stand where a tool server of the owner's already stands (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("will not stand where a tool server of the owner's already stands", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     const theirs = { type: "http", url: "http://127.0.0.1:9/theirs", headers: { Authorization: "Bearer a key of their own" } };
@@ -299,7 +298,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(JSON.parse(readFileSync(toolsFile(home), "utf8")).mcpServers["enclavis-connect"]).toStrictEqual(theirs);
   });
 
-  it.skipIf(process.platform === "win32")("leaves a pass command the owner wrote after they attached (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("leaves a pass command the owner wrote after they attached", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     const fragment = adapter.compileManagedFragment(installation, undefined, surface);
@@ -328,7 +327,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(statSync(path).mode & 0o777).toBe(0o644);
   });
 
-  it.skipIf(process.platform === "win32")("takes the settings file away again when the owner had none (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("takes the settings file away again when the owner had none", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     const fragment = adapter.compileManagedFragment(installation, undefined, surface);
@@ -344,7 +343,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(await adapter.readSource(installation)).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("says an agent holds Connect only when both addresses are this daemon's (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("says an agent holds Connect only when both addresses are this daemon's", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     const attached = adapter.compileManagedFragment(installation, undefined, surface)?.bytes;
@@ -369,7 +368,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(adapter.holdsConnect(JSON.stringify({ settings: JSON.stringify(halves(attached).settings), tools: null }), surface.modelOrigin)).toBe(false);
   });
 
-  it.skipIf(process.platform === "win32")("refuses to write over either file when it changed underneath (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("refuses to write over either file when it changed underneath", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     writeFileSync(join(home, "settings.json"), `{\n  "theme": "dark"\n}\n`, { mode: 0o600 });
@@ -386,7 +385,7 @@ describe("the Claude Code settings Connect writes", () => {
     await expect(adapter.applyManagedFragment(installation, fragment?.bytes, source)).rejects.toThrow(/changed underneath/);
   });
 
-  it.skipIf(process.platform === "win32")("does not call it a conflict when Claude Code rewrites its own file (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("does not call it a conflict when Claude Code rewrites its own file", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.235", home);
     writeFileSync(toolsFile(home), JSON.stringify({ mcpServers: { theirs: { type: "http", url: "http://127.0.0.1:9/theirs" } } }, null, 2));
@@ -408,7 +407,7 @@ describe("the Claude Code settings Connect writes", () => {
     expect(held.machineID).toBe("e5c7d7223edad3f6");
   });
 
-  it.skipIf(process.platform === "win32")("edits no file for a version it has not run (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
+  it("edits no file for a version it has not run", async () => {
     const home = claudeHome();
     const { adapter, installation } = await installed("2.1.234", home);
     expect(installation.supported).toBe(false);
