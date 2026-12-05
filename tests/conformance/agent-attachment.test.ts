@@ -270,7 +270,7 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const adapter = fakeAgent(configPath, "call", binaryPath);
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style, binaryPath);
   const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number, attachmentCredentials?: CredentialStore) =>
-    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits, ...(options.now === undefined ? {} : { now: options.now }), ...(attachmentCredentials === undefined ? {} : { credentials: attachmentCredentials }) });
+    createLocalAgentAccess({ database: owner.database, adapters: [chosen], acquisitionRoot: join(directory, "agents"), grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits, ...(options.now === undefined ? {} : { now: options.now }), ...(attachmentCredentials === undefined ? {} : { credentials: attachmentCredentials }) });
   return { directory, owner, adapter, agent, access, configPath, binaryPath, ownSettings, grants, witness, toolkits, credentials };
 };
 
