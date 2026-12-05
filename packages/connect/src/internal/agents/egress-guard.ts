@@ -68,8 +68,9 @@ const saysComplete = (line: string): boolean => {
   const value = line.trim();
   if (value === "data: [DONE]" || value === "data:[DONE]") return true;
   if (!value.startsWith("data:") && !value.startsWith("event:")) return false;
-  if (/^event: (response\.completed|response\.incomplete|response\.failed|message_stop|transcript\.text\.done|image_edit\.completed|image_generation\.completed)$/.test(value)) return true;
+  if (/^event: (response\.completed|response\.incomplete|response\.failed|message_stop|transcript\.text\.done|image_edit\.completed|image_generation\.completed|interaction\.completed)$/.test(value)) return true;
   return /"type"\s*:\s*"(response\.completed|response\.incomplete|response\.failed|message_stop|transcript\.text\.done|image_edit\.completed|image_generation\.completed)"/.test(value)
+    || /"event_type"\s*:\s*"interaction\.completed"/.test(value)
     || /"finishReason"\s*:\s*"[A-Z_]+"/.test(value);
 };
 

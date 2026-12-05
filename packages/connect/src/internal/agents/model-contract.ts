@@ -6,7 +6,7 @@ import { isWireText, parseWireObject, type WireObject } from "./wire-value.js";
  * grants, daemon and credential owners.  It is deliberately not exported: an
  * agent still speaks its native provider dialect at the loopback edge.
  */
-export type ModelDialectV1 = "openai_chat" | "openai_responses" | "anthropic_messages";
+export type ModelDialectV1 = "openai_chat" | "openai_responses" | "anthropic_messages" | "gemini_interactions";
 export interface NormalizedModelRequestV1 {
   readonly schema: "NormalizedModelRequestV1";
   readonly dialect: ModelDialectV1;
@@ -87,10 +87,17 @@ export const openAiOnlyPaths: Readonly<Record<string, string>> = {
   "/v1/audio/transcriptions": "transcription",
 };
 
+/** Google's Interactions API, which no other dialect has. It goes as asked, and only to a Gemini API key connection at Google's Gemini address. */
+export const geminiOnlyPaths: Readonly<Record<string, string>> = { "/v1beta/interactions": "interactions" };
+
+/** A provider's own endpoint, named as a person reads it, whose bytes go and come back as they are. */
+export const ownEndpoint = (path: string): string | undefined => openAiOnlyPaths[path] ?? geminiOnlyPaths[path];
+
 const dialectFor = (path: string): ModelDialectV1 | undefined =>
   path === "/v1/chat/completions" || path === "/v1/completions" || openAiOnlyPaths[path] !== undefined ? "openai_chat"
     : path === "/v1/responses" || path === "/v1/responses/compact" ? "openai_responses"
-      : path === "/v1/messages" || path === "/v1/messages/count_tokens" ? "anthropic_messages" : undefined;
+      : path === "/v1/messages" || path === "/v1/messages/count_tokens" ? "anthropic_messages"
+        : geminiOnlyPaths[path] !== undefined ? "gemini_interactions" : undefined;
 
 /** Name a model call once before it touches a connection or an upstream. */
 export const normalizeModelRequest = (path: string, wire: unknown): NormalizedModelRequestV1 | undefined => {

@@ -10,7 +10,7 @@ import { claudeOAuthIdentity, codexUserAgent, vertexClaudeAddress } from "../ups
 import { speaksMessagesOnly, translatedToMessages, vertexClaudeCall } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
-import { openAiOnlyPaths } from "./model-contract.js";
+import { geminiOnlyPaths, openAiOnlyPaths } from "./model-contract.js";
 import type { ModelSessionV1 } from "./model-session.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 import {
@@ -103,6 +103,7 @@ const anthropicDialect = (path: string): boolean => path === "/v1/messages" || p
 
 const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
   openAiOnlyPaths[path] !== undefined ? connection.wireProfile === "openai_compatible" && connection.subscriptionProfile === "generic_oauth"
+    : geminiOnlyPaths[path] !== undefined ? connection.wireProfile === "gemini_api" && /^https:\/\/generativelanguage\.googleapis\.com\//.test(connection.endpoint)
     : geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
     : connection.wireProfile === "gemini_api"
     ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
@@ -141,9 +142,11 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     const connection = call.connection;
     if (!supportsConnectionDialect(connection, call.requestPath)) {
       const named = openAiOnlyPaths[call.requestPath];
-      throw new EndpointRefusal(400, named === undefined
-        ? `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`
-        : `The connection ${connection.label} does not serve ${named}. Only an OpenAI or OpenAI compatible connection with an API key does, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
+      throw new EndpointRefusal(400, named !== undefined
+        ? `The connection ${connection.label} does not serve ${named}. Only an OpenAI or OpenAI compatible connection with an API key does, so Connect did not send it.`
+        : geminiOnlyPaths[call.requestPath] !== undefined
+          ? `The connection ${connection.label} does not serve interactions. Only a Gemini API key connection at Google's Gemini address does, so Connect did not send it.`
+          : `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
     }
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the

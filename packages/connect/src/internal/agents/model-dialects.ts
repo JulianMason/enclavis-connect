@@ -43,7 +43,7 @@ import {
   type ModelConversionState,
   type ModelStreamRewriter,
 } from "./opencode-responses-compat.js";
-import { openAiOnlyPaths } from "./model-contract.js";
+import { ownEndpoint } from "./model-contract.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
 /** What one translated call needs to read and write its answer in either dialect. */
@@ -436,7 +436,7 @@ export const translationFor = (
   geminiAnswer: boolean,
   outbound: WireObject,
 ): DialectPlanV1 | undefined => {
-  if (geminiCall || openAiOnlyPaths[path] !== undefined) return undefined;
+  if (geminiCall || ownEndpoint(path) !== undefined) return undefined;
   const askedIn = dialectOfPath(path);
   const answeredIn = geminiAnswer ? gemini : askedIn;
   if (connection.wireProfile === "gemini_api") return { askedIn, answeredIn, upstream: gemini };

@@ -40,7 +40,7 @@ import { captureMemoryTurn } from "./memory-capture.js";
 import { memoryCallFor } from "./memory-mode.js";
 import { injectMemory, withoutMemoryOnRefusal } from "./memory-inject.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
-import { openAiOnlyPaths } from "./model-contract.js";
+import { ownEndpoint } from "./model-contract.js";
 import { allowedContentType } from "./egress-guard.js";
 import { modelFormFor, type ModelFormV1 } from "./model-form.js";
 
@@ -199,7 +199,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId)
         ?? `grant:${principal.agentId ?? "local"}`;
     const session = modelSessionFor(request, asked, attachmentId);
-    const memory = openAiOnlyPaths[path] !== undefined ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
+    const memory = ownEndpoint(path) !== undefined ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
     const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
     if (!counted) {
       let observedFailure: ModelConversionFailure | undefined;
@@ -410,8 +410,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body),
               };
             }
-            // OpenAI's own endpoints answer as audio and text as well as JSON, so the answer is kept as it came, up to the answer bound.
-            if (openAiOnlyPaths[targetPath] !== undefined) {
+            // A provider's own endpoints answer as audio and text as well as JSON, so the answer is kept as it came, up to the answer bound.
+            if (ownEndpoint(targetPath) !== undefined) {
               output.emit(answer.media ?? Buffer.from(answer.body, "utf8"), () => true);
               output.finishStream(answer.media !== undefined ? answer.headers["content-type"]!.split(";")[0]!.trim().toLowerCase() : allowedContentType(answer.headers["content-type"]) ?? "text/plain; charset=utf-8");
               witness?.saw(token, "model", model);

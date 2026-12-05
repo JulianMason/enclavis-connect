@@ -294,6 +294,7 @@ const relayedPaths: Readonly<Record<string, string>> = {
   "/v1/embeddings": "/embeddings",
   "/v1/audio/speech": "/audio/speech",
   "/v1/audio/transcriptions": "/audio/transcriptions",
+  "/v1beta/interactions": "/interactions",
 };
 
 /** Counting or compacting context is not a model answer a canary may claim. */
