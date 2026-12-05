@@ -104,6 +104,8 @@ import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { createHostLifetime } from "./host-lifetime.js";
 import { createBackgroundClock } from "../background-clock.js";
 import { startModelPriceFeed } from "../upstream/model-price-feed.js";
+import { createReports, type ReportsV1 } from "../reports/reports.js";
+import { noteFault, watchForCrashes } from "../reports/report-faults.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -123,6 +125,7 @@ export interface ProductionHost {
   readonly oauthCallback: OAuthCallbackServer;
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly lock: OwnerLock;
+  readonly reports: ReportsV1;
   close(): Promise<void>;
 }
 
@@ -174,19 +177,24 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
+  watchForCrashes();
   const lifetime = createHostLifetime();
   const clock = createBackgroundClock();
   boundServiceLogs();
   let agent: ModelEndpoint | undefined;
   let enclavis: EnclavisAuthorityAdapter | undefined;
+  let opened = false;
   try {
     const lock = acquireOwnerLock(dataDirectory());
     lifetime.own("owner lock", () => lock.release());
     removeStaleControlSocket(controlSocketPath());
     const database = openOwnerDatabase();
     lifetime.own("owner database", () => database.close());
+    opened = true;
     await compactOwnerDatabase(database);
     const credentials = holdCredentials(watchCredentialStore(connectEnvironment.noMacDesktop() ? createFileCredentialStore(dataDirectory()) : createOsCredentialStore()));
+    const reports = createReports({ database, credentials, clock });
+    lifetime.own("reports", () => reports.close());
     const onePassword = createOnePasswordCredentialProvider(credentials);
     const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
     const oauthCallback = await startOAuthCallbackServer(oauth, oauth.pendingSubscriptionProfiles(), connectOAuthCallbackAddressFile());
@@ -295,6 +303,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       apply: (async (planId: string, confirmation: OwnerConfirmationV1) => {
         const command = agentAccess.planCommand?.(planId);
         const result = await agentAccess.apply(planId, confirmation);
+        const failed = result.status === "rolled_back" || result.status === "rejected" && ["verification_failed", "apply_failed", "source_refused"].includes(result.reason);
+        if (failed && command !== undefined && command.kind !== "detach") noteFault("harness", `harness:${command.agentId}`, Object.assign(new Error("detail" in result && result.detail !== undefined ? result.detail : `The ${command.kind} ended ${result.status} (${result.reason}).`), { name: `Harness_${command.kind}_${result.reason}` }), { reproduce: [`Run ${command.kind} for ${command.agentId} from the Connect window.`] });
         if (command?.agentId === "opencode" && (result.status === "applied" || result.status === "updated")) await herdr.settleOpenCode(command.kind === "repair").catch(() => undefined);
         return result;
       }) as AgentAccess["apply"],
@@ -427,10 +437,12 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       oauthCallback,
       ...(enclavis === undefined ? {} : { enclavis }),
       lock,
+      reports,
       close: () => lifetime.stop(),
     };
   } catch (error) {
     const startupError = error instanceof Error ? error : new Error("Connect startup failed");
+    if (opened) noteFault("startup", "daemon", startupError, { reproduce: ["Start Connect."] });
     try { await lifetime.stop(); }
     catch (shutdownError) {
       throw new ProductionStartupCleanupError(startupError, shutdownError instanceof Error ? shutdownError : new Error("Package host shutdown failed"), () => lifetime.stop());
