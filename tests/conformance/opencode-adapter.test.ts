@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, materializeOpenCodePluginRuntime, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
@@ -17,7 +17,7 @@ const sealedPluginRuntime = (directory: string): string => {
   const files: Record<string, string> = {};
   const packages: Record<string, RuntimePackage> = {};
   const sources = (from: string, prefix = ""): [string, string][] => readdirSync(from, { withFileTypes: true }).flatMap((entry): [string, string][] => {
-    const path = join(prefix, entry.name);
+    const path = posix.join(prefix, entry.name);
     if (entry.isDirectory()) return sources(join(from, entry.name), path);
     return entry.isFile() && (path === "package.json" || path.endsWith(".js")) ? [[path, readFileSync(join(from, entry.name)).toString("base64")]] : [];
   });
@@ -30,8 +30,8 @@ const sealedPluginRuntime = (directory: string): string => {
   const include = (from: string, target: string): void => {
     const manifest: { readonly version: string; readonly dependencies?: Record<string, string> } = JSON.parse(readFileSync(join(from, "package.json"), "utf8"));
     packages[target] = { version: manifest.version, dependencies: manifest.dependencies ?? {} };
-    for (const [path, bytes] of sources(from)) files[join(target, path)] = bytes;
-    for (const name of Object.keys(manifest.dependencies ?? {}).sort()) include(resolvePackage(name, from), join(target, "node_modules", name));
+    for (const [path, bytes] of sources(from)) files[posix.join(target, path)] = bytes;
+    for (const name of Object.keys(manifest.dependencies ?? {}).sort()) include(resolvePackage(name, from), posix.join(target, "node_modules", name));
   };
   include(realpathSync(join(process.cwd(), "node_modules", "@opencode-ai", "plugin")), "node_modules/@opencode-ai/plugin");
   const payload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", version: "1.18.20", files: {
