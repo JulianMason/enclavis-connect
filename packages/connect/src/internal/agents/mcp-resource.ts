@@ -36,6 +36,13 @@ const serverName = "Enclavis Connect";
 const serverVersion = "0.1.0";
 /* Skills are served to every harness; a harness that asked for its tools listed one by one hears when that list changes. */
 const capabilities = (listing: boolean) => ({ tools: { listChanged: listing }, resources: {}, events: {}, extensions: { "io.modelcontextprotocol/skills": {} } });
+/* A tool's screen in a host reads its own tool's data through this; the host offers it to the screen only, as MCP Apps' app visibility says. */
+const screenData = {
+  name: "screen_data",
+  description: "A tool screen's read of that tool's own data, read only: sql with params gives rows, key gives the saved value.",
+  inputSchema: { type: "object", properties: { tool: { type: "string" }, sql: { type: "string" }, params: { type: "array" }, key: { type: "string" } }, required: ["tool"], additionalProperties: false },
+  _meta: { ui: { visibility: ["app"] } },
+};
 /** The MCP tool names a client may send: 1 to 128 of letters, digits, _, - and . */
 const listable = (name: string | undefined): name is string => name !== undefined && /^[A-Za-z0-9_.-]{1,128}$/.test(name);
 /* One page of a list Connect builds whole each time; the cursor is where the next page starts. */
@@ -369,13 +376,13 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     const page = await catalogue.search({ attachmentId, resourceKind: "tool", ...(typeof params.cursor === "string" ? { cursor: params.cursor } : {}) });
     if (page.status === "catalogue_changed") return error(id, -32602, "The tool list changed. List again from the start.");
     const screens = session?.endsWith(".ui") === true || showsApps(params) ? await catalogue.toolScreens?.(attachmentId) ?? [] : [];
-    const tools = await Promise.all(page.items.filter((item) => item.address.authorityId === "local" && listable(item.path)).map(async (item) => {
+    const tools = await Promise.all(page.items.filter((item) => listable(item.path)).map(async (item) => {
       const described = await catalogue.describe(item.address, page.authorityRevision, attachmentId);
       if (described.status !== "available") return [];
       const screen = screens.find((each) => each.connectionId === item.address.connectionId && ownsKey(each.name, item.address.operationKey));
       return [{ name: item.path!, title: described.label, description: described.description, inputSchema: described.inputSchema.type === "object" ? described.inputSchema : { type: "object" }, ...(screen === undefined ? {} : { _meta: { ui: { resourceUri: appUri(screen.name) } } }) }];
     }));
-    return result(id, { tools: [...(params.cursor === undefined ? listed(surface, searchKinds) : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
+    return result(id, { tools: [...(params.cursor === undefined ? [...listed(surface, searchKinds), ...(screens.length === 0 ? [] : [screenData])] : []), ...tools.flat()], nextCursor: page.nextCursor ?? undefined });
   }
 
   // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
@@ -439,6 +446,11 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     const given = params.arguments === undefined ? {} : asRecord(params.arguments);
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
     if (given === undefined) return error(id, -32602, "The arguments must be an object.");
+    if (listing && asked === screenData.name) {
+      if (catalogue.screenData === undefined || typeof given.tool !== "string") return error(id, -32602, "Name the tool whose data the screen reads.");
+      const read = await catalogue.screenData(attachmentId, given.tool, { sql: given.sql, params: given.params, key: given.key });
+      return typeof read === "string" ? toolTrouble(id, read) : content(id, read.value as object);
+    }
     // A listed tool runs exactly as invoke runs it: found by its path, then the same policy, approval, keys and ledger.
     if (listing && !catalogueTools.some((tool) => tool.name === asked)) {
       const outcome = await invokeOne({ path: asked, input: given }, true);
