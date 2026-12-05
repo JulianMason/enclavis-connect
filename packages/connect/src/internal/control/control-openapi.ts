@@ -62,6 +62,8 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "input_rules.change commit": { schema: { anyOf: [shape({ op: { const: "add" }, connectionId: text(128), operationKey: text(512), field: { type: "string", minLength: 1, maxLength: 300, description: "Dot separated path to the input field." }, kind: { enum: ["allow_match", "ask_above", "block_value"] }, value: { type: "string", minLength: 1, maxLength: 300, description: "The pattern, the number or the value." } }), shape({ op: { const: "remove" }, ruleId: text(64) })] }, example: { op: "add", connectionId: "connection", operationKey: "tool", field: "amount", kind: "ask_above", value: "100" } },
   "feedback.change commit": { schema: shape({ feedbackId: { type: "integer", minimum: 1, description: "One note. Leave it out to remove every note." } }, []), example: { feedbackId: 1 } },
   "agent_approvals.change commit": { schema: shape({ toolkitId: text(128), on: { type: "boolean" } }), example: { toolkitId: "toolkit", on: true } },
+  "reports.read query": { schema: shape({ reportId: { type: "string", pattern: "^([0-9a-f]{8}|[0-9a-f]{64})$", description: "One report by id or fingerprint. Leave it out to list them all." } }, []), example: {} },
+  "reports.change commit": { schema: { anyOf: [shape({ op: { const: "make" }, text: { type: "string", minLength: 1, maxLength: 2000 } }), shape({ op: { const: "from_feedback" }, feedbackId: { type: "integer", minimum: 1 } }), shape({ op: { enum: ["send", "drop"] }, reportId: { type: "string", pattern: "^([0-9a-f]{8}|[0-9a-f]{64})$" } }), shape({ op: { const: "mode" }, mode: { enum: ["ask", "auto", "off"] } }), shape({ op: { const: "settings" }, repository: { anyOf: [{ type: "string", pattern: "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$" }, { type: "null" }] }, connectionId: { anyOf: [{ type: "string", minLength: 1, maxLength: 128 }, { type: "null" }] }, intakeUrl: { anyOf: [{ type: "string", pattern: "^https://", maxLength: 2048 }, { type: "null" }] } }, ["op"])] }, example: { op: "mode", mode: "ask" } },
   "team.read query": { schema: shape({ action: { enum: [...TEAM_READS] }, input: { type: "object", description: "What the action needs, if anything." } }, ["action"]), example: { action: "members" } },
   "team.change commit": { schema: shape({ action: { enum: [...TEAM_CHANGES] }, input: { type: "object", description: "What the action needs, such as the role of a new member." } }, ["action"]), example: { action: "invite", input: { role: "member", name: "Adaeze" } } },
   "team.sso.read query": { schema: shape({}), example: {} },
@@ -94,6 +96,7 @@ const WINDOW: { readonly [key: string]: string } = {
   "memory.change commit": "For a higher spend limit.",
   "input_rules.change commit": "For an allow rule, and for removing an ask or block rule.",
   "agent_approvals.change commit": "To turn it on.",
+  "reports.change commit": "For send, settings and auto mode, or --confirm on a headless Connect.",
   "schedules.change commit": "For everything but pause, decline, remove and stop, unless the person lets schedules and events change outside the window.",
   "events.change commit": "For everything but pause and remove, unless the person lets schedules and events change outside the window.",
 };

@@ -508,6 +508,12 @@
                     "$ref": "#/components/schemas/agent_approvals.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/reports.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/reports.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/discover"
                   },
                   {
@@ -10423,6 +10429,204 @@
         "x-connect-owner": "Trust",
         "x-connect-window-only": "To turn it on."
       },
+      "reports.read.query": {
+        "type": "object",
+        "title": "reports.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "reports.read"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "reportId": {
+                "type": "string",
+                "pattern": "^([0-9a-f]{8}|[0-9a-f]{64})$",
+                "description": "One report by id or fingerprint. Leave it out to list them all."
+              }
+            },
+            "title": "ReportActionV1",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "reports.change.commit": {
+        "type": "object",
+        "title": "reports.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "reports.change"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "text"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "make"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "feedbackId"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "from_feedback"
+                  },
+                  "feedbackId": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "reportId"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "send",
+                      "drop"
+                    ]
+                  },
+                  "reportId": {
+                    "type": "string",
+                    "pattern": "^([0-9a-f]{8}|[0-9a-f]{64})$"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "mode"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "mode"
+                  },
+                  "mode": {
+                    "enum": [
+                      "ask",
+                      "auto",
+                      "off"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "settings"
+                  },
+                  "repository": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "connectionId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "intakeUrl": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^https://",
+                        "maxLength": 2048
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "title": "ReportActionV1",
+            "examples": [
+              {
+                "op": "mode",
+                "mode": "ask"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust",
+        "x-connect-window-only": "For send, settings and auto mode, or --confirm on a headless Connect."
+      },
       "discover": {
         "type": "object",
         "title": "discover",
@@ -10579,7 +10783,9 @@
               "feedback.read",
               "feedback.change",
               "agent_approvals.read",
-              "agent_approvals.change"
+              "agent_approvals.change",
+              "reports.read",
+              "reports.change"
             ]
           }
         }
