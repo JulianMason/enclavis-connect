@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { CONNECT_CSS, firstInHead } from "../control/built-tool-screen-kit.js";
 
 /*
@@ -8,13 +9,35 @@ import { CONNECT_CSS, firstInHead } from "../control/built-tool-screen-kit.js";
  * them from. It carries no session, address or key: connect.call becomes a
  * tools/call through the host, which reaches the tool by the same path as
  * any listed call, approval and ledger included; connect.query and
- * connect.kv become a call of screen_data, which reads only this tool's data. The content security
+ * connect.kv become a call of screen_data, which reads only this tool's data: the host says
+ * nothing of which screen called, so each read of the document carries a pass Connect signs for
+ * this harness, this tool and a day, and screen_data reads the tool the pass names. The content security
  * policy names no domain, so the host's default keeps it off every network.
  */
 export const appMimeType = "text/html;profile=mcp-app";
 export const appUri = (name: string): string => `ui://built-tools/${name}`;
 export const appNameOf = (uri: string): string | undefined => /^ui:\/\/built-tools\/([a-z][a-z0-9_]{0,62})$/.exec(uri)?.[1];
 export const appMeta = { ui: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] }, prefersBorder: true } };
+
+/* A screen's pass: its tool, until when, and a signature over the harness too, with a key that lives
+   as long as this Connect does. It names no key, address, port or socket; a pass from another harness,
+   past its day or from before a restart reads nothing, and the host reads the document again. */
+const passKey = randomBytes(32);
+const passLifetimeMs = 24 * 60 * 60_000;
+const passSignature = (attachmentId: string, name: string, until: string): Buffer =>
+  createHmac("sha256", passKey).update(`${attachmentId}\0${name}\0${until}`).digest();
+export const screenPass = (attachmentId: string, name: string, now = Date.now()): string => {
+  const until = String(now + passLifetimeMs);
+  return `${name}.${until}.${passSignature(attachmentId, name, until).toString("base64url")}`;
+};
+/** The tool a pass lets this harness's screen read now, or undefined. */
+export const passTool = (attachmentId: string, pass: unknown, now = Date.now()): string | undefined => {
+  const [name, until, signature, extra] = typeof pass === "string" ? pass.split(".") : [];
+  if (name === undefined || until === undefined || signature === undefined || extra !== undefined || !/^[a-z][a-z0-9_]{0,62}$/.test(name) || !/^[0-9]{1,16}$/.test(until) || Number(until) <= now) return undefined;
+  const given = Buffer.from(signature, "base64url");
+  const expected = passSignature(attachmentId, name, until);
+  return given.length === expected.length && timingSafeEqual(given, expected) ? name : undefined;
+};
 
 /** Whether a client said it shows apps: in initialize capabilities, or per request as revision 2026-07-28 sends them. */
 export const showsApps = (params: Record<string, unknown>): boolean => {
@@ -24,7 +47,7 @@ export const showsApps = (params: Record<string, unknown>): boolean => {
 };
 
 /* connect.js for a host: the same window.connect, spoken as MCP App messages to the host. */
-const shim = (name: string, path: string): string => `(() => {
+const shim = (name: string, path: string, pass: string): string => `(() => {
   if (window.connect !== undefined) return;
   const theme = (value) => { if (value === "light" || value === "dark") document.documentElement.dataset.theme = value; };
   const waiting = new Map(); const heard = new Set(); let next = 1;
@@ -42,7 +65,7 @@ const shim = (name: string, path: string): string => `(() => {
     .then((result) => { theme(result?.hostContext?.theme); send({ method: "ui/notifications/initialized", params: {} }); });
   const read = async (asked) => {
     await ready;
-    const ran = await ask("tools/call", { name: "screen_data", arguments: { tool: ${JSON.stringify(name)}, ...asked } });
+    const ran = await ask("tools/call", { name: "screen_data", arguments: { ...asked, pass: ${JSON.stringify(pass)} } });
     if (ran?.isError) throw new Error(ran.content?.[0]?.text || "Connect could not read this tool's data.");
     return ran?.structuredContent;
   };
@@ -65,7 +88,7 @@ const fileAt = (files: Readonly<Record<string, string>>, reference: string): str
 };
 
 /** ui/index.html with its own scripts and styles inlined and Connect's kit first in its head. */
-export const appDocument = (name: string, path: string, files: Readonly<Record<string, string>>): string => {
+export const appDocument = (name: string, path: string, files: Readonly<Record<string, string>>, pass: string): string => {
   const inlined = (files["ui/index.html"] ?? "")
     .replace(/<script\b([^>]*?)\s+src=["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (tag, before: string, src: string, after: string) => {
       const text = fileAt(files, src);
@@ -76,5 +99,5 @@ export const appDocument = (name: string, path: string, files: Readonly<Record<s
       const text = href === undefined ? undefined : fileAt(files, href);
       return text === undefined ? tag : `<style>${text.replace(/<\/style/gi, "<\\/style")}</style>`;
     });
-  return firstInHead(inlined, `<style>${CONNECT_CSS}</style><script>${shim(name, path)}</script>`);
+  return firstInHead(inlined, `<style>${CONNECT_CSS}</style><script>${shim(name, path, pass)}</script>`);
 };
