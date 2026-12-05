@@ -137,6 +137,11 @@ const presetIn = (read: TrustReadV1): string | undefined =>
  * there wins until you reset it. Turning a protection off needs this window;
  * turning one on never does. A harness cannot change any of it.
  */
+const macOnly: Record<string, string> = {
+  press_for_yes: "A press for yes needs a Mac. Here you approve in this window.",
+  approve_from_notification: "Approval notices need a Mac. Here you approve in this window.",
+};
+
 export function Trust({ control, opens }: { control?: TrustControl; opens?: string }) {
   const [read, setRead] = useState<TrustReadV1>();
   const [tab, setTab] = useState<string>(opens === undefined ? "home" : `harness:${opens}`);
@@ -161,8 +166,14 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   const row = (setting: TrustSettingV1) => {
     if (setting.window !== undefined) return (
       <div key={setting.key} className="set" data-find={`trust:${setting.key}`}>
-        <span>{setting.label}{touchId === undefined ? <small>Set in the Connect app on this Mac.</small> : null}</span>
-        {touchId === undefined ? null : <Switch checked={touchId} aria-label={setting.label} onCheckedChange={flipTouchId} />}
+        <span>{setting.label}{touchId === undefined ? <small>Set in the Connect app on this Mac.</small> : touchId === null ? <small>Touch ID needs a Mac. Here you approve in this window.</small> : null}</span>
+        {typeof touchId === "boolean" ? <Switch checked={touchId} aria-label={setting.label} onCheckedChange={flipTouchId} /> : null}
+      </div>
+    );
+    // The Linux app cannot tell the person's own press from a posted one and posts no notices, so it says so in place of a switch.
+    if (touchId === null && macOnly[setting.key] !== undefined) return (
+      <div key={setting.key} className="set" data-find={`trust:${setting.key}`}>
+        <span>{setting.label}<small>{macOnly[setting.key]}</small></span>
       </div>
     );
     const choice = choiceAt(read, setting, scope!, label);

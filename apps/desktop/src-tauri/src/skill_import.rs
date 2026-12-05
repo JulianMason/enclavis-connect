@@ -52,7 +52,8 @@ fn skill_import_review(plan: serde_json::Value, label: &str) -> Result<serde_jso
     }))
 }
 
-#[tauri::command]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn connect_skill_import() -> Result<serde_json::Value, String> {
     #[cfg(target_os = "macos")]
     let folder = {
@@ -65,7 +66,10 @@ pub fn connect_skill_import() -> Result<serde_json::Value, String> {
         let selected = PathBuf::from(url.path().ok_or_else(|| "The selected Skill folder is invalid.".to_string())?.to_string());
         selected.canonicalize().map_err(|_| "Connect could not read the selected Skill folder.".to_string())?
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    let folder = super::pick_folder(None)?.ok_or_else(|| "skill_folder_selection_cancelled".to_string())?
+        .canonicalize().map_err(|_| "Connect could not read the selected Skill folder.".to_string())?;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let folder: PathBuf = return Err("unsupported_host".to_string());
     if !folder.is_dir() { return Err("Choose a folder that contains SKILL.md.".to_string()); }
     let skill = folder.join("SKILL.md");

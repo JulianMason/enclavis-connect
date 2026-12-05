@@ -1,6 +1,6 @@
 # Connect on Linux
 
-Connect runs on Linux with no window, on x64 and arm64. The headless tarball holds the daemon, built on the pinned official Node runtime, and the `enclavis-connect` and `connect` commands. The Linux workflow (`.github/workflows/linux.yml`) proves it on the GitHub hosted runners `ubuntu-24.04` and `ubuntu-24.04-arm`, named on https://docs.github.com/en/actions/reference/runners/github-hosted-runners.
+Connect runs on Linux on x64 and arm64, with its window or with none. The desktop app comes as an AppImage and a deb. The headless tarball holds the daemon, built on the pinned official Node runtime, and the `enclavis-connect` and `connect` commands. The Linux workflow (`.github/workflows/linux.yml`) proves it on the GitHub hosted runners `ubuntu-24.04` and `ubuntu-24.04-arm`, named on https://docs.github.com/en/actions/reference/runners/github-hosted-runners.
 
 This page maps every part of Connect that assumed a Mac, and says what each part does on Linux.
 
@@ -20,7 +20,7 @@ Shared code: `defaultDataDirectory`, `defaultSocketPath` and `serviceLogDirector
 | Part | On a Mac | On Linux |
 |------|----------|----------|
 | Start at login | Launch agent, `enclavis-connect install`, `start`, `stop` | systemd user service: `enclavis-connect service install`, `start`, `stop`, `restart`, `status`, `uninstall`. `service unit` prints it. Run `loginctl enable-linger` to keep it running after you log out. |
-| `connectd lifecycle ...` | Drives the launch agent | Refuses plainly, except `version`, and names the `service` commands. |
+| `connectd lifecycle ...` | Drives the launch agent | `install`, `start`, `restart`, `stop`, `uninstall`, `diagnose` and `paths` drive the same systemd user service. The desktop app uses them. The rest refuse plainly and name the `service` commands. |
 | Stop and remove from the control API | Drives the launch agent | Answers 503 `lifecycle_unavailable`. The product view still lists the action, so the refusal comes from the daemon. |
 | Hints in `reset`, `credentials` and `docs` | `enclavis-connect stop` or `start` | `enclavis-connect service stop` or `start`. |
 | `doctor` start at login line | Reads the launch agent | Says to run `enclavis-connect service status`. |
@@ -33,10 +33,10 @@ The service unit carries the data folder, the socket, `XDG_DATA_HOME` and `XDG_S
 | Part | On a Mac | On Linux |
 |------|----------|----------|
 | Secrets | macOS keychain | Sealed in the data folder with AES-256-GCM (`credential-key` and `credentials.sealed`, mode 0600). Connect refuses either file when anyone but its owner can read it. The keychain probe answers ready. |
-| Headless | Off unless `ENCLAVIS_CONNECT_HEADLESS=on` | Always on. Linux has no Connect window. |
-| Window only actions | The Connect window | The owner's own command line with `--confirm`: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket. This covers approvals: `enclavis-connect control invocations.resume resume '{"invocationId":"...","continuationId":"...","decision":"approve"}' --confirm`. |
-| Touch ID | Window setting | Refused: "Touch ID needs a Mac with the Connect window. This Connect has no window, so approve with --confirm on your own command line." |
-| Press for yes | Window setting | Turning it on is refused with the same advice. |
+| Headless | Off unless `ENCLAVIS_CONNECT_HEADLESS=on` | Always on, with the window or without it. |
+| Window only actions | The Connect window | The Connect window, which sends the same owner confirm on the owner's socket. Or the owner's own command line with `--confirm`: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket. This covers approvals: `enclavis-connect control invocations.resume resume '{"invocationId":"...","continuationId":"...","decision":"approve"}' --confirm`. |
+| Touch ID | Window setting | The window shows "Touch ID needs a Mac. Here you approve in this window." with no switch. The command line refuses: "Touch ID needs a Mac. On Linux, approve in the Connect window or with --confirm on your own command line." |
+| Press for yes | Window setting | The window shows no switch. Turning it on from the command line is refused with the same advice. |
 | 1Password app check | Checks the app's code signature with `/usr/bin/codesign` | Not offered. Linux has no `codesign`, so Connect never trusts a 1Password program there. |
 
 ## Mac only features
@@ -50,7 +50,7 @@ Each refuses plainly on Linux. None of them is lost data: the rest of Connect wo
 | Terminal window for panes | Opens a Terminal.app window | Refuses and says to open your own terminal and run `enclavis-connect run "<name>"`. The panes still run. |
 | Workbench (herdr) start | The workbench server drives a Mac terminal | Refuses. The herdr Linux downloads are pinned, so updates resolve. Process lookups that use `lsof` and `ps` give less detail. |
 | Executable packages | Run only inside the Mac sandbox | Connect does not start them. |
-| Desktop window | Tauri app | Not built for Linux yet. See Desktop, below. |
+| Window snapshot | A test hook that reads the Mac web view | Not offered. The Linux launch smoke takes a screen capture instead. |
 
 ## Runtime fetched tools
 
@@ -74,7 +74,7 @@ Harnesses Connect does not fetch: Claude Code, Cursor CLI, OpenCode, Pi, Hermes,
 ## Small differences
 
 - Some subscription sign ins (GitHub Copilot, Muse Code, Antigravity) send the vendor's own client user agent, which names a Mac. Connect sends the same one on Linux. No test with a real account has checked whether a provider treats it differently.
-- Desktop updates check the app with `codesign`. Linux has no desktop app, so this never runs there.
+- Desktop updates check the app with `codesign`. The Linux app does not update itself: Check for updates says so. Install the newer deb or AppImage.
 - `doctor` and `docs` say "this computer" rather than "this Mac". A few reach texts still say "on your Mac".
 
 ## Docker
@@ -83,15 +83,21 @@ Harnesses Connect does not fetch: Claude Code, Cursor CLI, OpenCode, Pi, Hermes,
 
 ## Desktop
 
-The Tauri crate builds and its tests pass on Linux, as part of `pnpm run ci`. The Linux desktop app (AppImage and deb) is not built yet. It needs more than small changes:
+The desktop app is the same Tauri app as on a Mac, built for Linux with `tauri.linux.conf.json`. The workflow builds an AppImage and a deb on each runner.
 
-1. The app finds the data folder at `~/Library/Application Support/Enclavis Connect`. It must use the XDG folder and the runtime socket, as the daemon does.
-2. It finds its resources at `Contents/Resources`, the Mac app layout. AppImage and deb lay resources out differently.
-3. Start, stop and the service view drive the launch agent through `connectd lifecycle`, which refuses on Linux. They must drive the systemd user service.
-4. The bundle targets are `app` and `dmg` only, and the sidecar is staged for Mac names.
-5. The folder picker, the window snapshot and Touch ID are Mac only. Linux needs a portal folder picker, and the press gate needs a Linux check.
-6. "Open log" runs `/usr/bin/open -a Console`.
-7. A launch smoke needs `xvfb` and the WebKitGTK runtime on the runner.
+| Part | On a Mac | On Linux |
+|------|----------|----------|
+| Data folder and socket | Fixed Mac folder | The app asks the bundled `connectd lifecycle paths`, so it uses the same XDG folders as the daemon. |
+| Resources | `Contents/Resources` | The deb puts the app at `/usr/bin/enclavis-connect-desktop`, the service at `/usr/bin/connectd` and the rest in `/usr/lib/Enclavis Connect`. |
+| Start, stop and the service view | Launch agent | The systemd user service `enclavis-connect.service`, placed and started by the app. |
+| Folder pickers | Mac panel | The Tauri folder dialog. |
+| Approvals | Touch ID or a click in the signed app | A click in the window. If a Touch ID mark is in the data folder, the window cannot approve. |
+| Open log, reveal a folder, open a link | `open` | `xdg-open`. The deb depends on `xdg-utils`. |
+| Copy the usage card | Mac clipboard | The GTK clipboard. |
+
+The `enclavis-connect` and `connect` commands are in `/usr/lib/Enclavis Connect/bin`. The deb does not put them on the path. Link them as in the tarball steps, or install the tarball for the command line.
+
+The desktop job in the Linux workflow builds both bundles, writes `SHA256SUMS`, installs the deb and checks where its files land. Then it starts the app under `xvfb` with a small window manager. It waits until the app has started its service and `enclavis-connect status` answers, reads the window with OCR until the main view shows, saves one screen capture, closes the window and checks that the app quits with code 0. The bundles and the capture are uploaded as artifacts.
 
 ## How the Linux workflow proves it
 

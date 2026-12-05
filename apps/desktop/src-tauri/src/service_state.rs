@@ -129,12 +129,12 @@ pub async fn connect_reset(app: AppHandle, apply: bool) -> Result<String, String
     }
 }
 
-/// Opens the service error log in Console.
+/// Opens the service error log in Console, or in the system's own viewer on Linux.
 #[tauri::command]
 pub fn connect_open_log() -> Result<(), String> {
-    let log = super::data_dir()?.join("connectd.error.log");
+    let log = super::log_dir()?.join("connectd.error.log");
     if !log.exists() { return Err("Connect has not written a log on this Mac yet.".to_string()); }
-    let status = Command::new("/usr/bin/open").arg("-a").arg("Console").arg(&log).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|_| "Console could not open the log.".to_string())?;
+    let status = super::opener(&["-a", "Console"]).arg(&log).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|_| "Console could not open the log.".to_string())?;
     if status.success() { Ok(()) } else { Err("Console could not open the log.".to_string()) }
 }
 

@@ -22,6 +22,8 @@ export const LOW_PAGES: readonly { key: string; label: string; icon: string }[] 
   { key: "settings", label: "Settings", icon: "gear" },
 ];
 /** Pages reached from another page, and the sidebar item they belong under. */
+// Search opens with Command K on a Mac and Control K elsewhere, so the hint names the key this computer has.
+const MAC = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 const UNDER: Record<string, string> = { packages: "skills", "add-connection": "connections", "add-provider": "models", account: "settings", diagnostics: "settings", attention: "" };
 
 const stateOf = (health: Health, paused: boolean, offline: boolean): { word: string; dot: string } =>
@@ -64,8 +66,8 @@ export function Sidebar({ world, open, health, offline, still, onGo, onFind, onS
       </div>
       {PAGES.map((page) => item(page.key, page.label, page.icon, page.count ? homeCount(world, page.count) : undefined))}
       <div className="side-gap" />
-      <button type="button" className="side-find" onClick={onFind} aria-label="Search, Command K" aria-keyshortcuts="Meta+K">
-        {ICONS.find}<span>Search</span><kbd>⌘K</kbd>
+      <button type="button" className="side-find" onClick={onFind} aria-label={MAC ? "Search, Command K" : "Search, Control K"} aria-keyshortcuts={MAC ? "Meta+K" : "Control+K"}>
+        {ICONS.find}<span>Search</span><kbd>{MAC ? "⌘K" : "Ctrl K"}</kbd>
       </button>
       {LOW_PAGES.map((page) => item(page.key, page.label, page.icon))}
       <div className="side-foot" data-find="pause">

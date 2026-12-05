@@ -1,6 +1,6 @@
 # Installing Enclavis Connect
 
-Enclavis Connect runs on a Mac with macOS 14 or later, with Apple silicon or an Intel chip. You download it from the Enclavis website as a disk image (a DMG file), or install it with Homebrew. To run it with no window, on a Linux server or a Mac, see Other ways to install, below.
+Enclavis Connect runs on a Mac with macOS 14 or later, with Apple silicon or an Intel chip. You download it from the Enclavis website as a disk image (a DMG file), or install it with Homebrew. On a Linux desktop, see Linux desktop app, below. To run it with no window, on a Linux server or a Mac, see Other ways to install, below.
 
 Enclavis signs Connect with its own certificate. Apple does not sign or notarize it. So the first time you open Connect, your Mac stops it and you must allow it once in System Settings. After that it opens normally.
 
@@ -96,13 +96,26 @@ Connect can run with no window: on a Linux server, on Windows, or on a Mac the o
 - **Folders on Linux.** Data lives in `$XDG_DATA_HOME/enclavis-connect`, else `~/.local/share/enclavis-connect`. The owner socket is `$XDG_RUNTIME_DIR/enclavis-connect.sock`. The service logs, `connectd.log` and `connectd.error.log`, are in `$XDG_STATE_HOME/enclavis-connect`, else `~/.local/state/enclavis-connect`. `ENCLAVIS_CONNECT_DATA_DIR` and `ENCLAVIS_CONNECT_SOCKET` override them. With a named data folder, the socket and the logs stay in it.
 
 - **Secrets.** With no Mac keychain, Connect seals each secret with AES-256-GCM. The key is in `credential-key` and the sealed values are in `credentials.sealed`, both in the data folder with mode 0600. Connect refuses either file when anyone but its owner can read it. Anyone who can act as the owner's system account can read both, so on a server that account is the boundary.
-- **Window only actions.** With `ENCLAVIS_CONNECT_HEADLESS=on`, or on Linux or Windows, the owner does them from their own command line on that box with an explicit confirm: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket, never on the API port, and never while Touch ID is turned on. Without the setting, these actions are refused as before.
-- **Approvals.** A tool call that waits for the owner is approved the same way: `enclavis-connect control invocations.resume resume '{"invocationId":"<id>","continuationId":"<id>","decision":"approve"}' --confirm`. Use `"decision":"deny"` to refuse it. Touch ID and press for yes need the Connect window, so a headless Connect refuses to turn them on.
+- **Window only actions.** With `ENCLAVIS_CONNECT_HEADLESS=on`, or on Linux or Windows, the owner does them from their own command line on that box with an explicit confirm, or, on Linux, in the Connect window: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket, never on the API port, and never while Touch ID is turned on. Without the setting, these actions are refused as before.
+- **Approvals.** A tool call that waits for the owner is approved the same way: `enclavis-connect control invocations.resume resume '{"invocationId":"<id>","continuationId":"<id>","decision":"approve"}' --confirm`. Use `"decision":"deny"` to refuse it. Touch ID and press for yes need the Connect window on a Mac, so a headless Connect refuses to turn them on.
 - **Sign in.** A provider with device sign in shows a code and an address to open on any computer. For any other provider, open the address Connect prints on another computer. When the page then tries to open a `localhost` address, copy that address and run `enclavis-connect sign-in finish '<address>'` on the Connect box.
 - **Service.** `enclavis-connect service install` writes a systemd user service at `~/.config/systemd/user/enclavis-connect.service` with the settings of the shell that ran it, then starts it. `service start`, `stop`, `restart`, `status` and `uninstall` do what they say. `service unit` prints the service without writing it. To keep Connect running after you log out, run `loginctl enable-linger`. On Linux, `enclavis-connect install`, `start` and `stop` drive the Mac launch agent and refuse. Use the `service` commands.
 - **Executable packages** run only inside the Mac sandbox. On Linux Connect does not start them.
 
 Connect with no window installs from a tarball, npm, Homebrew or Docker. See Other ways to install, below.
+
+## Linux desktop app
+
+The desktop app runs on Linux on x64 and arm64. It needs a desktop with WebKitGTK, as on Ubuntu 24.04. There are two files for each chip: `Enclavis Connect_<version>_amd64.deb` or `_arm64.deb`, and `Enclavis Connect_<version>_amd64.AppImage` or `_aarch64.AppImage`. A `SHA256SUMS` file lists their checksums.
+
+1. Download your file and `SHA256SUMS` into one folder.
+2. Check it: `sha256sum --ignore-missing -c SHA256SUMS`. It must print `OK` beside your file. If it prints `FAILED`, delete the file.
+3. Install the deb with `sudo apt install ./<file>.deb`. Or make the AppImage runnable with `chmod +x <file>.AppImage`.
+4. Open Enclavis Connect from your app menu, or run `enclavis-connect-desktop`. For the AppImage, run the file.
+
+When it opens, Connect starts its service as a systemd user service, `enclavis-connect.service`. It keeps data in `~/.local/share/enclavis-connect` and logs in `~/.local/state/enclavis-connect`, as in Headless Connect above. To keep it running after you log out, run `loginctl enable-linger`.
+
+You approve in the Connect window. Touch ID needs a Mac, so Linux has no Touch ID switch. The app does not update itself on Linux: install the newer file the same way. The deb puts the `enclavis-connect` and `connect` commands in `/usr/lib/Enclavis Connect/bin`. Link them onto your path to use them. `docs/platforms/linux.md` lists every difference from a Mac.
 
 ## Other ways to install
 

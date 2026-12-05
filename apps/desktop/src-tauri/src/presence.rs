@@ -137,13 +137,17 @@ pub(crate) fn confirm(reason: &str) -> bool {
     passed
 }
 
+/// Off a Mac there is no Touch ID, and the window says so in place of a switch.
 #[tauri::command]
-pub(crate) fn connect_touch_id() -> bool { on() }
+pub(crate) fn connect_touch_id() -> Result<bool, String> {
+    if cfg!(target_os = "macos") { Ok(on()) } else { Err("touch_id_needs_mac".to_string()) }
+}
 
 /// Turning it off needs Touch ID itself; turning it on never does.
 #[tauri::command]
 pub(crate) async fn connect_set_touch_id(on: bool) -> Result<bool, String> {
     let marker = on_marker()?;
+    if on && !cfg!(target_os = "macos") { return Err("touch_id_needs_mac".to_string()); }
     if on {
         std::fs::write(&marker, "on").map_err(|error| error.to_string())?;
         return Ok(true);

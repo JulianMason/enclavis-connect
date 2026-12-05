@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { keptRuntimes, linkedRuntime, otherRuntime, releasedVersions, switchRefusal } from "../../../packages/connect/src/internal/lifecycle/runtime-versions.js";
@@ -9,6 +9,8 @@ import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMark
 import { readHealth, requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath, type ConnectHealth } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 import { normalizeEnclavisDeployment } from "../../../packages/connect/src/internal/adapters/enclavis/deployment.js";
+import { systemctl, systemdUnit, unitName, unitPath } from "../../../packages/connect/src/internal/cli/headless-command.js";
+import { serviceLogDirectory } from "../../../packages/connect/src/internal/lifecycle/connect-environment.js";
 import { diagnoseService } from "./diagnose.js";
 import { chosenPath, installedIsPackaged, installedPiExtensionPath, installedSidecarPath, installPiExtension, installStableConductor, installStableSidecar, linkStableHelper, removePath, replaceFile, runtimeDirectory, runtimeVersion, serviceVersion, sidecarPath, switchIntentPath, writeJson, writeRuntimeManifest } from "./runtime-files.js";
 
@@ -106,7 +108,19 @@ const launchctl = async (args: readonly string[], allowFailure = false, detached
   try { return await runOwnedCommand("launchctl", [...args], { detached, encoding: "utf8", timeoutMs, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
   catch (error) { if (allowFailure) return ""; throw error; }
 };
-const loaded = async (): Promise<boolean> => (await launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true)).length > 0;
+const linux = process.platform === "linux";
+/** On Linux the systemd user service holds Connect in place of the launch agent. */
+const unitState = async (): Promise<string> => (await systemctl("show", "--property=ActiveState", "--value", unitName).catch(() => "")).trim();
+const loaded = async (): Promise<boolean> => linux ? !["", "inactive", "failed"].includes(await unitState()) : (await launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true)).length > 0;
+/** The systemd record in the launchd form diagnose reads: state, pid and last exit code. Nothing when the unit is not there. */
+const printSystemdService = async (): Promise<string> => {
+  const shown = await systemctl("show", "--property=LoadState,SubState,MainPID,ExecMainStatus", unitName).catch(() => "");
+  const value = (name: string): string => new RegExp(`^${name}=(.*)$`, "m").exec(shown)?.[1]?.trim() ?? "";
+  if (value("LoadState") !== "loaded") return "";
+  const state = value("SubState") === "auto-restart" ? "spawn scheduled" : value("SubState");
+  const pid = value("MainPID");
+  return [`\tstate = ${state}`, ...pid !== "" && pid !== "0" ? [`\tpid = ${pid}`] : [], `\tlast exit code = ${value("ExecMainStatus") || "0"}`].join("\n");
+};
 export const launchAgentPlist = (): string => {
   const data = dataDirectory();
   const installed = installedSidecarPath();
@@ -279,7 +293,25 @@ const placeRuntime = async (): Promise<boolean> => {
   return conductorChanged || sidecarChanged || piExtensionChanged || helperLinkChanged;
 };
 
+/** Linux: the same placed files, run by the systemd user service. A change to them or to the unit restarts it. */
+const installSystemd = async (restart = false): Promise<void> => {
+  const filesChanged = await placeRuntime();
+  const desired = systemdUnit({ sidecar: installedSidecarPath(), conductor: runtimeDirectory(), version: serviceVersion(), piExtension: installedPiExtensionPath() });
+  const unitChanged = !existsSync(unitPath()) || readFileSync(unitPath(), "utf8") !== desired;
+  // systemd makes the log files but not their folder.
+  mkdirSync(serviceLogDirectory(dataDirectory()), { recursive: true, mode: 0o700 });
+  if (unitChanged) {
+    mkdirSync(dirname(unitPath()), { recursive: true, mode: 0o700 });
+    await replaceFile(unitPath(), (temporary) => writeFileSync(temporary, desired, { mode: 0o600, flag: "wx" }));
+    await systemctl("daemon-reload");
+  }
+  await systemctl("enable", unitName);
+  await systemctl(restart || filesChanged || unitChanged ? "restart" : "start", unitName);
+  await waitForSocket(30_000);
+};
+
 const install = async (socketTimeout = 30_000): Promise<void> => {
+  if (linux) return installSystemd();
   const filesChanged = await placeRuntime();
   mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
@@ -333,6 +365,7 @@ const start = async (): Promise<void> => {
       else if (installedIsPackaged()) throw new Error(`connectd socket is unavailable while its owner lock is held: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  if (linux) return installSystemd();
   // A user LaunchAgent can be registered immediately after macOS login while
   // launchd is still bringing the owner session's services online.  Keep an
   // ordinary install prompt, but give an explicit start enough time to
@@ -414,6 +447,11 @@ const openBrowser = async (): Promise<void> => {
 
 const stop = async (ownedData: boolean): Promise<void> => {
   if (ownedData) assertOwnedDataDirectory();
+  if (linux) {
+    await systemctl("stop", unitName).catch(() => "");
+    await waitForSettlement(15_000, true, ownedData);
+    return;
+  }
   // `print` can lose a race with launchd while the exact service is still
   // registered. Always address this label directly so disposable runs cannot
   // leave an active registration behind when status is already unavailable.
@@ -422,7 +460,13 @@ const stop = async (ownedData: boolean): Promise<void> => {
   await waitForSettlement(15_000, true, ownedData);
 };
 
-const removeLaunchAgentRegistration = (): void => {
+const removeLaunchAgentRegistration = async (): Promise<void> => {
+  if (linux) {
+    await systemctl("disable", unitName).catch(() => "");
+    removePath(unitPath());
+    await systemctl("daemon-reload").catch(() => "");
+    return;
+  }
   const directory = registrationDirectoryForHome(homedir());
   if (!existsSync(directory) || !lstatSync(directory).isDirectory()) return;
   for (const entry of readdirSync(directory)) {
@@ -530,7 +574,7 @@ const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>
   if (!remove && owned && existsSync(databasePath())) {
     await withLifecycleLock(async () => {
       await stop(true);
-      removeLaunchAgentRegistration();
+      await removeLaunchAgentRegistration();
       // A removed service has no switch left to finish; a later stop must not register it again.
       removePath(switchIntentPath());
       // A corrupt database must remain untouched for recovery. Service
@@ -543,7 +587,7 @@ const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>
     // Registration cleanup is safe even when the data directory is corrupt or
     // foreign; no data-local lock, socket cleanup, or directory mutation occurs
     // on that path.
-    removeLaunchAgentRegistration();
+    await removeLaunchAgentRegistration();
     if (owned) removePath(switchIntentPath());
   }
   if (!remove) return;
@@ -631,22 +675,24 @@ const settled = <T>(operation: () => Promise<T>): Promise<T> => withLifecycleLoc
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
   const command = args[1] ?? "status";
-  // These commands drive a Mac launch agent. Elsewhere the systemd user service does this work.
-  if (process.platform !== "darwin" && command !== "version") throw new Error("connectd lifecycle runs only on a Mac. Use enclavis-connect service unit, install, start, stop, status or uninstall.");
+  // A Mac drives its launch agent and Linux its systemd user service. Windows uses enclavis-connect service.
+  if (process.platform !== "darwin" && !(linux && ["install", "start", "restart", "stop", "uninstall", "diagnose", "paths"].includes(command)) && command !== "version") throw new Error("This connectd lifecycle command runs only on a Mac. Use enclavis-connect service unit, install, start, stop, status or uninstall.");
   if (command === "schedule") await scheduleLifecycleAction(lifecycleAction(args[2] ?? ""));
   else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");
   else if (command === "install") { ensureOwnedDataDirectory(); await settled(install); }
   else if (command === "start") { ensureOwnedDataDirectory(); await settled(start); }
   else if (command === "restart") {
     ensureOwnedDataDirectory();
-    await settled(restartRegistered);
+    await settled(linux ? () => installSystemd(true) : restartRegistered);
   }
+  // The desktop app on Linux asks where this build keeps its data, socket and logs, so both use one rule.
+  else if (command === "paths") process.stdout.write(`${JSON.stringify({ schema: "ConnectPathsV1", data: dataDirectory(), socket: socketPath(), logs: serviceLogDirectory(dataDirectory()) })}\n`);
   else if (command === "open") { ensureOwnedDataDirectory(); await settled(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
   else if (command === "upgrade") { ensureOwnedDataDirectory(); await settled(() => switchRuntime(args.slice(2))); }
   else if (command === "versions") process.stdout.write(`${JSON.stringify({ schema: "ConnectRuntimeVersionsV1", current: linkedRuntime(dataDirectory()) ?? null, available: releasedVersions() ?? keptRuntimes(dataDirectory()).map((kept) => kept.version), kept: keptRuntimes(dataDirectory()), other: otherRuntime(dataDirectory()) ?? null })}\n`);
   else if (command === "version") process.stdout.write(`${runtimeVersion()}\n`);
-  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), printService: () => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: serviceVersion(), installedIsPackaged }))}\n`);
+  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), logs: serviceLogDirectory(dataDirectory()), socket: socketPath(), printService: () => linux ? printSystemdService() : launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: serviceVersion(), installedIsPackaged }))}\n`);
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");

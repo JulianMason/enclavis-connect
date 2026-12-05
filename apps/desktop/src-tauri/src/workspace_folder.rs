@@ -32,7 +32,8 @@ fn short_folder(path: &str) -> String {
 /// false the last used folder is offered without a picker, so a new workspace
 /// starts there. `None` means the owner closed the picker or there is no last
 /// folder.
-#[tauri::command]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn connect_workspace_folder(pick: bool) -> Result<Option<serde_json::Value>, String> {
     let start = last_folder();
     if !pick {
@@ -52,7 +53,9 @@ pub fn connect_workspace_folder(pick: bool) -> Result<Option<serde_json::Value>,
         let url = urls.firstObject().ok_or_else(|| "No folder was chosen.".to_string())?;
         url.path().ok_or_else(|| "That folder could not be read.".to_string())?.to_string()
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    let folder: String = match super::pick_folder(start.as_deref())? { Some(folder) => folder.to_string_lossy().into_owned(), None => return Ok(None) };
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let folder: String = { let _ = start; return Err("unsupported_host".to_string()) };
     issue(&folder).map(Some)
 }

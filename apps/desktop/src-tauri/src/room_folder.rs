@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
@@ -10,7 +10,8 @@ use objc2_app_kit::NSOpenPanel;
 use super::control_client::{post_request, request_within};
 
 /// The native folder picker for linking a Project. `None` means the owner closed it.
-#[tauri::command]
+#[cfg_attr(not(target_os = "linux"), tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(async))]
 pub fn connect_choose_project_folder() -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
@@ -22,7 +23,9 @@ pub fn connect_choose_project_folder() -> Result<Option<String>, String> {
         let url = urls.firstObject().ok_or_else(|| "No folder was chosen.".to_string())?;
         Ok(Some(url.path().ok_or_else(|| "That folder could not be read.".to_string())?.to_string()))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return super::pick_folder(None).map(|folder| folder.map(|folder| folder.to_string_lossy().into_owned()));
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Err("unsupported_host".to_string())
 }
 
@@ -36,7 +39,7 @@ pub fn connect_reveal_project_folder(project_id: String) -> Result<(), String> {
         .and_then(|link| link.get("folder")).and_then(serde_json::Value::as_str).map(PathBuf::from)
         .filter(|folder| folder.is_absolute() && folder.is_dir())
         .ok_or_else(|| "That folder is no longer on this Mac.".to_string())?;
-    Command::new("/usr/bin/open").arg("-R").arg(&folder)
+    super::opener(&["-R"]).arg(&folder)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().map(|_| ()).map_err(|_| "Finder could not be opened.".to_string())
 }

@@ -22,11 +22,12 @@ const ENV_ALLOWLIST = Object.freeze(["CARGO_ENCODED_RUSTFLAGS"]);
 // leaves the backstop inert.  No element contains the wdio token, because the
 // shipping build must not enable the wdio feature.
 // target is a Rust target triple for an Intel or universal build; without it
-// Tauri builds for the host, as before.
+// Tauri builds for the host, as before. On Linux the default is the Linux file,
+// because a --config naming the base file would undo the Linux bundle settings.
 export const buildArgs = (root, target) => Object.freeze([
   "--filter", "@enclavis/desktop", "exec", "tauri", "build",
   "--features", "shipping",
-  "--config", process.env.ENCLAVIS_TAURI_CONFIG ?? join(root, "apps/desktop/src-tauri/tauri.conf.json"),
+  "--config", process.env.ENCLAVIS_TAURI_CONFIG ?? join(root, "apps/desktop/src-tauri", process.platform === "linux" ? "tauri.linux.conf.json" : "tauri.conf.json"),
   ...(target === undefined ? [] : ["--target", target]),
 ]);
 

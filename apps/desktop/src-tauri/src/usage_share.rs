@@ -1,7 +1,7 @@
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
@@ -61,7 +61,18 @@ pub fn connect_usage_image(png: Vec<u8>, name: Option<String>) -> Result<String,
         if board.setData_forType(Some(&NSData::with_bytes(&png)), unsafe { NSPasteboardTypePNG }) { return Ok("copied".to_string()); }
         Err("Connect could not copy the image.".to_string())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        let loader = gtk::gdk_pixbuf::PixbufLoader::with_type("png").map_err(|_| "Connect could not copy the image.".to_string())?;
+        let picture = loader.write(&png).and_then(|()| loader.close()).ok().and_then(|()| loader.pixbuf()).ok_or_else(|| "Connect could not copy the image.".to_string())?;
+        let board = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        board.set_image(&picture);
+        // A clipboard manager keeps the picture after Connect quits.
+        board.store();
+        Ok("copied".to_string())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Err("unsupported_host".to_string())
 }
 
@@ -77,7 +88,7 @@ pub fn safe_share_url(url: &str) -> bool {
 #[tauri::command]
 pub fn connect_open_share(url: String) -> Result<(), String> {
     if !safe_share_url(&url) { return Err("Connect refused that link.".to_string()); }
-    Command::new("/usr/bin/open")
+    super::opener(&[])
         .arg(&url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
