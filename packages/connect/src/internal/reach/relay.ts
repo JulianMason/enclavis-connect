@@ -5,6 +5,7 @@
  * opens a frame, stores nothing, and bounds every link's message size and byte rate.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { createServer as createPlainServer } from "node:http";
 import { createServer } from "node:https";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 
@@ -12,8 +13,9 @@ export interface RelayOptions {
   /** The address the relay listens on. Loopback unless the person running it names another. */
   readonly host?: string;
   readonly port: number;
-  readonly cert: Buffer | string;
-  readonly key: Buffer | string;
+  /** The owner's own certificate and key. Without them the relay speaks plain http on loopback only, behind a TLS proxy on the same host. */
+  readonly cert?: Buffer | string;
+  readonly key?: Buffer | string;
   readonly log?: (line: Record<string, string | number>) => void;
   /** How a frame crosses from one end to the other. The relay only passes it on. */
   readonly pass?: (from: "device" | "mac", frame: Buffer, send: (frame: Buffer) => void) => void;
@@ -30,6 +32,7 @@ const pingEveryMs = 15_000;
 
 export const routeOf = (listenKey: string): string => createHash("sha256").update(listenKey).digest("base64url");
 const keyShape = /^[A-Za-z0-9_-]{43}$/;
+const loopback = (host: string): boolean => host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
 
 /** Close codes a client reads: no Mac listening on that route, the Mac did not answer, or the link broke a bound. */
 export const RELAY_OFFLINE = 4404;
@@ -38,7 +41,9 @@ export const RELAY_REPLACED = 4409;
 export const RELAY_BOUND = 4413;
 
 export const startRelay = async ({ host = "127.0.0.1", port, cert, key, log = (line) => process.stdout.write(`${JSON.stringify(line)}\n`), pass = (_from, frame, send) => send(frame) }: RelayOptions): Promise<Relay> => {
-  const server = createServer({ cert, key, minVersion: "TLSv1.2" });
+  // Refused before anything binds: a relay any other machine can reach always carries the owner's own certificate.
+  if ((cert === undefined || key === undefined) && !loopback(host)) throw new Error("The relay listens on an address other machines can reach only with your own TLS certificate and key. Give --cert and --key, or keep the loopback address behind a TLS proxy.");
+  const server = cert === undefined || key === undefined ? createPlainServer() : createServer({ cert, key, minVersion: "TLSv1.2" });
   const sockets = new WebSocketServer({ server, maxPayload: RELAY_MAXIMUM_FRAME, perMessageDeflate: false });
   const listeners = new Map<string, WebSocket>();
   const dials = new Map<string, { readonly dialer: WebSocket; readonly route: string; readonly timer: NodeJS.Timeout }>();

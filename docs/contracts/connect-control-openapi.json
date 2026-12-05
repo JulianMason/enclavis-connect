@@ -454,6 +454,12 @@
                     "$ref": "#/components/schemas/devices.relay.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/team.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/team.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/sets.read.query"
                   },
                   {
@@ -9329,6 +9335,122 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Reach"
       },
+      "team.read.query": {
+        "type": "object",
+        "title": "team.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "team.read"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "members",
+                  "connections",
+                  "keys",
+                  "rules",
+                  "approvals",
+                  "history"
+                ]
+              },
+              "input": {
+                "type": "object",
+                "description": "What the action needs, if anything."
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "action": "members"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Reach"
+      },
+      "team.change.commit": {
+        "type": "object",
+        "title": "team.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "team.change"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "enum": [
+                  "invite",
+                  "remove",
+                  "role",
+                  "connect",
+                  "add_model",
+                  "add_skill",
+                  "disconnect",
+                  "open_toolkit",
+                  "add_key",
+                  "revoke_key",
+                  "rule",
+                  "approve"
+                ]
+              },
+              "input": {
+                "type": "object",
+                "description": "What the action needs, such as the role of a new member."
+              }
+            },
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "action": "invite",
+                "input": {
+                  "role": "member",
+                  "name": "Adaeze"
+                }
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach"
+      },
       "sets.read.query": {
         "type": "object",
         "title": "sets.read query",
@@ -9646,6 +9768,8 @@
               "devices.rename",
               "devices.remove",
               "devices.relay",
+              "team.read",
+              "team.change",
               "sets.read",
               "sets.export",
               "sets.preview",

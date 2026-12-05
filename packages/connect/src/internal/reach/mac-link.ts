@@ -5,14 +5,15 @@
  * daemon's own harness endpoint on loopback, as the device and under the device's own Toolkit and trust.
  */
 import { randomBytes } from "node:crypto";
-import { request as httpRequest, type ClientRequest } from "node:http";
+import { request as httpRequest } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type WebSocket from "ws";
 import type { RawData } from "ws";
 import type { GrantRegister } from "../agents/grants.js";
 import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { addPairedDevice, listPairedDevices, pairedDeviceByKey, removePairedDevice, renamePairedDevice, type PairedDevice } from "../persistence/paired-device-store.js";
+import { addPairedDevice, listPairedDevices, pairedDeviceByKey, removePairedDevice, renamePairedDevice, revokeClientKey, type PairedDevice } from "../persistence/paired-device-store.js";
+import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
 import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, routeOf, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 
@@ -36,6 +37,7 @@ const reachable = (method: string, path: string): boolean =>
   || (/^\/v1\/models(\/[^/]+)?$/.test(path) && method === "GET")
   || (/^\/v1beta\/models([/:].*)?$/.test(path) && (method === "GET" || method === "POST"));
 
+const teamBodyBytes = 2 * 1024 * 1024;
 const refusedText = JSON.stringify({ error: { message: "This needs the Connect window on your Mac. A paired device reaches tools and models only.", code: "connect_window_required" } });
 
 export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[] }
@@ -43,8 +45,8 @@ export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly
 export interface MacLink {
   status(): MacLinkStatus;
   setRelay(url: string | undefined): Promise<void>;
-  /** A new one time code. It replaces any code still open. */
-  pair(name: string | undefined): Promise<{ readonly code: string; readonly expiresAt: string }>;
+  /** A new one time code. It replaces any code still open. A role makes the device a team member with that role. */
+  pair(name: string | undefined, role?: TeamRole): Promise<{ readonly code: string; readonly expiresAt: string }>;
   rename(deviceId: string, name: string): boolean;
   /** Removes the device, ends its pass and closes every link it holds, at once. */
   remove(deviceId: string): boolean;
@@ -59,6 +61,8 @@ export interface MacLinkOptions {
   readonly grants: GrantRegister;
   readonly origin: () => string;
   readonly log?: (line: Record<string, string | number>) => void;
+  /** A team action a member sent over their own link, answered by the team owner. */
+  readonly team?: (deviceId: string, body: Buffer) => Promise<{ readonly status: number; readonly body: string }>;
 }
 
 const locator = credentialLocator("reach", "reach_key", 0);
@@ -123,7 +127,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   const serve = (socket: WebSocket, device: PairedDevice, finished: ReturnType<Handshake["finish"]>, early: Buffer[]): void => {
     let held: ReturnType<GrantRegister["issueHeld"]>;
     try { held = grants.issueHeld(device.deviceId); } catch { socket.close(1013, "busy"); return; }
-    const requests = new Map<number, ClientRequest>();
+    const requests = new Map<number, { write(chunk: Buffer): unknown; end(): unknown; destroy(): unknown }>();
     let idle: NodeJS.Timeout | undefined;
     const link: SealedLink = sealedLink(socket, finished, early, (type, stream, payload) => {
       clearTimeout(idle);
@@ -151,9 +155,18 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       try { head = JSON.parse(payload.toString("utf8")) as typeof head; } catch { link.end(); return; }
       const method = typeof head.method === "string" ? head.method.toUpperCase() : "";
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
+      const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
+      const keyed = typeof asked["x-connect-client-key"] === "string" ? asked["x-connect-client-key"] : undefined;
+      if (target?.pathname === "/team/action" && method === "POST" && keyed === undefined && options.team !== undefined) { teamAction(stream); return; }
       if (target === undefined || !reachable(method, target.pathname)) { answerWith(stream, 403, refusedText); return; }
+      // A member's client key is its own caller, checked on every request, so a revoked key stops at once.
+      const key = keyed === undefined ? undefined : clientKeyOn(database, device.deviceId, keyed);
+      if (keyed !== undefined && key === undefined) { answerWith(stream, 401, JSON.stringify({ error: { message: "This client key is not valid. It may have been revoked.", code: "invalid_grant" } })); return; }
+      let pass: ReturnType<GrantRegister["issueHeld"]> | undefined;
+      try { pass = key === undefined ? undefined : grants.issueHeld(key.agentId, undefined, key.projectId); } catch { answerWith(stream, 503, JSON.stringify({ error: { message: "Connect is busy. Try again.", code: "connect_unavailable" } })); return; }
+      const done = (): void => pass?.release();
       const origin = new URL(options.origin());
-      const headers: Record<string, string> = { host: origin.host, authorization: `Bearer ${held.token}` };
+      const headers: Record<string, string> = { host: origin.host, authorization: `Bearer ${(pass ?? held).token}` };
       for (const [name, value] of Object.entries(typeof head.headers === "object" && head.headers !== null ? head.headers : {})) if (passedHeaders.has(name.toLowerCase()) && typeof value === "string") headers[name.toLowerCase()] = value;
       let answered = false;
       const forwarded = httpRequest({ host: origin.hostname, port: origin.port, method, path: `${target.pathname}${target.search}`, headers }, (response) => {
@@ -162,11 +175,23 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         for (const [name, value] of Object.entries(response.headers)) if (!hopHeaders.has(name) && value !== undefined) out[name] = value;
         link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status: response.statusCode ?? 502, headers: out })));
         response.on("data", (chunk: Buffer) => { for (let at = 0; at < chunk.length; at += CHUNK) link.send(Frame.ResponseBody, stream, chunk.subarray(at, at + CHUNK)); });
-        response.on("end", () => { requests.delete(stream); link.send(Frame.ResponseEnd, stream); });
-        response.on("error", () => { requests.delete(stream); link.send(Frame.Reset, stream); });
+        response.on("end", () => { done(); requests.delete(stream); link.send(Frame.ResponseEnd, stream); });
+        response.on("error", () => { done(); requests.delete(stream); link.send(Frame.Reset, stream); });
       });
+      forwarded.on("close", done);
       forwarded.on("error", () => { if (!requests.has(stream)) return; requests.delete(stream); if (answered) link.send(Frame.Reset, stream); else answerWith(stream, 502, JSON.stringify({ error: { message: "Connect on your Mac could not answer that.", code: "connect_unavailable" } })); });
       requests.set(stream, forwarded);
+    };
+    /** The body of a team action arrives in frames like any request; the team owner answers it here, never the harness endpoint. */
+    const teamAction = (stream: number): void => {
+      const parts: Buffer[] = [];
+      let size = 0;
+      const collector = { write: (chunk: Buffer) => { size += chunk.length; if (size <= teamBodyBytes) parts.push(chunk); }, end: () => {
+        requests.delete(stream);
+        if (size > teamBodyBytes) { answerWith(stream, 413, JSON.stringify({ error: { message: "That team action is too large.", code: "too_large" } })); return; }
+        void options.team!(device.deviceId, Buffer.concat(parts)).then((answer) => answerWith(stream, answer.status, answer.body), () => answerWith(stream, 500, JSON.stringify({ error: { message: "Connect could not do that team action.", code: "team_failed" } })));
+      }, destroy: () => undefined };
+      requests.set(stream, collector);
     };
     const set = sessions.get(device.deviceId) ?? new Set<SealedLink>();
     set.add(link);
@@ -210,7 +235,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
 
   const endPairing = (): void => { pairing?.stop(); pairing = undefined; };
 
-  const answerPairing = async (url: string, channel: string, psk: Buffer, name: string | undefined, failed: () => void, paired: () => void): Promise<void> => {
+  const answerPairing = async (url: string, channel: string, psk: Buffer, name: string | undefined, role: TeamRole | undefined, failed: () => void, paired: () => void): Promise<void> => {
     let opened: Awaited<ReturnType<typeof openRelay>>;
     try { opened = await openRelay(url, { type: "accept", channel }, "connected"); } catch { return; }
     const { socket } = opened;
@@ -228,7 +253,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const finished = handshake.finish();
       messages.stop();
       const plain = (value: unknown): string | undefined => typeof value === "string" && value.trim().length > 0 ? value.trim().slice(0, 80) : undefined;
-      const deviceId = addPairedDevice(database, name ?? plain(offered.name) ?? "Paired device", finished.remoteStatic.toString("base64url"), new Date().toISOString());
+      const deviceId = addPairedDevice(database, name ?? plain(offered.name) ?? "Paired device", finished.remoteStatic.toString("base64url"), new Date().toISOString(), role);
       paired();
       const told = sealedLink(socket, finished, [], () => undefined, () => undefined);
       told.send(Frame.Hello, 0, Buffer.from(JSON.stringify({ deviceId, route: own.route })));
@@ -248,7 +273,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       endPairing();
       await startListening();
     },
-    pair: async (name) => {
+    pair: async (name, role) => {
       const url = identity()?.relay_url;
       if (url === undefined || url === null) throw new Error("Set the relay this Mac listens on first.");
       endPairing();
@@ -263,15 +288,18 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         // A code is used once, tried at most once a second, and ends after three wrong tries.
         if (used || Date.now() - lastTry < oneTryEveryMs || Date.now() > until) return;
         lastTry = Date.now();
-        void answerPairing(url, channel, psk, name, () => { failures += 1; if (failures >= failuresEndCode) endPairing(); }, () => { used = true; endPairing(); });
+        void answerPairing(url, channel, psk, name, role, () => { failures += 1; if (failures >= failuresEndCode) endPairing(); }, () => { used = true; endPairing(); });
       });
       pairing = { until, stop: () => { clearTimeout(expiry); held.stop(); } };
       return { code: showCode(code), expiresAt: new Date(until).toISOString() };
     },
     rename: (deviceId, name) => renamePairedDevice(database, deviceId, name),
     remove: (deviceId) => {
-      const removed = removePairedDevice(database, deviceId, new Date().toISOString());
+      const at = new Date().toISOString();
+      const removed = removePairedDevice(database, deviceId, at);
       grants.revokeFor(deviceId);
+      // Every key the member made goes with them.
+      for (const { key_id } of database.prepare("SELECT key_id FROM team_client_keys WHERE device_id = ? AND revoked_at IS NULL").all(deviceId) as { key_id: string }[]) { revokeClientKey(database, key_id, at); grants.revokeFor(`key-${key_id}`); }
       for (const link of sessions.get(deviceId) ?? []) { link.send(Frame.Removed, 0); link.end(); }
       sessions.delete(deviceId);
       return removed;

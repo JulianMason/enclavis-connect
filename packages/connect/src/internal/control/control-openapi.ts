@@ -3,6 +3,7 @@ import type { WireValue } from "../agents/wire-value.js";
 import { PRODUCT_CONTROL_DESCRIPTORS, PRODUCT_CONTROL_ENVELOPE_SCHEMA, parseProductControlInput, type ProductControlOperationV1 } from "./product-control.js";
 import { CONTROL_INPUT_SCHEMAS } from "./control-input-schemas.js";
 import { CONTROL_API_DEFAULT_PORT } from "./control-api-port.js";
+import { TEAM_CHANGES, TEAM_READS } from "../reach/team.js";
 
 export type Schema = { readonly [key: string]: WireValue | Schema | readonly Schema[] };
 const text = (maxLength = 256): Schema => ({ type: "string", minLength: 1, maxLength });
@@ -55,6 +56,8 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "devices.rename commit": { schema: shape({ deviceId: text(64), name: text(80) }), example: { deviceId: "device", name: "Work laptop" } },
   "devices.remove commit": { schema: shape({ deviceId: text(64) }), example: { deviceId: "device" } },
   "devices.relay commit": { schema: shape({ url: { anyOf: [{ type: "string", pattern: "^wss://", maxLength: 2048 }, { type: "null" }] } }), example: { url: "wss://relay.example:8443" } },
+  "team.read query": { schema: shape({ action: { enum: [...TEAM_READS] }, input: { type: "object", description: "What the action needs, if anything." } }, ["action"]), example: { action: "members" } },
+  "team.change commit": { schema: shape({ action: { enum: [...TEAM_CHANGES] }, input: { type: "object", description: "What the action needs, such as the role of a new member." } }, ["action"]), example: { action: "invite", input: { role: "member", name: "Adaeze" } } },
   "sets.export commit": { schema: shape({ name: text(120) }), example: { name: "Team tools" } },
   "sets.preview query": { schema: shape({ bundle: { type: "object", description: "A signed ConnectSharedSetV1 bundle." } }), example: { bundle: { schema: "ConnectSharedSetV1" } } },
   "sets.import commit": { schema: shape({ bundle: { type: "object" }, planDigest: digest, keys: { type: "object", description: "Your own key for each connection that needs one, by its ref.", additionalProperties: { type: "string" } } }, ["bundle", "planDigest"]), example: { bundle: { schema: "ConnectSharedSetV1" }, planDigest: a } },

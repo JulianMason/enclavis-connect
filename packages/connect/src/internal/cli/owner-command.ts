@@ -27,8 +27,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "projects", "control", "sign-in"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "team", "projects", "control", "sign-in"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|projects [...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
     process.exitCode = 2;
   } else if (command === "control") {
     process.exitCode = await runControlCommand(args.slice(1));
@@ -39,7 +39,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
   } else if (command === "open" && connectEnvironment.noMacDesktop() || process.platform !== "darwin" && ["open", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall"].includes(command)) {
     console.error("Connect has no window here. Run it with enclavis-connect service install, start, stop or uninstall, and do actions with enclavis-connect control.");
     process.exitCode = 1;
-  } else if (command === "relay" || command === "remote" || command === "devices" || command === "sets") {
+  } else if (command === "relay" || command === "remote" || command === "devices" || command === "sets" || command === "team") {
     process.exitCode = await runReachCommand(command, args.slice(1));
   } else if (command === "log") {
     try { process.exitCode = await runLogCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }

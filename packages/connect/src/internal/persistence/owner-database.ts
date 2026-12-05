@@ -111,6 +111,15 @@ export const plannedTableNames = [
   "projects",
   "project_scopes",
   "project_connection_choices",
+  "team_members",
+  "team_connection_owners",
+  "team_client_keys",
+  "team_toolkits",
+  "team_approval_rules",
+  "team_approval_answers",
+  "team_trusted_owners",
+  "team_sets",
+  "team_set_seen",
 ] as const;
 
 export const dataDirectory = (): string =>
