@@ -1,8 +1,9 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
-import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
+import { modelAddressOf, OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import { planOf } from "../credentials/oauth-profile.js";
 import { closedSignIn } from "../trust/trust-settings.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
@@ -81,7 +82,8 @@ const openCodeSessionHeaders = (connection: ModelConnectionRow, session: ModelSe
  * an agent sent for another API does not reach them.
  */
 const upstreamQueryNames = (path: string): readonly string[] =>
-  path === "/messages" || path === "/messages/count_tokens" ? ["beta"] : path.endsWith(":streamGenerateContent") ? ["alt"] : [];
+  path === "/messages" || path === "/messages/count_tokens" ? ["beta"] : path.endsWith(":streamGenerateContent") ? ["alt"]
+    : /^\/interactions\/[^/]+$/.test(path) ? ["stream", "last_event_id"] : [];
 
 /**
  * The upstream call address. The endpoint the owner approved is never
@@ -193,7 +195,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     // A key only travels where nothing in between can read it or answer in the
     // upstream's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
-    if (secret !== undefined && !mayCarryCredential(connection.endpoint)) {
+    const address = modelAddressOf(connection.endpoint, credential.accountId);
+    if (secret !== undefined && !mayCarryCredential(address)) {
       throw new EndpointRefusal(502, "This model address cannot carry your key safely, so Connect did not call it.", "insecure_endpoint", "not_sent");
     }
     // Nothing the upstream says reaches the agent unread. An upstream that
@@ -209,8 +212,6 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     const readsWhole = connection.rules?.errors !== undefined;
     let held: { readonly status: number; readonly type: string; readonly requestId: string | undefined } | undefined;
     const heldChunks: Buffer[] = [];
-    // Cloud Code wraps each Gemini event; the agent's dialect reads the Gemini event inside.
-    const unwrap = antigravity ? createAntigravityUnwrap() : undefined;
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
     // on a clock of its own for as long as the call is out, and a call whose
@@ -219,18 +220,25 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     watch.unref();
     // Claude on Vertex takes Google's token as a bearer, and the version in the body, not a header.
     const vertex = connection.wireProfile === "anthropic_api" && vertexClaudeAddress.test(connection.endpoint);
-    let sent: { readonly path: string; readonly body: string } | undefined;
+    let sent: { readonly path: string; readonly body: string; readonly padded?: ReadonlySet<string> } | undefined;
     if (antigravity && credential.accountId === undefined) throw new EndpointRefusal(401, "This Antigravity sign in has no Cloud Code project. Sign in again to Antigravity in Connect.", "subscription_unavailable", "not_sent");
     try { sent = vertex ? vertexClaudeCall(call.path, ruledBody(connection.rules, call.body, call.path)) : antigravity ? antigravityCall(call.path, ruledBody(connection.rules, call.body, call.path), credential.accountId ?? "", call.session?.uuid) : undefined; }
     catch { throw new EndpointRefusal(400, "The request named no model, so Connect did not send it.", "invalid_request", "not_sent"); }
+    // Cloud Code wraps each Gemini event; the agent's dialect reads the Gemini event inside.
+    const unwrap = antigravity ? createAntigravityUnwrap(sent?.padded) : undefined;
+    // A Realtime session opens as a websocket on the model's address, as OpenAI's Realtime WebSocket page says.
+    const realtime = call.socket;
+    const socketKey = randomBytes(16).toString("base64");
+    let upgraded: { readonly socket: Duplex; readonly head: Buffer } | undefined;
     try {
       const outboundBase = {
-        url: upstreamUrl(connection.endpoint, sent?.path ?? call.path, call.search),
+        url: realtime === undefined ? upstreamUrl(address, sent?.path ?? call.path, call.search) : `${upstreamUrl(address, call.path, "")}?model=${encodeURIComponent(String((JSON.parse(call.body) as { model?: unknown }).model))}`,
         ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }),
-        method: "POST",
+        method: realtime === undefined ? call.method ?? "POST" as const : "GET" as const,
         headers: {
-          "content-type": call.form?.type ?? "application/json",
-          accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream",
+          ...(realtime === undefined
+            ? { ...(call.method === undefined ? { "content-type": call.form?.type ?? "application/json" } : {}), accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream" }
+            : { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": socketKey }),
           // The owner's rule headers, then the agent's own named headers, go
           // first, so nothing either sets can stand in place of the credential
           // Connect adds.
@@ -264,7 +272,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             }
             : {}),
         },
-        body: call.form?.bytes ?? sent?.body ?? ruledBody(connection.rules, call.body, call.path),
+        body: realtime !== undefined || call.method !== undefined ? undefined : call.form?.bytes ?? sent?.body ?? ruledBody(connection.rules, call.body, call.path),
+        ...(realtime === undefined ? {} : { upgrade: (socket: Duplex, head: Buffer) => { upgraded = { socket, head }; } }),
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.
@@ -340,8 +349,20 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       const outbound: OutboundRequest = wholeTerminal === undefined ? outboundBase : { ...outboundBase, complete: wholeTerminal };
       assertDispatchable?.();
       outboundStarted = "possibly_sent";
-      if (trace !== undefined) trace.request = { method: outboundBase.method, url: outboundBase.url, headers: outboundBase.headers, body: outboundBase.body.toString() };
+      if (trace !== undefined) trace.request = { method: outboundBase.method, url: outboundBase.url, headers: outboundBase.headers, body: outboundBase.body?.toString() ?? "" };
       answer = await sendOutbound(outbound);
+      if (realtime !== undefined && upgraded !== undefined) {
+        // Only the upstream that read this key may take the session.
+        if (answer.headers["sec-websocket-accept"] !== createHash("sha1").update(`${socketKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64")) {
+          upgraded.socket.destroy();
+          throw new EndpointRefusal(502, "The model answered the realtime request in a form Connect does not pass on.", "upstream_unsafe", "possibly_sent");
+        }
+        noteProviderLimits(connection, answer.headers);
+        answer = { status: 200, headers: answer.headers, body: await realtime.open(upgraded.socket, upgraded.head, secret, stop.signal) };
+      }
+      if (call.requestPath === "/v1/realtime/client_secrets" && trace !== undefined) {
+        try { const value = (JSON.parse(answer.body) as { value?: unknown }).value; if (typeof value === "string") trace.secrets.push(value); } catch { /* not JSON; kept as it came */ }
+      }
       if (trace !== undefined) Object.assign(trace, { status: answer.status, headers: answer.headers, body: answer.body });
       if (relay === undefined) noteProviderLimits(connection, answer.headers);
     } catch (error) {
@@ -356,7 +377,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       if (carriesSecret(answer.body, secret)) throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect withheld it.", "upstream_unsafe");
       const ruled = ruledFailure(connection.rules, answer.status, answer.body);
       if (ruled !== undefined) return { ...answer, status: 429, body: ruled };
-      return antigravity && answer.status >= 200 && answer.status <= 299 ? { ...answer, body: unwrapAntigravityWhole(answer.body) } : answer;
+      return antigravity && answer.status >= 200 && answer.status <= 299 ? { ...answer, body: unwrapAntigravityWhole(answer.body, sent?.padded) } : answer;
     }
     if (held !== undefined) {
       const ruled = ruledFailure(connection.rules, held.status, held.status >= 200 && held.status <= 299 ? Buffer.concat(heldChunks).toString("utf8") : answer.body);

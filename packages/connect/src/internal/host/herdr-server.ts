@@ -214,6 +214,8 @@ type Launch = { readonly window: PaneWindow; readonly pending?: readonly number[
 const terminalPids = (table: ReadonlyMap<number, ProcessRow>): ReadonlySet<number> => new Set([...table].flatMap(([pid, row]) => row.parent === 1 && row.command === TERMINAL_EXECUTABLE ? [pid] : []));
 
 const launch = async (binaryPath: string, additional: Readonly<Record<string, string>>, size: WindowSize | undefined): Promise<Launch> => {
+  /* The pane window is a Terminal.app window, so only a Mac shows one. The panes still run. */
+  if (process.platform !== "darwin") return { window: { status: "failed" } };
   const found = await openHerdrClient(binaryPath);
   if (found.status === "open") return { window: { status: "shown", ...(found.terminalPid === undefined ? {} : { terminalPid: found.terminalPid }) } };
   /* A failed lookup still opens a window, so the owner sees the panes; the log says which step failed. */
@@ -317,6 +319,7 @@ export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record
  * be starting, so it answers unconfirmed and a retry must look for it first.
  */
 export const openTerminalRunning = async (executable: string): Promise<{ readonly opened: true; readonly terminalPid?: number } | { readonly opened: false } | { readonly opened: "unconfirmed" }> => {
+  if (process.platform !== "darwin") return { opened: false };
   const before = await processTable().then(terminalPids, () => undefined);
   if (before === undefined) return { opened: false };
   try { await execFileAsync("/usr/bin/open", ["-n", "-b", "com.apple.Terminal", executable, "--args", "-ApplePersistenceIgnoreState", "YES"], { cwd: homedir(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" }); }

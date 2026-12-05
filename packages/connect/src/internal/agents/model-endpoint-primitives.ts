@@ -295,6 +295,8 @@ const relayedPaths: Readonly<Record<string, string>> = {
   "/v1/audio/speech": "/audio/speech",
   "/v1/audio/transcriptions": "/audio/transcriptions",
   "/v1beta/interactions": "/interactions",
+  "/v1/realtime": "/realtime",
+  "/v1/realtime/client_secrets": "/realtime/client_secrets",
 };
 
 /** Counting or compacting context is not a model answer a canary may claim. */
@@ -318,6 +320,15 @@ interface UpstreamCallV1 {
   readonly anthropic: boolean;
   /** The conversation this call belongs to, named to subscription upstreams so their caches stay warm. */
   readonly session?: ModelSessionV1;
+  /** A Realtime session: the upstream websocket is handed here once it opens, and its summary is the answer. */
+  readonly socket?: RealtimeBridgeV1;
+  /** A read, cancel or delete of something the provider keeps, sent with this method and no body. */
+  readonly method?: "GET" | "POST" | "DELETE";
+}
+
+/** Joins a harness's Realtime websocket to the upstream's, and resolves with the session's summed usage as JSON when either side ends. */
+interface RealtimeBridgeV1 {
+  open(upstream: import("node:stream").Duplex, head: Buffer, secret: string | undefined, stop: AbortSignal): Promise<string>;
 }
 
 /** Where an arriving answer is written as it arrives. */
@@ -383,4 +394,4 @@ export {
   relayedPaths,
   countsTokensOnly,
 };
-export type { AuthenticatedPrincipal, UpstreamCallV1, Relay, RelayAnswer };
+export type { AuthenticatedPrincipal, UpstreamCallV1, RealtimeBridgeV1, Relay, RelayAnswer };

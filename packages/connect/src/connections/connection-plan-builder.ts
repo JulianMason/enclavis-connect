@@ -8,6 +8,7 @@ import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store
 import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { nextModelRouteGeneration, validateModelRouteDefinition } from "../internal/persistence/model-route-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
+import { connectEnvironment } from "../internal/lifecycle/connect-environment.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
@@ -16,6 +17,8 @@ import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
 import { checkedConnectionRules, connectionRulesView } from "../internal/upstream/model-connection-rules.js";
 import type { FoundSignIn } from "../internal/credentials/oauth-discovery.js";
 
+/** Where a secret goes: the macOS keychain, or the sealed file Connect keeps when it has no Mac window. */
+const secretStore = (): string => connectEnvironment.noMacDesktop() ? "the sealed credential file in Connect's data folder" : "the macOS credential store";
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
 const maximumLabelLength = 128;
@@ -192,7 +195,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     return {
       change: { kind: "edit", draft, connectionId: row.connectionId, generation: row.generation, revision: row.revision, secret, ...(clientCredentials === undefined ? {} : { clientCredentials }) },
       command: { kind: "edit_connection", connectionId: row.connectionId, ...(address === before ? {} : { address }), ...(secret === undefined ? {} : { credential: { kind: "api_key" as const } }), ...(clientCredentials === undefined ? {} : { credential: { kind: "client_credentials" as const } }) },
-      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : [`replace its ${program ? "environment" : "API key"} in the macOS credential store`]), ...(clientCredentials === undefined ? [] : [`fetch a token from ${hostOf(clientCredentials.tokenEndpoint) ?? "the token address"} with the new client ID and ${clientCredentials.clientSecret === undefined ? "the saved secret" : "secret"}`, "replace them in the macOS credential store"]), "keep its history, tools and rules", "check the new details answer before saving anything"],
+      changes: [`change ${row.label} in place`, ...(address === before ? [] : [`${model ? "endpoint" : "address"} ${address}`]), ...(secret === undefined ? [] : [`replace its ${program ? "environment" : "API key"} in ${secretStore()}`]), ...(clientCredentials === undefined ? [] : [`fetch a token from ${hostOf(clientCredentials.tokenEndpoint) ?? "the token address"} with the new client ID and ${clientCredentials.clientSecret === undefined ? "the saved secret" : "secret"}`, `replace them in ${secretStore()}`]), "keep its history, tools and rules", "check the new details answer before saving anything"],
     };
   }
   if (command.kind === "disconnect") {
@@ -201,7 +204,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const draft: DisconnectDraft | undefined = model !== undefined ? { kind: "model", row: model } : source !== undefined ? { kind: "tool_source", row: source } : undefined;
     /* Built tools is where Connect files the tools the owner made live. It goes when they retire the last one, never on its own. */
     if (draft === undefined || source !== undefined && isBuiltToolsConnection(source)) return { reason: "invalid_command" };
-    const held = draft.row.credentialKind === "api_key" ? "remove its API key from the macOS credential store" : "no credential was stored";
+    const held = draft.row.credentialKind === "api_key" ? `remove its API key from ${secretStore()}` : "no credential was stored";
     return {
       change: { kind: "disconnect", draft }, command: { kind: "disconnect", connectionId: command.connectionId },
       changes: draft.kind === "model" ? [`disconnect ${draft.row.label}`, `endpoint ${draft.row.endpoint}`, held, "your harnesses stop seeing the models it serves"] : [`disconnect ${draft.row.label}`, `address ${draft.row.source}`, held, "your harnesses stop seeing the tools it offers"],
@@ -227,7 +230,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     return {
       change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" || command.credential.kind === "client_credentials" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : command.credential.kind === "client_credentials" ? { oauth: command.credential } : {}) },
       command: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }), credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, subscriptionProfile: profile! } : command.credential.kind === "client_credentials" ? { kind: "oauth", provider: hostOf(command.credential.tokenEndpoint) ?? "token address", subscriptionProfile: "generic_oauth" } : { kind: command.credential.kind as "api_key" | "none" } },
-      changes: [`add model connection ${label}`, `provider ${provider}`, `endpoint ${endpoint}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : command.credential.kind === "client_credentials" ? `fetch a token from ${hostOf(command.credential.tokenEndpoint) ?? "the token address"} with your ${command.credential.clientAuthentication === "jwt_bearer" ? "service account key" : "client ID and secret"}, and keep it in the macOS credential store` : "no credential is stored", "check the endpoint answers before saving anything"],
+      changes: [`add model connection ${label}`, `provider ${provider}`, `endpoint ${endpoint}`, command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : command.credential.kind === "client_credentials" ? `fetch a token from ${hostOf(command.credential.tokenEndpoint) ?? "the token address"} with your ${command.credential.clientAuthentication === "jwt_bearer" ? "service account key" : "client ID and secret"}, and keep it in ${secretStore()}` : "no credential is stored", "check the endpoint answers before saving anything"],
     };
   }
   if (command.kind === "add_agentcard") {
@@ -245,7 +248,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
       changes: [
         `connect personal AgentCard wallet ${label}`,
         `endpoint ${AGENTCARD_MCP_ENDPOINT}`,
-        "store one personal connection token in the macOS credential store",
+        `store one personal connection token in ${secretStore()}`,
         "verify the returned user toolset includes buy; organization credentials are refused",
         "make normalized AgentCard tools available only through a deliberately enabled Financial Toolkit",
         "live purchases require your own AgentCard user connection and sandbox or production account",
@@ -282,6 +285,6 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     command: command.protocol === "executable"
       ? { kind: "add_tool_source", protocol: "executable", source, label, credential: ref, packageBinding: packageBinding! }
       : { kind: "add_tool_source", protocol: command.protocol, source, label, credential: ref },
-    changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : client !== undefined ? `fetch a token from ${hostOf(client.tokenEndpoint) ?? "the token address"} with your client ID and secret, and keep both in the macOS credential store` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
+    changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : client !== undefined ? `fetch a token from ${hostOf(client.tokenEndpoint) ?? "the token address"} with your client ID and secret, and keep both in ${secretStore()}` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
   };
 };

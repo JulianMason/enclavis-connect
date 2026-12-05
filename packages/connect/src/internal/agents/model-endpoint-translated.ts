@@ -3,7 +3,8 @@ import type { ModelOutputObserverV1, ModelPhysicalResultV1, ModelUsageV1 } from 
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { responseFailureOf } from "./codex-chat-compat.js";
-import type { DialectCallV1, DialectPlanV1 } from "./model-dialects.js";
+import { modelDialects, type DialectCallV1, type DialectPlanV1, type ModelDialectV1 } from "./model-dialects.js";
+import { noteAnswerShape } from "../reports/report-faults.js";
 import { relayModelAnswer, type ModelForward } from "./model-endpoint-relay.js";
 import type { AuthenticatedPrincipal, UpstreamCallV1 } from "./model-endpoint-primitives.js";
 import { codexFailureEvidence, codexFailureStatus, limitsAccount, providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
@@ -122,8 +123,14 @@ const answerStreaming = async (c: TranslatedCallV1): Promise<ModelPhysicalResult
     if (c.plan.upstream.showsFailure || own !== undefined) c.observeFailure(failure);
     return refusedBeforeOutput(c, failure, facts);
   }
+  if (relayed.completed && relayed.failure === undefined && !rewrite.succeeded()) unreadable(c, relayed.body);
   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: facts.providerRequestId, usage: facts.usage };
 };
+
+const dialectName = (dialect: ModelDialectV1): string => Object.entries(modelDialects).find(([, known]) => known === dialect)?.[0] ?? "unknown";
+/* A 2xx answer Connect could not carry between the two dialects. A repeat on the same route becomes a report. */
+const unreadable = (c: TranslatedCallV1, body: string | Buffer | undefined): void =>
+  noteAnswerShape({ provider: c.connection.provider, askedIn: dialectName(c.plan.askedIn), upstream: dialectName(c.plan.upstream), answeredIn: dialectName(c.plan.answeredIn) }, body);
 
 /** A whole answer read in the upstream's dialect and written in the client's. */
 const answerWhole = async (c: TranslatedCallV1): Promise<ModelPhysicalResultV1> => {
@@ -143,9 +150,9 @@ const answerWhole = async (c: TranslatedCallV1): Promise<ModelPhysicalResultV1> 
     c.observeFailure(whole.failure);
     return refusedBeforeOutput(c, whole.failure, facts);
   }
-  if (whole.kind === "lost") return lost;
+  if (whole.kind === "lost") { unreadable(c, answer.body); return lost; }
   const written = plan.answeredIn.encodeWhole(whole, dialect);
-  if (written.kind === "failed") return { ...lost, reason: written.reason };
+  if (written.kind === "failed") { unreadable(c, answer.body); return { ...lost, reason: written.reason }; }
   output.completeJson(written.json);
   c.witness?.saw(token, "model", dialect.model);
   c.rememberRefusal();

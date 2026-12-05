@@ -10,7 +10,7 @@ Each item names what macOS or Linux does, what breaks on Windows, and what Conne
 
 ### Owner and agent sockets
 
-macOS and Linux use a unix socket file at `<data>/connectd.sock` with mode 0600. Windows has unix sockets but no mode bits on them, so Connect uses a named pipe.
+macOS uses a unix socket file at `<data>/connectd.sock`, and Linux one at `$XDG_RUNTIME_DIR/enclavis-connect.sock`, each with mode 0600. Windows has unix sockets but no mode bits on them, so Connect uses a named pipe.
 
 - The path `<data>/connectd.sock` stays. On Windows it is a small file that holds the pipe name. Agent settings carry the file's path as they carry the socket path on macOS, so no setting changes shape.
 - The pipe name is `\\.\pipe\enclavis-connect-<32 random hex>`, made fresh each time the daemon starts. Anyone can list pipe names on a machine, so the name is not a secret. It only stops other programs from guessing the name before the daemon starts.
@@ -79,7 +79,7 @@ macOS uses a LaunchAgent. Linux uses a systemd user service. On Windows:
 - `service stop`, `restart`, `status` and `uninstall` do what they say. `uninstall` keeps the data. `service unit` prints the Run key value without writing it.
 - A Scheduled Task would also work but needs more moving parts. A Windows Service runs as a service account, not as the user, so DPAPI CurrentUser would not apply. Neither is used.
 
-`connectd lifecycle` drives the macOS LaunchAgent. On Windows each step that needs `launchctl` or `plutil` to succeed refuses with a plain reason that names the `service` commands. Its data folder ownership checks still run, and the tests prove them on Windows.
+`connectd lifecycle` drives the macOS LaunchAgent. On Windows and Linux every lifecycle command but `version` refuses with a plain reason that names the `service` commands.
 
 Known gaps: the short starter process at sign in can flash a console window for a moment, and a custom `ENCLAVIS_CONNECT_DATA_DIR` is not written into the Run key value.
 
@@ -88,7 +88,7 @@ Known gaps: the short starter process at sign in can flash a console window for 
 There is no Connect window on Windows yet. The daemon runs headless, so window only actions take the owner's own `enclavis-connect control <action> <operation> [input] --confirm` on the owner pipe, as on a headless Linux box.
 
 - Touch ID settings are refused with: "Touch ID is a Mac feature, and Connect on Windows has no Windows Hello step yet. Approvals take your own --confirm on this computer."
-- Press for yes stays allowed. On Windows the owner's own `--confirm` on their own pipe is the key press. This is a deliberate choice: refusing it would leave Windows owners with no way to approve.
+- Press for yes is refused, as on a headless Linux box: it needs the Connect window to catch the owner's own click or key. Connect on Windows is always headless, so the owner's own `--confirm` on their own pipe is how they approve.
 
 ### Starting agents
 
@@ -130,7 +130,7 @@ Each pin below was fetched from the vendor's own release files and hashed here.
 
 | Tool | Version | Windows file | SHA-256 | State |
 | --- | --- | --- | --- | --- |
-| Browse | 0.1.1 | https://anoma.ly/release/browse/files/d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a/opencode-browse-windows-x64-0.1.1.tgz | `d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a` (browse.exe `d0013e4364f4f289fb1c1c8eed533d3d3f55d220c055f1504ddf4e1474898e5c`) | In `sources/upstream-pins.json` as `windows_release_artifact`. Not used until Browser is wired on Windows. |
+| Browse | 0.1.1 | https://anoma.ly/release/browse/files/d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a/opencode-browse-windows-x64-0.1.1.tgz | `d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a` (browse.exe `d0013e4364f4f289fb1c1c8eed533d3d3f55d220c055f1504ddf4e1474898e5c`) | In `sources/upstream-pins.json` under `release_artifacts` as `win32-x64`. Not used until Browser is wired on Windows. |
 | Herdr | 0.9.5 | https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-windows-x86_64.zip | `d2c6c9c971c43a0bfdde8c692a9a1a7a45c3e4807cd01ae45662b4734fac1cbf` | Recorded here. Connect reads Herdr's live `latest.json` and parses only `macos-aarch64`. |
 | Codex | 0.152.1 | https://registry.npmjs.org/@openai/codex/-/codex-0.152.1-win32-x64.tgz | `12d0f736c498891a88ed410dce5305759dc4e780c19362060ea8b0f0dffdce88` (npm integrity `sha512-B8h0/2Kt+rKQv2+vqBhlhWkMEdhf4dsn46FNKMEBTXj3YC5hwSioOcTX2hMgJxMEMtKIMH6Ire1eNrQPvaL9og==`), program `package/vendor/x86_64-pc-windows-msvc/bin/codex.exe` | Recorded here. |
 | Kimi Code | 0.43.0 | https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai/kimi-code%400.43.0/kimi-code-win32-x64.zip | `a9cdc000d9a3036e3856dedca8cff9204129760b9d41cafebf188097706d0566` | Recorded here. |
@@ -144,7 +144,7 @@ Connect's agent installer (`agent-access/acquisition-registry.ts`) is pinned for
 
 ## Tests skipped on Windows
 
-Each skip is `it.skipIf(process.platform === "win32")` with the reason in the test title. No assertion was removed or weakened.
+Each skip is `it.skipIf(process.platform === "win32")`, or `!== "darwin"` for a macOS only test, with the reason in the test title. No assertion was removed or weakened.
 
 | Tests | Reason |
 | --- | --- |
@@ -152,7 +152,9 @@ Each skip is `it.skipIf(process.platform === "win32")` with the reason in the te
 | OpenCode "awaits the helper" | Runs the plugin under Bun, which the Windows runner does not have. |
 | Agent endpoint FIFO test | No FIFOs on Windows. |
 | Daemon LaunchAgent plist render | A macOS LaunchAgent plist. |
-| Lifecycle ownership: `/usr/bin/open` and LaunchAgent registration files | macOS only pieces. |
+| Lifecycle ownership: `/usr/bin/open` with no ticket redemption | macOS `/usr/bin/open`. |
+| Lifecycle ownership: the 15 tests that run `connectd lifecycle` (install, start, stop, remove, preserve) | `connectd lifecycle` drives the macOS LaunchAgent and refuses on Windows and Linux. Skipped on every system but macOS. |
+| Composition: the macOS credential adapter | It drives the macOS keychain through `/usr/bin/security`. Windows and Linux keep secrets in the sealed file. Skipped on every system but macOS. |
 | Process: the install script's zsh gate | macOS install script. |
 | Process: "allows one owner" | POSIX mode bits and SIGTERM. `scripts/headless-smoke.mjs` proves one owner on Windows. |
 | Bounded IO: real signal handlers and "settles a real signal" | A child signals the test process, and on Windows that ends it. |

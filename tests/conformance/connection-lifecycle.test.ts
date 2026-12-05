@@ -129,7 +129,8 @@ describe("a connection the owner ends", () => {
       expect(ending.changeSummary.redactedChanges).toEqual([
         "disconnect vllm at models.example",
         `endpoint ${endpoint}`,
-        "remove its API key from the macOS credential store",
+        // A Mac keeps the key in its keychain; Linux has no keychain and keeps it in the sealed file.
+        `remove its API key from ${process.platform === "darwin" ? "the macOS credential store" : "the sealed credential file in Connect's data folder"}`,
         "your harnesses stop seeing the models it serves",
       ]);
 

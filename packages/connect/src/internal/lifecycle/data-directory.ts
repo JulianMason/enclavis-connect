@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { assertLocalFilesystem } from "../persistence/local-filesystem.js";
+import { defaultSocketPath, serviceLogDirectory } from "./connect-environment.js";
 import { restrictToCurrentUser } from "./windows-host.js";
 
 export const ownershipMarkerName = ".connect-owner";
@@ -12,7 +13,7 @@ const ownershipClaimPattern = /^\.connect-owner\.tmp-\d+$/;
 const runtimeRoot = (data = dataDirectory()): string => join(data, "runtime");
 const lifecycleLockPath = (data = dataDirectory()): string => join(data, "connectd-lifecycle.sqlite");
 const markerPath = (data = dataDirectory()): string => join(data, ownershipMarkerName);
-const socketPath = (data = dataDirectory()): string => process.env.ENCLAVIS_CONNECT_SOCKET ?? join(data, "connectd.sock");
+const socketPath = (data = dataDirectory()): string => defaultSocketPath(data);
 
 const exactOwnedNames = new Set([
   ownershipMarkerName,
@@ -165,13 +166,13 @@ export const connectDataSocketPath = (data = dataDirectory()): string => socketP
 /** The port harnesses reach Connect at, as the last start served it or as the owner set it for the next start. */
 export const connectAgentAddressFile = (data = dataDirectory()): string => join(runtimeRoot(data), "agent-endpoint.json");
 /**
- * Keeps the service logs launchd appends to bounded: past 4 MiB a log keeps only its newest whole lines, about 1 MiB, in the same
- * file, so launchd's open file goes on appending to it. A line written during the trim can be lost.
+ * Keeps the service logs launchd or systemd appends to bounded: past 4 MiB a log keeps only its newest whole lines, about 1 MiB, in the same
+ * file, so the service's open file goes on appending to it. A line written during the trim can be lost.
  */
 export const boundServiceLogs = (data = dataDirectory()): void => {
   const capBytes = 4 * 1024 * 1024; const keepBytes = 1024 * 1024;
   for (const name of ["connectd.log", "connectd.error.log"]) {
-    const path = join(data, name);
+    const path = join(serviceLogDirectory(data), name);
     try {
       const before = statSync(path); if (before.size <= capBytes) continue;
       const kept = Buffer.alloc(keepBytes); const file = openSync(path, "r");

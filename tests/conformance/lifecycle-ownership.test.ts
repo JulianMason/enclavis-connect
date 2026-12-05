@@ -79,6 +79,10 @@ const withDataDirectory = async (test: (data: string) => Promise<void>): Promise
   if (bodyError) throw bodyError;
 };
 
+// connectd lifecycle drives the launch agent and refuses on Linux and Windows, which use their own service.
+const macOnly = it.skipIf(process.platform !== "darwin");
+const macOnlyReason = " (macOS only: connectd lifecycle drives the launch agent; Linux uses the systemd user service and Windows the start at sign in)";
+
 describe("lifecycle data-directory ownership", () => {
   beforeAll(() => {
     daemonBuildRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-daemon-build-"));
@@ -100,7 +104,7 @@ describe("lifecycle data-directory ownership", () => {
     await expect(waitForBrowserTicketRedemption("a".repeat(64), "/tmp/no-connectd-receipt-socket", async () => ({ schema: "BrowserReceiptStatusV1", ticket_sha256: "a".repeat(64), state: "pending", session_issued: false }), 10)).rejects.toThrow("Connect browser open failed: capability ticket was not redeemed within 15000ms");
   });
 
-  it("accepts an in-flight ownership claim and completes the marker claim", async () => {
+  macOnly(`accepts an in-flight ownership claim and completes the marker claim${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".connect-owner.tmp-99999"), ownershipMarker, { mode: 0o600 });
       const result = await runInstall(data, "w1");
@@ -110,7 +114,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("accepts a directory containing only Connect-owned ownership artifacts", async () => {
+  macOnly(`accepts a directory containing only Connect-owned ownership artifacts${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       const ownedArtifacts = [
         ".connect-owner",
@@ -128,7 +132,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("accepts a directory containing only Finder metadata and completes the marker claim", async () => {
+  macOnly(`accepts a directory containing only Finder metadata and completes the marker claim${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".DS_Store"), "Finder metadata\n", { mode: 0o600 });
       const result = await runInstall(data, "ds-store-only");
@@ -138,7 +142,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("still refuses foreign content when Finder metadata is also present", async () => {
+  macOnly(`still refuses foreign content when Finder metadata is also present${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".DS_Store"), "Finder metadata\n", { mode: 0o600 });
       writeFileSync(join(data, "operator-sentinel.txt"), "foreign content\n");
@@ -149,7 +153,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("still refuses genuinely foreign sequential content", async () => {
+  macOnly(`still refuses genuinely foreign sequential content${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, "operator-sentinel.txt"), "foreign content\n");
       const result = await runInstall(data, "foreign-sequential");
@@ -159,7 +163,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")("deregisters owned registration files before refusing foreign removal (macOS start at login registration files, so not on Windows)", async () => {
+  macOnly(`deregisters owned registration files before refusing foreign removal${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       const suffix = "deregister-before-refuse";
       const home = join(data, "home");
@@ -181,7 +185,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("still refuses foreign content during a concurrent ownership claim", async () => {
+  macOnly(`still refuses foreign content during a concurrent ownership claim${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, "operator-sentinel.txt"), "foreign content\n");
       writeFileSync(join(data, ".connect-owner.tmp-99999"), ownershipMarker, { mode: 0o600 });
@@ -210,7 +214,7 @@ describe("lifecycle data-directory ownership", () => {
     expect(isConnectOwnedDataPath(join(data, "agents", "acquired-agent", "state.json"), data)).toBe(true);
   });
 
-  it("discovers every path produced by an install through the shared policy", async () => {
+  macOnly(`discovers every path produced by an install through the shared policy${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       const sidecar = join(data, "..", "packaged-sidecar");
       // launchd runs this stand-in for the packaged sidecar, so install can wait for a real socket.
@@ -235,7 +239,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   }, 15_000);
 
-  it("does not mutate an unowned directory for stop, refused remove, or direct daemon startup", async () => {
+  macOnly(`does not mutate an unowned directory for stop, refused remove, or direct daemon startup${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       mkdirSync(join(data, "Some Other App"), { recursive: true });
       writeFileSync(join(data, "my-important-notes.txt"), "keep exactly\n");
@@ -266,7 +270,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("normalises a closed last-writer database through public preserve", async () => {
+  macOnly(`normalises a closed last-writer database through public preserve${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
       const database = join(data, "connect.sqlite");
@@ -302,7 +306,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("leaves a foreign directory byte-for-byte untouched on preserve", async () => {
+  macOnly(`leaves a foreign directory byte-for-byte untouched on preserve${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       mkdirSync(join(data, "foreign"), { recursive: true });
       writeFileSync(join(data, "foreign", "sentinel.txt"), "foreign bytes\n");
@@ -313,7 +317,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("succeeds as a no-op when an owned directory has no database", async () => {
+  macOnly(`succeeds as a no-op when an owned directory has no database${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
       const before = snapshotDirectory(data);
@@ -324,7 +328,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("removes every runtime generation and interrupted sidecar copy before releasing ownership", async () => {
+  macOnly(`removes every runtime generation and interrupted sidecar copy before releasing ownership${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
       for (const version of ["0.1.0-c0.0", "0.2.0"]) {
@@ -346,7 +350,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("removes nested Connect-owned artifacts rather than leaving an empty data root", async () => {
+  macOnly(`removes nested Connect-owned artifacts rather than leaving an empty data root${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
       mkdirSync(join(data, "artifacts", "sha256"), { recursive: true });
@@ -357,7 +361,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("removes Connect-owned state while retaining unknown files", async () => {
+  macOnly(`removes Connect-owned state while retaining unknown files${macOnlyReason}`, async () => {
     await withDataDirectory(async (data) => {
       writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
       const database = new DatabaseSync(join(data, "connect.sqlite"));

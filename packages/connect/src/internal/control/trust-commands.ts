@@ -8,6 +8,7 @@ import type { CommandResponse } from "./connection-commands.js";
 import { harnessSuggestion, postureFile } from "../trust/trust-inherit.js";
 import { listToolScopes } from "../persistence/tool-scope-store.js";
 import type { TrustChangeV1, TrustReadV1 } from "../../contracts/trust-types.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 export type { TrustChangeV1 };
 
@@ -23,7 +24,8 @@ const refusal = (change: TrustChangeV1): string | undefined => {
   if ("preset" in change) return Object.hasOwn(TRUST_PRESETS, change.preset) ? undefined : "That preset does not exist.";
   if (!Object.hasOwn(TRUST, change.key)) return "That setting does not exist.";
   const key = change.key as TrustKey;
-  if ("window" in TRUST[key]) return process.platform === "win32" ? "Touch ID is a Mac feature, and Connect on Windows has no Windows Hello step yet. Approvals take your own --confirm on this computer." : "Touch ID is set in the Connect window.";
+  if ("window" in TRUST[key]) return process.platform === "win32" ? "Touch ID is a Mac feature, and Connect on Windows has no Windows Hello step yet. Approvals take your own --confirm on this computer." : connectEnvironment.headless() ? "Touch ID needs a Mac with the Connect window. This Connect has no window, so approve with --confirm on your own command line." : "Touch ID is set in the Connect window.";
+  if (key === "press_for_yes" && change.value === true && connectEnvironment.headless()) return "A press for yes needs the Connect window to catch your own click or key. This Connect has no window, so approve with --confirm on your own command line.";
   const level = change.scope === "home" ? "home" : change.scope.split(":")[0];
   if (placeOf(change.scope) === undefined || !(TRUST[key].levels as readonly string[]).includes(level ?? "")) return "That setting cannot be set there.";
   return change.value === "inherit" || validTrustValue(key, change.value) ? undefined : "That value does not fit this setting.";

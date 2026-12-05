@@ -14,5 +14,9 @@ export interface BrowserStatusV1 {
   readonly problem?: { readonly reason: string; readonly cause: string; readonly fix: string };
 }
 
-/** The pinned OpenCode Browse program, so a page can tell the Browser connection from its source. */
-export const BROWSE_BINARY_SHA256 = "dea35f814bdec319860efdfe02e6ca687a069fbdbb212c3ccef1a129c95db8a0";
+/** The pinned OpenCode Browse program for each platform, so a page can tell the Browser connection from its source. */
+export const BROWSE_BINARY_SHA256S = {
+  "darwin-arm64": "dea35f814bdec319860efdfe02e6ca687a069fbdbb212c3ccef1a129c95db8a0",
+  "linux-x64": "1b0e53d9a000a50b100eb8e64637ef961975a39bf09c13ee38279747fab64e05",
+  "linux-arm64": "5c65df325e77def21e6a803202196973d385b97708f84155cd0c2d338e0c0882",
+} as const;

@@ -243,14 +243,15 @@ describe("a model connection survives a daemon restart", () => {
 
       await host.close();
       host = await composeProductionHost();
-      // The restart asks the upstream in the background, and a slow machine may not have the answer at the first look.
+      const restartedHost = host;
+      // The restart asks the upstream again in the background, and a slow machine may not have the answer at the first look.
       const restarted = await vi.waitFor(async () => {
-        const snapshot = await host.projection.snapshot();
-        if (snapshot.connections.models[0]?.detail?.identity.lastChecked.status !== "available") throw new Error("the restart has not asked the upstream yet");
+        const snapshot = await restartedHost.projection.snapshot();
+        expect(snapshot.connections.models[0]?.detail?.identity.lastChecked).toMatchObject({ status: "available", provenance: "canonical_probe" });
         return snapshot;
       }, { timeout: 20_000, interval: 100 });
       expect(restarted.daemon.mode).toBe("active");
-      // The restart asks the upstream again, so the only thing that moves is when Connect last checked.
+      // The only thing that moves is when Connect last checked.
       const checked = restarted.connections.models[0]?.detail?.identity.lastChecked;
       expect(checked).toMatchObject({ status: "available", provenance: "canonical_probe" });
       expect(restarted.connections.models).toEqual(active.connections.models.map((model) => model.detail === undefined ? model : { ...model, detail: { ...model.detail, identity: { ...model.detail.identity, lastChecked: checked } } }));
@@ -335,8 +336,8 @@ describe("a model connection survives a daemon restart", () => {
   });
 });
 
-describe.skipIf(process.platform === "win32")("the macOS credential adapter (macOS Keychain, so not on Windows)", () => {
-  it("stores, reads back and removes credential material", async () => {
+describe("the macOS credential adapter", () => {
+  it.skipIf(process.platform !== "darwin")("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux and Windows keep secrets in the sealed file)", async () => {
     const store = createOsCredentialStore();
     const locator = credentialLocator(`conformance-${process.pid}`, "api_key", 1);
     try {

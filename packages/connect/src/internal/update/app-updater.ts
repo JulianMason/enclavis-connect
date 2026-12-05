@@ -6,7 +6,8 @@ import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { copyDatabaseInto } from "../persistence/database-access.js";
-import { sendOutbound } from "../upstream/http-request.js";
+import { OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
+import { noteFault } from "../reports/report-faults.js";
 import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1, type AppUpdateReasonV1 } from "./update-config.js";
 import { bundleIdentity, codeDirectoryHash, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 import { createPlanSupersede } from "../plan-supersede.js";
@@ -35,7 +36,7 @@ export interface AppUpdater {
 }
 export type AppUpdateKeptV1 = { readonly schema: "ConnectUpdateKeptV1"; readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: OtherRuntimeV1 | null };
 
-class UpdateRefusal extends Error { constructor(message: string, readonly reasonCode?: AppUpdateReasonV1) { super(message); } }
+class UpdateRefusal extends Error { override name = "UpdateRefusal"; constructor(message: string, readonly reasonCode?: AppUpdateReasonV1) { super(message); } }
 const refuse = (message: string, reasonCode?: AppUpdateReasonV1): never => { throw new UpdateRefusal(message, reasonCode); };
 const result = (status: AppUpdateResultV1["status"], message: string, extra: Partial<AppUpdateResultV1> = {}): AppUpdateResultV1 => ({ schema: "ConnectUpdateResultV1", status, message, ...extra });
 
@@ -245,6 +246,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         return plan;
       } catch (error) {
         rmSync(work, { recursive: true, force: true });
+        if (!(error instanceof OutboundTransportError) && !(error instanceof UpdateRefusal && error.message === "The update server did not answer.")) noteFault("update", "updater", error, { reproduce: ["Check for updates from the Connect window."] });
         return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: error instanceof UpdateRefusal ? error.message : "Connect could not check for an update.", ...(error instanceof UpdateRefusal && error.reasonCode !== undefined ? { reasonCode: error.reasonCode } : {}), installedVersion: installed.version };
       } finally { preparing.delete(planId); }
     },
@@ -257,7 +259,10 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         if (confirmation.decision === "deny" || busy) rmSync(held.work, { recursive: true, force: true });
         return confirmation.decision === "deny" ? result("failed", "You declined the update. Nothing changed.", { reason: "owner_denied" })
           : busy ? result("failed", "Another update was being applied, so this one did not start. Check for updates again.")
-          : await install(held);
+          : await install(held).then((done) => {
+            if (done.status !== "applied") noteFault("update", "installer", Object.assign(new Error(done.message), { name: `UpdateInstall_${done.status}` }), { reproduce: [`Apply the update from ${held.plan.fromVersion} to ${held.plan.toVersion}.`] });
+            return done;
+          });
       }) ?? result("failed", "This update plan has expired or changed. Check for updates again.");
     },
   };
