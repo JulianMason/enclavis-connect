@@ -9,7 +9,7 @@ The jobs use the GitHub hosted runner labels from the GitHub runner reference at
 - `macos-15` is a Mac with Apple silicon (arm64).
 - `macos-15-intel` is a Mac with an Intel chip (x64).
 
-GitHub no longer offers `macos-14`. Every action is pinned by its full commit SHA, with the version in a comment above it. The shared setup is in `.github/actions/macos-setup`: Node 24.19.0, pnpm 10.33.0, Rust 1.97.1 for the runner's own chip, the cargo graph and `pnpm install --frozen-lockfile`.
+GitHub no longer offers `macos-14`. Every action is pinned by its full commit SHA, with the version in a comment above it. The shared setup is in `.github/actions/macos-setup`: Node 24.19.0, Bun 1.3.6 (OpenCode loads Connect's plugin under Bun, and the suite proves it), pnpm 10.33.0, Rust 1.97.1 for the runner's own chip, the cargo graph and `pnpm install --frozen-lockfile`.
 
 ## What each CI job proves
 
