@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { CONNECT_CSS, firstInHead } from "../control/built-tool-screen-kit.js";
+import { CONNECT_CSS, KIT_CORE, firstInHead } from "../control/built-tool-screen-kit.js";
 
 /*
  * A built tool's screen as an MCP App (io.modelcontextprotocol/ui, stable
@@ -8,8 +8,8 @@ import { CONNECT_CSS, firstInHead } from "../control/built-tool-screen-kit.js";
  * styles from ui/ are inlined, since the host gives it no origin to load
  * them from. It carries no session, address or key: connect.call becomes a
  * tools/call through the host, which reaches the tool by the same path as
- * any listed call, approval and ledger included; connect.query and
- * connect.kv become a call of screen_data, which reads only this tool's data: the host says
+ * any listed call, approval and ledger included; connect.query,
+ * connect.kv and connect.events become a call of screen_data, which reads only this tool's data: the host says
  * nothing of which screen called, so each read of the document carries a pass Connect signs for
  * this harness, this tool and a day, and screen_data reads the tool the pass names. The content security
  * policy names no domain, so the host's default keeps it off every network.
@@ -46,11 +46,13 @@ export const showsApps = (params: Record<string, unknown>): boolean => {
   return Array.isArray(ui?.mimeTypes) && ui.mimeTypes.includes(appMimeType);
 };
 
-/* connect.js for a host: the same window.connect, spoken as MCP App messages to the host. */
+/* connect.js for a host: the same window.connect, spoken as MCP App messages to the host. MCP Apps
+   has no push from a server to an app, so live, watch and on hear a change when the host passes on
+   a tool result and after each call the screen makes. */
 const shim = (name: string, path: string, pass: string): string => `(() => {
   if (window.connect !== undefined) return;
   const theme = (value) => { if (value === "light" || value === "dark") document.documentElement.dataset.theme = value; };
-  const waiting = new Map(); const heard = new Set(); let next = 1;
+  const waiting = new Map(); const results = new Set(); let next = 1;
   const send = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
   const ask = (method, params) => new Promise((resolve, reject) => { const id = next++; waiting.set(id, { resolve, reject }); send({ id, method, params }); });
   addEventListener("message", (event) => {
@@ -59,27 +61,25 @@ const shim = (name: string, path: string, pass: string): string => `(() => {
     if (message.method === undefined) { const asked = waiting.get(message.id); if (asked === undefined) return; waiting.delete(message.id); if (message.error) asked.reject(new Error(message.error.message || "The host refused this.")); else asked.resolve(message.result); return; }
     if (message.method === "ui/resource-teardown" || message.method === "ping") send({ id: message.id, result: {} });
     if (message.method === "ui/notifications/host-context-changed") theme(message.params?.theme);
-    if (message.method === "ui/notifications/tool-result") for (const fn of heard) fn();
+    if (message.method === "ui/notifications/tool-result") for (const fn of results) fn();
   });
   const ready = ask("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: ${JSON.stringify(name)}, version: "1" }, appCapabilities: {} })
     .then((result) => { theme(result?.hostContext?.theme); send({ method: "ui/notifications/initialized", params: {} }); });
-  const read = async (asked) => {
-    await ready;
-    const ran = await ask("tools/call", { name: "screen_data", arguments: { ...asked, pass: ${JSON.stringify(pass)} } });
-    if (ran?.isError) throw new Error(ran.content?.[0]?.text || "Connect could not read this tool's data.");
-    return ran?.structuredContent;
-  };
-  window.connect = {
-    call: async (input = {}, step) => {
+  (${KIT_CORE})({
+    call: async (input, step) => {
       await ready;
       const ran = await ask("tools/call", { name: step === undefined ? ${JSON.stringify(path)} : ${JSON.stringify(path)} + "." + step, arguments: input });
       if (ran?.isError) throw new Error(ran.structuredContent?.message || ran.content?.[0]?.text || "The run did not finish.");
       return ran?.structuredContent?.output;
     },
-    query: async (sql, ...params) => (await read({ sql, params })).rows,
-    kv: async (key) => (await read({ key })).value,
-    live: (fn) => { heard.add(fn); return () => heard.delete(fn); },
-  };
+    read: async (asked) => {
+      await ready;
+      const ran = await ask("tools/call", { name: "screen_data", arguments: { ...asked, pass: ${JSON.stringify(pass)} } });
+      if (ran?.isError) throw new Error(ran.content?.[0]?.text || "Connect could not read this tool's data.");
+      return ran?.structuredContent;
+    },
+    listen: (fn) => { results.add(fn); },
+  });
 })();`;
 
 const fileAt = (files: Readonly<Record<string, string>>, reference: string): string | undefined => {

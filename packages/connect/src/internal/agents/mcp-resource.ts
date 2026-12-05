@@ -39,8 +39,8 @@ const capabilities = (listing: boolean) => ({ tools: { listChanged: listing }, r
 /* A tool's screen in a host reads its own tool's data through this; the host offers it to the screen only, as MCP Apps' app visibility says, and the pass in the screen's document names the tool. */
 const screenData = {
   name: "screen_data",
-  description: "A tool screen's read of that tool's own data, read only: sql with params gives rows, key gives the saved value.",
-  inputSchema: { type: "object", properties: { pass: { type: "string" }, sql: { type: "string" }, params: { type: "array" }, key: { type: "string" } }, required: ["pass"], additionalProperties: false },
+  description: "A tool screen's read of that tool's own data, read only: sql with params gives rows, key gives the saved value, events gives the tool's events after that number.",
+  inputSchema: { type: "object", properties: { pass: { type: "string" }, sql: { type: "string" }, params: { type: "array" }, key: { type: "string" }, events: { type: "integer" } }, required: ["pass"], additionalProperties: false },
   _meta: { ui: { visibility: ["app"] } },
 };
 /** The MCP tool names a client may send: 1 to 128 of letters, digits, _, - and . */
@@ -450,7 +450,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     if (listing && asked === screenData.name) {
       const tool = passTool(attachmentId, given.pass);
       if (catalogue.screenData === undefined || tool === undefined) return toolTrouble(id, "This screen's pass is not good here or has run out. Close the screen and open it again.");
-      const read = await catalogue.screenData(attachmentId, tool, { sql: given.sql, params: given.params, key: given.key });
+      const read = await catalogue.screenData(attachmentId, tool, { sql: given.sql, params: given.params, key: given.key, events: given.events });
       return typeof read === "string" ? toolTrouble(id, read) : content(id, read.value as object);
     }
     // A listed tool runs exactly as invoke runs it: found by its path, then the same policy, approval, keys and ledger.
