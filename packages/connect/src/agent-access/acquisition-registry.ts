@@ -59,8 +59,11 @@ type AgentAcquisitionReleaseReceipt = {
 };
 export const isSafeArchiveExecutablePath = (value: string): boolean => value.length > 0 && value !== "." && value !== ".." && !/^(?:[A-Za-z]:[\\/]|[\\/]|~)/.test(value) && !/[\\/\0]/.test(value);
 
-/** Pinned official acquisition records; an absent record is unsupported, never guessed. */
-const records: readonly AgentAcquisition[] = [{
+/**
+ * Pinned official acquisition records; an absent record is unsupported, never guessed.
+ * Every vendor journey also ships an Intel Mac build, so each one holds for x64 too.
+ */
+const records: readonly AgentAcquisition[] = ([{
   agentId: "codex",
   distribution: "npm",
   displayName: "Codex CLI",
@@ -125,6 +128,38 @@ const records: readonly AgentAcquisition[] = [{
   installer: "official_archive",
   detectionBinary: "kimi"
 }, {
+  agentId: "codex",
+  distribution: "npm",
+  displayName: "Codex CLI",
+  officialUrl: "https://github.com/openai/codex",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "darwin",
+  architecture: "x64",
+  packageIdentity: "@openai/codex",
+  packageVersion: "0.152.1",
+  packageIntegrity: "sha512-dSwQzl6JgsFe8L9i8xUnwRz9Vy8gn4UvXFU9xq2IJ1eC7zsSttqQ2SGq49ZZIjEyZQ0LZjCs6Bvtxort2Iyebg==",
+  platformPackageIdentity: "@openai/codex",
+  platformPackageVersion: "0.152.1-darwin-x64",
+  platformPackageIntegrity: "sha512-M2qW7YkRx+JeSFoZQsrjgA5yNglowuNAFOwRJoIjlgeP8bsyOqPtbSolu3w4Us7IyCH8f/yuKtlt/v/MdDqbfA==",
+  installer: "official_npm_package",
+  detectionBinary: "codex"
+}, {
+  agentId: "kimi-code",
+  displayName: "Kimi Code",
+  officialUrl: "https://github.com/MoonshotAI/kimi-code",
+  platform: "darwin",
+  architecture: "x64",
+  distribution: "archive",
+  archiveUrl: "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai%2Fkimi-code%400.43.0/kimi-code-darwin-x64.zip",
+  archiveVersion: "0.43.0",
+  archiveSha256: "467b751a4d340f8c20e7a33b84f5bef282663c39b60bd2fc2d0bdc7820bb4788",
+  publisher: "Moonshot AI",
+  signingIdentity: "GitHub verified release commit ffa94fa (GPG B5690EEEBB952194)",
+  notarizationIdentity: "MoonshotAI/kimi-code release asset; notarization identity not published",
+  executableRelativePath: "kimi",
+  installer: "official_archive",
+  detectionBinary: "kimi"
+}, {
   agentId: "pi", displayName: "Pi", officialUrl: "https://github.com/badlogic/pi-mono", platform: "darwin", architecture: "arm64", detectionBinary: "pi",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/badlogic/pi-mono#installation", journey: "Pi's official installation journey", detection: "Connect re-runs Pi's version probe after the vendor journey."
 }, {
@@ -148,7 +183,7 @@ const records: readonly AgentAcquisition[] = [{
 }, {
   agentId: "droid", displayName: "Droid", officialUrl: "https://www.factory.ai", platform: "darwin", architecture: "arm64", detectionBinary: "droid",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://docs.factory.ai/harness", journey: "Factory's official Droid installation and entitlement journey", detection: "Connect re-runs Droid's version probe after the vendor journey."
-}];
+}] satisfies AgentAcquisition[]).flatMap((record): AgentAcquisition[] => "acquisition" in record ? [record, { ...record, architecture: "x64" }] : [record]);
 
 export const findAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): AgentAcquisition | undefined => {
   const matching = records.filter((record) => record.agentId === agentId && record.platform === platform && record.architecture === architecture);

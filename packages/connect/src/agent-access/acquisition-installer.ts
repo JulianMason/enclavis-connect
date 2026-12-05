@@ -170,7 +170,7 @@ const vacant = (path: string): void => {
 };
 
 const targetDirectory = (root: string, record: ConnectManagedAgentAcquisition): string => join(root, record.agentId, acquisitionVersion(record));
-const executablePath = (target: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => join(target, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
+const executablePath = (target: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => join(target, "platform", "package", "vendor", record.architecture === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin", "bin", record.detectionBinary);
 const safeArchiveFilename = (value: string): string => {
   if (!isSafeArchiveExecutablePath(value)) throw new Error("official archive executable path was unsafe");
   return value;

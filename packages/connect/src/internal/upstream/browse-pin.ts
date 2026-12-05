@@ -5,15 +5,26 @@ import { environmentOf, parseStdioSource } from "./stdio-source.js";
 /**
  * OpenCode Browse (anomalyco/browse, MIT), pinned at commit
  * 49b22bc9ea306cd4329c084b7917c89e3b5f6e4b, release 0.1.1, as in
- * sources/upstream-pins.json. Connect fetches this one file at setup and runs
- * only the program whose digest is BROWSE_BINARY_SHA256.
+ * sources/upstream-pins.json. Connect fetches the one file for this Mac's chip
+ * at setup and runs only the program whose digest is pinned for it.
  */
+const releases = {
+  arm64: {
+    url: "https://anoma.ly/release/browse/files/1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484/opencode-browse-darwin-arm64-0.1.1.tgz",
+    sha256: "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484",
+  },
+  x64: {
+    url: "https://anoma.ly/release/browse/files/d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0/opencode-browse-darwin-x64-0.1.1.tgz",
+    sha256: "d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0",
+  },
+} as const;
+const chip = process.arch === "x64" ? "x64" : "arm64";
+
 export const BROWSE_PIN = {
   version: "0.1.1",
-  url: "https://anoma.ly/release/browse/files/1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484/opencode-browse-darwin-arm64-0.1.1.tgz",
-  sha256: "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484",
+  ...releases[chip],
   binary: "package/bin/browse",
-  binarySha256: BROWSE_BINARY_SHA256,
+  binarySha256: BROWSE_BINARY_SHA256[chip],
   extensionId: "mfnicocicmmlkpjnaffgihfjhdgjkdjg",
 } as const;
 
@@ -26,7 +37,10 @@ export const BROWSE_PIN = {
 const reads = new Set(["status", "snapshot", "screenshot", "screenshot_diff", "wait_for"]);
 
 /** True when a connection source runs the pinned Browse program. */
-export const isBrowseSource = (source: string): boolean => parseStdioSource(source)?.sha256 === BROWSE_PIN.binarySha256;
+export const isBrowseSource = (source: string): boolean => {
+  const digest = parseStdioSource(source)?.sha256;
+  return Object.values(BROWSE_BINARY_SHA256).some((pinned) => pinned === digest);
+};
 
 export const browseReads = (source: string, tool: string): boolean => isBrowseSource(source) && reads.has(tool);
 

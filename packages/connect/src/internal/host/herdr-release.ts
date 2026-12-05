@@ -41,10 +41,12 @@ export const stableManifest = async (): Promise<HerdrManifest | undefined> => {
 
 const herdrRelease = (version: unknown, value: unknown): HerdrRelease | undefined => {
   if (!text(version) || !/^\d+\.\d+\.\d+$/.test(version) || !isRecord(value) || typeof value.protocol !== "number" || !Number.isSafeInteger(value.protocol) || typeof value.endpoint_generation !== "number" || !Number.isSafeInteger(value.endpoint_generation) || !isRecord(value.assets) || !isRecord(value.sha256)) return undefined;
-  const url = value.assets["macos-aarch64"];
-  const sha256 = value.sha256["macos-aarch64"];
-  if (!text(url) || !text(sha256) || url !== `https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-macos-aarch64` || !/^[a-f0-9]{64}$/.test(sha256)) return undefined;
-  return { version, protocol: value.protocol, endpointGeneration: value.endpoint_generation, assets: { platform: "darwin", architecture: "arm64", url, sha256 } };
+  // The vendor names the Apple silicon build macos-aarch64 and the Intel build macos-x86_64.
+  const asset = process.arch === "x64" ? "macos-x86_64" : "macos-aarch64";
+  const url = value.assets[asset];
+  const sha256 = value.sha256[asset];
+  if (!text(url) || !text(sha256) || url !== `https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-${asset}` || !/^[a-f0-9]{64}$/.test(sha256)) return undefined;
+  return { version, protocol: value.protocol, endpointGeneration: value.endpoint_generation, assets: { platform: "darwin", architecture: process.arch === "x64" ? "x64" : "arm64", url, sha256 } };
 };
 const compareVersions = (left: string, right: string): number => {
   const leftParts = left.split(".").map(Number);
