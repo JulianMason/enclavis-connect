@@ -112,6 +112,11 @@ export const plannedTableNames = [
   "projects",
   "project_scopes",
   "project_connection_choices",
+  "tool_input_rules",
+  "toolkit_agent_approvals",
+  "agent_feedback",
+  "skill_library_events",
+  "set_owner_keys",
 ] as const;
 
 const defaultDataDirectory = (): string =>

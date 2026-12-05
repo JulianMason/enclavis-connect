@@ -9,6 +9,7 @@ import { isDestructiveToolRecipe, policyForToolRecipe } from "../catalogue/tool-
 import { forgetApprovalRule, listApprovalRules } from "../persistence/approval-rule-store.js";
 import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection } from "../persistence/built-tool-store.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
+import { frozenInputReason } from "../../catalogue/frozen-policy.js";
 import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
 
@@ -90,8 +91,10 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const connection = built === undefined ? names.connection(address.connectionId) : undefined;
     const label = tool?.label ?? humanised(address.operationKey);
     const where = names.connection(address.connectionId);
+    // A rule on this input asks every time, so the card offers no Always allow for it.
+    const reason = frozenInputReason(frozen.policy_context);
     const access = agentId === undefined || where === undefined ? {} : { access: { agentId, connection: where } };
-    const card: ApprovalCardV1 = { harness, ...access, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
+    const card: ApprovalCardV1 = { harness, ...access, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, ...(reason === undefined ? { remember: true } : { remember: false, reason }), sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
     return { ...approval, card };
   });
 };

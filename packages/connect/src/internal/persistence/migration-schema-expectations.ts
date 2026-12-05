@@ -19,6 +19,7 @@ import { modelHoldsColumns } from "./migration-v110-model-holds.js";
 import { skillLibraryColumns, skillSourcesColumns } from "./migration-v113-skill-library.js";
 import { modelDebugRecordsColumns, modelDebugWindowsColumns } from "./migration-v114-connection-rules.js";
 import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v116-projects.js";
+import { agentFeedbackColumns, approvalAnswersV120Columns, pairedDevicesV120Columns, projectScopesV120Columns, setOwnerKeysColumns, skillLibraryEventsColumns, toolInputRulesColumns, toolkitAgentApprovalsColumns } from "./migration-v120-governance.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -294,6 +295,8 @@ const v113Expectation: SchemaExpectation = { ...v112Expectation, version: 113, t
 const v114Expectation: SchemaExpectation = { ...v113Expectation, version: 114, tables: [...v113Expectation.tables.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "connection_rules"] } : table), { name: "model_debug_windows", columns: [...modelDebugWindowsColumns] }, { name: "model_debug_records", columns: [...modelDebugRecordsColumns] }], indexes: [...v113Expectation.indexes, { name: "model_debug_records_connection", table: "model_debug_records", columns: ["connection_id", "record_id"], unique: false, where: undefined }] };
 const v115Expectation: SchemaExpectation = { ...v114Expectation, version: 115, tables: [...v114Expectation.tables, { name: "paired_devices", columns: [...pairedDevicesColumns] }, { name: "reach_identity", columns: [...reachIdentityColumns] }, { name: "imported_sets", columns: [...importedSetsColumns] }] };
 const v116Expectation: SchemaExpectation = { ...v115Expectation, version: 116, tables: [...v115Expectation.tables, { name: "projects", columns: [...projectsColumns] }, { name: "project_scopes", columns: [...projectScopesColumns] }, { name: "project_connection_choices", columns: [...projectChoicesColumns] }] };
+const v120Replaced: Record<string, readonly string[]> = { paired_devices: pairedDevicesV120Columns, approval_answers: approvalAnswersV120Columns, project_scopes: projectScopesV120Columns };
+const v120Expectation: SchemaExpectation = { ...v116Expectation, version: 120, tables: [...v116Expectation.tables.map((table) => v120Replaced[table.name] === undefined ? table : { name: table.name, columns: [...v120Replaced[table.name]] }), { name: "tool_input_rules", columns: [...toolInputRulesColumns] }, { name: "toolkit_agent_approvals", columns: [...toolkitAgentApprovalsColumns] }, { name: "agent_feedback", columns: [...agentFeedbackColumns] }, { name: "skill_library_events", columns: [...skillLibraryEventsColumns] }, { name: "set_owner_keys", columns: [...setOwnerKeysColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -606,6 +609,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v114Expectation,
   v115Expectation,
   v116Expectation,
+  v120Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

@@ -18,6 +18,7 @@ import { handleWorkbenchFolder, handleWorkbenchOpen, handleWorkbenchUpdateApply,
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import { handleWorkspaces } from "./workspace-commands.js";
 import { handleReach, type Reach } from "./reach-commands.js";
+import { handleGovernance } from "./governance-commands.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
@@ -149,6 +150,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
     if (path.startsWith("/projects/")) return internal ? handleProjects(path, raw, database) : undefined;
+    if (path.startsWith("/governance/")) return internal ? handleGovernance(path, raw, database) : undefined;
     if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;
     if (path.startsWith("/hosted/")) return internal ? handleHosted(path, raw, { enclavis, database, status, run: (next, body) => execute(next, body, source, true, session) }) : undefined;
     if (path.startsWith("/devices/") || path.startsWith("/sets/")) return internal ? (reach === undefined ? unavailable("reach_unavailable") : handleReach(reach, path, raw, source)) : undefined;

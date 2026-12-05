@@ -1,0 +1,62 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { WireObject, WireValue } from "../agents/wire-value.js";
+import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
+import { addInputRule, listInputRules, removeInputRule, type InputRuleKindV1 } from "../toolkits/input-rules.js";
+import { projectionChanged } from "../persistence/projection-changes.js";
+import type { CommandResponse } from "./connection-commands.js";
+
+/** An owner governance action and the route it runs on: input rules on tools. */
+export type GovernanceActionV1 = { readonly kind: "governance"; readonly path: `/governance/${string}`; readonly input: WireObject };
+
+const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
+const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
+const ruleKinds: readonly InputRuleKindV1[] = ["allow_match", "ask_above", "block_value"];
+
+const routes: Record<string, { readonly operation: "query" | "commit"; readonly path: GovernanceActionV1["path"]; readonly valid: (input: WireObject) => boolean }> = {
+  "input_rules.read": { operation: "query", path: "/governance/input-rules", valid: (input) => keys(input, []) },
+  "input_rules.change": { operation: "commit", path: "/governance/input-rules-change", valid: (input) => input.op === "remove"
+    ? keys(input, ["op", "ruleId"]) && text(input.ruleId, 64)
+    : input.op === "add" && keys(input, ["op", "connectionId", "operationKey", "field", "kind", "value"]) && text(input.connectionId, 128) && text(input.operationKey, 512) && text(input.field, 300) && ruleKinds.includes(input.kind as InputRuleKindV1) && text(input.value, 300) },
+};
+export const GOVERNANCE_ACTIONS = Object.keys(routes);
+export const governanceOperation = (actionId: string): "query" | "commit" => routes[actionId]!.operation;
+
+export const parseGovernanceAction = (actionId: string, operation: string, value: WireValue | undefined): GovernanceActionV1 | undefined => {
+  const route = routes[actionId];
+  return route !== undefined && route.operation === operation && isWireObject(value) && route.valid(value) ? { kind: "governance", path: route.path, input: value } : undefined;
+};
+
+const answer = (value: unknown): CommandResponse => ({ status: 200, body: JSON.stringify(value) });
+const refused = (message: string): CommandResponse => ({ status: 422, body: JSON.stringify({ error: "governance_refused", message }) });
+const needsWindow = (): CommandResponse => ({ status: 403, body: JSON.stringify({ error: "connect_window_required", message: "This gives less protection, so it needs the Connect window on your Mac." }) });
+
+/**
+ * Runs a governance route. The control action checked the input and that the
+ * person asked; `window` says whether the ask came from the Connect window.
+ * A change that gives less protection needs the window, as a looser Trust
+ * choice does, since a harness can run the command line too.
+ */
+export const handleGovernance = async (path: string, raw: string, database: DatabaseSync | undefined): Promise<CommandResponse> => {
+  if (database === undefined) return { status: 503, body: JSON.stringify({ error: "governance_unavailable" }) };
+  let parsed: WireValue | undefined;
+  try { parsed = parseWireValue(JSON.parse(raw)); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_governance_command" }) }; }
+  if (!isWireObject(parsed) || !isWireObject(parsed.input)) return { status: 400, body: JSON.stringify({ error: "invalid_governance_command" }) };
+  const input = parsed.input;
+  const window = parsed.window === true;
+  if (path === "/governance/input-rules") return answer({ schema: "InputRulesV1", rules: listInputRules(database) });
+  if (path === "/governance/input-rules-change") {
+    if (input.op === "remove") {
+      const rule = listInputRules(database).find((item) => item.ruleId === input.ruleId);
+      if (rule === undefined) return { status: 404, body: JSON.stringify({ error: "not_found", message: "That rule is not on this Mac." }) };
+      if (rule.kind !== "allow_match" && !window) return needsWindow();
+      removeInputRule(database, rule.ruleId);
+    } else {
+      if (input.kind === "allow_match" && !window) return needsWindow();
+      const made = addInputRule(database, { connectionId: String(input.connectionId), operationKey: String(input.operationKey), field: String(input.field), kind: input.kind as InputRuleKindV1, value: String(input.value) });
+      if ("refused" in made) return refused(made.refused);
+    }
+    projectionChanged(database);
+    return answer({ schema: "InputRulesV1", rules: listInputRules(database) });
+  }
+  return { status: 404, body: JSON.stringify({ error: "not_found" }) };
+};

@@ -53,7 +53,8 @@ import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js"
 import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
-import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
+import { isMoreRestrictive, resolveToolkitPolicy, withInputVerdict } from "../toolkits/policy.js";
+import { inputRulesFor, judgeInput, type InputVerdictV1 } from "../internal/toolkits/input-rules.js";
 import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
 import { checkAlone, checkToolSource } from "../connections/tool-source-maintenance.js";
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
@@ -108,17 +109,18 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const policiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolPolicy> => new Map(availableTools.map((tool) => [toolIdentity(tool), toolPolicy(tool.deliveryRecipe)]));
   const capabilitiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolkitCapabilityV1> => new Map(availableTools.flatMap((tool) => { const capability = requiredCapabilityForToolRecipe(tool.deliveryRecipe); return capability === undefined ? [] : [[toolIdentity(tool), capability] as const]; }));
   // One resolver: a tool kept to other projects is blocked inside the Toolkit resolution, and its refusal names the project.
-  const policyIn = (projectId: string | undefined, attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1): AttachmentPolicyV1 => {
+  const policyIn = (projectId: string | undefined, attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1, verdict?: InputVerdictV1): AttachmentPolicyV1 => {
     const outside = address.resourceKind === "tool" && !toolHere(database, address, projectId);
-    const project = projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) };
-    const refusal = outside ? { refusal: projectRefusal(database, projectId) } : {};
-    const withoutToolkit = (attachmentBound: boolean): AttachmentPolicyV1 => { const action = requiredCapability === undefined && !outside ? source : "block"; return { action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action, sourceMinimum: source, attachmentBound, ...project }), ...refusal }; };
+    const narrowed = verdict === undefined || verdict.effect === "allow" ? undefined : verdict;
+    const project = { ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }), ...(narrowed === undefined ? {} : { inputReason: narrowed.reason }) };
+    const refusal = outside ? { refusal: projectRefusal(database, projectId) } : narrowed?.effect === "block" ? { refusal: `input_rule: ${narrowed.reason}` } : {};
+    const withoutToolkit = (attachmentBound: boolean): AttachmentPolicyV1 => { const action = requiredCapability === undefined && !outside ? withInputVerdict(source, narrowed) : "block"; return { action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action, sourceMinimum: source, attachmentBound, ...project }), ...refusal }; };
     if (attachmentId === undefined) return withoutToolkit(false);
     const attachment = findAttachedById(database, attachmentId);
     const toolkit = attachment === undefined ? undefined : currentToolkit(database, attachment.toolkitId);
     if (attachment === undefined) return withoutToolkit(false);
     if (toolkit === undefined) return { action: "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: "block", sourceMinimum: source, toolkitId: attachment.toolkitId, ...project }), ...refusal };
-    const resolved = resolveToolkitPolicy(toolkit, address, source, requiredCapability, outside);
+    const resolved = resolveToolkitPolicy(toolkit, address, source, requiredCapability, outside, narrowed);
     return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }), ...project }), ...refusal };
   };
   // A source that stopped answering may be back: a call to it checks it once before the call is refused.
@@ -143,7 +145,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
 
   // A view per project: the same owner, with project scope applied to every list, search and call it answers.
   const ownerFor = (projectId: string | undefined): Catalogue => {
-    const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1): AttachmentPolicyV1 => policyIn(projectId, attachmentId, address, source, requiredCapability);
+    const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1, verdict?: InputVerdictV1): AttachmentPolicyV1 => policyIn(projectId, attachmentId, address, source, requiredCapability, verdict);
     const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>, standing = false): boolean => visibleIn(projectId, attachmentId, address, policies, capabilities, standing);
     const httpGate = httpGateIn(projectId);
     const here = (kind: ProjectItemKind, itemId: string): boolean => availableIn(database, kind, itemId, projectId);
@@ -336,7 +338,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         scheduledCalls.delete(given.clientRequestId);
         const place = trustPlaceFor(database, request.attachmentId, scheduleId === undefined ? {} : { scheduleId });
         const recipe = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.deliveryRecipe;
-        const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place), requiredCapabilityFor(address, capabilities));
+        const verdict = judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input);
+        const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow"), requiredCapabilityFor(address, capabilities), verdict);
         const lineage = conductorInvocationLineage.get(lineageKey(request));
         const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
         conductorInvocationLineage.delete(lineageKey(request));
@@ -377,11 +380,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
             return finish(failed(invocationId, "invalid_request", "AgentCard confirms only an exact cart hash returned by this attached harness's prior provider conversation."));
           }
         }
-        if (policy.action === "require_approval" && !approvalRemembered(database, request.attachmentId, address.connectionId, offered.operationKey, trustAmount(database, "always_allow_lifetime", place))) {
+        // Always allow never covers a call the owner's input rules ask about: that rule says always ask.
+        if (policy.action === "require_approval" && (verdict?.effect === "ask" || !approvalRemembered(database, request.attachmentId, address.connectionId, offered.operationKey, trustAmount(database, "always_allow_lifetime", place)))) {
           const approval = requestInvocationApproval(database, invocationId, {
             continuationId: digest(canonicalJson({ schema: "InvocationApprovalV1", invocationId, resourceAddress, inputDigest }) ?? invocationId),
             continuationDigest: digest(canonicalJson({ schema: "InvocationApprovalDigestV1", invocationId, resourceAddress, inputDigest, operationKey: offered.operationKey, policyDigest: frozenPolicyDigest(policy.context) ?? digest(policy.context) }) ?? invocationId),
-            prompt: `Allow ${offered.label} from ${connection.label}?`,
+            prompt: `Allow ${offered.label} from ${connection.label}?${verdict?.effect === "ask" ? ` ${verdict.reason}` : ""}`,
           }, new Date().toISOString());
           if (approval.status === "pending") return approval.continuation;
           if (approval.status === "settled") return approval.outcome;
@@ -515,7 +519,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const currentCapabilities = capabilitiesFor(currentTools);
         if (request.completion.decision === "approve" && frozen !== undefined && record?.schema === "ResourceAddressV1") {
           const previous = frozenPolicyAction(frozen.policy_context);
-          const current = policyIn(frozenProject(frozen.policy_context), frozen.attachment_id, record as unknown as ResourceAddressV1, sourcePolicyFor(record as unknown as ResourceAddressV1, currentPolicies), requiredCapabilityFor(record as unknown as ResourceAddressV1, currentCapabilities)).action;
+          const frozenInput = (() => { try { return frozen.request_inline === null ? undefined : JSON.parse(frozen.request_inline) as unknown; } catch { return undefined; } })();
+          const resumed = record as unknown as ResourceAddressV1;
+          const current = policyIn(frozenProject(frozen.policy_context), frozen.attachment_id, resumed, sourcePolicyFor(resumed, currentPolicies), requiredCapabilityFor(resumed, currentCapabilities), judgeInput(inputRulesFor(database, resumed.connectionId, resumed.operationKey), frozenInput)).action;
           if (previous !== undefined && isMoreRestrictive(current, previous)) return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
         }
         if (request.completion.decision === "approve" && parentIsConductor) {

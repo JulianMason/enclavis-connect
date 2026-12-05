@@ -16,6 +16,8 @@ interface FrozenPolicyContextV1 {
   /** The project the caller was started in, by id and by the name it had then. */
   readonly projectId?: string;
   readonly projectName?: string;
+  /** Why the owner's rules on this tool's input blocked or asked, in their words. */
+  readonly inputReason?: string;
 }
 
 export interface AttachmentPolicyV1 { readonly action: FrozenPolicyContextV1["action"]; readonly context: string; readonly refusal?: string }
@@ -43,4 +45,8 @@ export const frozenAttachmentBound = (context: string): boolean => {
 /** The project a call began in, so a resumed or held call runs in it again. */
 export const frozenProject = (context: string): string | undefined => {
   try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.projectId === "string" ? parsed.projectId : undefined; } catch { return undefined; }
+};
+/** Why the owner's input rules asked for this call, for the approval card. */
+export const frozenInputReason = (context: string): string | undefined => {
+  try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.inputReason === "string" ? parsed.inputReason : undefined; } catch { return undefined; }
 };
