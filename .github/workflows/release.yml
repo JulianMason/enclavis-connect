@@ -1,0 +1,130 @@
+name: Release
+
+# Builds every release file, checks each one, and attaches them to a DRAFT GitHub release.
+# Nothing here signs, notarizes or publishes. The workflow holds no key and no secret: the
+# Mac app and the update feed are signed later by the owner on the owner's Mac.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Each platform job uploads one artifact named release-<platform>. It holds DMGs and npm
+  # tarballs at its root and headless tarballs under headless/. The assemble job takes every
+  # release-* artifact, so a new platform job only has to follow that shape.
+  darwin-arm64:
+    runs-on: macos-15
+    steps:
+      # actions/checkout v5.0.0 (Node 24 action runtime)
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - uses: ./.github/actions/macos-setup
+      - run: pnpm run sources:fetch
+      # The ad-hoc signed arm64 DMG, the enclavis-connect and SDK npm tarballs, and the packaged daemon.
+      - run: pnpm run release:preview
+      - run: pnpm run package:headless --target darwin-arm64
+      - run: pnpm run smoke:headless artifacts/headless/enclavis-connect-*-darwin-arm64.tar.gz
+      - name: Collect the files
+        run: |
+          mkdir -p out/headless
+          cp artifacts/Enclavis-Connect-*-macos-arm64.dmg artifacts/enclavis-connect-*.tgz artifacts/enclavis-connect-sdk-*.tgz out/
+          cp artifacts/headless/enclavis-connect-*-darwin-arm64.tar.gz out/headless/
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-darwin-arm64
+          path: out/
+          if-no-files-found: error
+
+  darwin-x64:
+    runs-on: macos-15-intel
+    steps:
+      # actions/checkout v5.0.0 (Node 24 action runtime)
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      - uses: ./.github/actions/macos-setup
+      - run: pnpm run sources:fetch
+      - run: pnpm run package:daemon
+      - run: pnpm run package:headless --target darwin-x64
+      - run: pnpm run smoke:headless artifacts/headless/enclavis-connect-*-darwin-x64.tar.gz
+      # The ad-hoc signed Intel DMG, with the darwin-x64 daemon as its sidecar.
+      - run: pnpm --filter @enclavis/desktop build --target x86_64-apple-darwin
+      - name: Collect the files
+        run: |
+          version=$(node -p 'require("./packages/connect/package.json").version')
+          mkdir -p out/headless
+          cp "apps/desktop/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/Enclavis Connect_${version}_x64.dmg" "out/Enclavis-Connect-${version}-macos-x64.dmg"
+          cp artifacts/headless/enclavis-connect-*-darwin-x64.tar.gz out/headless/
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-darwin-x64
+          path: out/
+          if-no-files-found: error
+
+  # Extension point for Linux and Windows: add their jobs, each uploading a release-<platform>
+  # artifact in the shape above (or calling a reusable workflow that does), then name them here.
+  assemble:
+    needs: [darwin-arm64, darwin-x64]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # actions/checkout v5.0.0 (Node 24 action runtime)
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+      # actions/setup-node v5.0.0 (Node 24 action runtime)
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+      # actions/download-artifact v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-*
+          path: artifacts
+          merge-multiple: true
+      - name: Name the draft
+        id: name
+        run: |
+          version=$(node -p 'require("./packages/connect/package.json").version')
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="connect-${version}-run-${GITHUB_RUN_ID}"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Lay out and pack the npm packages
+        run: |
+          (cd artifacts/headless && sha256sum enclavis-connect-*.tar.gz > SHA256SUMS)
+          node scripts/package-npm-headless.mjs
+          for folder in artifacts/npm/*/; do (cd "$folder" && npm pack --pack-destination "$GITHUB_WORKSPACE/artifacts"); done
+      # --partial until the Linux tarballs join: their formula lines stay unfilled.
+      - name: Fill the Homebrew cask and formula
+        run: node scripts/fill-homebrew.mjs --download-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.name.outputs.tag }}" --partial
+      - name: Collect the files and write SHA256SUMS
+        run: |
+          mkdir release
+          cp artifacts/*.dmg artifacts/*.tgz artifacts/headless/*.tar.gz release/
+          cp artifacts/homebrew/Casks/enclavis-connect.rb release/homebrew-cask-enclavis-connect.rb
+          cp artifacts/homebrew/Formula/enclavis-connect-headless.rb release/homebrew-formula-enclavis-connect-headless.rb
+          (cd release && sha256sum * > SHA256SUMS && sha256sum -c SHA256SUMS)
+          ls -l release
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: connect-release
+          path: release/
+          if-no-files-found: error
+      # Always a draft: a draft makes no tag and nobody sees it until the owner publishes it.
+      - name: Attach to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.name.outputs.tag }}
+          VERSION: ${{ steps.name.outputs.version }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "Enclavis Connect $VERSION (unsigned draft, run $GITHUB_RUN_ID)" \
+            --notes "Unsigned build from $GITHUB_SHA. The DMGs and the macOS daemons are ad-hoc signed only, with no update signature. See docs/release/ci.md before publishing." \
+            release/*

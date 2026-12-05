@@ -1,0 +1,29 @@
+name: Connect macOS setup
+description: Pinned Node, pnpm and Rust for this Mac's chip, the cargo graph, and the pnpm install.
+runs:
+  using: composite
+  steps:
+    # actions/setup-node v5.0.0 (Node 24 action runtime)
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 24.19.0
+        package-manager-cache: false
+    - shell: bash
+      run: corepack enable && corepack install --global pnpm@10.33.0
+    # Rustup installs the one pinned Rust toolchain used by Tauri (1.97.1) for this runner's chip.
+    - name: Install and assert the pinned Rust toolchain
+      shell: bash
+      run: |
+        host="$(uname -m | sed 's/^arm64$/aarch64/')-apple-darwin"
+        rustup toolchain install 1.97.1 --profile minimal --target "$host"
+        rustup default 1.97.1
+        test "$(rustc -V | awk '{print $2}')" = "1.97.1"
+        rustc -vV | grep -q "host: $host"
+        cargo -V | grep -q "^cargo 1.97.1"
+    # The lightweight guard reads `cargo metadata --offline`, which needs
+    # the optional wdio crates in the cargo home as well.
+    - name: Fetch the offline cargo graph for the guard
+      shell: bash
+      run: cargo fetch --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+    - shell: bash
+      run: pnpm install --frozen-lockfile

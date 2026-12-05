@@ -10,7 +10,7 @@ Find out which chip your Mac has: open the Apple menu and choose **About This Ma
 
 The download page also shows each file's SHA-256 checksum, a 64 character code.
 
-On an Intel Mac, the browser tool and Herdr are not available yet: Connect has them for Apple silicon only.
+Connect works the same on both chips. The browser tool, Herdr and the coding tools Connect installs each come from their vendor's own build for your chip, checked against a pinned SHA-256.
 
 ## 2. Check the file
 
@@ -107,7 +107,7 @@ These install Connect with no window, for a Linux server or a Mac you run headle
 
 ### Tarball
 
-There is one tarball for each system: `enclavis-connect-<version>-<system>.tar.gz`, where the system is `linux-x64`, `linux-arm64`, `darwin-arm64` or `darwin-x64`. A file named `SHA256SUMS` beside them lists the SHA-256 of each one.
+There is one tarball for each system: `enclavis-connect-<version>-<system>.tar.gz`, where the system is `linux-x64`, `linux-arm64`, `darwin-arm64` or `darwin-x64`. A file named `SHA256SUMS` beside them lists the SHA-256 of each release file, the tarballs among them.
 
 1. Download your tarball and `SHA256SUMS` into one folder.
 2. Check it. On Linux run `sha256sum --ignore-missing -c SHA256SUMS`. On a Mac run `shasum -a 256 --ignore-missing -c SHA256SUMS`. It must print `OK` beside your file. If it prints `FAILED`, delete the file.
