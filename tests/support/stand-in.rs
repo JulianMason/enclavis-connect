@@ -5,6 +5,11 @@
 //! Windows shell, the same way the POSIX launcher in `fake-binary.ts` does: `$0` is the name
 //! without `.exe`, the arguments pass through, and the script's exit code is this program's.
 //!
+//! The shell's runtime reads its own command line with rules of its own for quotes and
+//! backslashes, so an argument such as a JSON document would not arrive whole. The arguments go
+//! to the shell in one environment variable instead, each in single quotes, and the shell sets
+//! them back as `"$@"` before it reads the script.
+//!
 //! When Connect ends the stand-in it ends only this process. So the script runs in a job object
 //! that closes with this process, and ending the stand-in ends the script and everything it
 //! started, as ending a real agent would.
@@ -63,10 +68,14 @@ fn main() {
     let program = std::env::current_exe().expect("the stand-in knows its own path");
     let name = program.with_extension("").to_string_lossy().replace('\\', "/");
     let shell = option_env!("STAND_IN_SHELL").unwrap_or(r"C:\Program Files\Git\bin\sh.exe");
+    let words: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|word| format!("'{}'", word.to_string_lossy().replace('\'', r"'\''")))
+        .collect();
     let mut child = Command::new(shell)
-        .args(["-c", ". \"$0.script\"", name.as_str()])
-        .args(std::env::args_os().skip(1))
-        // Arguments reach the script as they were given, never rewritten as POSIX paths.
+        .args(["-c", "eval \"set -- $STAND_IN_ARGS\"; unset STAND_IN_ARGS; . \"$0.script\"", name.as_str()])
+        .env("STAND_IN_ARGS", words.join(" "))
+        // Arguments the script passes on are never rewritten as POSIX paths.
         .env("MSYS_NO_PATHCONV", "1")
         .env("MSYS2_ARG_CONV_EXCL", "*")
         .creation_flags(CREATE_SUSPENDED)
