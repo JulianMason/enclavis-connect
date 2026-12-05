@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { assertLocalFilesystem } from "../persistence/local-filesystem.js";
+import { defaultSocketPath } from "./connect-environment.js";
 
 export const ownershipMarkerName = ".connect-owner";
 export const ownershipMarker = "Enclavis Connect owned data directory v1\n";
@@ -11,7 +12,7 @@ const ownershipClaimPattern = /^\.connect-owner\.tmp-\d+$/;
 const runtimeRoot = (data = dataDirectory()): string => join(data, "runtime");
 const lifecycleLockPath = (data = dataDirectory()): string => join(data, "connectd-lifecycle.sqlite");
 const markerPath = (data = dataDirectory()): string => join(data, ownershipMarkerName);
-const socketPath = (data = dataDirectory()): string => process.env.ENCLAVIS_CONNECT_SOCKET ?? join(data, "connectd.sock");
+const socketPath = (data = dataDirectory()): string => defaultSocketPath(data);
 
 const exactOwnedNames = new Set([
   ownershipMarkerName,

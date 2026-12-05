@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sendOutbound } from "../internal/upstream/http-request.js";
@@ -170,7 +170,13 @@ const vacant = (path: string): void => {
 };
 
 const targetDirectory = (root: string, record: ConnectManagedAgentAcquisition): string => join(root, record.agentId, acquisitionVersion(record));
-const executablePath = (target: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => join(target, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
+// The Rust target folder inside each official platform package.
+const vendorTriple: Readonly<Record<string, string>> = { "darwin-arm64": "aarch64-apple-darwin", "linux-x64": "x86_64-unknown-linux-musl", "linux-arm64": "aarch64-unknown-linux-musl" };
+const executablePath = (target: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => {
+  const triple = vendorTriple[`${record.platform}-${record.architecture}`];
+  if (triple === undefined) throw new Error("official package has no known native folder for this platform");
+  return join(target, "platform", "package", "vendor", triple, "bin", record.detectionBinary);
+};
 const safeArchiveFilename = (value: string): string => {
   if (!isSafeArchiveExecutablePath(value)) throw new Error("official archive executable path was unsafe");
   return value;
@@ -192,6 +198,7 @@ const acquisitionVersion = (record: ConnectManagedAgentAcquisition): string => r
 const executableFor = (target: string, record: ConnectManagedAgentAcquisition): string => record.distribution === "npm" ? executablePath(target, record) : join(target, safeArchiveFilename(record.executableRelativePath));
 const extractZip = (archive: Uint8Array, destination: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "archive" }>): void => {
   safeArchiveFilename(record.executableRelativePath);
+  if (!existsSync("/usr/bin/unzip")) throw new Error("This machine has no unzip at /usr/bin/unzip. Install the unzip package, then try again.");
   const zip = join(destination, ".archive.zip"); writeFileSync(zip, archive, { mode: 0o600 });
   const listing = spawnSync("/usr/bin/unzip", ["-Z1", zip], { encoding: "utf8", maxBuffer: commandOutputBudget });
   if (listing.status !== 0 || listing.stdout.trim() !== record.executableRelativePath) throw new Error("official archive contained an unexpected file layout");

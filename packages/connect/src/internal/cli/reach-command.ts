@@ -44,7 +44,7 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       const relay = flag(args, "relay"); const code = flag(args, "code");
       if (relay === undefined || code === undefined) { console.error(usage.remote); return 2; }
       await pairDevice(dataDirectory(), relay, code, flag(args, "name"));
-      out("This device is paired with your Mac. Run enclavis-connect remote run to use it.");
+      out("This device is paired with your Connect. Run enclavis-connect remote run to use it.");
       return 0;
     }
     if (command === "remote" && verb === "sso") {

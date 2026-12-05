@@ -1,15 +1,13 @@
 import { Agent, request } from "node:http";
-import { join } from "node:path";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { defaultSocketPath } from "../lifecycle/connect-environment.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import { agentDisplayName, launchLeafIsSound } from "../agents/agent-adapter.js";
 
-export const controlSocketPath = (): string =>
-  process.env.ENCLAVIS_CONNECT_SOCKET ??
-  join(dataDirectory(), "connectd.sock");
+export const controlSocketPath = (): string => defaultSocketPath(dataDirectory());
 
 // A session grant may perform one native attachment probe. Keep its client
 // deadline bounded, but give that probe the same order of time as --version.
@@ -66,9 +64,13 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
     req.end(envelope);
   });
 
+/** The operations the owner's command line sends: the plain three, and the answer to a waiting call. */
+export const controlCommandOperations = ["query", "prepare", "commit", "resume", "cancel", "retry"] as const;
+export type ControlCommandOperation = typeof controlCommandOperations[number];
+
 /** One Product Control action over the owner's socket, answered as parsed JSON. */
 /** `confirm` is the owner's explicit yes, which a headless Connect takes in place of its window. */
-export const requestControl = (actionId: string, operation: "query" | "prepare" | "commit", input: object, socketPath = controlSocketPath(), timeoutMs = 120_000, confirm = false): Promise<unknown> => new Promise((resolve, reject) => {
+export const requestControl = (actionId: string, operation: ControlCommandOperation, input: object, socketPath = controlSocketPath(), timeoutMs = 120_000, confirm = false): Promise<unknown> => new Promise((resolve, reject) => {
   const envelope = JSON.stringify({ schema: "connect.control.v1", actionId, operation, input });
   const req = request({ socketPath, path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope), ...confirm ? { "x-connect-confirm": "yes" } : {} } }, (res) => {
     let body = "";

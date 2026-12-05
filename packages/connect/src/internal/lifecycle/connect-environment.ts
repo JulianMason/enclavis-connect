@@ -6,6 +6,7 @@
  * changes the window guard, and only for the owner's own command line with an explicit
  * confirm. Only the OTLP headers carry a secret. Documented in docs/release/install.md.
  */
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -37,18 +38,35 @@ export const connectEnvironment = {
   telemetryEndpoint: (): string | undefined => read("telemetryEndpoint"),
   telemetryHeaders: (): string | undefined => read("telemetryHeaders"),
   /**
-   * The owner runs Connect with no window, set to "on". Off by default. Only then may the owner do
-   * a window only action from their own command line with an explicit confirm.
+   * The owner runs Connect with no window, set to "on". Off by default on a Mac and always on for
+   * Linux, which has no Connect window. Only then may the owner do a window only action from their
+   * own command line with an explicit confirm.
    */
-  headless: (): boolean => read("headless") === "on",
+  headless: (): boolean => process.platform === "linux" || read("headless") === "on",
   /** No Mac desktop here: secrets go in a sealed file and nothing asks the Mac keychain or opens a window. */
   noMacDesktop: (): boolean => process.platform !== "darwin" || read("headless") === "on",
 };
+
+/** The command that starts or stops Connect: the launch agent on a Mac, the systemd user service elsewhere. */
+export const serviceCommand = (verb: "start" | "stop"): string => process.platform === "darwin" ? `enclavis-connect ${verb}` : `enclavis-connect service ${verb}`;
 
 /** Where Connect keeps its data when no folder is named: Application Support on a Mac, the XDG data folder elsewhere. */
 export const defaultDataDirectory = (): string => process.platform === "darwin"
   ? join(homedir(), "Library", "Application Support", "Enclavis Connect")
   : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "enclavis-connect");
+
+/**
+ * The owner's socket. ENCLAVIS_CONNECT_SOCKET wins. On Linux the default data folder puts it in
+ * $XDG_RUNTIME_DIR, which is private to the user and cleared at logout. A shell without that
+ * variable, such as cron, finds the same folder at /run/user/<uid>. Elsewhere, and for a named
+ * data folder, it is connectd.sock in the data folder, so two data folders never share one socket.
+ */
+export const defaultSocketPath = (data: string): string => {
+  if (process.env.ENCLAVIS_CONNECT_SOCKET) return process.env.ENCLAVIS_CONNECT_SOCKET;
+  const user = process.platform === "linux" ? `/run/user/${process.getuid?.()}` : undefined;
+  const runtime = process.platform !== "linux" || data !== defaultDataDirectory() ? undefined : process.env.XDG_RUNTIME_DIR || (user !== undefined && existsSync(user) ? user : undefined);
+  return runtime === undefined ? join(data, "connectd.sock") : join(runtime, "enclavis-connect.sock");
+};
 
 /**
  * Each variable this process was given, by name and never by value, and whether it is

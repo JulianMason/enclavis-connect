@@ -10,6 +10,8 @@ import { COMMAND_TIMEOUT_MS, commandEnvironment, configuredIsolatedHerdrPath, ex
 const HERDR_MANIFEST_URL = "https://herdr.dev/latest.json";
 const MINIMUM_HERDR_PROTOCOL = 22;
 export const UPDATE_INSPECTION_TTL_MS = 15_000;
+/* The vendor manifest asset name for each host Connect proves. */
+const HERDR_ASSETS: Readonly<Record<string, string>> = { "darwin-arm64": "macos-aarch64", "linux-x64": "linux-x86_64", "linux-arm64": "linux-aarch64" };
 
 type HerdrRelease = { readonly version: string; readonly protocol: number; readonly endpointGeneration: number; readonly assets: { readonly platform: string; readonly architecture: string; readonly url: string; readonly sha256: string } };
 type HerdrManifest = HerdrRelease & { readonly releases: readonly HerdrRelease[] };
@@ -41,10 +43,12 @@ export const stableManifest = async (): Promise<HerdrManifest | undefined> => {
 
 const herdrRelease = (version: unknown, value: unknown): HerdrRelease | undefined => {
   if (!text(version) || !/^\d+\.\d+\.\d+$/.test(version) || !isRecord(value) || typeof value.protocol !== "number" || !Number.isSafeInteger(value.protocol) || typeof value.endpoint_generation !== "number" || !Number.isSafeInteger(value.endpoint_generation) || !isRecord(value.assets) || !isRecord(value.sha256)) return undefined;
-  const url = value.assets["macos-aarch64"];
-  const sha256 = value.sha256["macos-aarch64"];
-  if (!text(url) || !text(sha256) || url !== `https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-macos-aarch64` || !/^[a-f0-9]{64}$/.test(sha256)) return undefined;
-  return { version, protocol: value.protocol, endpointGeneration: value.endpoint_generation, assets: { platform: "darwin", architecture: "arm64", url, sha256 } };
+  const asset = HERDR_ASSETS[`${process.platform}-${process.arch}`];
+  if (asset === undefined) return undefined;
+  const url = value.assets[asset];
+  const sha256 = value.sha256[asset];
+  if (!text(url) || !text(sha256) || url !== `https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-${asset}` || !/^[a-f0-9]{64}$/.test(sha256)) return undefined;
+  return { version, protocol: value.protocol, endpointGeneration: value.endpoint_generation, assets: { platform: process.platform, architecture: process.arch, url, sha256 } };
 };
 const compareVersions = (left: string, right: string): number => {
   const leftParts = left.split(".").map(Number);

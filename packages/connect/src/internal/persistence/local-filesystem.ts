@@ -2,7 +2,7 @@ import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 
-const refused = new Set(["nfs", "nfs4", "smbfs", "cifs", "afpfs", "webdav", "osxfuse", "fusefs", "fuse", "sshfs"]);
+const refused = new Set(["nfs", "nfs4", "smbfs", "smb3", "cifs", "afpfs", "webdav", "osxfuse", "fusefs", "fuse", "sshfs", "9p"]);
 const maximumDfOutputBytes = 64 * 1024;
 const couldNotVerify = (): Error => new Error("Connect could not verify that its data directory uses a local filesystem");
 
@@ -53,9 +53,23 @@ const refuse = (filesystem: string): never => {
   throw new Error(`Connect refused remote filesystem type ${filesystem} before opening SQLite`);
 };
 
+// GNU df names the type of the mount that holds the folder, under a "Type" header line.
+const linuxFilesystem = (ancestor: string): string => {
+  const result = df(["--output=fstype", ancestor]);
+  const lines = completedWithoutDiagnostics(result) && result.status === 0 ? result.stdout.trim().split("\n") : [];
+  const type = lines.length === 2 ? lines[1]?.trim().toLowerCase() : undefined;
+  if (type === undefined || type.length === 0) throw couldNotVerify();
+  return type;
+};
+
 /** Synchronous because it guards the first filesystem mutation and SQLite open. */
 export const assertLocalFilesystem = (candidate: string): void => {
   const ancestor = existingAncestor(candidate);
+  if (process.platform === "linux") {
+    const filesystem = linuxFilesystem(ancestor);
+    if (isRefused(filesystem)) refuse(filesystem);
+    return;
+  }
   const local = df(["--libxo=json", "-P", "-l", "-Y", ancestor]);
   if (!completedWithoutDiagnostics(local)) throw couldNotVerify();
   const localRecords = parseFilesystemRecords(local.stdout);
