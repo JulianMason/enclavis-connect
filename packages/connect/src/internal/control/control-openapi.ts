@@ -26,6 +26,8 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "product.changes query": { schema: shape({ after: shape({ boot: text(), revision: { type: "integer", minimum: 0 } }) }, []), example: { after: { boot: "boot", revision: 0 } } },
   "connections.rename commit": { schema: shape({ connectionId: text(), label: { type: "string", maxLength: 256 }, description: { type: "string", maxLength: 600 } }), example: { connectionId: "connection", label: "Mail", description: "" } },
   "connections.recheck commit": { schema: shape({ connectionId: text() }), example: { connectionId: "connection" } },
+  "connections.debug_log query": { schema: shape({ connectionId: text() }), example: { connectionId: "connection" } },
+  "connections.debug_log commit": { schema: shape({ connectionId: text(), minutes: { type: "integer", minimum: 0, maximum: 1440, description: "How long to keep the raw request log on; 0 turns it off." } }), example: { connectionId: "connection", minutes: 30 } },
   "connections.hold_sends commit": { schema: shape({ connectionId: text(), on: { type: "boolean" } }), example: { connectionId: "connection", on: true } },
   "models.set_enabled commit": { schema: shape({ connectionId: text(), enabled: { type: "boolean" }, operationKey: { type: "string", maxLength: 256 } }, ["connectionId", "enabled"]), example: { connectionId: "connection", enabled: true, operationKey: "key" } },
   "agents.start_in_terminal commit": { schema: shape({ agentId: text() }), example: { agentId: "codex" } },

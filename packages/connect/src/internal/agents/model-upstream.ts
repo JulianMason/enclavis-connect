@@ -27,6 +27,9 @@ import {
   type UpstreamCallV1,
 } from "./model-endpoint-primitives.js";
 import { providerRequestId } from "./model-usage.js";
+import { debugTrace, keepDebugRecord, traceChunk, type DebugTrace } from "./model-debug-log.js";
+
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
 
 /**
  * The headers an agent may have carried upstream, by name.
@@ -123,7 +126,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
   };
 
   /** The settled connection that serves this model, and the model's own name. */
-  const forwardOnce = async (
+  const sendCall = async (
+    trace: DebugTrace | undefined,
     call: UpstreamCallV1,
     token: string | undefined,
     principal: AuthenticatedPrincipal,
@@ -162,6 +166,8 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     }
     const credential = await beforeDeadline(readConnectionCredential(credentials, connection), Math.min(credentialReadMs, lease), credentialUnavailable);
     const secret = credential.secret;
+    if (secret !== undefined) trace?.secrets.push(secret);
+    if (credential.accountId !== undefined) trace?.secrets.push(credential.accountId);
     // Reading the key took time out of the same pass. What is left of it now,
     // not what was left before, is what this call may have.
     const left = principal.kind === "grant" ? grants.remainingMs(token) : principal.budgetMs;
@@ -240,6 +246,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
         incremental: relay === undefined ? undefined : {
           head: (status, upstream) => {
             upstreamStatus = status;
+            if (trace !== undefined) { trace.status = status; trace.headers = upstream; }
             noteProviderLimits(connection, upstream);
             const requestId = providerRequestId(upstream);
             // Error responses are reported with their status and a generic
@@ -288,6 +295,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             // minutes later.
             if (!principal.isCurrent() || (principal.kind === "grant" && grants.remainingMs(token) <= 0)) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
+            if (trace !== undefined && upstreamStatus >= 200 && upstreamStatus <= 299) traceChunk(trace, bytes);
             if (held !== undefined) { if (held.status >= 200 && held.status <= 299) heldChunks.push(bytes); return true; }
             return relay === undefined ? true : relay.chunk(bytes);
           },
@@ -302,7 +310,9 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       const outbound: OutboundRequest = wholeTerminal === undefined ? outboundBase : { ...outboundBase, complete: wholeTerminal };
       assertDispatchable?.();
       outboundStarted = "possibly_sent";
+      if (trace !== undefined) trace.request = { method: outboundBase.method, url: outboundBase.url, headers: outboundBase.headers, body: outboundBase.body };
       answer = await sendOutbound(outbound);
+      if (trace !== undefined) Object.assign(trace, { status: answer.status, headers: answer.headers, body: answer.body });
       if (relay === undefined) noteProviderLimits(connection, answer.headers);
     } catch (error) {
       if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant", outboundStarted);
@@ -327,6 +337,20 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     // the end has to be said, not merely reached.
     if (streamed && !guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
     return answer;
+  };
+
+  /** One call, with its record kept when the owner has the connection's request log on. */
+  const forwardOnce = async (...args: Tail<Parameters<typeof sendCall>>): ReturnType<typeof sendCall> => {
+    const trace = debugTrace(database, args[0].connection);
+    if (trace === undefined) return sendCall(undefined, ...args);
+    try {
+      const answer = await sendCall(trace, ...args);
+      keepDebugRecord(database, args[0].connection.connectionId, trace);
+      return answer;
+    } catch (error) {
+      keepDebugRecord(database, args[0].connection.connectionId, trace, error);
+      throw error;
+    }
   };
 
   // The calls each connection with a concurrency rule has out, and those waiting their turn in arrival order.

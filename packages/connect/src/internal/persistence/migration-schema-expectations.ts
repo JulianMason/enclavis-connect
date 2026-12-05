@@ -16,6 +16,7 @@ import { modelPricesColumns, pricedAttemptsColumns, pricedAttemptsInsertTrigger,
 import { memoryItemsColumns, memorySessionsColumns, memoryStateColumns, memoryTurnsColumns } from "./migration-v106-memory.js";
 import { memoryBackfillColumns, memoryBackfillSourcesColumns } from "./migration-v107-memory-backfill.js";
 import { modelHoldsColumns } from "./migration-v110-model-holds.js";
+import { modelDebugRecordsColumns, modelDebugWindowsColumns } from "./migration-v114-connection-rules.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -286,7 +287,7 @@ const v109Expectation: SchemaExpectation = { ...v108Expectation, version: 109 };
 const v110Expectation: SchemaExpectation = { ...v109Expectation, version: 110, tables: [...v109Expectation.tables, { name: "model_holds", columns: [...modelHoldsColumns] }] };
 const v111Expectation: SchemaExpectation = { ...v110Expectation, version: 111, tables: v110Expectation.tables.map((table) => table.name === "tool_connections" ? { ...table, columns: [...table.columns, "server"] } : table) };
 const v112Expectation: SchemaExpectation = { ...v111Expectation, version: 112 };
-const v114Expectation: SchemaExpectation = { ...v112Expectation, version: 114, tables: v112Expectation.tables.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "connection_rules"] } : table) };
+const v114Expectation: SchemaExpectation = { ...v112Expectation, version: 114, tables: [...v112Expectation.tables.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "connection_rules"] } : table), { name: "model_debug_windows", columns: [...modelDebugWindowsColumns] }, { name: "model_debug_records", columns: [...modelDebugRecordsColumns] }], indexes: [...v112Expectation.indexes, { name: "model_debug_records_connection", table: "model_debug_records", columns: ["connection_id", "record_id"], unique: false, where: undefined }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {

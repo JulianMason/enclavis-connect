@@ -343,6 +343,12 @@
                     "$ref": "#/components/schemas/connections.hold_sends.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/connections.debug_log.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/connections.debug_log.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/connections.tool_scope.commit"
                   },
                   {
@@ -7504,6 +7510,102 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Connections"
       },
+      "connections.debug_log.query": {
+        "type": "object",
+        "title": "connections.debug_log query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "connections.debug_log"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "connectionId"
+            ],
+            "properties": {
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "title": "ModelDebugLogRequestV1",
+            "examples": [
+              {
+                "connectionId": "connection"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
+      "connections.debug_log.commit": {
+        "type": "object",
+        "title": "connections.debug_log commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "connections.debug_log"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "connectionId",
+              "minutes"
+            ],
+            "properties": {
+              "connectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "minutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1440,
+                "description": "How long to keep the raw request log on; 0 turns it off."
+              }
+            },
+            "title": "ModelDebugLogRequestV1",
+            "examples": [
+              {
+                "connectionId": "connection",
+                "minutes": 30
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Connections"
+      },
       "connections.tool_scope.commit": {
         "type": "object",
         "title": "connections.tool_scope commit",
@@ -8638,6 +8740,7 @@
               "removals.undo",
               "calls.undo",
               "connections.hold_sends",
+              "connections.debug_log",
               "connections.tool_scope",
               "product.lifecycle",
               "models.set_enabled",
