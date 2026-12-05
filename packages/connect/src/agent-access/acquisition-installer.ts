@@ -281,6 +281,8 @@ const sweepAcquisitionStaging = (root: string): void => {
 };
 
 export const createAgentAcquisitionManager = ({ database, root: requestedRoot, now, newId }: Options): AgentAcquisitionManager => {
+  // A fresh Linux home has no ~/.local/share yet, and the root is resolved through its parent.
+  mkdirSync(dirname(resolve(requestedRoot)), { recursive: true, mode: 0o700 });
   const root = canonicalAcquisitionRoot(requestedRoot);
   directory(root, true);
   const planDigest = (plan: ConnectManagedAgentAcquisitionPlanV1, planId: string): string => createHash("sha256").update(JSON.stringify({

@@ -28,11 +28,16 @@ jobs:
           node-version: 24.19.0
           package-manager-cache: false
       - run: corepack enable && corepack install --global pnpm@10.33.0
+      # The OpenCode plugin test runs the plugin under Bun, as OpenCode does. oven-sh/setup-bun v2.2.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
       # The desktop crate's cargo test, in pnpm run ci, links against the Tauri Linux libraries.
+      # zsh runs the macOS version gate test from the Mac installer.
       - name: Install the Tauri Linux libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libxdo-dev libssl-dev pkg-config build-essential
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libxdo-dev libssl-dev pkg-config build-essential zsh
       - name: Install and assert the pinned Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal

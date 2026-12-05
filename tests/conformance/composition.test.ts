@@ -242,9 +242,15 @@ describe("a model connection survives a daemon restart", () => {
 
       await host.close();
       host = await composeProductionHost();
-      const restarted = await host.projection.snapshot();
+      const restartedHost = host;
+      // The restart asks the upstream again in the background, so wait for that check to land.
+      const restarted = await vi.waitFor(async () => {
+        const snapshot = await restartedHost.projection.snapshot();
+        expect(snapshot.connections.models[0]?.detail?.identity.lastChecked).toMatchObject({ status: "available", provenance: "canonical_probe" });
+        return snapshot;
+      }, { timeout: 10_000 });
       expect(restarted.daemon.mode).toBe("active");
-      // The restart asks the upstream again, so the only thing that moves is when Connect last checked.
+      // The only thing that moves is when Connect last checked.
       const checked = restarted.connections.models[0]?.detail?.identity.lastChecked;
       expect(checked).toMatchObject({ status: "available", provenance: "canonical_probe" });
       expect(restarted.connections.models).toEqual(active.connections.models.map((model) => model.detail === undefined ? model : { ...model, detail: { ...model.detail, identity: { ...model.detail.identity, lastChecked: checked } } }));
@@ -330,7 +336,7 @@ describe("a model connection survives a daemon restart", () => {
 });
 
 describe("the macOS credential adapter", () => {
-  it("stores, reads back and removes credential material", async () => {
+  it.skipIf(process.platform !== "darwin")("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux keeps secrets in the sealed file)", async () => {
     const store = createOsCredentialStore();
     const locator = credentialLocator(`conformance-${process.pid}`, "api_key", 1);
     try {

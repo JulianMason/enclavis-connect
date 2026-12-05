@@ -212,12 +212,16 @@ try {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) fail(`the harness origin is not loopback: ${origin}`);
 
   step("one tool call, and one approval given with --confirm");
-  const call = await mcpClient(`${origin}/mcp`, token);
-  const found = textOf(await call("search", { resourceKind: "tool", limit: 50 }));
+  const coded = await mcpClient(`${origin}/mcp`, token);
+  const found = textOf(await coded("search", { resourceKind: "tool", limit: 50 }));
   const pathOf = (name) => (new RegExp(`"path"\\s*:\\s*"([^"]*${name})"`).exec(found) ?? new RegExp(`([A-Za-z0-9_]+\\.${name})\\b`).exec(found))?.[1] ?? fail(`search did not list ${name}: ${found.slice(0, 600)}`);
-  const pinged = await call("invoke", { path: pathOf("ping"), input: {} });
-  if (pinged.isError || !textOf(pinged).includes("pong")) fail(`the tool call failed: ${textOf(pinged).slice(0, 400)}`);
-  console.log("ping answered pong through Connect");
+  // A harness reaches tools through code by default: one execute program calls the tool.
+  const pinged = await coded("execute", { code: `return await catalogue.invoke({ path: ${JSON.stringify(pathOf("ping"))}, input: {} });` });
+  if (pinged.isError || !textOf(pinged).includes("pong")) fail(`the tool call in code mode failed: ${textOf(pinged).slice(0, 400)}`);
+  console.log("ping answered pong through an execute program");
+  // With code mode off every tool is listed, so the approval below is one plain call.
+  await control("trust.change", "commit", { scope: "home", key: "code_surface", value: false });
+  const call = await mcpClient(`${origin}/mcp`, token);
   const asked = await call("invoke", { path: pathOf("echo"), input: { text: "from linux" }, wait: false });
   const paused = asked.structuredContent ?? {};
   const ids = { invocationId: find(paused, "invocationId") ?? find(paused, "requestId"), continuationId: find(paused, "continuationId") };
