@@ -49,7 +49,7 @@ describe("Kilo Code adapter", () => {
     expect(adapter.removeManagedFragment(installation, compiled?.bytes, { fileExistedBefore: true, sourceMatchesManaged: true, restoreBytes: before })).toMatchObject({ bytes: before });
   });
 
-  it("detects the current documented Kilo 7.x binary", async () => {
+  it.skipIf(process.platform === "win32")("detects the current documented Kilo 7.x binary (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const { root, installation } = fixture();
     const adapter = createKiloAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "kilo-code", binaryPath: installation.binaryPath, binaryVersion: "7.4.23", supported: true });

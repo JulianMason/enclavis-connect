@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sendOutbound } from "../internal/upstream/http-request.js";
 import type { ConnectManagedAgentAcquisitionPlanV1, AcquiredAgentResultV1, UpdatedAgentResultV1 } from "../contracts/types.js";
@@ -152,8 +152,10 @@ const noFollow = (path: string) => {
 
 /** Makes or verifies a real directory without ever treating a symlink as one. */
 const directory = (path: string, create: boolean): void => {
-  let current: string = sep;
-  for (const segment of resolve(path).split(sep).filter((value) => value.length > 0)) {
+  const resolved = resolve(path);
+  // The walk starts at the path's own root: / on POSIX, the drive such as C:\ on Windows.
+  let current = parse(resolved).root;
+  for (const segment of resolved.slice(current.length).split(sep).filter((value) => value.length > 0)) {
     current = join(current, segment);
     let entry = noFollow(current);
     if (entry === undefined) {

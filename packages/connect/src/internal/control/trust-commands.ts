@@ -23,7 +23,7 @@ const refusal = (change: TrustChangeV1): string | undefined => {
   if ("preset" in change) return Object.hasOwn(TRUST_PRESETS, change.preset) ? undefined : "That preset does not exist.";
   if (!Object.hasOwn(TRUST, change.key)) return "That setting does not exist.";
   const key = change.key as TrustKey;
-  if ("window" in TRUST[key]) return "Touch ID is set in the Connect window.";
+  if ("window" in TRUST[key]) return process.platform === "win32" ? "Touch ID is a Mac feature, and Connect on Windows has no Windows Hello step yet. Approvals take your own --confirm on this computer." : "Touch ID is set in the Connect window.";
   const level = change.scope === "home" ? "home" : change.scope.split(":")[0];
   if (placeOf(change.scope) === undefined || !(TRUST[key].levels as readonly string[]).includes(level ?? "")) return "That setting cannot be set there.";
   return change.value === "inherit" || validTrustValue(key, change.value) ? undefined : "That value does not fit this setting.";

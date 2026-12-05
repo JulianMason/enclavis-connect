@@ -95,6 +95,7 @@ const call = (revision: number, extra: Partial<InvocationRequestV1> = {}): Invoc
 });
 
 describe("calling one connected tool", () => {
+  // The first owner database on Windows asks Windows PowerShell for its drive type, which can take over five seconds cold.
   it("keeps an advertised MCP App bundle inside the one immutable artifact owner", () => {
     const { owner: database, artifacts } = owner("http://127.0.0.1:9/mcp");
     const app = artifacts.put(Buffer.from("<!doctype html><p>app</p>"), "text/html", "App", new Date().toISOString());
@@ -103,7 +104,7 @@ describe("calling one connected tool", () => {
     replaceCatalogueTools(database.database, "tools-1", [tool], at);
     expect(listCatalogueTools(database.database)).toMatchObject([{ operationKey: "echo", appArtifactId: app.artifactId }]);
     expect(() => replaceCatalogueTools(database.database, "tools-1", [{ ...tool, appArtifactId: "123e4567-e89b-12d3-a456-426614174000" }], at)).toThrow(/FOREIGN KEY/);
-  });
+  }, 15_000);
 
   it("calls the source with the owner's key and returns what it said", async () => {
     const server = await source((message, response) => {

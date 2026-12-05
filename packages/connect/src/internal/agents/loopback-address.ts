@@ -79,8 +79,11 @@ export const rememberPort = (file: string | undefined, port: number): void => {
     // avoid, and the caller gives the socket back rather than serve on an
     // address no later start may ask for. This is ordinary filesystem crash
     // consistency: it does not promise anything about a drive's own cache.
-    const folder = openSync(dirname(file), "r");
-    try { fsyncSync(folder); } finally { closeSync(folder); }
+    // Windows cannot open a folder to flush it (EPERM); NTFS journals the rename itself.
+    if (process.platform !== "win32") {
+      const folder = openSync(dirname(file), "r");
+      try { fsyncSync(folder); } finally { closeSync(folder); }
+    }
   } catch (error) {
     // Sweeping up may itself be refused, in the very case that brought us here.
     // The failure to report is the one the caller asked about, not this one.

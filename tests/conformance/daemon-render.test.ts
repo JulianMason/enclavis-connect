@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { launchAgentPlist } from "../../apps/daemon/src/lifecycle.ts";
 
 describe("daemon rendering", () => {
-  it("binds the install-time home with XML escaping", async () => {
+  it.skipIf(process.platform === "win32")("binds the install-time home with XML escaping (a macOS LaunchAgent plist, so not on Windows)", async () => {
     const previousHome = process.env.HOME;
     const previousData = process.env.ENCLAVIS_CONNECT_DATA_DIR;
     const previousSidecar = process.env.ENCLAVIS_CONNECT_SIDECAR;

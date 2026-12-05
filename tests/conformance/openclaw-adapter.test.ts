@@ -42,7 +42,7 @@ describe("OpenClaw adapter", () => {
     expect(removed?.bytes).not.toContain('"enclavis-connect"');
   });
 
-  it("detects the verified OpenClaw release without trusting its name", async () => {
+  it.skipIf(process.platform === "win32")("detects the verified OpenClaw release without trusting its name (stand-in agents are shell scripts, and Connect on Windows runs only .exe agents)", async () => {
     const { root } = fixture();
     const binary = join(root, "openclaw");
     writeFakeBinary(binary, "#!/bin/sh\nprintf 'OpenClaw 2026.7.1-2\\n'\n");

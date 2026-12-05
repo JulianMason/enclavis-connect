@@ -18,6 +18,7 @@ import { runReachCommand } from "./reach-command.js";
 import { runProjectsCommand } from "./projects-command.js";
 import { runGovernanceCommand } from "./governance-command.js";
 import { runControlCommand, runSignInCommand, runSystemdService } from "./headless-command.js";
+import { runWindowsService } from "./windows-service.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 /** The owner command: the npm bin and the app's enclavis-connect both run this, with the words after the command name. */
@@ -37,7 +38,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
   } else if (command === "sign-in") {
     process.exitCode = await runSignInCommand(args.slice(1));
   } else if (command === "service" && ["unit", "install", "start", "stop", "restart", "status", "uninstall"].includes(args[1] ?? "")) {
-    process.exitCode = await runSystemdService(args[1]!);
+    process.exitCode = process.platform === "win32" ? await runWindowsService(args[1]!) : await runSystemdService(args[1]!);
   } else if (command === "open" && connectEnvironment.noMacDesktop() || process.platform !== "darwin" && ["open", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall"].includes(command)) {
     console.error("Connect has no window here. Run it with enclavis-connect service install, start, stop or uninstall, and do actions with enclavis-connect control.");
     process.exitCode = 1;

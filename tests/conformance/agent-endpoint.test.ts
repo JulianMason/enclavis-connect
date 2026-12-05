@@ -890,7 +890,7 @@ describe("the address the endpoint serves on", () => {
     expect(Number(JSON.parse(readFileSync(theirs, "utf8")).port)).toBe(held);
   });
 
-  it("does not wait on a pipe left in place of its record", async () => {
+  it.skipIf(process.platform === "win32")("does not wait on a pipe left in place of its record (no FIFOs on Windows)", async () => {
     const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
     const runtime = join(directory, "runtime");

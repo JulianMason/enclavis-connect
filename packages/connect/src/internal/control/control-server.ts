@@ -257,6 +257,8 @@ export const startControlServer = async ({
   const routes = (req: IncomingMessage, res: ServerResponse, viaPort: boolean): void => {
     if (viaPort && !portRoutes.includes(`${req.method} ${req.url}`)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/openapi.json")) { const body = `${JSON.stringify(controlOpenApiDocument(), null, 2)}\n`; res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); return; }
+    // Windows has no signal one program can send another to end cleanly, so the owner pipe asks instead, and the daemon ends as on SIGTERM.
+    if (process.platform === "win32" && req.method === "POST" && routeIs(req.url, "/v1/control/stop")) { res.writeHead(202).end(); setImmediate(() => process.emit("SIGTERM")); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/health") && health !== undefined) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(health())); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined && attachmentCredential !== undefined) {
       const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;

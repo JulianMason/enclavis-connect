@@ -12,7 +12,7 @@ const waitForMarker = (marker: string, boundMs: number): Promise<void> => new Pr
 });
 
 describe("bounded observer and owned-process I/O", () => {
-  it("keeps real OS signal handlers through acquisition, work, and cleanup", async () => {
+  it.skipIf(process.platform === "win32")("keeps real OS signal handlers through acquisition, work, and cleanup (a child signals this test process, and on Windows that ends it)", async () => {
     const signalChild = (signal: "SIGTERM" | "SIGINT", delays: number[], label: string) => {
       const code = "const signal=process.argv[1]; const delays=process.argv.slice(2).map(Number); for (const delay of delays) setTimeout(() => process.kill(process.ppid, signal), delay); setTimeout(() => process.exit(0), Math.max(...delays) + 50);";
       const child = spawnOwnedChild(process.execPath, ["-e", code, signal, ...delays.map(String)], { stdio: "ignore", label });
@@ -109,7 +109,7 @@ describe("bounded observer and owned-process I/O", () => {
     expect(settled).toMatchObject({ quiescent: true, failures: [] });
   });
 
-  it.each(["SIGTERM", "SIGINT"] as const)("settles a real %s through a disposable wrapper and separate leaf group", async (signal) => {
+  it.skipIf(process.platform === "win32").each(["SIGTERM", "SIGINT"] as const)("settles a real %s through a disposable wrapper and separate leaf group (a child signals this test process, and on Windows that ends it)", async (signal) => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-disposable-wrapper-"));
     const marker = join(root, `${signal}.txt`);
     const leafCode = "setInterval(() => {}, 1_000)";
@@ -148,7 +148,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   });
 
-  it("settles a disposable wrapper when the real scope deadline cancels it", async () => {
+  it.skipIf(process.platform === "win32")("settles a disposable wrapper when the real scope deadline cancels it (POSIX process groups, so not on Windows)", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-connect-disposable-wrapper-deadline-"));
     const marker = join(root, "deadline.txt");
     const leaf = spawnOwnedChild(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], { stdio: "ignore", label: "deadline disposable leaf" });
@@ -335,7 +335,7 @@ describe("bounded observer and owned-process I/O", () => {
     }
   });
 
-  it.each([false, true])("rejects a successful child that leaves a %s TERM-resistant same-group descendant", async (termResistant) => {
+  it.skipIf(process.platform === "win32").each([false, true])("rejects a successful child that leaves a %s TERM-resistant same-group descendant (POSIX process groups, so not on Windows)", async (termResistant) => {
     const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
     const pidMarker = join(acceptance, "pid.txt");
     const signalMarker = join(acceptance, "signal.txt");

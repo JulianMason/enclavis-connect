@@ -95,7 +95,7 @@ describe("lifecycle data-directory ownership", () => {
     await expect(invokeMacosBrowserOpen("http://127.0.0.1:1/#ticket=<redacted>", "/usr/bin/false")).rejects.toThrow("Connect browser open failed: /usr/bin/open did not hand off the capability URL");
   });
 
-  it("fails after a successful opener with no capability redemption", async () => {
+  it.skipIf(process.platform === "win32")("fails after a successful opener with no capability redemption (macOS /usr/bin/open, so not on Windows)", async () => {
     await invokeMacosBrowserOpen("http://127.0.0.1:1/#ticket=<redacted>", "/usr/bin/true");
     await expect(waitForBrowserTicketRedemption("a".repeat(64), "/tmp/no-connectd-receipt-socket", async () => ({ schema: "BrowserReceiptStatusV1", ticket_sha256: "a".repeat(64), state: "pending", session_issued: false }), 10)).rejects.toThrow("Connect browser open failed: capability ticket was not redeemed within 15000ms");
   });
@@ -159,7 +159,7 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("deregisters owned registration files before refusing foreign removal", async () => {
+  it.skipIf(process.platform === "win32")("deregisters owned registration files before refusing foreign removal (macOS LaunchAgent registration files, so not on Windows)", async () => {
     await withDataDirectory(async (data) => {
       const suffix = "deregister-before-refuse";
       const home = join(data, "home");

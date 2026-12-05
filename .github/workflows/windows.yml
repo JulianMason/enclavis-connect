@@ -28,6 +28,8 @@ jobs:
       - run: pnpm --filter @enclavis/daemon build
       - run: pnpm --filter @enclavis/daemon typecheck
       - run: node scripts/build-conductor-runtime.mjs --if-missing
+      # Some tests read the default data folder's parent; on macOS the scratch home already holds it.
+      - run: New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Enclavis Connect" | Out-Null
       # One vitest run per file while the Windows suite settles, so one file that ends its worker cannot hide the rest.
       - name: vitest, file by file
         run: |
@@ -42,3 +44,51 @@ jobs:
           Write-Host "Failed files: $($failed.Count)"
           $failed | ForEach-Object { Write-Host "FAILED $_" }
           if ($failed.Count -gt 0) { exit 1 }
+
+  headless:
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    env:
+      npm_config_shell_emulator: "true"
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.19.0
+          package-manager-cache: false
+      - run: corepack enable; corepack install --global pnpm@10.33.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run package:daemon
+      # The official Node archive, checked against the official SHASUMS256.txt here and against the pin in package-headless.mjs.
+      - name: Build the win32-x64 zip
+        run: |
+          $pins = Get-Content sources/runtime-pins.json -Raw | ConvertFrom-Json
+          $archive = $pins.headless_node.'win32-x64'.archive
+          $base = "https://nodejs.org/dist/v$($pins.node.version)"
+          $zip = Join-Path $env:RUNNER_TEMP $archive
+          Invoke-WebRequest "$base/$archive" -OutFile $zip
+          $sums = (Invoke-WebRequest "$base/SHASUMS256.txt").Content -split "`n"
+          $want = ($sums | Where-Object { $_ -match "  $([regex]::Escape($archive))$" }).Split(' ')[0]
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "$archive sha256 $got, SHASUMS256.txt says $want"
+          if ($got -ne $want) { exit 1 }
+          node scripts/package-headless.mjs --target win32-x64 --node-archive $zip
+      - name: Live smoke from the zip
+        run: |
+          $zip = Get-ChildItem artifacts/headless/*.zip | Select-Object -First 1
+          $unpacked = Join-Path $env:RUNNER_TEMP unpacked
+          Expand-Archive $zip.FullName -DestinationPath $unpacked
+          $daemon = Get-ChildItem $unpacked -Recurse -Filter connectd.exe | Select-Object -First 1
+          node scripts/headless-smoke.mjs (Join-Path $env:RUNNER_TEMP smoke) $daemon.FullName
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: enclavis-connect-win32-x64
+          path: |
+            artifacts/headless/*.zip
+            artifacts/headless/SHA256SUMS
+          if-no-files-found: error
