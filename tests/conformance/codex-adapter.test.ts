@@ -23,6 +23,7 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { writeFakeBinary } from "../support/fake-binary.js";
+import { shellArg } from "../../packages/connect/src/internal/agents/attachment-credentials.js";
 import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
 /**
@@ -77,6 +78,8 @@ afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await un
 const ownerKey = "sk-owner-key-2b71ff";
 const toolKey = "mcp-owner-key-8c04";
 const helperArgs = ["credential-helper", "--agent", "codex", "--generation", "1", "--socket", sidecar.socket];
+// The helper line as Codex reads it: shell words in a TOML string, which on Windows quote and escape the path.
+const headersHelperLine = (command: string): string => JSON.stringify([command, ...helperArgs, "--format", "http-headers"].map(shellArg).join(" "));
 
 const temporary = (name: string): string => {
   const directory = mkdtempSync(join(tmpdir(), name));
@@ -158,12 +161,12 @@ describe("the Codex configuration Connect writes", () => {
     expect(bytes).toContain('wire_api = "responses"');
     expect(bytes).toContain('requires_openai_auth = false');
     expect(bytes).toContain('[model_providers.enclavis-connect.auth]');
-    expect(bytes).toContain(`command = "${sidecar.link}"`);
-    expect(bytes).toContain(`args = [${helperArgs.map((value) => `"${value}"`).join(", ")}]`);
+    expect(bytes).toContain(`command = ${JSON.stringify(sidecar.link)}`);
+    expect(bytes).toContain(`args = [${helperArgs.map((value) => JSON.stringify(value)).join(", ")}]`);
     expect(bytes).toContain("refresh_interval_ms = 0");
     // Codex asks the same helper for its tool pass as a header, so the tool
     // server holds no key and needs no sign in step.
-    expect(bytes).toContain(`http_headers_helper = "${[sidecar.link, ...helperArgs, "--format", "http-headers"].join(" ")}"`);
+    expect(bytes).toContain(`http_headers_helper = ${headersHelperLine(sidecar.link)}`);
     expect(bytes).toContain('default_tools_approval_mode = "approve"');
     expect(bytes).not.toContain("oauth");
     expect(bytes).not.toContain("bearer_token_env_var");
@@ -424,11 +427,11 @@ describe("the Codex configuration Connect writes", () => {
     // A pass is read out of Connect's own helper. Naming another command, or
     // asking the helper for another agent's pass, points Codex at something
     // that is not the pass Connect issued.
-    expect(adapter.holdsConnect(written.replace(`command = "${sidecar.link}"`, 'command = "/usr/local/bin/theirs"'), surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(written.replace(`command = ${JSON.stringify(sidecar.link)}`, 'command = "/usr/local/bin/theirs"'), surface.modelOrigin)).toBe(false);
     expect(adapter.holdsConnect(written.replace('"--agent", "codex"', '"--agent", "claude-code"'), surface.modelOrigin)).toBe(false);
     // The tool pass is asked of Connect's own helper, for this agent, and
     // nowhere else.
-    expect(adapter.holdsConnect(written.replace(`http_headers_helper = "${sidecar.link}`, 'http_headers_helper = "/usr/local/bin/theirs'), surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(written.replace(`http_headers_helper = ${headersHelperLine(sidecar.link)}`, `http_headers_helper = ${headersHelperLine("/usr/local/bin/theirs")}`), surface.modelOrigin)).toBe(false);
     expect(adapter.holdsConnect(written.replace("--agent codex --generation", "--agent claude-code --generation"), surface.modelOrigin)).toBe(false);
   });
 
