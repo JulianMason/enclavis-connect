@@ -237,7 +237,9 @@ const kickstartUntilAnswering = async (timeout = 30_000): Promise<ConnectHealth>
 const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => {
   assertOwnedDataDirectory();
   const path = lifecycleLockPath();
-  const deadline = Date.now() + 5_000; let database: DatabaseSync | undefined;
+  // A holder's install can wait 30 seconds for the service to answer, so a waiter allows as long.
+  // The CLI and the desktop app bound the whole command at 30 seconds as well.
+  const deadline = Date.now() + 30_000; let database: DatabaseSync | undefined;
   while (Date.now() < deadline) {
     try { database = new DatabaseSync(path); chmodSync(path, 0o600); database.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); break; }
     catch (error) {
