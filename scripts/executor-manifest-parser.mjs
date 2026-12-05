@@ -6,7 +6,7 @@ const lineOf = (content, offset) => content.slice(0, offset).split("\n").length;
 const sourceRead = (checkout, path) => readFileSync(join(checkout, path), "utf8");
 const sourceDigest = (checkout, path) => createHash("sha256").update(readFileSync(join(checkout, path))).digest("hex");
 
-export const EXECUTOR_PRESET_FILES = [
+const EXECUTOR_PRESET_FILES = [
   ["openapi", "packages/plugins/openapi/src/sdk/presets.ts"],
   ["graphql", "packages/plugins/graphql/src/sdk/presets.ts"],
   ["mcp", "packages/plugins/mcp/src/sdk/presets.ts"],
@@ -14,7 +14,7 @@ export const EXECUTOR_PRESET_FILES = [
   ["microsoft_graph", "packages/plugins/openapi/src/providers/microsoft/presets.ts"],
 ];
 
-export const parsePresetRecords = (checkout) => {
+const parsePresetRecords = (checkout) => {
   const entries = [];
   for (const [category, path] of EXECUTOR_PRESET_FILES) {
     const content = sourceRead(checkout, path);

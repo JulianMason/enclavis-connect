@@ -92,9 +92,10 @@ export interface OutboundResponse {
 export interface OutboundRequest {
   readonly url: string;
   /** HTTP verbs needed by Connect's model, MCP and OpenAPI protocol adapters. */
-  readonly method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
+  readonly method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS" | "QUERY";
   readonly headers?: Readonly<Record<string, string>>;
-  readonly body?: string;
+  /** Bytes for a multipart body that carries a file; text otherwise. */
+  readonly body?: string | Buffer;
   /** The longest quiet time allowed. An answer still arriving resets it. */
   readonly timeoutMs: number;
   /**

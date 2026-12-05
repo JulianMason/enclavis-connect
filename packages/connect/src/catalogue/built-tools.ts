@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequestV1, BuiltToolProposalV1, BuiltToolStagedV1 } from "../contracts/built-tool-types.js";
-import type { ContractJsonObjectV1 } from "../contracts/types.js";
+import type { ContractJsonObjectV1, InvocationOutcomeV1, InvocationRequestV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { TRUST, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { builtToolRecipe, builtToolRows, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, isBuiltToolsConnection, listBuiltTools, needsOf, ownsKey, recordBuiltToolEvent, saveBuiltToolProposal, toolActions, toolNameOf, toolNeeds } from "../internal/persistence/built-tool-store.js";
@@ -16,6 +16,7 @@ import { builtToolSteps, changeFingerprint, STEP_RUN_MS, STOPPED_TEXT, usesSteps
 import { codeModeEgress, declaredHosts } from "./code-mode-egress.js";
 import { bundled, checkedFolder, checkedMessage, saveRequest } from "./built-tool-folder.js";
 import { eventRecorder } from "./tool-events.js";
+import { builtToolRuns } from "./built-tool-runs.js";
 import { toolData } from "../internal/persistence/built-tool-data.js";
 
 /** The caller's harness, Toolkit and removal check for sending through one connection; `reads` is false for a tool that changes something. */
@@ -153,12 +154,14 @@ export const sendsHeld = (database: DatabaseSync, connection: ToolConnectionRow,
  * step is saved, so a run Connect stopped goes on after it, and a change
  * that may have gone out is never sent again.
  */
-export const runBuiltTool = async ({ database, credentials, egress, gate, recheck, attachmentId, invocationId, recipe, input, budgetMs }: {
+export const runBuiltTool = async ({ database, credentials, egress, gate, recheck, invoke, attachmentId, invocationId, recipe, input, budgetMs }: {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly egress: CredentialEgress | undefined;
   readonly gate: HttpGate;
   readonly recheck?: (connection: ToolConnectionRow) => Promise<void>;
+  /** Starts a run of this tool as the harness would call it, for catalogue.runs. */
+  readonly invoke?: (request: InvocationRequestV1) => Promise<InvocationOutcomeV1>;
   readonly attachmentId: string;
   readonly invocationId: string;
   readonly recipe: string | undefined;
@@ -222,12 +225,14 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
     return http.fetch(target);
   };
   const agentId = findAttachedById(database, attachmentId)?.agentId;
+  const runCalls = builtToolRuns({ database, tool, attachmentId, invoke });
+  const runs = async (request: unknown): Promise<unknown> => { steps.notStopped(); return runCalls(request); };
   // Events wait for the run to finish; a failed run or a trial sends none.
   const events = eventRecorder(database, tool, invocationId, agentId);
   recordBuiltToolEvent(database, "ran", tool.name, tool.version, agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     const { runConductor } = await loadConductorRuntime();
-    const result = await runConductor({ code, input, timeoutMs, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call, emit: events.emit });
+    const result = await runConductor({ code, input, timeoutMs, maxOutputBytes: 256 * 1024, signal: steps.signal }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call, emit: events.emit, runs });
     if (result.status === "completed") { events.keep(); return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } }; }
     const message = result.status === "failed" ? result.message : "The tool stopped.";
     if (message.includes(STOPPED_TEXT)) return { outcome: "refused", message: steps.sent === 0 ? STOPPED_TEXT : `${STOPPED_TEXT} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` };

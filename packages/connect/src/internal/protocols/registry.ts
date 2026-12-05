@@ -29,6 +29,8 @@ export interface ToolInvocationContextV1 {
   readonly connectionId: string;
   readonly connectionGeneration: number;
   readonly deadlineAtMs?: number;
+  /** Reads an artifact the caller may already read, so a file is named rather than carried; absent when the caller may read none. */
+  readonly readArtifact?: (artifactId: string) => { readonly bytes: Buffer; readonly mediaType: string } | undefined;
 }
 
 export interface ProtocolAdapter {

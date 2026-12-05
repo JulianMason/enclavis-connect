@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
-const maximumSteps = 50;
+/* A run may take as many steps as it needs; what it keeps for them is bounded by size. Each step counts its key besides what it saved. */
+const maximumRunBytes = 64 * 1024 * 1024;
+const stepRowBytes = 256;
 const maximumStepBytes = 1024 * 1024;
 const standIn = /exsec2_[0-9a-f]{64}_/g;
 type StepRow = { readonly result_json: string | null; readonly sending: number; readonly attempts: number; readonly receipts_json: string };
@@ -13,7 +15,7 @@ const stepRow = (db: DatabaseSync, invocationId: string, name: string): StepRow 
 export const readStep = (db: DatabaseSync, invocationId: string, name: string): { readonly done: boolean; readonly value?: unknown; readonly attempts: number } => {
   const saved = stepRow(db, invocationId, name);
   if (saved?.result_json != null) return { done: true, value: JSON.parse(saved.result_json) as unknown, attempts: saved.attempts };
-  if (saved === undefined && (db.prepare("SELECT count(*) AS n FROM built_tool_steps WHERE invocation_id = ? AND name <> ''").get(invocationId) as { n: number }).n >= maximumSteps) throw new Error(`A run may have at most ${maximumSteps} steps.`);
+  if (saved === undefined && (db.prepare("SELECT coalesce(sum(? + length(CAST(name AS BLOB)) + coalesce(length(CAST(result_json AS BLOB)), 0) + length(CAST(receipts_json AS BLOB))), 0) AS n FROM built_tool_steps WHERE invocation_id = ?").get(stepRowBytes, invocationId) as { n: number }).n >= maximumRunBytes) throw new Error("A run may keep at most 64 MiB for its steps. Save only what the next steps need.");
   db.prepare("INSERT OR IGNORE INTO built_tool_steps (invocation_id, name, result_json, sending) VALUES (?, ?, NULL, 0)").run(invocationId, name);
   return { done: false, attempts: saved?.attempts ?? 0 };
 };

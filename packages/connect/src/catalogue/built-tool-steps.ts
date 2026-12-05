@@ -13,7 +13,13 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const refusal = (message: string): Error => Object.assign(new Error(message), { name: "ConnectRefusal" });
 const within = (value: unknown, fallback: number, maximum: number): number | undefined => value === undefined ? fallback : typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= maximum ? Math.floor(value) : undefined;
 
-export const wakeRun = (invocationId: string): void => { for (const wake of [...sleepers.get(invocationId) ?? []]) wake(); };
+/** Ends a run's program when the person stops it, even in a loop that never calls Connect. */
+const stoppers = new Map<string, AbortController>();
+
+export const wakeRun = (invocationId: string): void => {
+  stoppers.get(invocationId)?.abort(refusal(STOPPED_TEXT));
+  for (const wake of [...sleepers.get(invocationId) ?? []]) wake();
+};
 
 /** A built tool's longest run when it uses steps: a week of sleep and a day for the rest. */
 export const STEP_RUN_MS = maximumSleepMs + 24 * 60 * 60_000;
@@ -31,6 +37,9 @@ export const changeFingerprint = (method: string, url: string, body: unknown): s
 export const builtToolSteps = (database: DatabaseSync, invocationId: string) => {
   const tries = new Map<string, { readonly name: string; open: boolean; changes: number; wake?: () => void }>();
   let sent = 0;
+  const stopper = new AbortController();
+  stoppers.set(invocationId, stopper);
+  if (runStopped(database, invocationId)) stopper.abort(refusal(STOPPED_TEXT));
   const notStopped = (): void => { if (runStopped(database, invocationId)) throw refusal(STOPPED_TEXT); };
   const nap = (ms: number, onWake?: (wake: () => void) => void): Promise<void> => new Promise((resolve) => {
     const group = sleepers.get(invocationId) ?? new Set<() => void>();
@@ -54,6 +63,8 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
   const end = (token: string): void => { const held = tries.get(token); if (held !== undefined) { held.open = false; held.wake?.(); } };
   return {
     get sent(): number { return sent; },
+    /** Aborted when the person stops the run. */
+    signal: stopper.signal,
     /** True while some try of a step is still going; a change then must go through that step. */
     get open(): boolean { return [...tries.values()].some((held) => held.open); },
     step: async (request: unknown): Promise<unknown> => {
@@ -144,6 +155,6 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
     },
     checkTry: (token: unknown): void => { liveTry(token); notStopped(); },
     notStopped,
-    close: (): void => { for (const token of tries.keys()) end(token); wakeRun(invocationId); },
+    close: (): void => { if (stoppers.get(invocationId) === stopper) stoppers.delete(invocationId); for (const token of tries.keys()) end(token); wakeRun(invocationId); },
   };
 };

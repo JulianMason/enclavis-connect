@@ -605,7 +605,6 @@ export interface ParityOutcomeV1 {
 }
 export interface ParityOutcomeLedgerV1 {
   readonly schema: "ParityOutcomeLedgerV1";
-  readonly connect_commit: string;
   readonly sources: readonly { readonly repository: string; readonly commit: string; readonly license_digest: string }[];
   readonly outcomes: readonly ParityOutcomeV1[];
   readonly ledger_digest: string;

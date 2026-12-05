@@ -2,11 +2,16 @@ import { load } from "js-yaml";
 import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { loopbackHost } from "../agents/adapters/local-address.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { bodyMediaOf, encodeBody, multipartFiles, type BodyMedia } from "./openapi-body.js";
+import { fromSwagger2 } from "./openapi-swagger.js";
 import type { ProtocolAdapter } from "./registry.js";
 import { addressRefusal, listedServerRoute, onward, type Route, serverRefused, serverRoute } from "./server-route.js";
 
-const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options"]);
-type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
+// OpenAPI 3.2 adds query, for the QUERY method.
+const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options", "query"]);
+type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS" | "QUERY";
+type Location = "path" | "query" | "header" | "cookie" | "querystring";
+const locations = new Set<unknown>(["path", "query", "header", "cookie", "querystring"]);
 // Microsoft Graph's pinned OpenAPI v1.0 source is currently about 43 MiB and
 // declares 17,531 operations.  This remains bounded: a larger source is
 // rejected whole, never partially catalogued as if it were complete.
@@ -26,13 +31,16 @@ const parse = (text: string): Record<string, unknown> | undefined => {
   try { return record(load(text)); } catch { return undefined; }
 };
 const text = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : undefined;
-/** The first server a `servers` list names. A path or an operation may name its own. */
-const firstServer = (value: unknown): string | undefined => Array.isArray(value) ? text(record(value[0])?.url) : undefined;
+/** The servers a `servers` list names, first one first. A path or an operation may name its own. */
+const serversOf = (value: unknown): readonly string[] | undefined => {
+  const named = Array.isArray(value) ? value.map((entry) => text(record(entry)?.url)).filter((url): url is string => url !== undefined) : [];
+  return named.length === 0 ? undefined : named;
+};
 const maximumServers = 8;
 
 interface Parameter {
   readonly name: string;
-  readonly location: "path" | "query" | "header";
+  readonly location: Location;
   readonly required: boolean;
   readonly schema: Record<string, unknown>;
 }
@@ -42,12 +50,16 @@ interface Operation {
   readonly method: OpenApiMethod;
   readonly path: string;
   readonly server: string;
+  /** Other servers the description names for this operation. Connect calls the first one only. */
+  readonly others: readonly string[];
   readonly label: string;
   readonly description: string;
   readonly schema: string;
   readonly parameters: readonly Parameter[];
   readonly acceptsBody: boolean;
   readonly bodyRequired: boolean;
+  readonly bodyMedia: BodyMedia;
+  readonly files: readonly string[];
 }
 
 /** The immutable, secret-free delivery contract stored beside the catalogue row. */
@@ -60,6 +72,9 @@ interface OpenApiDeliveryRecipeV1 {
   readonly parameters: readonly Pick<Parameter, "name" | "location" | "required">[];
   readonly acceptsBody: boolean;
   readonly bodyRequired: boolean;
+  /** Absent for JSON, so a recipe an older build stored reads the same. */
+  readonly bodyMedia?: BodyMedia;
+  readonly files?: readonly string[];
 }
 
 /**
@@ -99,27 +114,27 @@ const localSchema = (document: Record<string, unknown>, value: unknown, depth = 
     if (!Object.hasOwn(context.defs, name) && !context.visiting.has(name)) { context.visiting.add(name); context.defs[name] = localSchema(document, schemas[name], depth + 1, context); context.visiting.delete(name); }
     return { $ref: `#/$defs/${name}` };
   }
-  return Object.fromEntries(Object.entries(object).map(([key, member]) => [key, key === "$ref" ? undefined : Array.isArray(member) ? member.map((item) => record(item) ? localSchema(document, item, depth + 1) : item) : record(member) ? localSchema(document, member, depth + 1) : member]).filter((entry): entry is [string, unknown] => entry[1] !== undefined));
-};
-const compactSchema = (document: Record<string, unknown>, value: unknown): Record<string, unknown> => {
-  const context: SchemaContext = { defs: {}, visiting: new Set() };
-  const schema = localSchema(document, value, 0, context);
-  return Object.keys(context.defs).length === 0 ? schema : { ...schema, $defs: context.defs };
+  return Object.fromEntries(Object.entries(object).map(([key, member]) => [key, key === "$ref" ? undefined : Array.isArray(member) ? member.map((item) => record(item) ? localSchema(document, item, depth + 1, context) : item) : record(member) ? localSchema(document, member, depth + 1, context) : member]).filter((entry): entry is [string, unknown] => entry[1] !== undefined));
 };
 
-const parameter = (document: Record<string, unknown>, value: unknown): Parameter | undefined => {
+/* An operation's parameters and body share one context, so every #/$defs/ reference finds its schema at the root of the input. */
+const parameter = (document: Record<string, unknown>, value: unknown, context: SchemaContext): Parameter | undefined => {
   const entry = localComponent(document, value, "parameters");
   const name = text(entry?.name);
   const location = text(entry?.in);
-  if (name === undefined || (location !== "path" && location !== "query" && location !== "header")) return undefined;
-  return { name, location, required: entry?.required === true || location === "path", schema: entry?.schema === undefined ? {} : compactSchema(document, entry.schema) };
+  if (name === undefined || !locations.has(location)) return undefined;
+  // A querystring parameter (OpenAPI 3.2) is the whole query, described by its content as an object of fields.
+  const schema = location === "querystring" ? record(Object.values(record(entry?.content) ?? {})[0])?.schema ?? { type: "object" } : entry?.schema;
+  return { name, location: location as Location, required: entry?.required === true || location === "path", schema: schema === undefined ? {} : localSchema(document, schema, 0, context) };
 };
 
-const requestBody = (document: Record<string, unknown>, value: unknown): { readonly accepts: boolean; readonly required: boolean; readonly schema: Record<string, unknown> } => {
+const requestBody = (document: Record<string, unknown>, value: unknown, context: SchemaContext): { readonly accepts: boolean; readonly required: boolean; readonly schema: Record<string, unknown>; readonly media: BodyMedia; readonly files: readonly string[] } => {
   const body = localComponent(document, value, "requestBodies");
-  const content = record(body?.content);
-  const json = record(content?.["application/json"]);
-  return json === undefined ? { accepts: false, required: false, schema: {} } : { accepts: true, required: body?.required === true, schema: json.schema === undefined ? {} : compactSchema(document, json.schema) };
+  const chosen = bodyMediaOf(record(body?.content));
+  if (chosen === undefined) return { accepts: false, required: false, schema: {}, media: "json", files: [] };
+  const schema = chosen.entry.schema === undefined ? {} : localSchema(document, chosen.entry.schema, 0, context);
+  const multipart = chosen.media === "multipart" ? multipartFiles(schema, context.defs) : { files: [], schema };
+  return { accepts: true, required: body?.required === true, schema: multipart.schema, media: chosen.media, files: multipart.files };
 };
 
 const recipeFor = (operation: Operation): string => JSON.stringify({
@@ -131,6 +146,8 @@ const recipeFor = (operation: Operation): string => JSON.stringify({
   parameters: operation.parameters.map(({ name, location, required }) => ({ name, location, required })),
   acceptsBody: operation.acceptsBody,
   bodyRequired: operation.bodyRequired,
+  ...(operation.bodyMedia === "json" ? {} : { bodyMedia: operation.bodyMedia }),
+  ...(operation.files.length === 0 ? {} : { files: operation.files }),
 } satisfies OpenApiDeliveryRecipeV1);
 
 const recipe = (value: string | undefined, operationKey: string): OpenApiDeliveryRecipeV1 | undefined => {
@@ -141,19 +158,22 @@ const recipe = (value: string | undefined, operationKey: string): OpenApiDeliver
   try { new URL(parsed.server); } catch { return undefined; }
   const parameters = parsed.parameters.map((entry) => {
     const item = record(entry);
-    if (typeof item?.name !== "string" || item.name.length === 0 || (item.location !== "path" && item.location !== "query" && item.location !== "header") || typeof item.required !== "boolean") return undefined;
-    return { name: item.name, location: item.location, required: item.required } as const;
+    if (typeof item?.name !== "string" || item.name.length === 0 || !locations.has(item.location) || typeof item.required !== "boolean") return undefined;
+    return { name: item.name, location: item.location as Location, required: item.required } as const;
   });
   if (parameters.some((entry) => entry === undefined)) return undefined;
-  return { schema: "OpenApiDeliveryRecipeV1", operationKey, method: String(parsed.method).toUpperCase() as OpenApiMethod, path: parsed.path, server: parsed.server, parameters: parameters as OpenApiDeliveryRecipeV1["parameters"], acceptsBody: parsed.acceptsBody, bodyRequired: parsed.bodyRequired };
+  const bodyMedia = parsed.bodyMedia ?? "json";
+  const files = parsed.files ?? [];
+  if ((bodyMedia !== "json" && bodyMedia !== "form" && bodyMedia !== "multipart") || !Array.isArray(files) || files.some((name) => typeof name !== "string")) return undefined;
+  return { schema: "OpenApiDeliveryRecipeV1", operationKey, method: String(parsed.method).toUpperCase() as OpenApiMethod, path: parsed.path, server: parsed.server, parameters: parameters as OpenApiDeliveryRecipeV1["parameters"], acceptsBody: parsed.acceptsBody, bodyRequired: parsed.bodyRequired, bodyMedia, files: files as string[] };
 };
 
 const read = (source: string, document: Record<string, unknown>): readonly Operation[] | undefined => {
   const version = text(document.openapi);
-  if (version === undefined || (!version.startsWith("3.0.") && !version.startsWith("3.1."))) return undefined;
+  if (version === undefined || !/^3\.[012]\./.test(version)) return undefined;
   const paths = record(document.paths);
   if (paths === undefined) return undefined;
-  const documentServer = firstServer(document.servers);
+  const documentServers = serversOf(document.servers);
   const resolved = new Map<string, string | undefined>();
   const serverAt = (named: string): string | undefined => {
     if (!resolved.has(named)) { try { resolved.set(named, new URL(named, source).toString().replace(/\/$/, "")); } catch { resolved.set(named, undefined); } }
@@ -164,25 +184,27 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
     const pathItem = record(item);
     if (pathItem === undefined || !path.startsWith("/")) return undefined;
     const pathParameters = Array.isArray(pathItem.parameters) ? pathItem.parameters : [];
-    const pathServer = firstServer(pathItem.servers) ?? documentServer;
+    const pathServers = serversOf(pathItem.servers) ?? documentServers;
     for (const [method, raw] of Object.entries(pathItem)) {
       if (!methods.has(method.toLowerCase())) continue;
       const operation = record(raw);
       if (operation === undefined) return undefined;
-      const named = firstServer(operation.servers) ?? pathServer;
-      const server = named === undefined ? undefined : serverAt(named);
+      const named = serversOf(operation.servers) ?? pathServers;
+      const server = named === undefined ? undefined : serverAt(named[0]!);
       if (server === undefined) return undefined;
+      const others = [...new Set((named ?? []).slice(1).map(serverAt).filter((url): url is string => url !== undefined && url !== server))];
       const key = text(operation.operationId) ?? `${method.toLowerCase()}:${path}`;
       if (!operationKeyPattern.test(key)) return undefined;
-      const parameters = [...pathParameters, ...(Array.isArray(operation.parameters) ? operation.parameters : [])].map((value) => parameter(document, value));
+      const context: SchemaContext = { defs: {}, visiting: new Set() };
+      const parameters = [...pathParameters, ...(Array.isArray(operation.parameters) ? operation.parameters : [])].map((value) => parameter(document, value, context));
       if (parameters.some((entry) => entry === undefined)) return undefined;
       const resolvedParameters = parameters as Parameter[];
-      const body = requestBody(document, operation.requestBody);
+      const body = requestBody(document, operation.requestBody, context);
       const properties: Record<string, unknown> = {};
       const required: string[] = [];
       for (const entry of resolvedParameters) { properties[entry.name] = entry.schema; if (entry.required) required.push(entry.name); }
       if (body.accepts) { properties.body = body.schema; if (body.required) required.push("body"); }
-      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server, label: text(operation.summary) ?? routeOperationLabel(key) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
+      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server, others, label: text(operation.summary) ?? routeOperationLabel(key) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false, ...(Object.keys(context.defs).length === 0 ? {} : { $defs: context.defs }) }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required, bodyMedia: body.media, files: body.files });
       if (operations.length > maximumOperations) return undefined;
     }
   }
@@ -210,6 +232,8 @@ const secureServer = async (server: string, source: string): Promise<string> => 
   } catch { return server; }
 };
 const maximumRedirects = 3;
+/* A cookie value carries no space, quote, comma, semicolon or backslash, so any of those, and any other text, is percent encoded. */
+const cookieText = (value: string): string => value.replace(/[^\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]/gu, (character) => encodeURIComponent(character));
 const keyOverPlainHttp = (origin: string): string => `Connect will not send your key to ${origin} over plain http. Ask the API's owner for its https address, then add the source again with it.`;
 
 const sourceDocument = async (source: string): Promise<Record<string, unknown> | undefined> => {
@@ -219,14 +243,32 @@ const sourceDocument = async (source: string): Promise<Record<string, unknown> |
   } catch { return undefined; }
 };
 
+/** The first reference to another file, which Connect never fetches. */
+const externalReference = (document: Record<string, unknown>): string | undefined => {
+  const pending: unknown[] = [document];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (Array.isArray(value)) { pending.push(...value); continue; }
+    const object = record(value);
+    if (object === undefined) continue;
+    if (typeof object.$ref === "string" && !object.$ref.startsWith("#")) return object.$ref;
+    pending.push(...Object.values(object));
+  }
+  return undefined;
+};
+const otherServers = (operation: Operation): string => operation.others.length === 0 ? "" : ` Connect calls ${operation.server}. Other servers this API names: ${operation.others.join(", ")}.`;
+
 export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
   discoverTools: async (source, secret) => {
-    const document = await sourceDocument(source);
-    if (document === undefined) return undefined;
+    const given = await sourceDocument(source);
+    if (given === undefined) return undefined;
+    const serverLabel = text(record(given.info)?.title) ?? "OpenAPI";
+    const protocolVersion = text(given.openapi) ?? text(given.swagger) ?? "";
+    const outside = externalReference(given);
+    if (outside !== undefined) return { serverLabel, protocolVersion, tools: [], refusal: `This API description points to ${outside.slice(0, 200)}, a part kept in another file. Connect reads only the one file you gave and never fetches others, so it did not add this source. Ask the API's owner for the description as one file.` };
+    const document = given.swagger === "2.0" ? fromSwagger2(given, source) : given;
     const operations = read(source, document);
     if (operations === undefined) return undefined;
-    const serverLabel = text(record(document.info)?.title) ?? "OpenAPI";
-    const protocolVersion = text(document.openapi) ?? "";
     const named = [...new Set(operations.map((operation) => operation.server))];
     if (named.length > maximumServers) return { serverLabel, protocolVersion, tools: [], refusal: `This API description names ${named.length} servers, and Connect reads at most ${maximumServers} for one source. Ask the API's owner for a description with fewer servers, or add each part as its own source.` };
     const secured = new Map(await Promise.all(named.map(async (server) => [server, await secureServer(server, source)] as const)));
@@ -237,9 +279,13 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     // A key for a server that only speaks plain http could never be sent.
     const plain = [...secured.values()].find((server) => secret !== undefined && !mayCarryCredential(server));
     if (plain !== undefined) return { serverLabel, protocolVersion, tools: [], refusal: keyOverPlainHttp(new URL(plain).origin) };
-    return { serverLabel, protocolVersion, tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor({ ...operation, server: secured.get(operation.server)! }) })) };
+    return { serverLabel, protocolVersion, tools: operations.map((found) => {
+      const operation = { ...found, server: secured.get(found.server)! };
+      const servers = otherServers(operation);
+      return { operationKey: operation.key, label: operation.label.slice(0, 128), description: `${operation.description.slice(0, 2048 - servers.length)}${servers}`.trim(), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) };
+    }) };
   },
-  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This OpenAPI catalogue entry has no valid durable delivery recipe; reconnect the source." };
     let sourceOrigin: string;
@@ -271,6 +317,14 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
         if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires query field ${parameter.name}.` };
         if (value !== undefined) target.searchParams.set(parameter.name, String(value));
       }
+      for (const parameter of operation.parameters.filter((entry) => entry.location === "querystring")) {
+        const value = input[parameter.name];
+        if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires query field ${parameter.name}.` };
+        if (value === undefined) continue;
+        const fields = record(value);
+        if (fields === undefined) return { outcome: "refused", message: `The OpenAPI operation takes ${parameter.name} as an object of query fields.` };
+        target.search = new URLSearchParams(Object.entries(fields).map(([name, field]) => [name, typeof field === "string" ? field : JSON.stringify(field)])).toString();
+      }
     } catch { return { outcome: "refused", message: "The OpenAPI operation could not form a safe request URL." }; }
     try {
       const headers: Record<string, string> = { accept: "application/json, text/plain;q=0.9, */*;q=0.1", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) };
@@ -279,9 +333,19 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
         if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires header field ${parameter.name}.` };
         if (value !== undefined) headers[parameter.name] = String(value);
       }
-      const body = operation.acceptsBody && input.body !== undefined ? JSON.stringify(input.body) : undefined;
-      if (operation.bodyRequired && body === undefined) return { outcome: "refused", message: "The OpenAPI operation requires a JSON body." };
-      if (body !== undefined) headers["content-type"] = "application/json";
+      const cookies: string[] = [];
+      for (const parameter of operation.parameters.filter((entry) => entry.location === "cookie")) {
+        const value = input[parameter.name];
+        if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires cookie field ${parameter.name}.` };
+        if (value !== undefined) cookies.push(`${cookieText(parameter.name)}=${cookieText(String(value))}`);
+      }
+      if (cookies.length > 0) headers.cookie = cookies.join("; ");
+      const media = operation.bodyMedia ?? "json";
+      const encoded = operation.acceptsBody && input.body !== undefined ? encodeBody(media, input.body, operation.files ?? [], context?.readArtifact) : undefined;
+      if (operation.bodyRequired && encoded === undefined) return { outcome: "refused", message: `The OpenAPI operation requires ${media === "json" ? "a JSON body" : "a body of form fields"}.` };
+      if (encoded !== undefined && "refused" in encoded) return { outcome: "refused", message: encoded.refused };
+      const body = encoded?.body;
+      if (encoded !== undefined) headers["content-type"] = encoded.type;
       const withoutCredential = Object.fromEntries(Object.entries(headers).filter(([name]) => name !== "authorization"));
       const budget = Math.max(1, Math.min(60_000, budgetMs ?? 60_000));
       // A read may follow a redirect a few hops, over https only. The key goes
