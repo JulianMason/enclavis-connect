@@ -23,6 +23,7 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { writeFakeBinary } from "../support/fake-binary.js";
+import { shellArg } from "../../packages/connect/src/internal/agents/attachment-credentials.js";
 import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
 /**
@@ -78,7 +79,8 @@ const ownerKey = "sk-owner-key-2b71ff";
 const toolKey = "mcp-owner-key-8c04";
 const generation = 1;
 const helperArgs = ["credential-helper", "--agent", "claude-code", "--generation", String(generation), "--socket", sidecar.socket];
-const helperCommand = [sidecar.link, ...helperArgs].join(" ");
+// Shell words, so on Windows the path is quoted.
+const helperCommand = [sidecar.link, ...helperArgs].map(shellArg).join(" ");
 const headersHelper = `${helperCommand} --format http-headers`;
 
 const temporary = (name: string): string => {
