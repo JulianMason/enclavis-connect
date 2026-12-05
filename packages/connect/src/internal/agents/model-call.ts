@@ -433,7 +433,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                   ? "authority_changed_before_send"
                   : error.kind === "credential_unavailable" || error.kind === "subscription_unavailable"
                     ? "credential_unavailable_before_send"
-                    : error.kind === "unsupported_model_dialect" ? "unsupported_dialect_before_send" : "unsafe_endpoint_before_send",
+                    : error.kind === "unsupported_model_dialect" ? "unsupported_dialect_before_send"
+                      : error.kind === "connection_busy" ? "connection_busy_before_send" : "unsafe_endpoint_before_send",
                 message: error.plain,
               };
             }

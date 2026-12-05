@@ -5,7 +5,7 @@ import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
-import { connectionRuleHeaders, ruledBody } from "../upstream/model-connection-rules.js";
+import { connectionRuleHeaders, ruledBody, ruledFailure } from "../upstream/model-connection-rules.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
@@ -182,6 +182,10 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     let upstreamStatus = 0;
     let outboundStarted: OutboundDispatchState = "not_sent";
     let answer;
+    // With error rules, an answer that is not a stream is read whole before its status reaches the agent.
+    const readsWhole = connection.rules?.errors !== undefined;
+    let held: { readonly status: number; readonly type: string; readonly requestId: string | undefined } | undefined;
+    const heldChunks: Buffer[] = [];
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
     // on a clock of its own for as long as the call is out, and a call whose
@@ -242,7 +246,11 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             // Connect-owned body. Their MIME is not part of the successful
             // model contract, so it must not decide whether their body is
             // passed through or cause the honest upstream status to be lost.
-            if (status < 200 || status > 299) { relay.head(status, "application/json", requestId); return; }
+            if (status < 200 || status > 299) {
+              if (readsWhole) held = { status, type: "application/json", requestId };
+              else relay.head(status, "application/json", requestId);
+              return;
+            }
             const type = allowedContentType(upstream["content-type"])
               ?? (upstream["content-type"] === undefined && connection.subscriptionProfile === "codex_subscription" && call.path === "/responses"
                 ? "text/event-stream"
@@ -269,6 +277,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             // arrived. An agent given a broken connection here simply asks
             // again, and again, and never gets an answer at all.
             streamed = type.startsWith("text/event-stream");
+            if (readsWhole && !streamed) { held = { status, type, requestId }; return; }
             relay.head(status, type, requestId);
           },
           chunk: (bytes) => {
@@ -279,6 +288,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             // minutes later.
             if (!principal.isCurrent() || (principal.kind === "grant" && grants.remainingMs(token) <= 0)) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
+            if (held !== undefined) { if (held.status >= 200 && held.status <= 299) heldChunks.push(bytes); return true; }
             return relay === undefined ? true : relay.chunk(bytes);
           },
           drain: relay?.drain,
@@ -304,7 +314,14 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     }
     if (relay === undefined) {
       if (carriesSecret(answer.body, secret)) throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect withheld it.", "upstream_unsafe");
-      return answer;
+      const ruled = ruledFailure(connection.rules, answer.status, answer.body);
+      return ruled === undefined ? answer : { ...answer, status: 429, body: ruled };
+    }
+    if (held !== undefined) {
+      const ruled = ruledFailure(connection.rules, held.status, held.status >= 200 && held.status <= 299 ? Buffer.concat(heldChunks).toString("utf8") : answer.body);
+      if (ruled !== undefined) { relay.head(429, "application/json", held.requestId); return { ...answer, status: 429, body: ruled }; }
+      relay.head(held.status, held.type, held.requestId);
+      for (const bytes of heldChunks) relay.chunk(bytes);
     }
     // A stream that stops early and closes tidily reads as a whole answer, so
     // the end has to be said, not merely reached.
@@ -312,8 +329,45 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     return answer;
   };
 
+  // The calls each connection with a concurrency rule has out, and those waiting their turn in arrival order.
+  const lanes = new Map<string, { out: number; readonly waiting: (() => void)[] }>();
+  /** Waits for a free place on the connection, and gives back how to free it. A place freed goes straight to the longest waiter. */
+  const turn = async (connection: ModelConnectionRow, stop: AbortSignal): Promise<() => void> => {
+    const rule = connection.rules?.concurrency;
+    if (rule === undefined) return () => {};
+    const key = `${connection.connectionId}\u0000${connection.generation}`;
+    const lane = lanes.get(key) ?? { out: 0, waiting: [] };
+    lanes.set(key, lane);
+    const free = (): void => {
+      const next = lane.waiting.shift();
+      if (next !== undefined) { next(); return; }
+      lane.out -= 1;
+      if (lane.out === 0) lanes.delete(key);
+    };
+    if (lane.out < rule.limit && lane.waiting.length === 0) { lane.out += 1; return free; }
+    await new Promise<void>((resolve, reject) => {
+      const go = (): void => { clearTimeout(timer); stop.removeEventListener("abort", quit); resolve(); };
+      const quit = (): void => {
+        const at = lane.waiting.indexOf(go);
+        if (at < 0) return;
+        lane.waiting.splice(at, 1);
+        clearTimeout(timer);
+        stop.removeEventListener("abort", quit);
+        reject(new EndpointRefusal(503, `${connection.label} already has ${rule.limit} call${rule.limit === 1 ? "" : "s"} out, the most you allowed, and none finished within ${rule.waitSeconds} second${rule.waitSeconds === 1 ? "" : "s"}.`, "connection_busy", "not_sent"));
+      };
+      const timer = setTimeout(quit, rule.waitSeconds * 1000);
+      stop.addEventListener("abort", quit, { once: true });
+      lane.waiting.push(go);
+    });
+    return free;
+  };
+
   /** A subscription whose token the provider refused renews it once and asks again; a refusal says nothing was done, so asking again is safe. */
   const forward = async (...args: Parameters<typeof forwardOnce>): ReturnType<typeof forwardOnce> => {
+    const free = await turn(args[0].connection, args[3].signal);
+    try { return await forwardRenewing(...args); } finally { free(); }
+  };
+  const forwardRenewing = async (...args: Parameters<typeof forwardOnce>): ReturnType<typeof forwardOnce> => {
     const answer = await forwardOnce(...args);
     const [{ connection }, , principal] = args;
     if (answer.status !== 401 && answer.status !== 403 || oauth === undefined || !isOAuthAccountLabel(connection.accountLabel) || connection.credentialLocator === undefined) return answer;

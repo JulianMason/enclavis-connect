@@ -2571,6 +2571,51 @@
                             }
                           }
                         }
+                      },
+                      "errors": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "match",
+                            "treatAs"
+                          ],
+                          "properties": {
+                            "statuses": {
+                              "type": "array",
+                              "items": {
+                                "type": "number"
+                              }
+                            },
+                            "match": {
+                              "type": "string"
+                            },
+                            "treatAs": {
+                              "enum": [
+                                "retry",
+                                "quota"
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "quotaFallbackModel": {
+                        "type": "string"
+                      },
+                      "concurrency": {
+                        "type": "object",
+                        "required": [
+                          "limit",
+                          "waitSeconds"
+                        ],
+                        "properties": {
+                          "limit": {
+                            "type": "number"
+                          },
+                          "waitSeconds": {
+                            "type": "number"
+                          }
+                        }
                       }
                     }
                   }

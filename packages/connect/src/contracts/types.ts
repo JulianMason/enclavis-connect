@@ -113,10 +113,19 @@ export type SavedClientCredentialsV1 = { readonly tokenEndpoint: string; readonl
  * whose upstream name matches one of `models` ("*" matches any run of characters): `default` sets a
  * field only when the body lacks it, `override` always sets it, `filter` removes it. Field names are
  * dotted paths from the top of the JSON body.
+ * `errors` reads an answer with one of `statuses` (any 2xx or 4xx when unnamed) whose body holds
+ * `match`, case aside, as a failure: "retry" holds the model and tries the route's next target,
+ * "quota" holds the whole connection as out of quota. `quotaFallbackModel` names a model on this
+ * connection that stands in for a route target whose model is held, and holds models one at a time.
+ * `concurrency` lets at most `limit` calls out at once; the rest wait their turn in arrival order
+ * for up to `waitSeconds`, then try the route's next target.
  */
 export interface ModelConnectionRulesV1 {
   readonly headers?: Readonly<Record<string, string | null>>;
   readonly payload?: readonly { readonly models: readonly string[]; readonly default?: Readonly<Record<string, unknown>>; readonly override?: Readonly<Record<string, unknown>>; readonly filter?: readonly string[] }[];
+  readonly errors?: readonly { readonly statuses?: readonly number[]; readonly match: string; readonly treatAs: "retry" | "quota" }[];
+  readonly quotaFallbackModel?: string;
+  readonly concurrency?: { readonly limit: number; readonly waitSeconds: number };
 }
 
 /** A connection's rules as a screen or plan sees them: header names, never their values. */

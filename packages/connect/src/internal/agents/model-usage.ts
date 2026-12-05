@@ -98,9 +98,10 @@ const providerRefusal = (connection: ModelConnectionRow, body: string): { readon
   };
 };
 
+/** A connection that names a cheaper model for running out of quota holds models one at a time, so that model is tried before the connection is left. */
 const limitsAccount = (connection: ModelConnectionRow, names: readonly (string | undefined)[]): boolean =>
-  connection.subscriptionProfile === "codex_subscription" || connection.subscriptionProfile === "claude_subscription"
-  || names.some((name) => name !== undefined && accountLimits.has(name));
+  connection.rules?.quotaFallbackModel === undefined && (connection.subscriptionProfile === "codex_subscription" || connection.subscriptionProfile === "claude_subscription"
+  || names.some((name) => name !== undefined && accountLimits.has(name)));
 
 const providerRequestId = (headers: Readonly<Record<string, string>>): string | undefined => {
   const value = headers["x-request-id"] ?? headers["request-id"];

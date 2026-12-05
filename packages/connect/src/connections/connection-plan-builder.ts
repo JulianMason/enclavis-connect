@@ -142,6 +142,9 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
       changes: [
         `change ${model.label} in place`,
         view === undefined ? "send its calls with no extra headers or body rules" : `send its calls with ${view.headerNames === undefined ? "no extra headers" : `the headers ${view.headerNames.join(", ")}`} and ${view.payload === undefined ? "no body rules" : `${view.payload.length} body ${view.payload.length === 1 ? "rule" : "rules"}`}`,
+        ...(view?.errors === undefined ? [] : [`read ${view.errors.length} kind${view.errors.length === 1 ? "" : "s"} of answer as a failure and try the next target`]),
+        ...(view?.quotaFallbackModel === undefined ? [] : [`use ${view.quotaFallbackModel} while a model on it is held for its limits`]),
+        ...(view?.concurrency === undefined ? [] : [`let ${view.concurrency.limit} call${view.concurrency.limit === 1 ? "" : "s"} out at once, and let the rest wait up to ${view.concurrency.waitSeconds} second${view.concurrency.waitSeconds === 1 ? "" : "s"} in turn`]),
         "your key, its address and the headers Connect sets stay as they are",
       ],
     };

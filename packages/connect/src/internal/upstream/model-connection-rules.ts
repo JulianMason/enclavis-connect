@@ -5,6 +5,9 @@ import type { ModelConnectionRulesV1, ModelConnectionRulesViewV1 } from "../../c
 
 type JsonObject = Record<string, unknown>;
 type PayloadRule = NonNullable<ModelConnectionRulesV1["payload"]>[number];
+type ErrorRule = NonNullable<ModelConnectionRulesV1["errors"]>[number];
+/** A rule reads success and client error answers; server errors and limits already move a call on. */
+const ruledStatus = (status: unknown): boolean => Number.isSafeInteger(status) && (status as number) >= 200 && (status as number) <= 499;
 
 const maximumRulesBytes = 65_536;
 const headerName = /^[!#$%&'*+.^_`|~0-9a-z-]{1,128}$/;
@@ -24,7 +27,7 @@ const goodFields = (fields: unknown): fields is JsonObject => isObject(fields) &
 
 /** The rules an edit asks for, checked, with a null header value standing for the saved one. Undefined when any part is refused. */
 export const checkedConnectionRules = (value: unknown, saved: ModelConnectionRulesV1 | undefined): ModelConnectionRulesV1 | undefined => {
-  if (!isObject(value) || Object.keys(value).some((key) => key !== "headers" && key !== "payload")) return undefined;
+  if (!isObject(value) || Object.keys(value).some((key) => !["headers", "payload", "errors", "quotaFallbackModel", "concurrency"].includes(key))) return undefined;
   let headers: Record<string, string> | undefined;
   if (value.headers !== undefined) {
     if (!isObject(value.headers)) return undefined;
@@ -51,7 +54,31 @@ export const checkedConnectionRules = (value: unknown, saved: ModelConnectionRul
       payload.push({ models: models as string[], ...(defaults === undefined ? {} : { default: defaults }), ...(override === undefined ? {} : { override }), ...(filter === undefined ? {} : { filter: filter as string[] }) });
     }
   }
-  const rules: ModelConnectionRulesV1 = { ...(headers === undefined || Object.keys(headers).length === 0 ? {} : { headers }), ...(payload === undefined || payload.length === 0 ? {} : { payload }) };
+  let errors: ErrorRule[] | undefined;
+  if (value.errors !== undefined) {
+    if (!Array.isArray(value.errors)) return undefined;
+    errors = [];
+    for (const rule of value.errors as unknown[]) {
+      if (!isObject(rule) || Object.keys(rule).some((key) => !["statuses", "match", "treatAs"].includes(key))) return undefined;
+      const { statuses, match, treatAs } = rule;
+      if (typeof match !== "string" || match.length === 0 || match.length > 512 || /[\u0000-\u001f\u007f]/.test(match) || treatAs !== "retry" && treatAs !== "quota") return undefined;
+      if (statuses !== undefined && (!Array.isArray(statuses) || statuses.length === 0 || new Set(statuses).size !== statuses.length || !statuses.every(ruledStatus))) return undefined;
+      errors.push({ match, treatAs, ...(statuses === undefined ? {} : { statuses: statuses as number[] }) });
+    }
+  }
+  const fallback = value.quotaFallbackModel;
+  if (fallback !== undefined && (typeof fallback !== "string" || fallback.length === 0 || fallback.length > 256 || /[\u0000-\u001f\u007f]/.test(fallback))) return undefined;
+  const concurrency = value.concurrency;
+  if (concurrency !== undefined && (!isObject(concurrency) || Object.keys(concurrency).some((key) => key !== "limit" && key !== "waitSeconds")
+    || !Number.isSafeInteger(concurrency.limit) || (concurrency.limit as number) < 1
+    || !Number.isSafeInteger(concurrency.waitSeconds) || (concurrency.waitSeconds as number) < 0 || (concurrency.waitSeconds as number) > 3600)) return undefined;
+  const rules: ModelConnectionRulesV1 = {
+    ...(headers === undefined || Object.keys(headers).length === 0 ? {} : { headers }),
+    ...(payload === undefined || payload.length === 0 ? {} : { payload }),
+    ...(errors === undefined || errors.length === 0 ? {} : { errors }),
+    ...(fallback === undefined ? {} : { quotaFallbackModel: fallback }),
+    ...(concurrency === undefined ? {} : { concurrency: { limit: concurrency.limit as number, waitSeconds: concurrency.waitSeconds as number } }),
+  };
   const size = Buffer.byteLength(JSON.stringify(rules));
   return Object.keys(rules).length === 0 || size > maximumRulesBytes ? undefined : rules;
 };
@@ -106,4 +133,20 @@ export const ruledBody = (rules: ModelConnectionRulesV1 | undefined, body: strin
     }
   }
   return changed ? JSON.stringify(parsed) : body;
+};
+
+/**
+ * The answer an owner's error rule turns an upstream answer into: a 429 in Connect's words, coded so
+ * the hold reads it as the rule says. Undefined when no rule matches. The first matching rule wins.
+ */
+export const ruledFailure = (rules: ModelConnectionRulesV1 | undefined, status: number, body: string): string | undefined => {
+  if (rules?.errors === undefined) return undefined;
+  const text = body.toLowerCase();
+  const rule = rules.errors.find((each) => (each.statuses?.includes(status) ?? (status >= 200 && status <= 299 || status >= 400 && status <= 499)) && text.includes(each.match.toLowerCase()));
+  if (rule === undefined) return undefined;
+  const code = rule.treatAs === "quota" ? "insufficient_quota" : "rate_limit_exceeded";
+  const message = rule.treatAs === "quota"
+    ? "The provider's answer matched your rule for running out of quota, so Connect holds this connection and tries the next one."
+    : "The provider's answer matched your rule for a failure worth trying again, so Connect holds this model and tries the next one.";
+  return JSON.stringify({ error: { type: code, code, message } });
 };
