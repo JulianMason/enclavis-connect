@@ -102,6 +102,9 @@ export const plannedTableNames = [
   "memory_backfill",
   "memory_backfill_sources",
   "model_holds",
+  "paired_devices",
+  "reach_identity",
+  "imported_sets",
 ] as const;
 
 const defaultDataDirectory = (): string =>

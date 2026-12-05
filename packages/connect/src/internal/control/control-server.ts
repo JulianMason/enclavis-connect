@@ -15,6 +15,7 @@ import type { Toolkits } from "../../toolkits/index.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
+import type { Reach } from "./reach-commands.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
 import { controlOpenApiDocument } from "./control-openapi.js";
@@ -111,6 +112,7 @@ export interface ControlServerParts {
   readonly channels?: ChannelDelivery;
   readonly herdr?: HerdrHost;
   readonly workspaces?: Workspaces;
+  readonly reach?: Reach;
   readonly productState?: ProductState;
   /**
    * The agents this daemon knows how to attach.
@@ -151,6 +153,7 @@ export const startControlServer = async ({
   channels,
   herdr,
   workspaces,
+  reach,
   productState,
   agentIds,
   credentials,
@@ -175,6 +178,7 @@ export const startControlServer = async ({
     channels,
     herdr,
     workspaces,
+    reach,
     productState,
     presentation: browser.presentation,
     database: database.database,

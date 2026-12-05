@@ -11,6 +11,7 @@ import { runCredentialsCommand } from "./credentials-command.js";
 import { runDocsCommand } from "./docs-command.js";
 import { runMcpCommand } from "./mcp-command.js";
 import { runResetCommand } from "./reset-command.js";
+import { runReachCommand } from "./reach-command.js";
 
 /** The owner command: the npm bin and the app's enclavis-connect both run this, with the words after the command name. */
 export const runOwnerCommand = async (args: readonly string[]): Promise<void> => {
@@ -21,9 +22,11 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp", "reset"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|reset [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|credentials prune [--apply]|reset [--apply]|relay|remote pair|remote run|remote token|devices|sets|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove]");
     process.exitCode = 2;
+  } else if (command === "relay" || command === "remote" || command === "devices" || command === "sets") {
+    process.exitCode = await runReachCommand(command, args.slice(1));
   } else if (command === "log") {
     try { process.exitCode = await runLogCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
   } else if (command === "reset") {

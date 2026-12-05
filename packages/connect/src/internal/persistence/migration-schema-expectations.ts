@@ -19,6 +19,7 @@ import { modelHoldsColumns } from "./migration-v110-model-holds.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
+import { importedSetsColumns, pairedDevicesColumns, reachIdentityColumns } from "./migration-v116-reach.js";
 import { webhookDeliveriesColumns, webhookRoutesColumns } from "./migration-v95-webhook-routes.js";
 import { invocationRequestsColumns } from "./migration-v97-invocation-requests.js";
 import { invocationAttemptsColumns, invocationAttemptsInsertTrigger, invocationAttemptsUpdateTrigger } from "./migration-v98-invocation-attempts.js";
@@ -286,6 +287,7 @@ const v109Expectation: SchemaExpectation = { ...v108Expectation, version: 109 };
 const v110Expectation: SchemaExpectation = { ...v109Expectation, version: 110, tables: [...v109Expectation.tables, { name: "model_holds", columns: [...modelHoldsColumns] }] };
 const v111Expectation: SchemaExpectation = { ...v110Expectation, version: 111, tables: v110Expectation.tables.map((table) => table.name === "tool_connections" ? { ...table, columns: [...table.columns, "server"] } : table) };
 const v112Expectation: SchemaExpectation = { ...v111Expectation, version: 112 };
+const v116Expectation: SchemaExpectation = { ...v112Expectation, version: 116, tables: [...v112Expectation.tables, { name: "paired_devices", columns: [...pairedDevicesColumns] }, { name: "reach_identity", columns: [...reachIdentityColumns] }, { name: "imported_sets", columns: [...importedSetsColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -594,6 +596,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v110Expectation,
   v111Expectation,
   v112Expectation,
+  v116Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

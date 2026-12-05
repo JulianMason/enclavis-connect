@@ -50,6 +50,12 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "built_tools.data_change commit": { schema: shape({ name: toolName, change: { enum: ["export", "clear"] } }), example: { name: "tool", change: "export" } },
   "workspaces.rename commit": { schema: shape({ workspaceId: text(), name: { type: "string", maxLength: 512 } }), example: { workspaceId: "workspace", name: "Work" } },
   "workspaces.remove commit": { schema: shape({ workspaceId: text() }), example: { workspaceId: "workspace" } },
+  "devices.rename commit": { schema: shape({ deviceId: text(64), name: text(80) }), example: { deviceId: "device", name: "Work laptop" } },
+  "devices.remove commit": { schema: shape({ deviceId: text(64) }), example: { deviceId: "device" } },
+  "devices.relay commit": { schema: shape({ url: { anyOf: [{ type: "string", pattern: "^wss://", maxLength: 2048 }, { type: "null" }] } }), example: { url: "wss://relay.example:8443" } },
+  "sets.export commit": { schema: shape({ name: text(120) }), example: { name: "Team tools" } },
+  "sets.preview query": { schema: shape({ bundle: { type: "object", description: "A signed ConnectSharedSetV1 bundle." } }), example: { bundle: { schema: "ConnectSharedSetV1" } } },
+  "sets.import commit": { schema: shape({ bundle: { type: "object" }, planDigest: digest, keys: { type: "object", description: "Your own key for each connection that needs one, by its ref.", additionalProperties: { type: "string" } } }, ["bundle", "planDigest"]), example: { bundle: { schema: "ConnectSharedSetV1" }, planDigest: a } },
 };
 
 /*

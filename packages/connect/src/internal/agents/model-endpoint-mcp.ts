@@ -12,6 +12,7 @@ import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
 import { showsApps } from "./mcp-app-screen.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
+import { isPairedDevice } from "../persistence/paired-device-store.js";
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { isWireArray, isWireObject, type WireObject } from "./wire-value.js";
@@ -181,7 +182,11 @@ export const createMcpDoor = ({ database, catalogue, artifacts, witness, observe
           if (watchedStagingCredential) markConnectionCheck(database, outcome.invocationId);
         },
         stream.elicit,
-        async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped),
+        async (outcome) => {
+          // A paired device is away from the Connect window, so it hears that its call waits there.
+          if (isPairedDevice(principal.agentId) && outcome.status === "continuation" && outcome.continuationKind === "approval" && outcome.authorityId !== "enclavis") stream.say("This call waits for your approval in Connect on your Mac.");
+          return await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped);
+        },
         mcpSessionOf(request.headers["mcp-session-id"]),
         // Code mode unless the person turned it off for this harness. An attach check keeps every tool, since it calls invoke
         // with the staged credential or with the pass the canary watches.

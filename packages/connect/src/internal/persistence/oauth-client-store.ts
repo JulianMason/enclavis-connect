@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { signedInAppAgentId, signedInAppClientId } from "../agents/external-mcp-client.js";
 import { trustAmount } from "../trust/trust-settings.js";
 import { makeHarnessToken, resolveHarnessToken, revokeHarnessToken } from "./harness-token-store.js";
+import { pairedDeviceName } from "./paired-device-store.js";
 
 /*
  * MCP apps that registered to sign in to Connect by themselves. A row is only
@@ -108,7 +109,8 @@ export const forgetSignedInApp = (database: DatabaseSync, clientId: string): voi
 export const lastSignIn = (database: DatabaseSync, agentId: string): string | undefined =>
   (database.prepare("SELECT t.created_at FROM oauth_clients o JOIN harness_tokens t ON t.token_id = o.access_token_id WHERE o.client_id = ? AND t.revoked_at IS NULL").get(signedInAppClientId(agentId) ?? "") as { created_at: string } | undefined)?.created_at;
 
+/** The plain name of a caller that is neither a harness nor Connect itself: an MCP app that signed in, or a paired device. */
 export const signedInAppName = (database: DatabaseSync, agentId: string): string | undefined => {
   const clientId = signedInAppClientId(agentId);
-  return clientId === undefined ? undefined : findOAuthClient(database, clientId)?.name;
+  return clientId === undefined ? pairedDeviceName(database, agentId) : findOAuthClient(database, clientId)?.name;
 };
