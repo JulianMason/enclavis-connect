@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { worktreeRootOf } from "../agents/memory-project.js";
 import { requestControl } from "../control/control-client.js";
 
-const usage = "Usage: enclavis-connect projects [list|add <name> [folder]|rename <project> <name>|remove <project>|only <skill|connection|built_tool> <item> <project>...|everywhere <skill|connection|built_tool> <item>|use <project> <connection>|unuse <project> <connection>]";
+const usage = "Usage: enclavis-connect projects [list|add <name> [folder]|rename <project> <name>|remove <project>|only <skill|connection|built_tool|model_connection|model_route> <item> <project>...|everywhere <skill|connection|built_tool|model_connection|model_route> <item>|use <project> <connection>|unuse <project> <connection>]";
 
 /** The words after `projects`, as one projects.read query or projects.change commit; undefined when they do not make one. */
 const asked = (words: readonly string[]): { readonly action: "projects.read" | "projects.change"; readonly input: object } | undefined => {

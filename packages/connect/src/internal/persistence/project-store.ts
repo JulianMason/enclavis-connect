@@ -11,7 +11,7 @@ import { isBuiltToolsConnection, toolNameOf } from "./built-tool-store.js";
  * pass Connect issued to `enclavis-connect run`; nothing a caller sends and no file in a
  * folder is read here. Project scope only narrows what the Toolkit and trust rules allow.
  */
-export type ProjectItemKind = "skill" | "connection" | "built_tool";
+export type ProjectItemKind = "skill" | "connection" | "built_tool" | "model_connection" | "model_route";
 export interface ProjectV1 { readonly projectId: string; readonly name: string; readonly folder: string }
 export class ProjectRefusal extends Error {}
 
@@ -129,9 +129,12 @@ export const readProjects = (db: DatabaseSync): object => {
     items.set(key, entry);
   }
   const labels = new Map((db.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label]));
+  const modelLabel = (kind: ProjectItemKind, id: string): string | undefined => kind === "model_connection" || kind === "model_route"
+    ? (db.prepare(kind === "model_connection" ? "SELECT label FROM model_connections WHERE connection_id = ? ORDER BY generation DESC LIMIT 1" : "SELECT label FROM model_route_generations WHERE route_id = ? ORDER BY generation DESC LIMIT 1").get(id) as { label: string } | undefined)?.label ?? "a removed model setting"
+    : undefined;
   const choices = db.prepare("SELECT project_id, connection_id FROM project_connection_choices").all() as { project_id: string; connection_id: string }[];
   return {
     projects: projects.map((project) => ({ name: project.name, folder: project.folder, uses: choices.filter((choice) => choice.project_id === project.projectId).map((choice) => ({ connectionId: choice.connection_id, label: labels.get(choice.connection_id) ?? "a removed connection" })) })),
-    onlyInProjects: [...items.values()].map((entry) => ({ ...entry, ...(entry.kind === "connection" ? { label: labels.get(entry.item) ?? "a removed connection" } : {}) })),
+    onlyInProjects: [...items.values()].map((entry) => { const label = entry.kind === "connection" ? labels.get(entry.item) ?? "a removed connection" : modelLabel(entry.kind, entry.item); return { ...entry, ...(label === undefined ? {} : { label }) }; }),
   };
 };

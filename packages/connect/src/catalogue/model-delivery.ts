@@ -15,6 +15,8 @@ export interface ModelDeliveryRequestV1 {
   readonly attachmentId: string;
   readonly attachmentGeneration: number;
   readonly affinityKey?: string;
+  /** Narrows which targets this call may use, such as the model connections available in the caller's project. */
+  readonly allowsTarget?: (target: ModelRouteTargetV1) => boolean;
   readonly transport: ModelPhysicalTransportV1;
 }
 
@@ -132,7 +134,7 @@ export interface ModelDeliveryOwnerV1 { readonly deliver: (request: ModelDeliver
 
 export const createModelDelivery = ({ database, artifacts, eligibility }: { readonly database: DatabaseSync; readonly artifacts?: ArtifactStore; readonly eligibility: ModelTargetEligibilityOwnerV1 }): ModelDeliveryOwnerV1 => {
   // A target is held when its connection is, or when the provider limits its one model there.
-  const isEligible = (target: ModelRouteTargetV1, at: string): boolean => {
+  const isEligibleAnywhere = (target: ModelRouteTargetV1, at: string): boolean => {
     const state = eligibility.read(target.connectionId, target.connectionGeneration, at, target.upstreamModelId);
     return state.status === "eligible" || state.status === "expired_fence";
   };
@@ -153,6 +155,8 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
   };
   return {
   deliver: async (request) => {
+    const allows = request.allowsTarget;
+    const isEligible = allows === undefined ? isEligibleAnywhere : (target: ModelRouteTargetV1, at: string): boolean => allows(target) && isEligibleAnywhere(target, at);
     const admission = admitModelInvocation(database, { identity: request.identity, modelId: request.modelId, routeId: request.routeId, routeGeneration: request.routeGeneration, attachmentGeneration: request.attachmentGeneration, affinityKey: request.affinityKey }, new Date().toISOString(), isEligible);
     if (admission.status === "replay") return admission.outcome;
     if (admission.status === "conflict") throw new ModelInvocationConflictError(admission.invocationId);

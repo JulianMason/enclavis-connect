@@ -4,12 +4,12 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { ProjectRefusal, addProject, chooseConnection, readProjects, removeProject, renameProject, scopeItem } from "../persistence/project-store.js";
 import type { CommandResponse } from "./connection-commands.js";
 
-/** One change to the person's projects, or to where one skill, connection or built tool is available. Only the person makes these. */
+/** One change to the person's projects, or to where one skill, connection, built tool, model connection or model route is available. Only the person makes these. */
 export type ProjectChangeV1 =
   | { readonly op: "add"; readonly name: string; readonly folder: string }
   | { readonly op: "rename"; readonly project: string; readonly name: string }
   | { readonly op: "remove"; readonly project: string }
-  | { readonly op: "scope"; readonly kind: "skill" | "connection" | "built_tool"; readonly item: string; readonly projects: readonly string[] | null }
+  | { readonly op: "scope"; readonly kind: "skill" | "connection" | "built_tool" | "model_connection" | "model_route"; readonly item: string; readonly projects: readonly string[] | null }
   | { readonly op: "choose"; readonly project: string; readonly connectionId: string; readonly clear?: boolean };
 
 const text = (value: WireValue | undefined, most: number): value is string => isWireText(value) && value.length > 0 && value.length <= most;
@@ -21,7 +21,7 @@ export const parseProjectChange = (value: WireValue | undefined): ProjectChangeV
   if (item.op === "add" && only(item, ["op", "name", "folder"]) && text(item.name, 128) && text(item.folder, 4096)) return { op: "add", name: item.name, folder: item.folder };
   if (item.op === "rename" && only(item, ["op", "project", "name"]) && text(item.project, 128) && text(item.name, 128)) return { op: "rename", project: item.project, name: item.name };
   if (item.op === "remove" && only(item, ["op", "project"]) && text(item.project, 128)) return { op: "remove", project: item.project };
-  if (item.op === "scope" && only(item, ["op", "kind", "item", "projects"]) && (item.kind === "skill" || item.kind === "connection" || item.kind === "built_tool") && text(item.item, 512)
+  if (item.op === "scope" && only(item, ["op", "kind", "item", "projects"]) && (item.kind === "skill" || item.kind === "connection" || item.kind === "built_tool" || item.kind === "model_connection" || item.kind === "model_route") && text(item.item, 512)
     && (item.projects === null || isWireArray(item.projects) && item.projects.length >= 1 && item.projects.length <= 256 && item.projects.every((name) => text(name, 128))))
     return { op: "scope", kind: item.kind, item: item.item, projects: item.projects === null ? null : item.projects as string[] };
   if (item.op === "choose" && only(item, ["op", "project", "connectionId", "clear"]) && text(item.project, 128) && text(item.connectionId, 128) && (item.clear === undefined || typeof item.clear === "boolean"))

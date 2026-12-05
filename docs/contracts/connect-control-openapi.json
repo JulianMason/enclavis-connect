@@ -1166,7 +1166,9 @@
                 "enum": [
                   "connection",
                   "skill",
-                  "built_tool"
+                  "built_tool",
+                  "model_connection",
+                  "model_route"
                 ]
               },
               "item": {
