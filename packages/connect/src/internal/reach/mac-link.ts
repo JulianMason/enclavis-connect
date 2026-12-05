@@ -14,7 +14,7 @@ import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { addPairedDevice, listPairedDevices, pairedDeviceByKey, removePairedDevice, renamePairedDevice, revokeClientKey, type PairedDevice } from "../persistence/paired-device-store.js";
 import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
-import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, routeOf, sealedLink, showCode, type SealedLink } from "./link.js";
+import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, routeKey, type RouteKey, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 
 const codeLifetimeMs = 5 * 60_000;
@@ -88,14 +88,14 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     return made;
   };
   const root = (): Promise<Buffer> => { rootKey ??= loadRoot().catch((error: unknown) => { rootKey = undefined; throw error; }); return rootKey; };
-  const keys = async (): Promise<{ readonly listenKey: string; readonly route: string; readonly link: KeyPair }> => {
+  const keys = async (): Promise<{ readonly listen: RouteKey; readonly route: string; readonly link: KeyPair }> => {
     const secret = await root();
-    const listenKey = derive(secret, "enclavis reach listen").toString("base64url");
-    return { listenKey, route: routeOf(listenKey), link: keyPairFrom(derive(secret, "enclavis reach link")) };
+    const listen = routeKey(derive(secret, "enclavis reach listen"));
+    return { listen, route: listen.route, link: keyPairFrom(derive(secret, "enclavis reach link")) };
   };
 
   /** Holds a listen socket on the relay, redialling with a growing wait, and hands each call to answer. */
-  const listen = (url: string, key: string, answer: (channel: string) => void): { readonly stop: () => void; listening: boolean } => {
+  const listen = (url: string, key: RouteKey, answer: (channel: string) => void): { readonly stop: () => void; listening: boolean } => {
     let socket: WebSocket | undefined;
     let timer: NodeJS.Timeout | undefined;
     let stopped = false;
@@ -107,7 +107,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     const again = (): void => { if (stopped) return; state.listening = false; timer = setTimeout(() => void open(), waitMs); waitMs = Math.min(lastBackoffMs, waitMs * 2); };
     const open = async (): Promise<void> => {
       try {
-        const opened = await openRelay(url, { type: "listen", key }, "listening");
+        const opened = await openRelay(url, { type: "listen", key: key.publicKey }, "listening", undefined, key.privateKey);
         if (stopped) { opened.socket.terminate(); return; }
         socket = opened.socket;
         state.listening = true;
@@ -229,8 +229,8 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     listener = undefined;
     const url = identity()?.relay_url ?? undefined;
     if (url === undefined || url === null || closed) return;
-    const { listenKey } = await keys();
-    listener = listen(url, listenKey, (channel) => void answerLink(url, channel));
+    const { listen: own } = await keys();
+    listener = listen(url, own, (channel) => void answerLink(url, channel));
   };
 
   const endPairing = (): void => { pairing?.stop(); pairing = undefined; };
@@ -278,13 +278,13 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (url === undefined || url === null) throw new Error("Set the relay this Mac listens on first.");
       endPairing();
       const code = newPairingCode();
-      const { listenKey, psk } = pairingKeys(code);
+      const { meet, psk } = pairingKeys(code);
       const until = Date.now() + codeLifetimeMs;
       let failures = 0;
       let lastTry = 0;
       let used = false;
       const expiry = setTimeout(endPairing, codeLifetimeMs);
-      const held = listen(url, listenKey, (channel) => {
+      const held = listen(url, meet, (channel) => {
         // A code is used once, tried at most once a second, and ends after three wrong tries.
         if (used || Date.now() - lastTry < oneTryEveryMs || Date.now() > until) return;
         lastTry = Date.now();

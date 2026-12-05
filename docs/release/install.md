@@ -93,6 +93,47 @@ Connect can run with no window: on a Linux server, or on a Mac the owner runs he
 
 The npm package installs on a Mac only, because it carries the Mac build of Connect.
 
+## Your own relay
+
+A relay lets paired devices and team members reach a Connect that opens no port. It passes sealed frames along. It holds no key that opens them and it stores nothing.
+
+- **Start it.** `enclavis-connect relay --port 8443` listens on 127.0.0.1 only.
+- **TLS.** Devices reach a relay only at a `wss://` address. Put a TLS proxy on the same host in front of the loopback port, for example Caddy with `relay.example.com { reverse_proxy 127.0.0.1:8443 }`. Or give the relay your own certificate: `enclavis-connect relay --host 0.0.0.0 --port 8443 --cert fullchain.pem --key privkey.pem`. The relay refuses an address other machines can reach without a certificate, before it binds.
+- **Health.** `GET /health` answers 200 with `{"status":"ok"}` once the relay listens. Any other plain request answers 404.
+- **Routes.** A route is the fingerprint of a key. A Connect claims its route by signing a fresh challenge from the relay, so no one else can listen on it, even after the relay restarts. A pairing code claims its own short lived route the same way.
+- **Bounds.** Each route has at most 64 links and 16 calls waiting for an answer. Its links share one rate of 4 MiB a second, with bursts to 8 MiB. Each frame is at most 66 KiB, and the relay holds at most 2048 sockets.
+
+A systemd unit for a relay behind a TLS proxy, at `/etc/systemd/system/enclavis-relay.service`:
+
+```ini
+[Unit]
+Description=Enclavis Connect relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/enclavis-connect relay --port 8443
+Restart=on-failure
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+For TLS in the relay itself, hand the certificate to the service and point the relay at it:
+
+```ini
+LoadCredential=cert:/etc/letsencrypt/live/relay.example.com/fullchain.pem
+LoadCredential=key:/etc/letsencrypt/live/relay.example.com/privkey.pem
+ExecStart=/usr/local/bin/enclavis-connect relay --host 0.0.0.0 --port 8443 --cert ${CREDENTIALS_DIRECTORY}/cert --key ${CREDENTIALS_DIRECTORY}/key
+```
+
+Then run `systemctl daemon-reload` and `systemctl enable --now enclavis-relay`. Check it with `curl -fsS https://relay.example.com/health`, or `curl -fsS http://127.0.0.1:8443/health` on the host when a proxy is in front.
+
 ## CLI tarball
 
 The npm package is not published yet. The release build produces a local tarball. On a Mac with Apple silicon and Node 24.19.x, install it from a repo checkout after `pnpm run release:preview`:

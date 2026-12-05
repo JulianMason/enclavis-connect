@@ -8,7 +8,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { approvalSigned, CHUNK, deviceApproveKey, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, routeOf, sealedLink, type SealedLink } from "./link.js";
+import { approvalSigned, CHUNK, deviceApproveKey, Frame, inbox, LINK_PROLOGUE, openRelay, PAIR_PROLOGUE, pairingKeys, readCode, RelayRefused, sealedLink, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, newKeyPair } from "./noise.js";
 
 interface PairedMac { readonly relay: string; readonly route: string; readonly macKey: string; readonly privateKey: string; readonly deviceId: string; readonly pass: string }
@@ -27,9 +27,9 @@ const lastBackoffMs = 15_000;
 export const pairDevice = async (dataDirectory: string, relay: string, typed: string, name = hostname()): Promise<void> => {
   const code = readCode(typed);
   if (code === undefined) throw new Error("That is not a pairing code. It has 20 letters and digits.");
-  const { listenKey, psk } = pairingKeys(code);
+  const { meet, psk } = pairingKeys(code);
   let opened: Awaited<ReturnType<typeof openRelay>>;
-  try { opened = await openRelay(relay, { type: "dial", route: routeOf(listenKey) }, "connected"); }
+  try { opened = await openRelay(relay, { type: "dial", route: meet.route }, "connected"); }
   catch (error) { throw new Error(error instanceof RelayRefused ? "No Mac is waiting with that code. Check the code, or ask for a new one in Connect on your Mac." : "The relay could not be reached."); }
   const { socket } = opened;
   const messages = inbox(socket);

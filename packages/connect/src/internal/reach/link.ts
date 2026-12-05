@@ -2,26 +2,35 @@
  * What both ends of a reach link share: reaching the relay, the pairing code, the keys
  * derived from it, and the frames that carry HTTP requests inside the sealed link.
  */
-import { createPrivateKey, createPublicKey, hkdfSync, type KeyObject, randomInt } from "node:crypto";
+import { createPrivateKey, createPublicKey, hkdfSync, type KeyObject, randomInt, sign } from "node:crypto";
 import WebSocket, { type RawData } from "ws";
 import type { CipherState } from "./noise.js";
 import { NoiseFailure } from "./noise.js";
-import { RELAY_MAXIMUM_FRAME } from "./relay.js";
+import { RELAY_MAXIMUM_FRAME, routeClaimSigned, routeOf } from "./relay.js";
 export { routeOf } from "./relay.js";
 
 export const LINK_PROLOGUE = "enclavis-connect-link-v1";
 export const PAIR_PROLOGUE = "enclavis-connect-pair-v1";
 export const derive = (secret: Buffer, info: string): Buffer => Buffer.from(hkdfSync("sha256", secret, Buffer.alloc(0), info, 32));
 
+/** An Ed25519 key from a 32 byte seed, and its public half as the 43 letter text the relay and team read. */
+const ed25519Private = Buffer.from("302e020100300506032b657004220420", "hex");
+const ed25519From = (seed: Buffer): { readonly privateKey: KeyObject; readonly publicKey: string } => {
+  const privateKey = createPrivateKey({ key: Buffer.concat([ed25519Private, seed]), format: "der", type: "pkcs8" });
+  return { privateKey, publicKey: String(createPublicKey(privateKey).export({ format: "jwk" }).x) };
+};
+/** A relay route is the fingerprint of the key that claims it, so only the holder of that key can listen there. */
+export type RouteKey = ReturnType<typeof ed25519From> & { readonly route: string };
+export const routeKey = (seed: Buffer): RouteKey => { const key = ed25519From(seed); return { ...key, route: routeOf(key.publicKey) }; };
+
 /*
  * A device's approval key: Ed25519, derived from the device's own link key, so only that device can
  * sign. The signature covers the call, its waiting step, the digest of the card the member read, and
  * the answer, so it fits no other approval and no other answer.
  */
-const ed25519Private = Buffer.from("302e020100300506032b657004220420", "hex");
 export const deviceApproveKey = (linkPrivateKey: Buffer): { readonly privateKey: KeyObject; readonly approveKey: string } => {
-  const privateKey = createPrivateKey({ key: Buffer.concat([ed25519Private, derive(linkPrivateKey, "enclavis device approve")]), format: "der", type: "pkcs8" });
-  return { privateKey, approveKey: String(createPublicKey(privateKey).export({ format: "jwk" }).x) };
+  const { privateKey, publicKey } = ed25519From(derive(linkPrivateKey, "enclavis device approve"));
+  return { privateKey, approveKey: publicKey };
 };
 export const approvalSigned = (invocationId: string, continuationId: string, decisionDigest: string, decision: string): Buffer =>
   Buffer.from(JSON.stringify(["enclavis device approval v1", invocationId, continuationId, decisionDigest, decision]));
@@ -34,13 +43,13 @@ export const readCode = (typed: string): string | undefined => {
   const code = typed.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
   return /^[0-9A-HJKMNP-TV-Z]{20}$/.test(code) ? code : undefined;
 };
-/** The relay route the code meets at, and the secret the handshake mixes in. Neither is the code. */
-export const pairingKeys = (code: string) => ({ listenKey: derive(Buffer.from(code), "enclavis pairing rendezvous").toString("base64url"), psk: derive(Buffer.from(code), "enclavis pairing psk") });
+/** The relay route the code meets at, with its claim key, and the secret the handshake mixes in. Neither is the code. */
+export const pairingKeys = (code: string) => ({ meet: routeKey(derive(Buffer.from(code), "enclavis pairing rendezvous")), psk: derive(Buffer.from(code), "enclavis pairing psk") });
 
 export class RelayRefused extends Error { constructor(readonly code: number) { super(`The relay closed the link (${code}).`); } }
 
-/** Opens a relay socket, says what it is for, and waits for the relay's first answer. */
-export const openRelay = async (url: string, first: Record<string, string>, expect: "listening" | "connected", waitMs = 15_000): Promise<{ readonly socket: WebSocket; readonly answer: Record<string, unknown> }> => {
+/** Opens a relay socket, says what it is for, signs the relay's challenge when it claims a route, and waits for the answer. */
+export const openRelay = async (url: string, first: Record<string, string>, expect: "listening" | "connected", waitMs = 15_000, claim?: KeyObject): Promise<{ readonly socket: WebSocket; readonly answer: Record<string, unknown> }> => {
   if (!url.startsWith("wss://")) throw new Error("The relay address must start with wss://.");
   const socket = new WebSocket(url, { maxPayload: RELAY_MAXIMUM_FRAME, perMessageDeflate: false, handshakeTimeout: waitMs });
   return await new Promise((resolve, reject) => {
@@ -48,16 +57,20 @@ export const openRelay = async (url: string, first: Record<string, string>, expe
     socket.once("open", () => socket.send(JSON.stringify(first)));
     socket.once("error", (error) => { clearTimeout(timer); reject(error); });
     socket.once("close", (code) => { clearTimeout(timer); reject(new RelayRefused(code)); });
-    socket.once("message", (data: RawData, binary: boolean) => {
-      clearTimeout(timer);
+    let signed = false;
+    const onMessage = (data: RawData, binary: boolean): void => {
       let answer: Record<string, unknown> = {};
       try { answer = binary ? {} : JSON.parse(String(data)) as Record<string, unknown>; } catch { /* checked below */ }
+      if (answer.type === "challenge" && claim !== undefined && !signed && typeof answer.nonce === "string") { signed = true; socket.send(JSON.stringify({ type: "claim", signature: sign(null, routeClaimSigned(answer.nonce), claim).toString("base64url") })); return; }
+      socket.off("message", onMessage);
+      clearTimeout(timer);
       if (answer.type !== expect) { socket.terminate(); reject(new RelayRefused(4400)); return; }
       socket.removeAllListeners("close");
       socket.removeAllListeners("error");
       socket.on("error", () => undefined);
       resolve({ socket, answer });
-    });
+    };
+    socket.on("message", onMessage);
   });
 };
 
