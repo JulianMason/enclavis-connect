@@ -287,11 +287,12 @@ try {
     cli(["service", "install"], service);
     await until("the service answering status", 60_000, () => cli(["status"], service, { allowFail: true }).status === 0);
     if (!existsSync(join(userRuntime, "enclavis-connect.sock"))) fail(`the service socket is not in ${userRuntime}`);
+    if (!existsSync(join(home, ".local", "state", "enclavis-connect", "connectd.log"))) fail("the service log is not in the XDG state folder");
     cli(["service", "stop"], service);
     await until("the service stopping", 30_000, () => cli(["status"], service, { allowFail: true }).status !== 0);
     cli(["service", "uninstall"], service);
     writeFileSync(join(logs, "journal.log"), spawnSync("journalctl", ["--user", "-u", "enclavis-connect.service", "--no-pager"], { env: service, encoding: "utf8" }).stdout ?? "");
-    console.log("the service installed, answered status in the user runtime folder, stopped and was removed");
+    console.log("the service installed, answered status in the user runtime folder, logged to the XDG state folder, stopped and was removed");
   }
 
   step("no log holds the stand in key");

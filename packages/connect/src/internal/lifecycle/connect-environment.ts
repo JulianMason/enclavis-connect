@@ -68,6 +68,11 @@ export const defaultSocketPath = (data: string): string => {
   return runtime === undefined ? join(data, "connectd.sock") : join(runtime, "enclavis-connect.sock");
 };
 
+/** Where the service writes connectd.log and connectd.error.log: the XDG state folder for the default Linux data folder, else the data folder. */
+export const serviceLogDirectory = (data: string): string => process.platform === "linux" && data === defaultDataDirectory()
+  ? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "enclavis-connect")
+  : data;
+
 /**
  * Each variable this process was given, by name and never by value, and whether it is
  * in use or a setting saved in Connect wins over it.

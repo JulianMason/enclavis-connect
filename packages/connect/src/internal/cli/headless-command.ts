@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { isSea } from "node:sea";
 import { promisify } from "node:util";
 import { controlCommandOperations, controlSocketPath, requestControl, type ControlCommandOperation } from "../control/control-client.js";
-import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { connectEnvironment, serviceLogDirectory } from "../lifecycle/connect-environment.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 
 const said = (error: unknown): string => {
@@ -55,7 +55,12 @@ const quoted = (value: string): string => {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/%/g, "%%")}"`;
 };
 /** The settings this command was given travel into the unit, except the telemetry headers, which carry a secret. */
-const carried = ["ENCLAVIS_CONNECT_HEADLESS", "ENCLAVIS_CONNECT_HARNESS_PORT", "ENCLAVIS_CONNECT_API_PORT", "ENCLAVIS_CONNECT_DATABASE", "OTEL_EXPORTER_OTLP_ENDPOINT"];
+const carried = ["ENCLAVIS_CONNECT_HEADLESS", "ENCLAVIS_CONNECT_HARNESS_PORT", "ENCLAVIS_CONNECT_API_PORT", "ENCLAVIS_CONNECT_DATABASE", "OTEL_EXPORTER_OTLP_ENDPOINT", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+const logFile = (name: string): string => {
+  const path = join(serviceLogDirectory(dataDirectory()), name);
+  if (/[\r\n]/.test(path)) throw new Error("A setting for the service has a line break.");
+  return path.replace(/%/g, "%%");
+};
 export const systemdUnit = (): string => {
   const start = isSea() ? [process.execPath] : [process.execPath, "--jitless", process.argv[1]!];
   // The data folder and socket this command uses, so the service listens where this command line looks.
@@ -63,6 +68,8 @@ export const systemdUnit = (): string => {
   return [
     "[Unit]", "Description=Enclavis Connect", "After=network-online.target", "",
     "[Service]", `ExecStart=${start.map(quoted).join(" ")}`, ...environment.map(([name, value]) => `Environment=${quoted(`${name}=${value}`)}`),
+    // The same two logs a Mac keeps, so recent errors and the log trim read them. systemd takes the rest of the line as the path.
+    `StandardOutput=append:${logFile("connectd.log")}`, `StandardError=append:${logFile("connectd.error.log")}`,
     "Restart=on-failure", "UMask=0077", "NoNewPrivileges=yes",
     // Seccomp settings work in a user service. The namespace ones (ProtectSystem, PrivateTmp, ProtectHome)
     // need unprivileged user namespaces, which many hosts turn off, so the service would not start there.
@@ -85,6 +92,8 @@ export const runSystemdService = async (verb: string): Promise<number> => {
     if (verb === "install") {
       if (!connectEnvironment.noMacDesktop()) { console.error("On a Mac with its window Connect runs as a launch agent: use enclavis-connect install."); return 1; }
       mkdirSync(join(unitPath(), ".."), { recursive: true, mode: 0o700 });
+      // systemd makes the log files but not their folder.
+      mkdirSync(serviceLogDirectory(dataDirectory()), { recursive: true, mode: 0o700 });
       writeFileSync(unitPath(), systemdUnit(), { mode: 0o600 });
       process.stdout.write(`The service is written at ${unitPath()}.\n`);
       await systemctl("daemon-reload");
