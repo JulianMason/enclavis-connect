@@ -3,6 +3,8 @@ import { getAsset, isSea } from "node:sea";
 import { createRequire } from "node:module";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { constants, PerformanceObserver } from "node:perf_hooks";
+import { getHeapStatistics } from "node:v8";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
@@ -63,7 +65,33 @@ const load = (): ConductorRuntime => {
   let loaded: Partial<ConductorRuntime>;
   try { loaded = createRequire(assetPath)(assetPath) as Partial<ConductorRuntime>; } catch { throw new Unavailable("start_failed"); }
   if (typeof loaded.runConductor !== "function") throw new Unavailable("start_failed");
-  return loaded as ConductorRuntime;
+  return { ...loaded, runConductor: withinMemory(loaded.runConductor) } as ConductorRuntime;
+};
+
+const SHORT_OF_MEMORY_TEXT = "Connect ran short of memory, so it stopped this program. Keep less in memory at once.";
+/*
+ * A program may make as many calls as it needs, so what bounds it is time,
+ * the person's Stop and memory. One that keeps memory could fill the daemon's
+ * heap and take every run down with it; a stepped run would then start again
+ * after the restart. When a full collection leaves more than 60% of the heap
+ * limit in use, every running program ends. Garbage does not count, since the
+ * check runs right after a full collection. The limit includes room kept for
+ * new objects, so V8 gives out sooner than the whole limit: measured under
+ * --jitless with a 704 MB limit, it failed at 491 MB and the guard ended the
+ * program at 421 MB.
+ */
+const withinMemory = (run: ConductorRuntime["runConductor"]): ConductorRuntime["runConductor"] => async (request, host) => {
+  const guard = new AbortController();
+  const observer = new PerformanceObserver((list) => {
+    const heap = getHeapStatistics();
+    if (list.getEntries().some((entry) => (entry as PerformanceEntry & { readonly detail?: { readonly kind?: number } }).detail?.kind === constants.NODE_PERFORMANCE_GC_MAJOR) && heap.used_heap_size > heap.heap_size_limit * 0.6) guard.abort(new Error(SHORT_OF_MEMORY_TEXT));
+  });
+  observer.observe({ entryTypes: ["gc"] });
+  try {
+    return await run({ ...request, signal: request.signal === undefined ? guard.signal : AbortSignal.any([request.signal, guard.signal]) }, host);
+  } finally {
+    observer.disconnect();
+  }
 };
 
 export const loadConductorRuntime = (): Promise<ConductorRuntime> => {
