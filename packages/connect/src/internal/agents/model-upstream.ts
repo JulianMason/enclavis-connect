@@ -10,6 +10,7 @@ import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js"
 import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { geminiNativeCall } from "./gemini-native.js";
+import { openAiOnlyPaths } from "./model-contract.js";
 import type { ModelSessionV1 } from "./model-session.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 import {
@@ -101,7 +102,8 @@ const upstreamUrl = (endpoint: string, path: string, search: string): string => 
 const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
 
 const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
-  geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
+  openAiOnlyPaths[path] !== undefined ? connection.wireProfile === "openai_compatible" && connection.subscriptionProfile === "generic_oauth"
+    : geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
     : connection.wireProfile === "gemini_api"
     ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
     : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
@@ -135,10 +137,13 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     relay?: Relay,
     wholeTerminal?: (body: string) => boolean,
     assertDispatchable?: () => void,
-  ): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
+  ): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string; media?: Buffer }> => {
     const connection = call.connection;
     if (!supportsConnectionDialect(connection, call.requestPath)) {
-      throw new EndpointRefusal(400, `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
+      const named = openAiOnlyPaths[call.requestPath];
+      throw new EndpointRefusal(400, named === undefined
+        ? `The connection ${connection.label} cannot take this kind of request, so Connect did not send it.`
+        : `The connection ${connection.label} does not serve ${named}. Only an OpenAI or OpenAI compatible connection with an API key does, so Connect did not send it.`, "unsupported_model_dialect", "not_sent");
     }
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the
@@ -204,7 +209,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
         ...(connection.outboundProxy === undefined ? {} : { proxy: connection.outboundProxy }),
         method: "POST",
         headers: {
-          "content-type": "application/json",
+          "content-type": call.form?.type ?? "application/json",
           accept: relay === undefined && wholeTerminal === undefined ? "application/json" : "text/event-stream",
           // The owner's rule headers, then the agent's own named headers, go
           // first, so nothing either sets can stand in place of the credential
@@ -236,7 +241,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
             }
             : {}),
         },
-        body: ruledBody(connection.rules, call.body, call.path),
+        body: call.form?.bytes ?? ruledBody(connection.rules, call.body, call.path),
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.
@@ -310,7 +315,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       const outbound: OutboundRequest = wholeTerminal === undefined ? outboundBase : { ...outboundBase, complete: wholeTerminal };
       assertDispatchable?.();
       outboundStarted = "possibly_sent";
-      if (trace !== undefined) trace.request = { method: outboundBase.method, url: outboundBase.url, headers: outboundBase.headers, body: outboundBase.body };
+      if (trace !== undefined) trace.request = { method: outboundBase.method, url: outboundBase.url, headers: outboundBase.headers, body: outboundBase.body.toString() };
       answer = await sendOutbound(outbound);
       if (trace !== undefined) Object.assign(trace, { status: answer.status, headers: answer.headers, body: answer.body });
       if (relay === undefined) noteProviderLimits(connection, answer.headers);

@@ -254,7 +254,7 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
           if (settled) return;
           let value = "";
           const ok = (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) <= 299;
-          const media = ok && incremental === undefined && /^(image|audio)\/[\w.+-]+$/.test((received["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()) ? Buffer.concat(chunks) : undefined;
+          const media = ok && incremental === undefined && /^((image|audio)\/[\w.+-]+|application\/octet-stream)$/.test((received["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()) ? Buffer.concat(chunks) : undefined;
           if (media === undefined && (incremental === undefined || !ok)) {
             try { value = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); }
             catch { fail(new Error("the answer was not valid text")); return; }

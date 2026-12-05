@@ -40,6 +40,9 @@ import { captureMemoryTurn } from "./memory-capture.js";
 import { memoryCallFor } from "./memory-mode.js";
 import { injectMemory, withoutMemoryOnRefusal } from "./memory-inject.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
+import { openAiOnlyPaths } from "./model-contract.js";
+import { allowedContentType } from "./egress-guard.js";
+import { modelFormFor, type ModelFormV1 } from "./model-form.js";
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
 export interface AdmittedModelCallV1 {
@@ -55,6 +58,7 @@ export interface AdmittedModelCallV1 {
   readonly geminiCall: GeminiNativeCallV1 | undefined;
   readonly asked: WireObject;
   readonly requestedModel: string;
+  readonly form?: ModelFormV1;
 }
 
 type ModelCallOptions = Pick<ModelEndpointOptions, "database" | "grants" | "modelDelivery" | "artifacts" | "witness"> & {
@@ -111,6 +115,10 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     if (model.startsWith("enclavis/")) {
       if (counted) {
         send(response, 400, failure("Hosted token counting is not available through this contract.", "unsupported_model_dialect"));
+        return;
+      }
+      if (admitted.form !== undefined) {
+        send(response, 400, failure("Hosted models do not take form uploads.", "unsupported_model_dialect"));
         return;
       }
       const idempotencyKeyHeader = request.headers["idempotency-key"];
@@ -191,7 +199,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId)
         ?? `grant:${principal.agentId ?? "local"}`;
     const session = modelSessionFor(request, asked, attachmentId);
-    const memory = memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
+    const memory = openAiOnlyPaths[path] !== undefined ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
     const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
     if (!counted) {
       let observedFailure: ModelConversionFailure | undefined;
@@ -218,7 +226,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             routeGeneration: route!.generation,
             modelId: model,
           }),
-          inputDigest: createHash("sha256").update(JSON.stringify(asked)).digest("hex"),
+          inputDigest: createHash("sha256").update(JSON.stringify(asked)).update(admitted.form?.bytes ?? "").digest("hex"),
           requestInline: null,
           policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }),
         },
@@ -318,6 +326,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 carried: { ...carriedFrom(request), ...openCodeSessionHeaders(targetConnection, session) },
                 anthropic: anthropicDialect(targetPath),
                 session,
+                ...(admitted.form === undefined ? {} : { form: await modelFormFor(admitted.form, upstreamModelId) }),
               };
           // Sent once more without the usage Connect added, and only when the
           // provider named that field in a refusal before any byte went out.
@@ -400,6 +409,13 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 ...answered,
                 noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body),
               };
+            }
+            // OpenAI's own endpoints answer as audio and text as well as JSON, so the answer is kept as it came, up to the answer bound.
+            if (openAiOnlyPaths[targetPath] !== undefined) {
+              output.emit(answer.media ?? Buffer.from(answer.body, "utf8"), () => true);
+              output.finishStream(answer.media !== undefined ? answer.headers["content-type"]!.split(";")[0]!.trim().toLowerCase() : allowedContentType(answer.headers["content-type"]) ?? "text/plain; charset=utf-8");
+              witness?.saw(token, "model", model);
+              return { outcome: "completed", completion: "stream", ...answered };
             }
             let value: WireObject | undefined;
             try { value = through.whole(answer.body); }

@@ -175,7 +175,8 @@ const usageFromBody = (body: string): ModelUsageV1 | undefined => {
     inspect(isWireObject(value.response) ? value.response : undefined);
     inspect(isWireObject(value.message) ? value.message : undefined);
   };
-  try { inspect(parseWireValue(JSON.parse(body))); } catch { /* SSE or an incomplete JSON body; inspect data records below. */ }
+  // A whole JSON answer is not a stream; read as one, an answer over the event bound would fail the call.
+  try { inspect(parseWireValue(JSON.parse(body))); return latest; } catch { /* SSE or an incomplete JSON body; inspect data records below. */ }
   const parser = createIncrementalModelEventParser((event) => { if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) inspect(parseWireValue(event.payload)); });
   parser.push(Buffer.from(body, "utf8"));
   parser.finish();

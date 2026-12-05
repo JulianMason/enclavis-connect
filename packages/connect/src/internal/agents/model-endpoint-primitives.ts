@@ -206,7 +206,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
 const bodyBudgetBytes = Math.floor(getHeapStatistics().heap_size_limit / 8);
 let heldBodyBytes = 0;
 
-const readBody = (request: IncomingMessage, response: ServerResponse, maximumBytes = 1024 * 1024): Promise<string> => new Promise((resolve, reject) => {
+const readBytes = (request: IncomingMessage, response: ServerResponse, maximumBytes = 1024 * 1024): Promise<Buffer> => new Promise((resolve, reject) => {
   const chunks: Buffer[] = [];
   let read = 0;
   let refused = false;
@@ -227,15 +227,19 @@ const readBody = (request: IncomingMessage, response: ServerResponse, maximumByt
   });
   request.on("end", () => {
     if (refused) return;
-    // Read once, at the end, and only if it is text. Decoding as it arrives
-    // would put a replacement character where a malformed byte was, and Connect
-    // would send the upstream a request the agent never wrote.
-    try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
-    catch { reject(new Error("the request was not valid text")); }
+    resolve(Buffer.concat(chunks));
     chunks.length = 0;
   });
   request.on("error", reject);
 });
+
+// Read once, at the end, and only if it is text. Decoding as it arrives
+// would put a replacement character where a malformed byte was, and Connect
+// would send the upstream a request the agent never wrote.
+const readBody = async (request: IncomingMessage, response: ServerResponse, maximumBytes?: number): Promise<string> => {
+  const bytes = await readBytes(request, response, maximumBytes);
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { throw new Error("the request was not valid text"); }
+};
 
 /** The wait a caller is told when the body budget is full. */
 const retryLater = (status: number): Readonly<Record<string, string>> => status === 503 ? { "retry-after": "1" } : {};
@@ -286,6 +290,10 @@ const relayedPaths: Readonly<Record<string, string>> = {
   "/messages/count_tokens": "/messages/count_tokens",
   "/v1/completions": "/completions",
   "/v1/images/generations": "/images/generations",
+  "/v1/images/edits": "/images/edits",
+  "/v1/embeddings": "/embeddings",
+  "/v1/audio/speech": "/audio/speech",
+  "/v1/audio/transcriptions": "/audio/transcriptions",
 };
 
 /** Counting or compacting context is not a model answer a canary may claim. */
@@ -301,6 +309,8 @@ interface UpstreamCallV1 {
   /** The query the agent wrote, carried whole or not at all. */
   readonly search: string;
   readonly body: string;
+  /** A form upload, sent in place of the body. */
+  readonly form?: { readonly type: string; readonly bytes: Buffer };
   /** The named headers of the agent's own request that go with it. */
   readonly carried: Readonly<Record<string, string>>;
   /** True when the owner's key goes as `x-api-key` rather than `Authorization`. */
@@ -365,6 +375,7 @@ export {
   spokeOn,
   bearer,
   readBody,
+  readBytes,
   retryLater,
   beforeDeadline,
   waitForRoom,

@@ -78,8 +78,17 @@ export const createIncrementalModelEventParser = (onEvent: (event: IncrementalMo
   };
 };
 
+/** OpenAI's own endpoints, which no other dialect has, named as a person reads them. They go as asked, and only to an OpenAI style key connection. */
+export const openAiOnlyPaths: Readonly<Record<string, string>> = {
+  "/v1/images/generations": "image generation",
+  "/v1/images/edits": "image edits",
+  "/v1/embeddings": "embeddings",
+  "/v1/audio/speech": "speech",
+  "/v1/audio/transcriptions": "transcription",
+};
+
 const dialectFor = (path: string): ModelDialectV1 | undefined =>
-  path === "/v1/chat/completions" || path === "/v1/completions" || path === "/v1/images/generations" ? "openai_chat"
+  path === "/v1/chat/completions" || path === "/v1/completions" || openAiOnlyPaths[path] !== undefined ? "openai_chat"
     : path === "/v1/responses" || path === "/v1/responses/compact" ? "openai_responses"
       : path === "/v1/messages" || path === "/v1/messages/count_tokens" ? "anthropic_messages" : undefined;
 

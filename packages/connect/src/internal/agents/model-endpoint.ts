@@ -19,11 +19,12 @@ import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, readBytes, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
 import { createMcpDoor } from "./model-endpoint-mcp.js";
 import { createModelCall } from "./model-call.js";
+import { readModelForm, type ModelFormV1 } from "./model-form.js";
 import { createUpstreamForward } from "./model-upstream.js";
 import { answerResponsesSocket } from "./model-endpoint-websocket.js";
 
@@ -167,13 +168,17 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const upstreamPath = relayedPaths[path] ?? (geminiCall === undefined ? undefined : path);
       if (upstreamPath !== undefined && request.method === "POST") {
         let asked: ReturnType<typeof parseWireObject>;
-        try { asked = parseWireObject(JSON.parse(await readBody(request, response, maximumRequestBytes))); }
-        catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind), retryLater(error.status)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
+        let form: ModelFormV1 | undefined;
+        const type = request.headers["content-type"] ?? "";
+        try {
+          if (/^multipart\/form-data\s*;/i.test(type) && (path === "/v1/audio/transcriptions" || path === "/v1/images/edits")) ({ asked, form } = await readModelForm(await readBytes(request, response, maximumRequestBytes), type) ?? {});
+          else asked = parseWireObject(JSON.parse(await readBody(request, response, maximumRequestBytes)));
+        } catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind), retryLater(error.status)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (geminiCall !== undefined) asked = { ...asked, model: geminiCall.model, stream: geminiCall.method === "streamGenerateContent" };
         const normalized = geminiCall === undefined ? normalizeModelRequest(path, asked) : { model: geminiCall.model };
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
-        await modelCall.answer({ request, response, principal, attachment, token, watchedStagingCredential, path, search: askedUrl.search, upstreamPath, geminiCall, asked, requestedModel: normalized.model });
+        await modelCall.answer({ request, response, principal, attachment, token, watchedStagingCredential, path, search: askedUrl.search, upstreamPath, geminiCall, asked, requestedModel: normalized.model, ...(form === undefined ? {} : { form }) });
         return;
       }
 
