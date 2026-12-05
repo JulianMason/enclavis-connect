@@ -17,7 +17,7 @@ const placeholderText = "Placeholder for the Rust check. The Desktop build write
 // artifacts/connectd-macos-x64 comes from package-headless.mjs --target darwin-x64.
 const sidecars = { "aarch64-apple-darwin": "connectd-macos-arm64", "x86_64-apple-darwin": "connectd-macos-x64" };
 
-export const stageDesktopInputs = (root, { stubMissing = false, target = "aarch64-apple-darwin" } = {}) => {
+export const stageDesktopInputs = (root, { stubMissing = false, target = process.arch === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin" } = {}) => {
   const tauri = join(root, "apps/desktop/src-tauri");
   const stage = (source, target, placeholder, mode) => {
     const destination = join(tauri, target);
