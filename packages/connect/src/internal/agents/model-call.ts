@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { DatabaseSync } from "node:sqlite";
 import { listCatalogueModels, listModelConnections, readModelTargetEligibility } from "../persistence/model-connection-store.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
-import { readDefaultModelRoute } from "../persistence/model-route-store.js";
+import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
-import { findLiveAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
+import type { AttachmentRow } from "../persistence/attachment-store.js";
 import { availableIn, projectLabel, projectRefusal } from "../persistence/project-store.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
 import { DialectRefusal, takesCacheMarks, type ModelConversionFailure } from "./opencode-responses-compat.js";
@@ -32,6 +33,7 @@ import {
   countsTokensOnly,
   type AuthenticatedPrincipal,
   type ModelEndpointOptions,
+  type RealtimeBridgeV1,
   type UpstreamCallV1,
 } from "./model-endpoint-primitives.js";
 import { providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody, withoutSecrets } from "./model-usage.js";
@@ -41,9 +43,36 @@ import { captureMemoryTurn } from "./memory-capture.js";
 import { memoryCallFor } from "./memory-mode.js";
 import { injectMemory, withoutMemoryOnRefusal } from "./memory-inject.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
-import { ownEndpoint } from "./model-contract.js";
+import { ownEndpoint, withUpstreamModel } from "./model-contract.js";
 import { allowedContentType } from "./egress-guard.js";
 import { modelFormFor, type ModelFormV1 } from "./model-form.js";
+import { callerOf, continuesOthers, madeOn, noteMadeStreamed, noteMadeWhole } from "./gemini-interactions.js";
+
+/**
+ * The answer to a call that names a model this caller cannot reach: the name it asked for, and the
+ * models it can use now, read the way a call is admitted (offered, not switched off, and in the
+ * caller's project), so an agent pinned to a retired model can pick one that works.
+ */
+export const unknownModelText = (database: DatabaseSync, asked: string, projectId: string | undefined): string => {
+  const shown = asked.replace(/[^\x20-\x7e]+/g, " ").trim().slice(0, 120) || "that name";
+  const names = [...new Set([...listCatalogueModels(database).map((row) => row.operationKey), ...listCurrentModelRoutes(database).map((route) => route.modelId)])].sort();
+  const usable = names.filter((name) => {
+    const route = modelRouteFor(database, name);
+    return typeof route === "object" && (route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId))
+      && route.targets.some((target) => availableIn(database, "model_connection", target.connectionId, projectId));
+  });
+  if (usable.length === 0) return `No connected model is named ${shown}, and no model is available to this harness now. The person can connect or turn on a model in Connect under Models.`;
+  // Bounded by length, not by a count: the list stops near 600 characters and says how many it left out.
+  let listed = "";
+  let shownCount = 0;
+  for (const name of usable) {
+    if (listed.length + name.length > 600) break;
+    listed += `${shownCount === 0 ? "" : ", "}${name}`;
+    shownCount += 1;
+  }
+  const rest = usable.length - shownCount;
+  return `No connected model is named ${shown}. Models you can use now: ${listed}${rest === 0 ? "" : ` and ${rest} more`}.`;
+};
 
 /** One model call the door has read and whose caller it knows, handed over to be run to a settled outcome. */
 export interface AdmittedModelCallV1 {
@@ -60,6 +89,8 @@ export interface AdmittedModelCallV1 {
   readonly asked: WireObject;
   readonly requestedModel: string;
   readonly form?: ModelFormV1;
+  /** The harness's Realtime websocket, waiting for the upstream's. */
+  readonly realtime?: RealtimeBridgeV1;
 }
 
 type ModelCallOptions = Pick<ModelEndpointOptions, "database" | "grants" | "modelDelivery" | "artifacts" | "witness"> & {
@@ -142,6 +173,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } finally { response.off("close", halt); }
       return;
     }
+    const projectId = principal.kind === "grant" ? principal.projectId : undefined;
     const way = modelRouteFor(database, model);
     const route = way === "off" ? undefined : way;
     // A count goes where a call by this name would go: an owner's named route first, then the catalogue.
@@ -163,17 +195,16 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       send(
         response,
         way === "off" ? 403 : 404,
-        way === "off" ? failure(modelSwitchedOffText, "model_disabled") : failure("No connected model of that name.", "unknown_model"),
+        way === "off" ? failure(modelSwitchedOffText, "model_disabled") : failure(unknownModelText(database, requestedModel, projectId), "unknown_model"),
       );
       return;
     }
-    if (model !== requestedModel) asked = { ...asked, model };
+    if (model !== requestedModel) asked = withUpstreamModel(path, asked, model) as WireObject;
     if (counted && connection === undefined) {
-      send(response, 404, failure("No connected model of that name.", "unknown_model"));
+      send(response, 404, failure(unknownModelText(database, requestedModel, projectId), "unknown_model"));
       return;
     }
     // A project only narrows: the owner's own route, and each model connection behind it, may be kept to named projects.
-    const projectId = principal.kind === "grant" ? principal.projectId : undefined;
     const here = (target: { readonly connectionId: string }): boolean => availableIn(database, "model_connection", target.connectionId, projectId);
     const routeHere = route === undefined || route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId);
     if (!routeHere || (counted ? !here(connection!) : !route!.targets.some(here))) {
@@ -203,10 +234,15 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const stop = new AbortController();
     const halt = (): void => { if (!response.writableEnded) stop.abort(); };
     response.once("close", halt);
-    const attachmentId = principal.kind === "attachment"
-      ? principal.attachmentId
-      : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId)
-        ?? `grant:${principal.agentId ?? "local"}`;
+    const attachmentId = callerOf(database, principal);
+    // An interaction continues only for the caller that made the one before, and on the connection that holds it.
+    const interacting = path === "/v1beta/interactions";
+    if (interacting && continuesOthers(database, principal, asked.previous_interaction_id)) {
+      send(response, 404, failure("No interaction with that id was made by this caller through Connect.", "not_found"));
+      response.off("close", halt);
+      return;
+    }
+    const pinned = interacting ? madeOn(database, principal, asked.previous_interaction_id) : undefined;
     const session = modelSessionFor(request, asked, attachmentId);
     const memory = ownEndpoint(path) !== undefined ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
     const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
@@ -246,7 +282,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         attachmentId,
         attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
         affinityKey: affinityKey ?? session.key,
-        allowsTarget: here,
+        allowsTarget: (target) => here(target) && (pinned === undefined || target.connectionId === pinned),
         transport: (lease, output) => withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
           observedFailure = undefined;
@@ -272,7 +308,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           const targetPath = native ? path : "/v1/chat/completions";
           const targetGeminiCall = native ? geminiCall : undefined;
           const targetGeminiAnswer = native ? geminiAnswer : geminiCall;
-          const outboundAsked = { ...(withMemory ? remembered! : targetAsked), model: upstreamModelId };
+          const outboundAsked = withUpstreamModel(targetPath, withMemory ? remembered! : targetAsked, upstreamModelId) as WireObject;
           const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
           const streaming = targetGeminiAnswer === undefined ? targetAsked.stream === true : targetGeminiAnswer.method === "streamGenerateContent";
           const plan = translationFor(targetConnection, targetPath, principal.agentId, targetGeminiCall !== undefined, targetGeminiAnswer !== undefined, outboundAsked);
@@ -338,6 +374,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 anthropic: anthropicDialect(targetPath),
                 session,
                 ...(admitted.form === undefined ? {} : { form: await modelFormFor(admitted.form, upstreamModelId) }),
+                ...(admitted.realtime === undefined ? {} : { socket: admitted.realtime }),
               };
           // Sent once more without the usage Connect added, and only when the
           // provider named that field in a refusal before any byte went out.
@@ -377,8 +414,9 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               let rewrite = through.rewriter();
               // Only the harness's own request decides this, so a retry or a connection known to refuse the field still hides usage the provider sends unasked; Catalogue still counts it.
               const hideUsage = through.asksStreamUsage && !harnessAsksUsage;
+              const watched = interacting ? noteMadeStreamed(database, principal, targetConnection.connectionId, targetConnection.generation, output) : output;
               const relay = (sent: UpstreamCallV1) =>
-                relayModelAnswer(forward, response, sent, token, principal, stop, rewrite, output, assertDispatchable, hideUsage);
+                relayModelAnswer(forward, response, sent, token, principal, stop, rewrite, watched, assertDispatchable, hideUsage);
               let relayed = await relay(call);
               const retry = relayed.outputStarted ? undefined : withoutStreamUsage(relayed.status, relayed.body);
               if (retry !== undefined) {
@@ -423,10 +461,13 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             // A provider's own endpoints answer as audio and text as well as JSON, so the answer is kept as it came, up to the answer bound.
             if (ownEndpoint(targetPath) !== undefined) {
+              if (interacting) noteMadeWhole(database, principal, targetConnection.connectionId, targetConnection.generation, answer.body);
               output.emit(answer.media ?? Buffer.from(answer.body, "utf8"), () => true);
               output.finishStream(answer.media !== undefined ? answer.headers["content-type"]!.split(";")[0]!.trim().toLowerCase() : allowedContentType(answer.headers["content-type"]) ?? "text/plain; charset=utf-8");
               witness?.saw(token, "model", model);
-              return { outcome: "completed", completion: "stream", ...answered };
+              // Speech is billed by the characters of its input text on some models, and answers as bare audio.
+              const spoken = targetPath === "/v1/audio/speech" && typeof targetAsked.input === "string" ? { inputCharacters: [...targetAsked.input].length } : undefined;
+              return { outcome: "completed", completion: "stream", ...answered, ...(spoken === undefined ? {} : { usage: { ...answered.usage, ...spoken } }) };
             }
             let value: WireObject | undefined;
             try { value = through.whole(answer.body); }

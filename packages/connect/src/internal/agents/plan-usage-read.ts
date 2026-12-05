@@ -28,13 +28,14 @@ export const createPlanUsageReader = ({ database, credentials, oauth, now = Date
       const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator }, ...proxyOf(row) });
       if (maintained.status === "unavailable") return;
     }
-    const { secret, accountId } = await readConnectionCredential(credentials, row);
+    const { secret, accountId } = await readConnectionCredential(credentials, row, read.signedIn === true);
     if (secret === undefined || ![read.url, read.account?.url ?? read.url].every(mayCarryCredential)) return;
     // The same headers the provider's own client sends on this read, and no others.
     const headers: Record<string, string> = { accept: "application/json", ...read.headers, authorization: `Bearer ${secret}` };
     if (read.signInAccount !== undefined && accountId !== undefined) headers[read.signInAccount] = accountId;
+    if (read.project === true && accountId === undefined) return;
     const get = async (url: string): Promise<string | undefined> => {
-      const answer = await sendOutbound({ url, method: "GET", headers, timeoutMs: 10_000, overallTimeoutMs: 20_000, maximumBytes: 256 * 1024, ...proxyOf(row) });
+      const answer = await sendOutbound({ url, ...(read.project === true ? { method: "POST", body: JSON.stringify({ project: accountId }) } : { method: "GET" }), headers, timeoutMs: 10_000, overallTimeoutMs: 20_000, maximumBytes: 256 * 1024, ...proxyOf(row) });
       return answer.status === 200 && !carriesSecret(answer.body, secret) ? answer.body : undefined;
     };
     if (read.account !== undefined) {

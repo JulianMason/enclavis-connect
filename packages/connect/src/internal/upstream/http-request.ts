@@ -3,6 +3,7 @@ import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
 import { isIP, type Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { performance } from "node:perf_hooks";
 import { TLSSocket } from "node:tls";
 import { upstreamMark } from "./call-trace.js";
@@ -158,6 +159,12 @@ export interface OutboundRequest {
   readonly quiet?: true;
   /** The connection's own proxy, or "direct" to skip the owner's. Unset follows the owner's proxy. */
   readonly proxy?: string;
+  /**
+   * Takes the socket when the upstream switches to a websocket. The call then
+   * answers 101 with the upstream's head, and its clocks stop: the socket's
+   * owner bounds it from there.
+   */
+  readonly upgrade?: (socket: Duplex, head: Buffer) => void;
 }
 
 /**
@@ -188,7 +195,7 @@ export const sendOutbound = (request: OutboundRequest): Promise<OutboundResponse
   });
 };
 
-const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress, quiet, proxy }: OutboundRequest): Promise<OutboundResponse> =>
+const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress, quiet, proxy, upgrade }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
@@ -379,6 +386,19 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
     setTimeout(() => { if (steps.phase !== "request_written" && steps.phase !== "response_head") abandon(coded("the address did not open a connection in time", "open_timeout")); }, Math.min(timeoutMs, openAttemptMs)).unref();
     request.on("error", fail);
     request.once("socket", steps.watch);
+    if (upgrade !== undefined) request.once("upgrade", (response, socket: Socket, head: Buffer) => {
+      if (settled) { socket.destroy(); return; }
+      settled = true;
+      clearTimeout(deadline);
+      clearTimeout(ceiling);
+      socket.setTimeout(0);
+      steps.noteSlow("answered");
+      traced?.({ status: 101 });
+      const received: Record<string, string> = {};
+      for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
+      resolve({ status: 101, headers: received, body: "" });
+      upgrade(socket, head);
+    });
     stop?.addEventListener("abort", () => { abandon(coded("the call was stopped", "stopped")); }, { once: true });
 
     try { request.end(body ?? undefined); } catch (error) { fail(error instanceof Error ? error : new Error("the outbound call failed")); }
