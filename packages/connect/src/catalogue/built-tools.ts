@@ -232,7 +232,7 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
   recordBuiltToolEvent(database, "ran", tool.name, tool.version, agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     const { runConductor } = await loadConductorRuntime();
-    const result = await runConductor({ code, input, timeoutMs, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call, emit: events.emit, runs });
+    const result = await runConductor({ code, input, timeoutMs, maxOutputBytes: 256 * 1024, signal: steps.signal }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call, emit: events.emit, runs });
     if (result.status === "completed") { events.keep(); return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } }; }
     const message = result.status === "failed" ? result.message : "The tool stopped.";
     if (message.includes(STOPPED_TEXT)) return { outcome: "refused", message: steps.sent === 0 ? STOPPED_TEXT : `${STOPPED_TEXT} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` };

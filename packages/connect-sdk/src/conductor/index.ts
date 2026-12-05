@@ -37,6 +37,8 @@ export type ConductorRequest = {
   readonly input?: unknown
   readonly timeoutMs?: number
   readonly maxOutputBytes?: number
+  /** Ends the program at once, even in a loop that calls nothing; the abort reason is the message it ends with. */
+  readonly signal?: AbortSignal
 }
 
 export type ConductorResult =
@@ -149,11 +151,11 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
     const plain = operations.filter((operation) => !stepOperations.has(operation) && host[operation] !== undefined).map((operation) => `${operation}: tools.catalogue.${operation}, `).join("")
     const catalogue = host.step === undefined && host.data === undefined && host.emit === undefined && host.runs === undefined ? "const catalogue = tools.catalogue;\n"
       : `${host.step === undefined ? "" : stepPrefix}const catalogue = { ${plain}${host.data === undefined ? "" : dataTools}${host.emit === undefined ? "" : emitTool}${host.runs === undefined ? "" : runTools}${host.step === undefined ? "" : "...stepTools"} };\n`
-    const result = await Effect.runPromise(runtime.execute(`${catalogue}${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`))
+    const result = await Effect.runPromise(runtime.execute(`${catalogue}${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`), { signal: request.signal })
     if (continuation !== undefined) return { status: "continuation", continuation }
     return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }
   } catch (error) {
     if (continuation !== undefined) return { status: "continuation", continuation }
-    return { status: "failed", message: errorMessage(error) }
+    return { status: "failed", message: errorMessage(request.signal?.aborted === true ? request.signal.reason : error) }
   }
 }
