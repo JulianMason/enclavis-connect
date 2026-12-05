@@ -38,7 +38,9 @@ const known = [["Google Chrome", "Google Chrome", "Google/Chrome"]] as const;
 const graceMs = 30_000;
 const programOf = (app: string): string | undefined => ["/Applications", join(homedir(), "Applications")]
   .map((folder) => join(folder, `${app}.app/Contents/MacOS/${app}`)).find((path) => existsSync(path));
-const installed = () => known.filter(([, app]) => programOf(app) !== undefined);
+// Browse ships for Linux too, but the Chrome extension route there needs root owned folders, so it is not offered yet.
+const installed = () => process.platform !== "darwin" || BROWSE_PIN.file === undefined ? [] : known.filter(([, app]) => programOf(app) !== undefined);
+const pin = () => { if (BROWSE_PIN.file === undefined) throw new Error("unsupported_platform"); return BROWSE_PIN.file; };
 const names = (): string[] => installed().map(([name]) => name);
 const userData = (folder: string) => join(homedir(), "Library/Application Support", folder);
 const label = "Browser";
@@ -52,7 +54,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
   const program = () => join(root(), "browse");
   const recordPath = () => join(root(), "setup.json");
   const env = () => ({ PATH: "/usr/bin:/bin", HOME: homedir(), OPENCODE_BROWSER_HOME: join(root(), "home"), OPENCODE_BROWSER_FILE_ROOTS: join(root(), "files"), OPENCODE_BROWSER_TOOLS: "plain", OPENCODE_BROWSER_AUTO_UPDATE: "off" });
-  const source = () => stdioSource({ command: program(), args: ["mcp"], sha256: BROWSE_PIN.binarySha256 });
+  const source = () => stdioSource({ command: program(), args: ["mcp"], sha256: pin().binarySha256 });
   let busy = false;
   let failure: Shown | undefined;
   let pair: Pairing | undefined;
@@ -87,7 +89,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
   const unavailable = (browsers: string[], browser: string | undefined, reason: string, cause: string, fix: string, state: BrowserStateV1 = "unavailable"): Shown => ({ schema: "BrowserSetupStatusV1", state, browsers, ...(browser === undefined ? {} : { browser }), problem: { reason, cause, fix } });
 
   const fetchProgram = async (): Promise<void> => {
-    if (await fileSha256(program()).catch(() => undefined) === BROWSE_PIN.binarySha256) return;
+    if (await fileSha256(program()).catch(() => undefined) === pin().binarySha256) return;
     await mkdir(root(), { recursive: true, mode: 0o700 });
     const archive = join(root(), "browse.tgz");
     const unpacked = join(root(), "unpacked");
@@ -95,7 +97,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     const file = createWriteStream(archive, { mode: 0o600 });
     let status = 0;
     try {
-      await sendOutbound({ url: BROWSE_PIN.url, method: "GET", timeoutMs: 30_000, overallTimeoutMs: 10 * 60_000, maximumBytes: 64 * 1024 ** 2, incremental: {
+      await sendOutbound({ url: pin().url, method: "GET", timeoutMs: 30_000, overallTimeoutMs: 10 * 60_000, maximumBytes: 64 * 1024 ** 2, incremental: {
         head: (code) => { status = code; },
         chunk: (bytes) => { if (status < 200 || status > 299) return true; sha.update(bytes); return file.write(bytes); },
         drain: async () => { await once(file, "drain"); },
@@ -103,11 +105,11 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     } finally { file.end(); await once(file, "close"); }
     try {
       if (status < 200 || status > 299) throw new Error("download_failed");
-      if (sha.digest("hex") !== BROWSE_PIN.sha256) throw new Error("checksum_mismatch");
+      if (sha.digest("hex") !== pin().sha256) throw new Error("checksum_mismatch");
       await mkdir(unpacked, { recursive: true });
       await promisify(execFile)("/usr/bin/tar", ["-xzf", archive, "-C", unpacked, BROWSE_PIN.binary]);
       const extracted = join(unpacked, BROWSE_PIN.binary);
-      if (await fileSha256(extracted) !== BROWSE_PIN.binarySha256) throw new Error("checksum_mismatch");
+      if (await fileSha256(extracted) !== pin().binarySha256) throw new Error("checksum_mismatch");
       await chmod(extracted, 0o755);
       await rename(extracted, program());
     } finally {
@@ -144,6 +146,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     if (busy) return { schema: "BrowserSetupStatusV1", state: "setting_up", browsers };
     const record = await readRecord();
     if (record === undefined && failure !== undefined) return failure;
+    if (record === undefined && (process.platform !== "darwin" || BROWSE_PIN.file === undefined)) return unavailable(browsers, undefined, "Browser needs a Mac for now", "Connect sets up Browser in Google Chrome on an Apple silicon Mac", "Use Browser from Connect on a Mac");
     if (record === undefined) return browsers.length === 0
       ? unavailable(browsers, undefined, "No browser to set up", "Connect sets up Browser in Google Chrome", "Install Google Chrome, then choose Set up")
       : { schema: "BrowserSetupStatusV1", state: "not_set_up", browsers };
@@ -151,7 +154,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     // Removed from its own sheet: undo what setup wrote.
     const held = await connection();
     if (held.known && held.id === undefined) { await teardown(record); return check(); }
-    if (await fileSha256(program()).catch(() => undefined) !== BROWSE_PIN.binarySha256) return unavailable(browsers, browser, "The browser program changed", "Its checksum does not match the pinned release", "Remove, then Set up again");
+    if (await fileSha256(program()).catch(() => undefined) !== pin().binarySha256) return unavailable(browsers, browser, "The browser program changed", "Its checksum does not match the pinned release", "Remove, then Set up again");
     if (!browsers.includes(browser)) return unavailable(browsers, browser, `${browser} is not on this Mac`, "Its app was moved or deleted", `Install ${browser} again`);
     const seen = await relay().catch(() => undefined);
     const state = seen?.pairingState;

@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { classifyOwnerSchema, latestSchemaVersion, migrateOwnerDatabase, verifyOwnerSchema } from "./migrations.js";
 import { assertLocalFilesystem } from "./local-filesystem.js";
+import { noteFault } from "../reports/report-faults.js";
 import { connectEnvironment, defaultDataDirectory } from "../lifecycle/connect-environment.js";
 
 export interface OwnerDatabase {
@@ -129,6 +130,9 @@ export const plannedTableNames = [
   "team_sso",
   "team_sso_identities",
   "team_sso_invites",
+  "reports",
+  "report_events",
+  "report_settings",
 ] as const;
 
 export const dataDirectory = (): string =>
@@ -212,6 +216,7 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
       if (foreignTablesBefore.length !== 0 && lineage === "c2") throw new Error(`connectd database contains tables outside the planned migration chain: ${foreignTablesBefore.join(", ")}`);
     } catch (error) {
       db.close();
+      noteFault("migration", "database", error, { reproduce: [`Start Connect on its own database at schema ${versionBefore} whose tables differ from the planned chain.`] });
       throw error;
     }
   }
@@ -221,6 +226,7 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
     migrateOwnerDatabase(db, Math.max(versionBefore, 1));
   } catch (error) {
     db.close();
+    noteFault("migration", "database", error, { reproduce: [`Start Connect on a database at schema ${versionBefore}.`] });
     throw error;
   }
   const version = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");

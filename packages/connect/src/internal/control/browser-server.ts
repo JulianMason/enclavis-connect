@@ -170,7 +170,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
     usage,
     ...(planLimits === undefined ? {} : { planLimits }),
     toolCalls,
-    lifecycle,
+    // Stop and remove drive the Mac launch agent. Elsewhere the owner uses enclavis-connect service.
+    lifecycle: process.platform === "darwin" ? lifecycle : undefined,
     enclavis,
     registrationsChanged,
     imports,

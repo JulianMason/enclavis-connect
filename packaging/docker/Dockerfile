@@ -1,8 +1,9 @@
 # Headless Enclavis Connect: the team server and the relay, from the verified Linux tarball.
 # Build after package-headless.mjs, with artifacts/headless as the context:
 #   docker build -f packaging/docker/Dockerfile --build-arg VERSION=<version> -t enclavis-connect:<version> artifacts/headless
-# The tarball is refused unless its SHA-256 matches SHA256SUMS. Pin the base image by digest before you publish.
-ARG BASE=debian:bookworm-slim
+# The tarball is refused unless its SHA-256 matches SHA256SUMS. The base is the debian:bookworm-slim
+# image index, pinned by digest (read from registry-1.docker.io on 2026-12-05). It covers amd64 and arm64.
+ARG BASE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 FROM ${BASE} AS unpack
 ARG VERSION
@@ -25,10 +26,11 @@ RUN apt-get update \
     && useradd --uid 10001 --user-group --home-dir /data --no-create-home --shell /usr/sbin/nologin connect \
     && install -d -o connect -g connect -m 0700 /data
 COPY --from=unpack /opt-enclavis-connect /opt/enclavis-connect
+# Connect refuses to own the home folder itself, so its data lives one folder down in the volume.
 ENV PATH=/opt/enclavis-connect/bin:$PATH \
     HOME=/data \
     ENCLAVIS_CONNECT_HEADLESS=on \
-    ENCLAVIS_CONNECT_DATA_DIR=/data
+    ENCLAVIS_CONNECT_DATA_DIR=/data/connect
 USER connect
 WORKDIR /data
 VOLUME ["/data"]

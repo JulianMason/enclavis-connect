@@ -64,6 +64,8 @@ const pluginPayload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", versio
 } });
 writeFileSync(pluginRuntime, pluginPayload);
 writeFileSync(pluginRuntimeManifestPath, `${JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(pluginPayload).digest("hex"), source: { tree_sha256: runtimeSourceDigest, package_count: runtimePackages.length } }, null, 2)}\n`);
+// The Mac sidecar below needs Mach-O and codesign. Elsewhere package-headless.mjs builds the daemon from these artifacts.
+if (process.platform !== "darwin") { console.log(`created the shared daemon artifacts in ${artifacts}; run package-headless.mjs --target ${process.platform}-${process.arch} for the daemon`); process.exit(0); }
 const blobRelative = join("artifacts", "connectd-sea-prep.blob");
 const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");

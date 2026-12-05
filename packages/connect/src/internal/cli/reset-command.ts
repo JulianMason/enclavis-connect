@@ -8,6 +8,7 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { databasePath, dataDirectory } from "../persistence/owner-database.js";
 import { readDatabase } from "../persistence/database-access.js";
+import { serviceCommand } from "../lifecycle/connect-environment.js";
 
 /**
  * What a reset moves aside: the database and the folders it points into.
@@ -35,7 +36,7 @@ const harnessLines = (): string => {
   } catch { return ""; }
 };
 
-/** Moves this Mac's Connect data into a dated backup folder. Connect must be stopped first. */
+/** Moves this computer's Connect data into a dated backup folder. Connect must be stopped first. */
 export const runResetCommand = (args: readonly string[]): number => {
   if (args.some((arg) => arg !== "--apply")) { console.error("Usage: enclavis-connect reset [--apply]"); return 2; }
   const data = dataDirectory();
@@ -50,7 +51,7 @@ export const runResetCommand = (args: readonly string[]): number => {
   }
   let lock: OwnerLock;
   try { lock = acquireOwnerLock(data); }
-  catch { console.error("Connect is running. Stop it with enclavis-connect stop, then run this again."); return 1; }
+  catch { console.error(`Connect is running. Stop it with ${serviceCommand("stop")}, then run this again.`); return 1; }
   try {
     const backup = join(data, "backups", new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, ""));
     mkdirSync(backup, { recursive: true, mode: 0o700 });

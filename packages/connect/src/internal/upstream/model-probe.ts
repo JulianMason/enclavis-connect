@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isWireArray, isWireObject, isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../contracts/types.js";
-import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
+import { modelAddressOf, OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import { antigravityModels } from "./antigravity.js";
 import { mayCarryCredential, sendOutbound } from "./http-request.js";
 
@@ -139,7 +139,7 @@ export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): Upstrea
       // Claude on Vertex has no Models API; its catalogue is the Anthropic publisher's Model Garden list, which is v1beta1 only.
       const vertexClaude = anthropicApi ? vertexClaudeAddress.exec(endpoint) ?? undefined : undefined;
       // Anthropic pages its list at 20 by default; one page of up to 1000 is the whole list.
-      const probeUrl = antigravity ? `${endpoint}/v1internal:fetchAvailableModels` : vertexClaude !== undefined ? `https://${vertexClaude[1]}/v1beta1/publishers/anthropic/models?pageSize=${maximumModels}` : vertex?.url ?? (vertexKey ? `${endpoint}/models?listAllVersions=true&pageSize=${maximumModels}` : subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
+      const probeUrl = antigravity ? `${endpoint}/v1internal:fetchAvailableModels` : vertexClaude !== undefined ? `https://${vertexClaude[1]}/v1beta1/publishers/anthropic/models?pageSize=${maximumModels}` : vertex?.url ?? (vertexKey ? `${endpoint}/models?listAllVersions=true&pageSize=${maximumModels}` : subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${modelAddressOf(endpoint, identity?.accountId)}/models`);
       // A key only travels where nothing in between can read it or answer in the
       // name of the upstream. Vertex has a documented catalogue route, so check
       // that exact derived destination rather than trusting the chat endpoint.

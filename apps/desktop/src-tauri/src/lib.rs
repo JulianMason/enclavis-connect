@@ -233,7 +233,7 @@ fn connect_workbench_open(app: &AppHandle, command: serde_json::Value) -> Result
         Ok(url.path().ok_or_else(|| "workbench_folder_selection_invalid".to_string())?.to_string())
     })??;
     #[cfg(not(target_os = "macos"))]
-    let folder = { let _ = app; return Err("unsupported_host".to_string()) };
+    let folder: String = { let _ = app; return Err("unsupported_host".to_string()) };
     let folder_body = serde_json::json!({ "folderPath": folder }).to_string();
     let issued = control_request_within(&control_post_request("/v1/control/workbench/folder", &folder_body)?, COMMAND_TIMEOUT)?;
     let handle = issued.get("folderHandle").and_then(serde_json::Value::as_str).ok_or_else(|| "workbench_folder_handle_missing".to_string())?;

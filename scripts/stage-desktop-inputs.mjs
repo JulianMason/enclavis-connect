@@ -13,11 +13,13 @@ import { pathToFileURL } from "node:url";
 const placeholderBinary = "#!/bin/sh\necho 'This is a placeholder. Run pnpm run package:daemon for the real connectd.' >&2\nexit 1\n";
 const placeholderText = "Placeholder for the Rust check. The Desktop build writes the real file.\n";
 
-// Each Mac target takes the sidecar built for it; universal joins the two.
-// artifacts/connectd-macos-x64 comes from package-headless.mjs --target darwin-x64.
-const sidecars = { "aarch64-apple-darwin": "connectd-macos-arm64", "x86_64-apple-darwin": "connectd-macos-x64" };
+// Each target takes the sidecar built for it; universal joins the two Mac ones.
+// artifacts/connectd-macos-x64 and connectd-linux-* come from package-headless.mjs --target.
+const macSidecars = { "aarch64-apple-darwin": "connectd-macos-arm64", "x86_64-apple-darwin": "connectd-macos-x64" };
+const sidecars = { ...macSidecars, "x86_64-unknown-linux-gnu": "connectd-linux-x64", "aarch64-unknown-linux-gnu": "connectd-linux-arm64" };
+const hostTarget = Object.keys(sidecars).find((triple) => sidecars[triple].endsWith(`${process.platform.replace("darwin", "macos")}-${process.arch}`));
 
-export const stageDesktopInputs = (root, { stubMissing = false, target = process.arch === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin" } = {}) => {
+export const stageDesktopInputs = (root, { stubMissing = false, target = hostTarget ?? "aarch64-apple-darwin" } = {}) => {
   const tauri = join(root, "apps/desktop/src-tauri");
   const stage = (source, target, placeholder, mode) => {
     const destination = join(tauri, target);
@@ -35,7 +37,7 @@ export const stageDesktopInputs = (root, { stubMissing = false, target = process
   stage(join(root, "LICENSE"), "LICENSE", placeholderText);
   stage(nodeLicense(), "NODE_RUNTIME_LICENSE", placeholderText);
   if (target === "universal-apple-darwin") {
-    const parts = Object.values(sidecars).map((name) => join(root, "artifacts", name));
+    const parts = Object.values(macSidecars).map((name) => join(root, "artifacts", name));
     const missing = parts.find((part) => !existsSync(part));
     if (missing !== undefined) throw new Error(`Desktop packaging needs ${missing}`);
     const universal = join(tauri, "binaries/connectd-universal-apple-darwin");

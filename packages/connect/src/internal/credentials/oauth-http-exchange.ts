@@ -3,7 +3,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { discoverAntigravityProject } from "../upstream/antigravity.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operations.js";
-import { OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../../contracts/oauth-subscriptions.js";
+import { copilotModelHosts, OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../../contracts/oauth-subscriptions.js";
 
 /** The error codes with which a provider says this grant has ended (RFC 6749 5.2 invalid_grant, and the aliases some services use). */
 const grantEndedCodes = new Set(["invalid_grant", "refresh_token_already_used", "bad_refresh_token", "invalid_refresh_token", "token_expired", "token_revoked"]);
@@ -76,10 +76,23 @@ const serviceAccountAssertion = (request: { readonly clientId: string; readonly 
 };
 
 /**
+ * The host a Copilot key exchange names for the account's model calls, read as CLIProxyAPI reads it: endpoints.api,
+ * else the key's proxy-ep part, else the plain Copilot address. A host that is not one of GitHub's is refused and the key is not kept.
+ */
+const copilotHostOf = (body: Record<string, unknown>, key: string): string => {
+  const named = typeof body.endpoints === "object" && body.endpoints !== null ? (body.endpoints as Record<string, unknown>).api : undefined;
+  const proxy = key.split(";").find((part) => part.startsWith("proxy-ep=proxy."));
+  const address = typeof named === "string" && named !== "" ? named : proxy !== undefined ? `https://api.${proxy.slice("proxy-ep=proxy.".length)}` : OAUTH_SUBSCRIPTIONS.github_copilot.modelEndpoint;
+  const host = /^https:\/\/([^/?#@:\\]+)\/?$/.exec(address)?.[1];
+  if (host === undefined || !copilotModelHosts.includes(host)) throw new KnownOAuthExchangeFailure("GitHub named a Copilot model address that is not one of GitHub's Copilot addresses, so Connect did not keep the key.");
+  return host;
+};
+
+/**
  * A plan whose sign in gives no model key trades the signed in token for one, as its own client does.
  * Copilot (GET, GitHub token as bearer) answers token and expires_at, and is asked again at each renewal
- * with the GitHub token, kept as the refresh token. Muse Code (POST) answers api_key, which does not run
- * out on a timer and has no renewal. A 401 says the signed in token has ended.
+ * with the GitHub token, kept as the refresh token, and names the account's model host. Muse Code (POST)
+ * answers api_key, which does not run out on a timer and has no renewal. A 401 says the signed in token has ended.
  */
 const mintKey = async (plan: OAuthSubscriptionDefinition, keyEndpoint: string, token: string, proxy: string | undefined): Promise<OAuthGrantMaterial> => {
   const muse = plan === OAUTH_SUBSCRIPTIONS.muse_code;
@@ -107,7 +120,8 @@ const mintKey = async (plan: OAuthSubscriptionDefinition, keyEndpoint: string, t
   if (muse) return { accessToken: key };
   const expires = typeof body.expires_at === "number" && Number.isFinite(body.expires_at) ? body.expires_at * 1000 : undefined;
   if (expires === undefined || expires <= Date.now()) throw new KnownOAuthExchangeFailure(`${plan.product} gave a model key with no time left on it.`);
-  return { accessToken: key, refreshToken: token, expiresAt: new Date(expires).toISOString() };
+  // Copilot's account is the host its key is for; business and enterprise keys answer only at their own.
+  return { accessToken: key, refreshToken: token, expiresAt: new Date(expires).toISOString(), ...(plan === OAUTH_SUBSCRIPTIONS.github_copilot ? { accountId: copilotHostOf(body, key) } : {}) };
 };
 
 /**

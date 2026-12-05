@@ -28,6 +28,8 @@ import { createModelCall } from "./model-call.js";
 import { readModelForm, type ModelFormV1 } from "./model-form.js";
 import { createUpstreamForward } from "./model-upstream.js";
 import { answerResponsesSocket } from "./model-endpoint-websocket.js";
+import { answerRealtimeSocket, realtimeBridge } from "./model-endpoint-realtime.js";
+import { answerInteraction } from "./gemini-interactions.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
@@ -171,6 +173,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      const interaction = /^\/v1beta\/interactions\/([^/]+?)(\/cancel)?$/.exec(path);
+      if (interaction !== null) {
+        let id: string;
+        try { id = decodeURIComponent(interaction[1]!); } catch { id = ""; }
+        await answerInteraction({ database, forward, response, method: request.method ?? "", principal, token, id, cancel: interaction[2] !== undefined, search: askedUrl.searchParams });
+        return;
+      }
       const geminiCall = geminiNativeCall(path);
       const upstreamPath = relayedPaths[path] ?? (geminiCall === undefined ? undefined : path);
       if (upstreamPath !== undefined && request.method === "POST") {
@@ -185,16 +194,22 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (geminiCall !== undefined) asked = { ...asked, model: geminiCall.model, stream: geminiCall.method === "streamGenerateContent" };
         const normalized = geminiCall === undefined ? normalizeModelRequest(path, asked) : { model: geminiCall.model };
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
-        await modelCall.answer({ request, response, principal, attachment, token, watchedStagingCredential, path, search: askedUrl.search, upstreamPath, geminiCall, asked, requestedModel: normalized.model, ...(form === undefined ? {} : { form }) });
+        const realtime = path === "/v1/realtime" ? realtimeBridge(request) : undefined;
+        if (path === "/v1/realtime" && realtime === undefined) { send(response, 400, failure("A realtime session runs over a websocket. Open one at /v1/realtime?model= with your model.", "invalid_request")); return; }
+        await modelCall.answer({ request, response, principal, attachment, token, watchedStagingCredential, path, search: askedUrl.search, upstreamPath, geminiCall, asked, requestedModel: normalized.model, ...(form === undefined ? {} : { form }), ...(realtime === undefined ? {} : { realtime }) });
         return;
       }
 
       send(response, 404, failure("Connect does not serve that.", "not_found"));
     })().catch((error) => { if (!response.headersSent) send(response, error instanceof ModelInvocationConflictError ? 409 : 500, failure(error instanceof ModelInvocationConflictError ? "That idempotency key was already used for different model input." : "Connect could not answer that.", error instanceof ModelInvocationConflictError ? "invocation_conflict" : "internal")); else if (!response.writableEnded) response.destroy(); });
   });
-  // A Responses websocket runs each turn as a POST to this same door; the socket only carries events.
+  // A Responses websocket runs each turn as a POST to this same door, and a Realtime one is admitted by one; the socket only carries events.
   const sockets = new Set<import("node:stream").Duplex>();
-  server.on("upgrade", (request, socket, head) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); answerResponsesSocket(request, socket, head, origin); });
+  server.on("upgrade", (request, socket, head) => {
+    sockets.add(socket); socket.once("close", () => sockets.delete(socket));
+    if (new URL(request.url ?? "/", origin).pathname === "/v1/realtime") answerRealtimeSocket(request, socket, head, origin);
+    else answerResponsesSocket(request, socket, head, origin);
+  });
   server.headersTimeout = 10_000;
   server.requestTimeout = doorRequestTimeoutMs;
   server.maxHeadersCount = 64;

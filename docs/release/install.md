@@ -91,12 +91,15 @@ The background service that starts when you log in does not read your shell's en
 
 ## Headless Connect
 
-Connect can run with no window: on a Linux server, or on a Mac the owner runs headless.
+Connect can run with no window: on a Linux server, or on a Mac the owner runs headless. On Linux it is always headless. `docs/platforms/linux.md` lists what each Mac only part does there.
+
+- **Folders on Linux.** Data lives in `$XDG_DATA_HOME/enclavis-connect`, else `~/.local/share/enclavis-connect`. The owner socket is `$XDG_RUNTIME_DIR/enclavis-connect.sock`. The service logs, `connectd.log` and `connectd.error.log`, are in `$XDG_STATE_HOME/enclavis-connect`, else `~/.local/state/enclavis-connect`. `ENCLAVIS_CONNECT_DATA_DIR` and `ENCLAVIS_CONNECT_SOCKET` override them. With a named data folder, the socket and the logs stay in it.
 
 - **Secrets.** With no Mac keychain, Connect seals each secret with AES-256-GCM. The key is in `credential-key` and the sealed values are in `credentials.sealed`, both in the data folder with mode 0600. Connect refuses either file when anyone but its owner can read it. Anyone who can act as the owner's system account can read both, so on a server that account is the boundary.
-- **Window only actions.** With `ENCLAVIS_CONNECT_HEADLESS=on`, the owner does them from their own command line on that box with an explicit confirm: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket, never on the API port, and never while Touch ID is turned on. Without the setting, these actions are refused as before.
+- **Window only actions.** With `ENCLAVIS_CONNECT_HEADLESS=on`, or on Linux, the owner does them from their own command line on that box with an explicit confirm: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket, never on the API port, and never while Touch ID is turned on. Without the setting, these actions are refused as before.
+- **Approvals.** A tool call that waits for the owner is approved the same way: `enclavis-connect control invocations.resume resume '{"invocationId":"<id>","continuationId":"<id>","decision":"approve"}' --confirm`. Use `"decision":"deny"` to refuse it. Touch ID and press for yes need the Connect window, so a headless Connect refuses to turn them on.
 - **Sign in.** A provider with device sign in shows a code and an address to open on any computer. For any other provider, open the address Connect prints on another computer. When the page then tries to open a `localhost` address, copy that address and run `enclavis-connect sign-in finish '<address>'` on the Connect box.
-- **Service.** `enclavis-connect service install` writes a systemd user service at `~/.config/systemd/user/enclavis-connect.service` with the settings of the shell that ran it, then starts it. `service start`, `stop`, `restart`, `status` and `uninstall` do what they say. `service unit` prints the service without writing it. To keep Connect running after you log out, run `loginctl enable-linger`.
+- **Service.** `enclavis-connect service install` writes a systemd user service at `~/.config/systemd/user/enclavis-connect.service` with the settings of the shell that ran it, then starts it. `service start`, `stop`, `restart`, `status` and `uninstall` do what they say. `service unit` prints the service without writing it. To keep Connect running after you log out, run `loginctl enable-linger`. On Linux, `enclavis-connect install`, `start` and `stop` drive the Mac launch agent and refuse. Use the `service` commands.
 - **Executable packages** run only inside the Mac sandbox. On Linux Connect does not start them.
 
 Connect with no window installs from a tarball, npm, Homebrew or Docker. See Other ways to install, below.
@@ -139,7 +142,8 @@ VERSION=<version> docker compose -f packaging/docker/compose.yaml up -d --build
 docker compose -f packaging/docker/compose.yaml exec connect enclavis-connect devices relay wss://relay.example.com:8443
 ```
 
-- Connect runs as user 10001, not root, with a read only root file system, no Linux capabilities, and its data in a volume at `/data`.
+- Connect runs as user 10001, not root, with a read only root file system and no Linux capabilities. Its data is in `/data/connect`, inside the volume at `/data`. Connect refuses to own its home folder itself, so the data sits one folder down.
+- The image is built on `debian:bookworm-slim`, pinned by digest in the Dockerfile.
 - The team server opens no port. Members reach it through a relay.
 - The relay listens on port 8443 inside the container, so it needs a certificate, as below. Put `fullchain.pem` and `privkey.pem` in `packaging/docker/secrets`, readable by user 10001. The compose file publishes the port on 127.0.0.1 only. Publish it on other addresses only when the relay should face other machines.
 - Docker checks health with `enclavis-connect status` for the server and `GET /health` for the relay.

@@ -1,11 +1,12 @@
 import { createConnectClient } from "../../client.js";
 import type { AgentSummaryV1, ControlStatusV1 } from "../../contracts/types.js";
 import { AGENT_METADATA } from "../agents/agent-adapter.js";
+import { serviceCommand } from "../lifecycle/connect-environment.js";
 
 const agentState = (agent: AgentSummaryV1 | undefined): string =>
   agent === undefined || agent.detecting === true ? "Connect is still looking for it"
   : agent.attached ? "attached"
-  : !agent.installed ? "not installed on this Mac"
+  : !agent.installed ? "not installed on this computer"
   : agent.supported === false ? `version ${agent.binaryVersion ?? "found"} is not one Connect can set up yet`
   : "installed, not attached";
 
@@ -16,7 +17,7 @@ const attachLine = (name: string, agent: AgentSummaryV1 | undefined): string => 
   return `  ${name}: ${agentState(agent)}.${next}`;
 };
 
-/** Prints how an agent on this Mac reaches Connect, and how to attach each agent Connect supports. */
+/** Prints how an agent on this computer reaches Connect, and how to attach each agent Connect supports. */
 export const runDocsCommand = async (args: readonly string[]): Promise<number> => {
   if (args.length > 0) { console.error("Usage: enclavis-connect docs"); return 2; }
   let status: ControlStatusV1 | undefined;
@@ -24,9 +25,9 @@ export const runDocsCommand = async (args: readonly string[]): Promise<number> =
   const origin = status?.agent.modelOrigin;
   const agents = new Map((status?.product.agentAccess.agents ?? []).map((agent) => [agent.agentId, agent]));
   const lines = origin === undefined || origin.length === 0
-    ? ["Connect is not running, so it has no local address yet. Start it with enclavis-connect start, then run enclavis-connect docs again."]
+    ? [`Connect is not running, so it has no local address yet. Start it with ${serviceCommand("start")}, then run enclavis-connect docs again.`]
     : [
-      `Connect serves harnesses on this Mac at ${origin}. Nothing outside this Mac can reach it.`,
+      `Connect serves harnesses on this computer at ${origin}. Nothing outside this computer can reach it.`,
       "",
       "Models",
       `  OpenAI Chat Completions and Responses: ${origin}/v1`,

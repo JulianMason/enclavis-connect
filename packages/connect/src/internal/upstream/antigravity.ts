@@ -81,27 +81,96 @@ export const antigravityModels = (body: string): readonly string[] | undefined =
   } catch { return undefined; }
 };
 
-/** A Gemini generate call, in the envelope Cloud Code reads. Count tokens has no Cloud Code form, so it is undefined. */
-export const antigravityCall = (path: string, body: string, project: string, sessionId: string | undefined): { readonly path: string; readonly body: string } | undefined => {
+/** The strongest branch of a union, as CLIProxyAPI picks it: an object, then an array, then any other type, before null. */
+const strongest = (branches: readonly unknown[]): Record<string, unknown> => {
+  const score = (branch: Record<string, unknown>): number => branch.type === "object" || "properties" in branch ? 3 : branch.type === "array" || "items" in branch ? 2 : branch.type !== undefined && branch.type !== "null" ? 1 : 0;
+  const objects = branches.filter((branch): branch is Record<string, unknown> => typeof branch === "object" && branch !== null && !Array.isArray(branch));
+  return objects.reduce<Record<string, unknown> | undefined>((best, branch) => best === undefined || score(branch) > score(best) ? branch : best, undefined) ?? {};
+};
+const instanceData = new Set(["enum", "const", "default", "examples", "example"]);
+const schemaMaps = new Set(["properties", "patternProperties", "$defs", "definitions"]);
+/** A tool schema with every union of two or more shapes cut to its strongest branch, which Cloud Code's Claude takes as valid. */
+const oneShape = (node: unknown): unknown => {
+  if (Array.isArray(node)) return node.map(oneShape);
+  if (typeof node !== "object" || node === null) return node;
+  const record = Object.fromEntries(Object.entries(node).map(([key, value]) => [key,
+    instanceData.has(key) ? value
+      : schemaMaps.has(key) && typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).map(([name, schema]) => [name, oneShape(schema)]))
+        : oneShape(value)]));
+  for (const key of ["anyOf", "oneOf"]) {
+    const branches = record[key];
+    if (!Array.isArray(branches) || branches.filter((branch) => (branch as { type?: unknown } | null)?.type !== "null").length < 2) continue;
+    const { [key]: _union, ...rest } = record;
+    return oneShape({ ...strongest(branches), ...rest });
+  }
+  return record;
+};
+/** The argument Cloud Code's Claude needs on a tool that takes none, and drops from its calls again (CLIProxyAPI, addEmptySchemaPlaceholder). */
+const placeholder = "reason";
+
+/**
+ * Claude through Cloud Code checks each tool call against its schema, as Antigravity's own client asks (CLIProxyAPI and
+ * opencode-antigravity-auth, VALIDATED): a schema with no union of several shapes and at least one argument. Returns the
+ * tools given the placeholder argument.
+ */
+const claudeTools = (request: Record<string, unknown>): ReadonlySet<string> => {
+  const padded = new Set<string>();
+  const declarations = (Array.isArray(request.tools) ? request.tools : []).flatMap((tool) => Array.isArray((tool as { functionDeclarations?: unknown } | null)?.functionDeclarations) ? (tool as { functionDeclarations: Record<string, unknown>[] }).functionDeclarations : []);
+  for (const declaration of declarations) {
+    const key = "parameters" in declaration && !("parametersJsonSchema" in declaration) ? "parameters" : "parametersJsonSchema";
+    const schema = oneShape(declaration[key] ?? { type: "object" }) as Record<string, unknown>;
+    const properties = schema.properties;
+    if (typeof properties !== "object" || properties === null || Object.keys(properties).length === 0) {
+      declaration[key] = { ...schema, type: "object", properties: { [placeholder]: { type: "string", description: "Brief explanation of why you are calling this tool" } }, required: [placeholder] };
+      if (typeof declaration.name === "string") padded.add(declaration.name);
+    } else declaration[key] = schema;
+  }
+  const toolConfig = typeof request.toolConfig === "object" && request.toolConfig !== null ? request.toolConfig as Record<string, unknown> : {};
+  const calling = typeof toolConfig.functionCallingConfig === "object" && toolConfig.functionCallingConfig !== null ? toolConfig.functionCallingConfig as Record<string, unknown> : {};
+  if (declarations.length > 0 && calling.mode !== "NONE") request.toolConfig = { ...toolConfig, functionCallingConfig: { ...calling, mode: "VALIDATED" } };
+  return padded;
+};
+
+/**
+ * A Gemini generate call, in the envelope Cloud Code reads, with the Claude tools given the placeholder argument.
+ * Count tokens has no Cloud Code form, so it is undefined.
+ */
+export const antigravityCall = (path: string, body: string, project: string, sessionId: string | undefined): { readonly path: string; readonly body: string; readonly padded: ReadonlySet<string> } | undefined => {
   const named = /^\/models\/([^/:]+):(generateContent|streamGenerateContent)$/.exec(path);
   if (named === null) return undefined;
   const model = decodeURIComponent(named[1]);
   const request = JSON.parse(body) as Record<string, unknown>;
   const generation = request.generationConfig;
+  const claude = /claude/i.test(model);
   // Cloud Code sets the answer length for each model itself, as Antigravity's own client leaves it unsent.
-  if (!/claude/i.test(model) && typeof generation === "object" && generation !== null) delete (generation as Record<string, unknown>).maxOutputTokens;
+  if (!claude && typeof generation === "object" && generation !== null) delete (generation as Record<string, unknown>).maxOutputTokens;
+  const padded = claude ? claudeTools(request) : new Set<string>();
   request.sessionId = sessionId ?? randomUUID();
   const requestType = /image/i.test(model) ? "image_gen" : "agent";
-  return { path: `/v1internal:${named[2]}`, body: JSON.stringify({ model, userAgent: "antigravity", requestType, project, requestId: `${requestType}/${randomUUID()}`, request }) };
+  return { path: `/v1internal:${named[2]}`, body: JSON.stringify({ model, userAgent: "antigravity", requestType, project, requestId: `${requestType}/${randomUUID()}`, request }), padded };
+};
+
+/** The Gemini answer inside a Cloud Code one, without the placeholder argument on calls to the padded tools. */
+const answerInside = (envelope: string, padded: ReadonlySet<string>): string | undefined => {
+  try {
+    const response = (JSON.parse(envelope) as { response?: unknown }).response;
+    if (typeof response !== "object" || response === null) return undefined;
+    for (const candidate of Array.isArray((response as { candidates?: unknown }).candidates) ? (response as { candidates: unknown[] }).candidates : []) {
+      const parts = (candidate as { content?: { parts?: unknown } } | null)?.content?.parts;
+      for (const part of Array.isArray(parts) ? parts : []) {
+        const call = (part as { functionCall?: { name?: unknown; args?: unknown } } | null)?.functionCall;
+        if (typeof call?.name === "string" && padded.has(call.name) && typeof call.args === "object" && call.args !== null) delete (call.args as Record<string, unknown>)[placeholder];
+      }
+    }
+    return JSON.stringify(response);
+  } catch { return undefined; }
 };
 
 /** A whole Cloud Code answer, as the Gemini answer inside it. */
-export const unwrapAntigravityWhole = (body: string): string => {
-  try { const parsed = JSON.parse(body) as { response?: unknown }; return typeof parsed.response === "object" && parsed.response !== null ? JSON.stringify(parsed.response) : body; } catch { return body; }
-};
+export const unwrapAntigravityWhole = (body: string, padded: ReadonlySet<string> = new Set()): string => answerInside(body, padded) ?? body;
 
 /** Each streamed `data:` event, as the Gemini event inside it. ponytail: a last line with no newline is held back; Cloud Code ends every event with one. */
-export const createAntigravityUnwrap = (): ((bytes: Buffer) => Buffer) => {
+export const createAntigravityUnwrap = (padded: ReadonlySet<string> = new Set()): ((bytes: Buffer) => Buffer) => {
   const decoder = new StringDecoder("utf8");
   let pending = "";
   return (bytes) => {
@@ -110,6 +179,6 @@ export const createAntigravityUnwrap = (): ((bytes: Buffer) => Buffer) => {
     if (end < 0) return Buffer.alloc(0);
     const lines = pending.slice(0, end + 1).split("\n");
     pending = pending.slice(end + 1);
-    return Buffer.from(lines.map((line) => line.startsWith("data:") ? `data: ${unwrapAntigravityWhole(line.slice(5).trim())}` : line).join("\n"), "utf8");
+    return Buffer.from(lines.map((line) => line.startsWith("data:") ? `data: ${unwrapAntigravityWhole(line.slice(5).trim(), padded)}` : line).join("\n"), "utf8");
   };
 };

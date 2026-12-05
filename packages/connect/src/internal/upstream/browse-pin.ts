@@ -1,30 +1,26 @@
 import { isAbsolute, resolve } from "node:path";
-import { BROWSE_BINARY_SHA256 } from "../../contracts/browser-setup.js";
+import { BROWSE_BINARY_SHA256S } from "../../contracts/browser-setup.js";
 import { environmentOf, parseStdioSource } from "./stdio-source.js";
+
+const file = (target: string, sha256: string) => ({ url: `https://anoma.ly/release/browse/files/${sha256}/opencode-browse-${target}-0.1.1.tgz`, sha256, binarySha256: BROWSE_BINARY_SHA256S[target as keyof typeof BROWSE_BINARY_SHA256S] });
+const files: Readonly<Record<string, ReturnType<typeof file>>> = {
+  "darwin-arm64": file("darwin-arm64", "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484"),
+  "darwin-x64": file("darwin-x64", "d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0"),
+  "linux-x64": file("linux-x64", "883b5af5bbf7f7412de1eb11543d2da576c626629edcad97a58eb561feaa9de7"),
+  "linux-arm64": file("linux-arm64", "2797ef0f80ba707ce96608252a3a11c409c2d1d239bf3e21beb3861a1d2d0b5f"),
+};
 
 /**
  * OpenCode Browse (anomalyco/browse, MIT), pinned at commit
  * 49b22bc9ea306cd4329c084b7917c89e3b5f6e4b, release 0.1.1, as in
- * sources/upstream-pins.json. Connect fetches the one file for this Mac's chip
- * at setup and runs only the program whose digest is pinned for it.
+ * sources/upstream-pins.json. Connect fetches the one file for this machine at
+ * setup and runs only the program whose digest is pinned for it. `file` is
+ * undefined where no build is pinned.
  */
-const releases = {
-  arm64: {
-    url: "https://anoma.ly/release/browse/files/1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484/opencode-browse-darwin-arm64-0.1.1.tgz",
-    sha256: "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484",
-  },
-  x64: {
-    url: "https://anoma.ly/release/browse/files/d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0/opencode-browse-darwin-x64-0.1.1.tgz",
-    sha256: "d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0",
-  },
-} as const;
-const chip = process.arch === "x64" ? "x64" : "arm64";
-
 export const BROWSE_PIN = {
   version: "0.1.1",
-  ...releases[chip],
+  file: files[`${process.platform}-${process.arch}`] as ReturnType<typeof file> | undefined,
   binary: "package/bin/browse",
-  binarySha256: BROWSE_BINARY_SHA256[chip],
   extensionId: "mfnicocicmmlkpjnaffgihfjhdgjkdjg",
 } as const;
 
@@ -37,10 +33,7 @@ export const BROWSE_PIN = {
 const reads = new Set(["status", "snapshot", "screenshot", "screenshot_diff", "wait_for"]);
 
 /** True when a connection source runs the pinned Browse program. */
-export const isBrowseSource = (source: string): boolean => {
-  const digest = parseStdioSource(source)?.sha256;
-  return Object.values(BROWSE_BINARY_SHA256).some((pinned) => pinned === digest);
-};
+export const isBrowseSource = (source: string): boolean => (Object.values(BROWSE_BINARY_SHA256S) as readonly string[]).includes(parseStdioSource(source)?.sha256 ?? "");
 
 export const browseReads = (source: string, tool: string): boolean => isBrowseSource(source) && reads.has(tool);
 

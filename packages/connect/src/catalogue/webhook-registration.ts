@@ -28,10 +28,10 @@ const TRIES = 14;
 const later = (tries: number): number => Math.min(5_000 * 2 ** tries, CHECK_MS);
 
 type Answer = { readonly status: number; readonly json: any };
-// ponytail: an address given in the environment is used only on this Mac's loopback, for a stand in. A real provider's fixed host is checked as public on a direct call, and goes through the owner's proxy as the proxy resolves it, like a host the owner named.
-const apiOf = (provider: WebhookProvider): { readonly base: string; readonly checked: boolean } => {
+// ponytail: an address given in the environment is used only on this Mac's loopback, for a stand in (http, or https with its own certificate). A real provider's fixed host is checked as public on a direct call, and goes through the owner's proxy as the proxy resolves it, like a host the owner named.
+export const apiOf = (provider: WebhookProvider): { readonly base: string; readonly checked: boolean } => {
   const given = process.env[`ENCLAVIS_CONNECT_PROVIDER_API_${provider.toUpperCase()}`];
-  try { const url = new URL(given ?? ""); if (url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)) return { base: url.origin, checked: false }; } catch { /* the real address */ }
+  try { const url = new URL(given ?? ""); if ((url.protocol === "http:" || url.protocol === "https:") && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)) return { base: url.origin, checked: false }; } catch { /* the real address */ }
   return { base: API[provider]!, checked: true };
 };
 const call = async (provider: WebhookProvider, token: string, method: "GET" | "POST" | "DELETE" | "PATCH", path: string, body?: unknown, form = false): Promise<Answer> => {

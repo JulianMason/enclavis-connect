@@ -85,7 +85,16 @@ export const openAiOnlyPaths: Readonly<Record<string, string>> = {
   "/v1/embeddings": "embeddings",
   "/v1/audio/speech": "speech",
   "/v1/audio/transcriptions": "transcription",
+  "/v1/realtime": "realtime",
+  "/v1/realtime/client_secrets": "realtime client secrets",
 };
+
+/** A Realtime client secret names its model inside the session it opens, not at the top. */
+const sessionModel = (path: string): boolean => path === "/v1/realtime/client_secrets";
+
+/** The request with the model the upstream knows, where its API names the model. */
+export const withUpstreamModel = (path: string, asked: Record<string, unknown>, model: string): Record<string, unknown> =>
+  sessionModel(path) ? { ...asked, session: { ...(asked.session as Record<string, unknown>), model } } : { ...asked, model };
 
 /** Google's Interactions API, which no other dialect has. It goes as asked, and only to a Gemini API key connection at Google's Gemini address. */
 export const geminiOnlyPaths: Readonly<Record<string, string>> = { "/v1beta/interactions": "interactions" };
@@ -104,8 +113,10 @@ export const normalizeModelRequest = (path: string, wire: unknown): NormalizedMo
   const dialect = dialectFor(path);
   if (!dialect || typeof wire !== "object" || wire === null || Array.isArray(wire)) return undefined;
   const asked = wire as Record<string, unknown>;
-  if (typeof asked.model !== "string" || asked.model.length === 0 || asked.model.length > 256) return undefined;
-  return { schema: "NormalizedModelRequestV1", dialect, model: asked.model, streaming: asked.stream === true, wire: asked };
+  const session = asked.session;
+  const model = !sessionModel(path) ? asked.model : typeof session === "object" && session !== null && !Array.isArray(session) ? (session as Record<string, unknown>).model : undefined;
+  if (typeof model !== "string" || model.length === 0 || model.length > 256) return undefined;
+  return { schema: "NormalizedModelRequestV1", dialect, model, streaming: asked.stream === true, wire: asked };
 };
 
 /**

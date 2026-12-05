@@ -1,8 +1,8 @@
 // Builds the headless Connect tarball for one platform: the daemon as a single executable on that
 // platform's pinned Node, the enclavis-connect and connect commands, and the licences.
 // Usage: node scripts/package-headless.mjs --target darwin-arm64|darwin-x64|linux-arm64|linux-x64 [--node-archive PATH]
-// Run on macOS (bsdtar and codesign) after pnpm run package:daemon. When no archive is given, the official Node archive and
-// SHASUMS256.txt are downloaded from nodejs.org. The archive is refused unless its SHA-256 matches both that file and the pin.
+// Run after pnpm run package:daemon, on macOS (bsdtar and codesign) or Linux (GNU tar). When no archive is given, the official
+// Node archive and SHASUMS256.txt are downloaded from nodejs.org. The archive is refused unless its SHA-256 matches both that file and the pin.
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -70,8 +70,8 @@ if (darwin) try { execFileSync("codesign", ["--remove-signature", daemon], { std
 execFileSync(process.execPath, [join(root, "node_modules/postject/dist/cli.js"), daemon, "NODE_SEA_BLOB", blob, "--sentinel-fuse", "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2", ...(darwin ? ["--macho-segment-name", "NODE_SEA"] : [])], { cwd: root, stdio: "inherit" });
 if (darwin) execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", daemon], { stdio: "inherit" });
 if (readFileSync(daemon).includes(Buffer.from(root, "utf8"))) fail("packaged daemon contains absolute repository-path bytes");
-// The Intel desktop build bundles this same daemon as its sidecar.
-if (target === "darwin-x64") copyFileSync(daemon, join(artifacts, "connectd-macos-x64"));
+// The Intel and Linux desktop builds bundle this same daemon as their sidecar.
+if (target !== "darwin-arm64") copyFileSync(daemon, join(artifacts, `connectd-${target.replace("darwin", "macos")}`));
 
 copyFileSync(join(artifacts, "conductor-runtime.cjs"), join(stage, "conductor-runtime.cjs"));
 copyFileSync(join(artifacts, "conductor-runtime-manifest.json"), join(stage, "conductor-runtime-manifest.json"));
@@ -85,7 +85,8 @@ writeFileSync(join(stage, "bin", "connect"), command("cli", "connect: the comman
 const out = join(artifacts, "headless");
 const tarball = join(out, `${name}.tar.gz`);
 mkdirSync(out, { recursive: true });
-execFileSync("tar", ["--no-mac-metadata", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root", "-czf", tarball, "-C", work, name], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+const owner = process.platform === "darwin" ? ["--no-mac-metadata", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root"] : ["--owner=root:0", "--group=root:0", "--numeric-owner"];
+execFileSync("tar", [...owner, "-czf", tarball, "-C", work, name], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
 rmSync(work, { recursive: true, force: true });
 const sums = readdirSync(out).filter((file) => file.endsWith(".tar.gz")).sort().map((file) => `${sha(join(out, file))}  ${file}\n`).join("");
 writeFileSync(join(out, "SHA256SUMS"), sums);
