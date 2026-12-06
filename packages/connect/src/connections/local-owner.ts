@@ -657,7 +657,7 @@ export const createLocalConnections = ({
       const secret = credential.kind === "api_key" || credential.kind === "agentcard_user_token" ? credential.value : undefined;
 
       const normalizedCommand = command.kind === "configure_model_route" && command.routeId === undefined ? { ...command, routeId: newId() } : command;
-      const outcome = buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command: normalizedCommand, secret, ...(signIn === undefined ? {} : { signIn }) });
+      const outcome = await buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command: normalizedCommand, secret, ...(signIn === undefined ? {} : { signIn }) });
       if ("reason" in outcome) return { ...rejectedPlan(planId, outcome.reason), ...outcome };
 
       const state = currentState();

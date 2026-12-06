@@ -138,6 +138,8 @@ const owner = {
   HOME: home, XDG_DATA_HOME: join(home, ".local", "share"), XDG_STATE_HOME: join(home, ".local", "state"), XDG_CONFIG_HOME: join(home, ".config"), XDG_RUNTIME_DIR: runtime,
   // A closed loopback port for the Enclavis deployment and no price feed, so this daemon talks only to loopback.
   ENCLAVIS_CONNECT_DEPLOYMENT: "http://127.0.0.1:9", ENCLAVIS_CONNECT_SIGN_IN_ORIGIN: "http://127.0.0.1:9", ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off",
+  // No window, as the headless service install sets, so the owner's --confirm stands in for it.
+  ENCLAVIS_CONNECT_HEADLESS: "on",
   CURSOR_HOME: join(home, ".cursor"), PATH: `${fakeBin}:${join(install, "bin")}:${process.env.PATH}`, NODE_EXTRA_CA_CERTS: cert,
 };
 let logged = 0;
@@ -269,7 +271,7 @@ try {
   console.log("a paired device listed tools and called ping through the relay");
 
   step("the team server with one member");
-  const invite = (await cli(["team", "invite", JSON.stringify({ role: "member", name: "smoke-member" })])).stdout;
+  const invite = (await cli(["team", "invite", JSON.stringify({ role: "member", name: "smoke-member" }), "--confirm"])).stdout;
   const teamCode = /"code"\s*:\s*"([^"]+)"/.exec(invite)?.[1] ?? fail(`team invite gave no code: ${invite.slice(0, 300)}`);
   const teammate = member("teammate");
   await cli(["remote", "pair", "--relay", relayUrl, "--code", teamCode, "--name", "smoke-member"], teammate);

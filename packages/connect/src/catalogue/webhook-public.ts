@@ -13,6 +13,10 @@ import { admitWebhookCall, isLiveWebhook, webhookSecret } from "./webhook-trigge
 /** A call Enclavis forwards may carry up to 1 MiB, the public address's own cap; the run input made from it is held to RUN_INPUT_BYTES. This Mac's door keeps LOCAL_BODY_BYTES. */
 export const HOSTED_BODY_BYTES = 1_048_576;
 
+/** Enclavis keeps a call for up to a week while this Mac is away, and a little clock difference either side. */
+const HOLD_MS = 7 * 86_400_000;
+const SKEW_MS = 300_000;
+
 /** A provider's secret is kept apart from the trigger's own, so this Mac's address keeps working with the one shown when it was made. */
 export const hookSecretId = (scheduleId: string, provider: WebhookProvider): string => provider === "generic" ? scheduleId : `${scheduleId}.hook`;
 
@@ -47,7 +51,10 @@ const inputOf = (provider: WebhookProvider, headers: Readonly<Record<string, str
  * One call Enclavis forwarded from a trigger's public address. It is checked
  * here as if it came to this Mac's door: the body against its digest, the
  * route, the signature with the Keychain secret; then it joins the trigger's
- * queue through admitWebhookCall. A deliveryId seen before gets the answer it
+ * queue through admitWebhookCall. Only this Mac holds the secret, so a signed
+ * time is read against when Enclavis received the call, not against now: a call
+ * held while the Mac was away still passes, and receivedAt itself must fall
+ * within the hold. The sender cannot set receivedAt; Enclavis does. A deliveryId seen before gets the answer it
  * got then. Only the id, route, time and answer are kept, never body or headers.
  */
 export const deliverWebhook = async (database: DatabaseSync, credentials: CredentialStore, payload: JsonV1, now = Date.now()): Promise<WebhookDeliveryResultV1> => {
@@ -71,7 +78,9 @@ export const deliverWebhook = async (database: DatabaseSync, credentials: Creden
     if (route === undefined || !isLiveWebhook(database, route.scheduleId)) return "unknown_route";
     const headers: Record<string, string> = object(payload.headers) ? Object.fromEntries(Object.entries(payload.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string").map(([name, value]) => [name.toLowerCase(), value])) : {};
     const held = await webhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), trustAmount(database, "webhook_secret_lifetime"), now);
-    const verified = held === undefined || held.ended ? undefined : VERIFIERS[route.provider](headers, raw, held.secret, now);
+    const receivedAt = typeof payload.receivedAt === "string" ? Date.parse(payload.receivedAt) : Number.NaN;
+    if (!(receivedAt <= now + SKEW_MS && receivedAt >= now - HOLD_MS - SKEW_MS)) return "bad_signature";
+    const verified = held === undefined || held.ended ? undefined : VERIFIERS[route.provider](headers, raw, held.secret, receivedAt);
     if (verified === undefined || typeof verified === "string") return "bad_signature";
     if (!verified.run) return undefined;
     const input = inputOf(route.provider, headers, raw);

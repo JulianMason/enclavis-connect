@@ -12,7 +12,7 @@ import { connectEnvironment } from "../internal/lifecycle/connect-environment.js
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
-import { isStdioEnvironment, parseStdioSource, stdioSource } from "../internal/upstream/stdio-source.js";
+import { fetchesUnpinned, isStdioEnvironment, parseStdioSource, pinStdio, stdioSource, UNPINNED_NOTE } from "../internal/upstream/stdio-source.js";
 import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
 import { checkedConnectionRules, connectionRulesView } from "../internal/upstream/model-connection-rules.js";
 import type { FoundSignIn } from "../internal/credentials/oauth-discovery.js";
@@ -92,7 +92,7 @@ const executableBinding = (source: string, registrations: ExecutableIntegrationR
 };
 
 /** Builds a redacted, authority-bound change; lifecycle ownership stays local-owner. */
-export const buildConnectionPlan = ({ database, protocolRegistry, state, command, secret, executableIntegrations, signIn }: {
+export const buildConnectionPlan = async ({ database, protocolRegistry, state, command, secret, executableIntegrations, signIn }: {
   readonly database: DatabaseSync;
   readonly protocolRegistry: ProtocolRegistry;
   readonly state: AuthorityState;
@@ -101,7 +101,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   readonly executableIntegrations?: ExecutableIntegrationRegistrationMap;
   /** How a tool source signs in today, read from its address as when it was added. */
   readonly signIn?: FoundSignIn;
-}): PlannedOutcome => {
+}): Promise<PlannedOutcome> => {
   if (command.kind === "reauthorize") {
     // The plan keeps the command without the app details the owner typed.
     const { clientId: _clientId, clientSecret: _clientSecret, ...redacted } = command;
@@ -261,7 +261,11 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     };
   }
   if (!protocolRegistry.supports(command.protocol)) return { reason: "unsupported_in_c0" };
-  const stdio = command.protocol === "mcp" ? parseStdioSource(command.source.trim()) : undefined;
+  const given = command.protocol === "mcp" ? parseStdioSource(command.source.trim()) : undefined;
+  // A local program is pinned as it is on this Mac now, with the script it runs, as an import pins it. A digest that does not match is refused.
+  const stdio = given === undefined ? undefined : await pinStdio(given.command, given.args);
+  if (given !== undefined && stdio === undefined) return { reason: "invalid_command", cause: "Connect could not find its program on this Mac.", fix: "Install the program, then add it again." };
+  if (given !== undefined && (stdio!.sha256 !== given.sha256 || given.script !== undefined && (stdio!.script?.arg !== given.script.arg || stdio!.script.sha256 !== given.script.sha256))) return { reason: "invalid_command", cause: "The program on this Mac is not the one you checked.", fix: "Check the program again, then add it again." };
   const source = command.protocol === "executable" ? command.source.trim() : stdio !== undefined ? stdioSource(stdio) : normalizedAddress(command.source.trim());
   if (source === undefined) return { reason: "invalid_command" };
   const label = (command.label ?? defaultSourceLabel(source)).trim();
@@ -290,6 +294,6 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     command: command.protocol === "executable"
       ? { kind: "add_tool_source", protocol: "executable", source, label, credential: ref, packageBinding: packageBinding! }
       : { kind: "add_tool_source", protocol: command.protocol, source, label, credential: ref },
-    changes: [`add tool source ${label}`, `address ${source}`, ...(command.credential.kind === "oauth" ? signInLines(command.credential) : [command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : client !== undefined ? `fetch a token from ${hostOf(client.tokenEndpoint) ?? "the token address"} with your client ID and secret, and keep both in ${secretStore()}` : "no credential is stored"]), ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
+    changes: [`add tool source ${label}`, `address ${source}`, ...(command.credential.kind === "oauth" ? signInLines(command.credential) : [command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : client !== undefined ? `fetch a token from ${hostOf(client.tokenEndpoint) ?? "the token address"} with your client ID and secret, and keep both in ${secretStore()}` : "no credential is stored"]), ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), ...(stdio !== undefined && fetchesUnpinned(stdio.command, stdio.args) ? [UNPINNED_NOTE] : []), "read the list of tools the source offers before saving anything"],
   };
 };

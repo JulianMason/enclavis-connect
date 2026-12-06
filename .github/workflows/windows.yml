@@ -100,6 +100,43 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath $unpacked
           $daemon = Get-ChildItem $unpacked -Recurse -Filter connectd.exe | Select-Object -First 1
           node scripts/headless-smoke.mjs (Join-Path $env:RUNNER_TEMP smoke) $daemon.FullName
+      # The npm package for this platform, packed from the zip and installed from those files alone,
+      # with nothing from a registry. Then its command starts, reports and stops Connect on a scratch
+      # data folder. Nothing is published.
+      - name: Install the npm package from its packed files
+        env:
+          ENCLAVIS_CONNECT_HEADLESS: "on"
+          ENCLAVIS_CONNECT_HARNESS_PORT: "47641"
+          ENCLAVIS_CONNECT_API_PORT: "47642"
+          ENCLAVIS_CONNECT_DEPLOYMENT: http://127.0.0.1:9
+          ENCLAVIS_CONNECT_SIGN_IN_ORIGIN: http://127.0.0.1:9
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Check($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed with exit code $LASTEXITCODE" } }
+          $want = node -p "require('./packages/connect/package.json').version"; Check "read the version"
+          node scripts/package-npm-headless.mjs --target win32-x64; Check "lay out the npm packages"
+          $packed = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP npm-packed)
+          foreach ($folder in Get-ChildItem artifacts/npm -Directory) { npm pack $folder.FullName --pack-destination $packed.FullName; Check "npm pack $($folder.Name)" }
+          $tarballs = (Get-ChildItem $packed -Filter *.tgz).FullName
+          if ($tarballs.Count -ne 2) { throw "expected the launcher and one platform tarball, found $($tarballs.Count)" }
+          $install = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP npm-install)
+          Set-Content (Join-Path $install package.json) '{ "private": true }'
+          Push-Location $install
+          npm install --offline --no-audit --no-fund @tarballs; Check "npm install"
+          Pop-Location
+          $bin = Join-Path $install "node_modules\.bin\enclavis-connect.cmd"
+          $env:ENCLAVIS_CONNECT_DATA_DIR = Join-Path $env:RUNNER_TEMP npm-data
+          $version = (& $bin --version | Out-String).Trim(); Check "enclavis-connect --version"
+          Write-Host "enclavis-connect --version: $version"
+          if ($version -ne $want) { throw "enclavis-connect --version said $version, the package is $want" }
+          & $bin service start; Check "enclavis-connect service start"
+          $status = & $bin service status | Out-String; Check "enclavis-connect service status"
+          Write-Host $status
+          if ($status -notmatch "Connect $([regex]::Escape($want)) is running as process \d+") { throw "status did not say Connect $want is running" }
+          & $bin service stop; Check "enclavis-connect service stop"
+          $after = & $bin service status | Out-String; Check "enclavis-connect service status after stop"
+          Write-Host $after
+          if ($after -notmatch "Connect is not running") { throw "Connect still runs after stop" }
       # actions/upload-artifact v7.0.2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

@@ -77,7 +77,7 @@ export const endApprovalRules = (db: DatabaseSync, connectionId: string, operati
   return ended;
 };
 
-/** Ends every Always allow for these tools because their source changed what they take or whether they write. Each harness that had one is asked again, with the reason. */
+/** Ends every Always allow for these tools because their source changed what they take, whether they write or what they say they do. Each harness that had one is asked again, with the reason. */
 export const endRulesOnToolChange = (db: DatabaseSync, connectionId: string, operationKeys: readonly string[]): void => {
   for (const key of operationKeys) for (const agentId of endApprovalRules(db, connectionId, key)) endedByChange.add(sessionKey(agentId, connectionId, key));
 };

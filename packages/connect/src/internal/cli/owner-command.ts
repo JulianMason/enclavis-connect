@@ -21,10 +21,12 @@ import { runReportCommand } from "./report-command.js";
 import { runControlCommand, runSignInCommand, runSystemdService, said } from "./headless-command.js";
 import { runWindowsService } from "./windows-service.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { connectVersion } from "../host/runtime-identity.js";
 
 /** The owner command: the npm bin and the app's enclavis-connect both run this, with the words after the command name. */
 export const runOwnerCommand = async (args: readonly string[]): Promise<void> => {
   const command = args[0] ?? "open";
+  if (command === "--version") { process.stdout.write(`${connectVersion()}\n`); return; }
 
   /**
    * Codex gives an existing ChatGPT login precedence over a custom provider.

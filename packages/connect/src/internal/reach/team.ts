@@ -29,7 +29,7 @@ import { listModelConnections } from "../persistence/model-connection-store.js";
 import { addClientKey, listPairedDevices, revokeClientKey } from "../persistence/paired-device-store.js";
 import { projectById } from "../persistence/project-store.js";
 import { connectionMember, memberOfAgent, teamRole, type TeamRole } from "../persistence/team-store.js";
-import { listToolConnections } from "../persistence/tool-connection-store.js";
+import { findToolConnectionByPlan, listToolConnections } from "../persistence/tool-connection-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import { approvalSigned } from "./link.js";
 import { fingerprintOf, SharedSetRefused, verifySharedSet } from "./shared-sets.js";
@@ -147,12 +147,16 @@ export const createTeam = ({ database, link, connections, grants, resume, dataDi
       // ponytail: literal addresses only; a name that resolves inside the network passes. Pin the resolved address if members are not trusted with this computer's network.
       if (rank[role] < rank.admin && (address.protocol !== "https:" || privateHost(address.hostname))) refuse("A member's own connection must be an https address on the internet, not this computer or its network.");
       const key = optional(input.key, 8192);
-      const before = new Set(listToolConnections(database).map((row) => row.connectionId));
       const ready = await connections.prepare({ kind: "add_tool_source", authorityId: "local", protocol, source, ...(input.label === undefined ? {} : { label: text(input.label, 120) }), credential: key === undefined ? { kind: "none" } : { kind: "api_key", value: key } }, undefined);
+      // The owner row is written under the plan before the connection settles, so its tools are never shared for a moment; it moves to the connection's id after.
+      if (!shared && ready.status === "ready") database.prepare("INSERT INTO team_connection_owners (connection_id, device_id) VALUES (?, ?)").run(ready.planId, deviceId!);
       const applied = ready.status === "ready" ? await connections.apply(ready.planId, confirm(context)(ready)) : undefined;
+      const made = ready.status === "ready" && applied?.status === "applied" ? findToolConnectionByPlan(database, ready.planId) : undefined;
+      if (!shared && ready.status === "ready") {
+        if (made === undefined) database.prepare("DELETE FROM team_connection_owners WHERE connection_id = ?").run(ready.planId);
+        else database.prepare("UPDATE team_connection_owners SET connection_id = ? WHERE connection_id = ?").run(made.connectionId, ready.planId);
+      }
       if (applied?.status !== "applied") refuse("Connect could not add that connection. Check the address and the key.");
-      const made = listToolConnections(database).find((row) => !before.has(row.connectionId));
-      if (!shared && made !== undefined) database.prepare("INSERT INTO team_connection_owners (connection_id, device_id) VALUES (?, ?)").run(made.connectionId, deviceId!);
       return { schema: "TeamChangedV1", done: shared ? "The connection was added for the whole team." : "The connection was added. Only you can use it.", connectionId: made?.connectionId };
     }
     if (action === "add_model") {
