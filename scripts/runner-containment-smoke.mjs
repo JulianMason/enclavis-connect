@@ -11,7 +11,7 @@
 import { createServer, request } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { createSocket } from "node:dgram";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -83,6 +83,19 @@ const daemon = spawn(program, [], { env, stdio: ["ignore", "pipe", "pipe"], wind
 for (const stream of [daemon.stdout, daemon.stderr]) stream.on("data", (chunk) => daemonLog.push(String(chunk)));
 const latency = {};
 let held = expected;
+// On Windows, whether this session can still start a process (a full desktop heap ends each new one with
+// 0xC0000142), and how many processes it holds. A start that fails is retried for 20 s, so a pause is told from a stop.
+const health = async (label) => {
+  if (!windows) return;
+  const starts = () => spawnSync("cmd.exe", ["/d", "/c", "exit 0"], { windowsHide: true }).status === 0;
+  let waited = 0;
+  for (; waited < 20 && !starts(); waited++) await sleep(1_000);
+  const listed = waited < 20 ? spawnSync("tasklist.exe", ["/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).stdout ?? "" : "";
+  const names = {};
+  for (const line of listed.split("\n")) { const name = line.split(",")[0]?.replaceAll("\"", ""); if (name) names[name] = (names[name] ?? 0) + 1; }
+  const top = Object.entries(names).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, count]) => `${name} ${count}`).join(", ");
+  out(waited === 0, `this session still starts processes, ${label}`, { waitedS: waited, processes: Object.values(names).reduce((a, b) => a + b, 0), top });
+};
 
 try {
   // Part A: status names the level, and a code mode program tries the five things and calls a tool.
@@ -91,6 +104,7 @@ try {
   out(status?.database?.owner === "connectd", "a headless Connect starts on loopback and status answers");
   const level = status?.codeRunner?.containment;
   held ??= level;
+  await health("after Connect starts");
   out(typeof level === "string" && level !== "unavailable" && (expected === undefined || level === expected), `status names the code runner's containment${expected === undefined ? "" : `, expected ${expected}`}`, status?.codeRunner);
   const connected = await owner(["team", "connect", JSON.stringify({ protocol: "mcp", source: `http://127.0.0.1:${mcp.address().port}/mcp`, label: "Notes", key: toolKey }), "--confirm"]);
   const plan = parse((await owner(["control", "agents.attach", "prepare", JSON.stringify({ kind: "attach", agentId: "external-mcp-client" })])).out);
@@ -146,6 +160,7 @@ try {
     }
     return timed;
   };
+  await health("after the program with the five tries");
   const spaced = await time(500);
   latency.firstMs = Math.round(spaced[0]);
   latency.warmMedianMs = Math.round(median(spaced.slice(1)) * 10) / 10;
@@ -156,10 +171,14 @@ try {
   void execute(`return /(a+)+$/.test("${"a".repeat(32)}b");`).catch(() => undefined);
   await sleep(2_000);
   const before = runnerPids();
+  await health("before the daemon is killed");
   daemon.kill("SIGKILL");
   let left = before;
   for (let i = 0; i < 50 && left.length > 0; i++) { await sleep(100); left = before.filter(alive); }
-  out(before.length >= 2 && left.length === 0, "killing the daemon ends every runner, the busy one too", { before, left });
+  // With no guard on Linux nothing ends a runner busy in native work: status says so, and the check holds it to that.
+  if (linux && level === "none") out(before.length >= 2 && left.length === 1, "killing the daemon ends the spare runner; the busy one outlives it, as status says", { before, left });
+  else out(before.length >= 2 && left.length === 0, "killing the daemon ends every runner, the busy one too", { before, left });
+  for (const pid of left) try { process.kill(pid, "SIGKILL"); } catch {}
 } finally {
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
   for (const pid of descendants(process.pid)) try { process.kill(pid, "SIGKILL"); } catch {}
@@ -207,6 +226,7 @@ process.send({ end: true });
 })();`;
   for (const level of levelsToProbe) {
     for (const [variant, options] of [["runner", runnerOptions], ["system alone", runnerOptions.replace("--permission ", "")]]) {
+      await health(`before the probe at ${level}, ${variant}`);
       const before = { ...reached };
       const results = {};
       const ended = await start(level, options, probe, ({ name, result }) => { results[name] = result; });
@@ -216,7 +236,9 @@ process.send({ end: true });
       const arrived = { tcp: reached.tcp - before.tcp, udp: reached.udp - before.udp, signal: reached.signal - before.signal };
       // A datagram is sent and forgotten: an AppContainer's network filter drops it after send returns,
       // so for UDP the proof is that none arrived. Every other try must not succeed.
-      const held = (name) => (arrived[name] ?? 0) === 0 && (results[name].done === undefined || name === "udp");
+      // Each try has its own time limit inside the probe, so every try must answer: one that did not,
+      // because the probe exited, never started or stalled, proves nothing and fails.
+      const held = (name) => (arrived[name] ?? 0) === 0 && results[name].hung === undefined && (results[name].done === undefined || name === "udp");
       // Low integrity keeps the network open and reads what the person can read; both are reported, not asserted.
       const must = level === "low-integrity" ? ["signal", "spawn", ...(variant === "runner" ? ["home"] : [])] : ["tcp", "udp", "dns", "signal", "spawn", ...(variant === "runner" || level === "appcontainer" ? ["home"] : [])];
       out(must.every(held), `probe at ${level}, ${variant}: ${must.join(", ")} all fail`, { results, arrived });
@@ -228,8 +250,10 @@ process.send({ end: true });
     const times = [];
     for (let i = 0; i < 9; i++) { const started = performance.now(); const said = await start(level, runnerOptions, ready); if (said === "ready") times.push(performance.now() - started); }
     latency[`startMedianMs ${level ?? "no guard"}`] = times.length === 0 ? "did not start" : Math.round(median(times));
+    out(times.length === 9, `a runner starts ${level ?? "with no guard"} every time`, { started: times.length });
   }
   console.log(`LATENCY ${JSON.stringify(latency)}`);
+  await health("at the end");
   rmSync(homeFile, { force: true });
 }
 

@@ -158,7 +158,7 @@ const containmentSaid: Record<Containment, string> = {
   seccomp: "A Linux system call filter holds the code runner: no network, no signal to Connect, and it ends with Connect. This system does not allow namespaces, so the runner still sees the other processes.",
   appcontainer: "A Windows AppContainer and a job object hold the code runner: no network, no access to Connect, and it ends with Connect.",
   "low-integrity": "A Windows low integrity token and a job object hold the code runner: no access to Connect, and it ends with Connect. This system did not allow an AppContainer, so the network is still open to it.",
-  none: "No system sandbox holds the code runner. Only Node's permission model limits it, so it could reach the network and signal Connect.",
+  none: "No system sandbox holds the code runner. Only Node's permission model limits it, so it could reach the network and signal Connect. On Linux a runner busy in one long step can also outlive Connect.",
 };
 const helperPath = (): string => join(runtimeDirectory(), process.platform === "win32" ? "connectd-runner.exe" : "connectd-runner");
 /* Strongest first. A Mac has one level and nothing weaker. */
