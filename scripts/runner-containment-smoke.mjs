@@ -1,13 +1,16 @@
 // Live smoke for the system guard around Connect's code runner (apps/daemon/runner/connectd-runner.rs).
-// Part A starts a headless Connect on loopback, checks that status names the expected level, and runs a
+// Part A starts a headless Connect on loopback, checks that status names the expected level without
+// starting a code runner, and runs a
 // code mode program that tries a loopback TCP listener, a UDP socket, a DNS lookup, a signal to the
 // daemon and a home file, then calls a Connect tool. It times warm programs, checks the runner
-// processes, and kills the daemon to check that no runner outlives it.
+// processes, and ends the daemon to check that no runner outlives it: killed where a guard holds the
+// runner, stopped where none does.
 // Part B, on Linux and Windows, starts connectd-runner as the daemon does and sends a raw Node probe
 // in place of the interpreter: what a program that got out of the interpreter would meet. It runs
 // once with the runner's Node options and once without the permission model, so the system alone
 // is seen to hold.
 // Usage: node scripts/runner-containment-smoke.mjs <empty work folder> <connectd> [--expect <level>]
+// ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR, when set, names the folder that holds connectd-runner, as in the deb.
 import { createServer, request } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { createSocket } from "node:dgram";
@@ -57,20 +60,26 @@ const mcp = createServer(async (req, res) => {
 });
 await new Promise((done) => mcp.listen(0, "127.0.0.1", done));
 
-// Every process below the daemon, from the system's own process table.
-const descendants = (root) => {
-  const parents = new Map();
-  if (linux) for (const name of readdirSync("/proc").filter((entry) => /^\d+$/.test(entry))) { try { const stat = readFileSync(`/proc/${name}/stat`, "utf8"); parents.set(Number(name), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1])); } catch {} }
+// The system's own process table: each process's parent and command line.
+const processTable = () => {
+  const table = new Map();
+  if (linux) for (const name of readdirSync("/proc").filter((entry) => /^\d+$/.test(entry))) { try { const stat = readFileSync(`/proc/${name}/stat`, "utf8"); table.set(Number(name), { ppid: Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]), command: readFileSync(`/proc/${name}/cmdline`, "utf8").replaceAll("\0", " ") }); } catch {} }
   else {
     const listed = windows
-      ? execFileSync("powershell.exe", ["-NoLogo", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"], { encoding: "utf8", windowsHide: true })
-      : execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
-    for (const line of listed.split("\n")) { const [pid, ppid] = line.trim().split(/\s+/).map(Number); if (pid > 0) parents.set(pid, ppid); }
+      ? execFileSync("powershell.exe", ["-NoLogo", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"], { encoding: "utf8", windowsHide: true })
+      : execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
+    for (const line of listed.split("\n")) { const [pid, ppid, ...command] = line.trim().split(/\s+/); if (Number(pid) > 0) table.set(Number(pid), { ppid: Number(ppid), command: command.join(" ") }); }
   }
+  return table;
+};
+// Every process below the daemon.
+const descendants = (root, table = processTable()) => {
   const found = [];
-  for (let frontier = [root]; frontier.length > 0;) { const next = [...parents].filter(([pid, ppid]) => frontier.includes(ppid) && pid !== ppid).map(([pid]) => pid); found.push(...next); frontier = next; }
+  for (let frontier = [root]; frontier.length > 0;) { const next = [...table].filter(([pid, { ppid }]) => frontier.includes(ppid) && pid !== ppid).map(([pid]) => pid); found.push(...next); frontier = next; }
   return found;
 };
+// The code runners below the daemon: the packaged connectd runs one as `connectd code-runner`.
+const codeRunners = (root) => { const table = processTable(); return descendants(root, table).filter((pid) => table.get(pid).command.includes("code-runner")); };
 
 mkdirSync(work, { recursive: true });
 const data = join(work, "data");
@@ -106,6 +115,9 @@ try {
   held ??= level;
   await health("after Connect starts");
   out(typeof level === "string" && level !== "unavailable" && (expected === undefined || level === expected), `status names the code runner's containment${expected === undefined ? "" : `, expected ${expected}`}`, status?.codeRunner);
+  // Status, asked again as a health check asks it, names the level without starting a runner.
+  for (let i = 0; i < 3; i++) await owner(["status"]);
+  out(status?.codeRunner?.started === false && codeRunners(daemon.pid).length === 0, "status and health checks start no code runner", { started: status?.codeRunner?.started, runners: codeRunners(daemon.pid) });
   const connected = await owner(["team", "connect", JSON.stringify({ protocol: "mcp", source: `http://127.0.0.1:${mcp.address().port}/mcp`, label: "Notes", key: toolKey }), "--confirm"]);
   const plan = parse((await owner(["control", "agents.attach", "prepare", JSON.stringify({ kind: "attach", agentId: "external-mcp-client" })])).out);
   const attached = parse((await owner(["control", "agents.attach", "commit", JSON.stringify({ planId: find(plan, "planId"), planDigest: find(plan, "planDigest"), decision: "approve" }), "--confirm"])).out);
@@ -134,8 +146,11 @@ try {
   const plain = answered.replaceAll("\\\"", "\"");
   const refusedAll = Object.keys(tries).every((name) => plain.includes(`"${name}":"refused`));
   out(refusedAll && plain.includes(`${MARK} for contained-1`) && reached.tcp === 0 && reached.udp === 0 && alive(daemon.pid), "the code mode program's tries all fail and it still calls a Connect tool", { answered: plain.slice(0, 800), reached });
+  const afterFirst = parse((await owner(["status"])).out)?.codeRunner;
+  out(afterFirst?.started === true && afterFirst.containment === level, "after the first program status names the level the runner started at, the one it named before", afterFirst);
 
-  // The runner processes as the system holds them. On Linux: the system call filter, no new privileges and, with namespaces, their own network.
+  // The runner processes as the system holds them. On Linux: no new privileges, the system call filter
+  // (at pdeathsig the system refused it; a container's own filter may still show), and, with namespaces, their own network.
   const runnerPids = () => descendants(daemon.pid);
   const pids = runnerPids();
   if (linux && level !== "none") {
@@ -145,7 +160,7 @@ try {
       // With namespaces connectd-runner stays outside to wait, so it is the PID namespace for its children that counts.
       return { pid, seccomp: /^Seccomp:\s*(\d)/m.exec(said)?.[1], noNewPrivs: /^NoNewPrivs:\s*(\d)/m.exec(said)?.[1], ownNetwork: own(pid, "net") !== own(daemon.pid, "net"), ownPids: own(pid, "pid_for_children") !== own(daemon.pid, "pid_for_children") };
     });
-    out(runners.length > 0 && runners.every((runner) => runner.seccomp === "2" && runner.noNewPrivs === "1" && runner.ownNetwork === (level === "namespaces") && runner.ownPids === (level === "namespaces")), "every runner process runs under the filter, with no new privileges and the expected namespaces", runners);
+    out(runners.length > 0 && runners.every((runner) => (runner.seccomp === "2" || level === "pdeathsig") && runner.noNewPrivs === "1" && runner.ownNetwork === (level === "namespaces") && runner.ownPids === (level === "namespaces")), "every runner process runs with no new privileges and the expected filter and namespaces", runners);
   } else console.log("RUNNER PROCESSES", JSON.stringify(pids));
 
   // Warm programs, the path a harness waits on.
@@ -167,17 +182,18 @@ try {
   latency.backToBackMedianMs = Math.round(median(await time(0)) * 10) / 10;
   console.log(`LATENCY ${level} ${JSON.stringify(latency)}`);
 
-  // No runner outlives the daemon, the one busy in native work as well as the spare.
+  // No runner outlives the daemon, the one busy in native work as well as the spare. With a guard the
+  // daemon is killed. With none it is stopped, as its service stops it: then Connect ends its runners
+  // itself, and a killed Connect leaves a busy one until its step ends, as status says.
   void execute(`return /(a+)+$/.test("${"a".repeat(32)}b");`).catch(() => undefined);
   await sleep(2_000);
   const before = runnerPids();
-  await health("before the daemon is killed");
-  daemon.kill("SIGKILL");
+  await health("before the daemon ends");
+  const ending = level === "none" ? "SIGTERM" : "SIGKILL";
+  daemon.kill(ending);
   let left = before;
-  for (let i = 0; i < 50 && left.length > 0; i++) { await sleep(100); left = before.filter(alive); }
-  // With no guard on Linux nothing ends a runner busy in native work: status says so, and the check holds it to that.
-  if (linux && level === "none") out(before.length >= 2 && left.length === 1, "killing the daemon ends the spare runner; the busy one outlives it, as status says", { before, left });
-  else out(before.length >= 2 && left.length === 0, "killing the daemon ends every runner, the busy one too", { before, left });
+  for (let i = 0; i < 100 && left.length > 0; i++) { await sleep(100); left = before.filter(alive); }
+  out(before.length >= 2 && left.length === 0, `${ending === "SIGTERM" ? "stopping" : "killing"} the daemon ends every runner, the busy one too`, { before, left });
   for (const pid of left) try { process.kill(pid, "SIGKILL"); } catch {}
 } finally {
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
@@ -187,7 +203,7 @@ try {
 }
 
 // Part B: a raw probe in connectd-runner's hold, as a program that got out of the interpreter.
-const helper = join(dirname(program), windows ? "connectd-runner.exe" : "connectd-runner");
+const helper = join(process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR ?? dirname(program), windows ? "connectd-runner.exe" : "connectd-runner");
 const levels = linux ? ["namespaces", "seccomp"] : windows ? ["appcontainer", "low-integrity"] : [];
 // From the level that holds here, as expected or as status named it, down to the weakest.
 const levelsToProbe = levels.includes(held) ? levels.slice(levels.indexOf(held)) : [];

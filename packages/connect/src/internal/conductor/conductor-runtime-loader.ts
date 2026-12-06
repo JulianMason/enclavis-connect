@@ -151,35 +151,48 @@ const macSandbox = (): string => [
   "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))",
 ].join("\n");
 
-type Containment = "sandbox-exec" | "namespaces" | "seccomp" | "appcontainer" | "low-integrity" | "none";
+type Containment = "sandbox-exec" | "namespaces" | "seccomp" | "pdeathsig" | "appcontainer" | "low-integrity" | "none";
 const containmentSaid: Record<Containment, string> = {
   "sandbox-exec": "The macOS sandbox holds the code runner: no network, no home folder, no signal to Connect.",
   namespaces: "Linux namespaces and a system call filter hold the code runner: no network, no signal to Connect, and it ends with Connect.",
   seccomp: "A Linux system call filter holds the code runner: no network, no signal to Connect, and it ends with Connect. This system does not allow namespaces, so the runner still sees the other processes.",
   appcontainer: "A Windows AppContainer and a job object hold the code runner: no network, no access to Connect, and it ends with Connect.",
+  pdeathsig: "No system sandbox holds the code runner. Only Node's permission model limits it, so it could reach the network and signal Connect. This system refuses the Linux system call filter, so only the end with Connect holds.",
   "low-integrity": "A Windows low integrity token and a job object hold the code runner: no access to Connect, and it ends with Connect. This system did not allow an AppContainer, so the network is still open to it.",
-  none: "No system sandbox holds the code runner. Only Node's permission model limits it, so it could reach the network and signal Connect. On Linux a runner busy in one long step can also outlive Connect.",
+  none: "No system sandbox holds the code runner. Only Node's permission model limits it, so it could reach the network and signal Connect. Connect ends its runners when it stops, and a runner ends when its link to Connect closes. A runner busy in one long step when Connect is killed lives until that step ends.",
 };
 const helperPath = (): string => join(runtimeDirectory(), process.platform === "win32" ? "connectd-runner.exe" : "connectd-runner");
 /* Strongest first. A Mac has one level and nothing weaker. */
 const containmentLevels = (): readonly Containment[] => {
   if (process.platform === "darwin") return ["sandbox-exec"];
-  const levels: Containment[] = process.platform === "linux" ? ["namespaces", "seccomp"] : process.platform === "win32" ? ["appcontainer", "low-integrity"] : [];
+  const levels: Containment[] = process.platform === "linux" ? ["namespaces", "seccomp", "pdeathsig"] : process.platform === "win32" ? ["appcontainer", "low-integrity"] : [];
   return existsSync(helperPath()) ? [...levels, "none"] : ["none"];
 };
 let containment: { readonly level: Containment; readonly refused: readonly { readonly level: Containment; readonly reason: string }[] } | undefined;
 
-const runners = (source: string, level: Containment) => {
-  // The packaged connectd is a single executable that runs its own code; its code-runner mode is the stub above. --jitless comes with it, and is added for a source run.
-  const runner = isSea() ? [process.execPath, "code-runner"] : [process.execPath, "-e", runnerStub];
-  const held = level === "sandbox-exec" ? ["/usr/bin/sandbox-exec", "-p", macSandbox(), ...runner] : runner;
+/** `program` held at `level`: the command line and its environment. */
+const heldCommand = (level: Containment, program: readonly string[]) => {
+  const held = level === "sandbox-exec" ? ["/usr/bin/sandbox-exec", "-p", macSandbox(), ...program] : program;
   // On a Mac connectd-runner, where it ships, adds only that the runner ends with the daemon; launchd already ends it with the service.
   const [file, ...args] = level === "none" || level === "sandbox-exec" && !existsSync(helperPath()) ? held : [helperPath(), level, String(process.pid), ...held];
   const env: Record<string, string> = { NODE_OPTIONS: `--permission --no-experimental-sqlite --jitless --max-old-space-size=${programHeapMb}` };
   // Windows looks up its own system folder through this name; it is no secret.
   if (process.platform === "win32" && process.env.SystemRoot !== undefined) env.SystemRoot = process.env.SystemRoot;
+  return { file: file!, args, env };
+};
+/* connectd-runner's last line on why the system refused a level, else a short reason. */
+const refusal = (said: string): string => said.split("\n").find((line) => line.startsWith("connectd-runner:"))?.slice(0, 200) ?? "start_failed";
+/* Every runner alive now. Connect ends them all as it exits, so even with no helper none outlives a stop. */
+const liveRunners = new Set<ChildProcess>();
+process.once("exit", () => { for (const child of liveRunners) child.kill("SIGKILL"); });
+
+const runners = (source: string, level: Containment) => {
+  // The packaged connectd is a single executable that runs its own code; its code-runner mode is the stub above. --jitless comes with it, and is added for a source run.
+  const { file, args, env } = heldCommand(level, isSea() ? [process.execPath, "code-runner"] : [process.execPath, "-e", runnerStub]);
   const start = (): ChildProcess => {
-    const child = spawn(file!, args, { env, cwd: tmpdir(), stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced", windowsHide: true });
+    const child = spawn(file, args, { env, cwd: tmpdir(), stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced", windowsHide: true });
+    liveRunners.add(child);
+    child.once("exit", () => liveRunners.delete(child));
     child.on("error", () => undefined);
     // V8 says why it stopped only on standard error; nothing else there is kept.
     child.stderr?.on("data", (chunk: Buffer) => { if (chunk.includes("heap out of memory")) outOfMemory.add(child); });
@@ -203,7 +216,7 @@ const runners = (source: string, level: Containment) => {
       return new Promise((settle) => {
         child.once("message", () => { retireIdle(); settle(true); });
         child.once("error", () => settle("start_failed"));
-        child.once("close", () => { if (spare === child) spare = undefined; settle(said.split("\n").find((line) => line.startsWith("connectd-runner:"))?.slice(0, 200) ?? "start_failed"); });
+        child.once("close", () => { if (spare === child) spare = undefined; settle(refusal(said)); });
       });
     },
     take: (): ChildProcess => {
@@ -259,13 +272,18 @@ const runIn = (take: () => ChildProcess): ConductorRuntime["runConductor"] => ({
   else waitingPrograms.push(admitted);
 });
 
-const load = async (): Promise<ConductorRuntime> => {
+/** The runner's source, built from the checked runtime. It throws when the runtime is missing or changed. */
+const checkedSource = (): string => {
   const expected = manifest();
   const assetPath = verifiedRuntimePath();
   const text = readFileSync(assetPath);
   if (createHash("sha256").update(text).digest("hex") !== expected.sha256) throw new Unavailable("digest_mismatch");
   // The verified bytes themselves go to each runner, so nothing read later can differ from what was checked.
-  const source = inChild(text.toString("utf8"), assetPath);
+  return inChild(text.toString("utf8"), assetPath);
+};
+
+const load = async (): Promise<ConductorRuntime> => {
+  const source = checkedSource();
   const refused: { level: Containment; reason: string }[] = [];
   for (const level of containmentLevels()) {
     const pool = runners(source, level);
@@ -293,9 +311,31 @@ export const loadConductorRuntime = (): Promise<ConductorRuntime> => {
   return loading;
 };
 
-let containmentChecked: Promise<unknown> | undefined;
-/** Which system sandbox holds the code runner, in plain words. The first ask starts the runner once to find out. */
-export const codeRunnerContainment = async (): Promise<{ readonly containment: Containment | "unavailable"; readonly said: string }> => {
-  if (containment === undefined) await (containmentChecked ??= loadConductorRuntime().catch(() => undefined));
-  return containment === undefined ? { containment: "unavailable", said: CODE_RUNNER_UNAVAILABLE } : { containment: containment.level, said: containmentSaid[containment.level] };
+/*
+ * Whether the system lets the helper build `level`, without a code runner: the helper holds a
+ * program that only exits. A Mac's sandbox holds /usr/bin/true, which its profile lets it read.
+ */
+const canHold = (level: Containment): Promise<boolean> => {
+  if (level === "none") return Promise.resolve(true);
+  const { file, args, env } = heldCommand(level, process.platform === "darwin" ? ["/usr/bin/true"] : [helperPath(), "ready"]);
+  return new Promise((settle) => {
+    const child = spawn(file, args, { env, cwd: tmpdir(), stdio: "ignore", windowsHide: true });
+    child.once("error", () => settle(false));
+    child.once("close", (code) => settle(code === 0));
+  });
+};
+let probed: Promise<Containment | undefined> | undefined;
+const probe = async (): Promise<Containment | undefined> => {
+  checkedSource();
+  for (const level of containmentLevels()) if (await canHold(level)) return level;
+  return undefined;
+};
+/**
+ * Which system sandbox holds the code runner, in plain words. Before the first program no runner
+ * runs, so this names the level one would start at, found once and kept, and starts none.
+ */
+export const codeRunnerContainment = async (): Promise<{ readonly containment: Containment | "unavailable"; readonly said: string; readonly started: boolean }> => {
+  const level = containment?.level ?? await (probed ??= probe().catch(() => undefined));
+  if (containment !== undefined) return { containment: containment.level, said: containmentSaid[containment.level], started: true };
+  return level === undefined ? { containment: "unavailable", said: CODE_RUNNER_UNAVAILABLE, started: false } : { containment: level, said: `${containmentSaid[level]} The runner starts with the first program.`, started: false };
 };

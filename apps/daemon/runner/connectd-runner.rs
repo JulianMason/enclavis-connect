@@ -8,7 +8,8 @@
 //! Linux, level `namespaces`: new user, network, PID and mount namespaces, a fresh /proc that shows
 //! only the runner, and the system call filter below. Level `seccomp`: the filter alone. The filter
 //! refuses every new socket, signals to any process but the runner itself, tracing and reading
-//! other processes, new processes and io_uring. The runner ends when the daemon ends.
+//! other processes, new processes and io_uring. Level `pdeathsig`, for a system that refuses the
+//! filter: no hold at all but this one. At every level the runner ends when the daemon ends.
 //!
 //! Windows, level `appcontainer`: an AppContainer with no capabilities, so no network and no file
 //! it was not given. Level `low-integrity`: a restricted token at low integrity, which cannot open
@@ -21,6 +22,8 @@
 //! ends the runner when the daemon ends.
 //!
 //! Usage: connectd-runner <level> <daemon process id> <program> [arguments]
+//! `connectd-runner ready` only exits 0. Run as the program, it shows a level can be built here
+//! without starting a code runner, which is how status learns the level.
 //! Build: rustc --edition 2021 -O apps/daemon/runner/connectd-runner.rs
 //! On Linux add -C target-feature=+crt-static, so one build runs on any glibc.
 
@@ -37,6 +40,7 @@ fn refuse(step: &str) -> ! {
 
 fn main() {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "ready" { exit(0); }
     let daemon = args.get(1).and_then(|pid| pid.to_str()).and_then(|pid| pid.parse::<u32>().ok());
     let (Some(level), Some(daemon)) = (args.first().and_then(|level| level.to_str()), daemon) else {
         eprintln!("usage: connectd-runner <level> <daemon process id> <program> [arguments]");
@@ -189,6 +193,10 @@ mod guard {
 
     fn filter_and_exec(command: &[OsString]) -> ! {
         hold();
+        exec(command)
+    }
+
+    fn exec(command: &[OsString]) -> ! {
         let error = Command::new(&command[0]).args(&command[1..]).exec();
         eprintln!("connectd-runner: exec failed: {error}");
         exit(REFUSED);
@@ -203,6 +211,7 @@ mod guard {
         match level {
             "seccomp" => filter_and_exec(command),
             "namespaces" => namespaces(command),
+            "pdeathsig" => exec(command),
             _ => { eprintln!("connectd-runner: unknown level"); exit(2); }
         }
     }
