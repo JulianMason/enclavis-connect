@@ -46,7 +46,7 @@ export type PlannedChange =
   | { readonly kind: "edit"; readonly draft: ConnectionDraft; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly secret: string | undefined; readonly clientCredentials?: EditedClientCredentialsV1 };
 
 type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" | "edit_connection" }>;
-type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" } | ClosedPlan;
+type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected"; readonly cause?: string; readonly fix?: string } | ClosedPlan;
 type ClosedPlan = { readonly reason: "sign_in_unavailable"; readonly cause: string; readonly fix: string };
 
 /** Plans whose provider's terms do not cover a sign in through Connect wait until the owner turns them on. */
@@ -80,6 +80,9 @@ const decoded = (value: string): string => { try { return decodeURIComponent(val
 const carriesSecret = (secret: string | undefined, fields: readonly string[]): boolean =>
   secret !== undefined && secret.length > 0 && fields.some((field) => field.includes(secret) || decoded(field).includes(secret));
 const hostOf = (address: string): string | undefined => { try { return new URL(address).host; } catch { return undefined; } };
+/** Where the owner signs in and what the grant asks for, so a plan never hides either behind a provider name. */
+const signInLines = ({ provider, authorizationEndpoint, scopes }: { readonly provider: string; readonly authorizationEndpoint: string; readonly scopes: readonly string[] }): readonly string[] => [`authorize ${provider} in your system browser, on ${hostOf(authorizationEndpoint) ?? "its sign in page"}`, scopes.length === 0 ? "ask for the access it gives by default" : `ask for ${scopes.join(", ")}`];
+const originOf = (address: string): string | undefined => { try { return new URL(address).origin; } catch { return undefined; } };
 const defaultModelLabel = (provider: string, endpoint: string): string => (hostOf(endpoint) === undefined ? provider : `${provider} at ${hostOf(endpoint)}`).slice(0, maximumLabelLength);
 const defaultSourceLabel = (source: string): string => (hostOf(source) ?? "tool source").slice(0, maximumLabelLength);
 const executableBinding = (source: string, registrations: ExecutableIntegrationRegistrationMap | undefined): ExecutableIntegrationPackageBindingV1 | undefined => {
@@ -105,7 +108,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const source = state.toolSources.find((candidate) => candidate.connectionId === command.connectionId);
     if (source !== undefined) {
       if (signIn === undefined || !isOAuthAccountLabel(source.accountLabel) || isClientCredentialsAccountLabel(source.accountLabel) || source.credentialLocator === undefined) return { reason: "conflict" };
-      return { change: { kind: "reauthorize", connectionId: source.connectionId, generation: source.generation, revision: source.revision, provider: signIn.provider, profile: "generic_oauth", locator: source.credentialLocator, oauth: signIn }, command: redacted, changes: [`reauthorize ${source.label}`, "preserve its existing connection, tools and rules", "authorize in your system browser", "replace its existing grant only after success"] };
+      return { change: { kind: "reauthorize", connectionId: source.connectionId, generation: source.generation, revision: source.revision, provider: signIn.provider, profile: "generic_oauth", locator: source.credentialLocator, oauth: signIn }, command: redacted, changes: [`reauthorize ${source.label}`, "preserve its existing connection, tools and rules", ...signInLines(signIn), "replace its existing grant only after success"] };
     }
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
     if (row === undefined || !isOAuthAccountLabel(row.accountLabel) || row.credentialLocator === undefined) return { reason: "conflict" };
@@ -188,6 +191,8 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const before = model?.endpoint ?? source!.source;
     const address = command.address === undefined ? before : normalizedAddress(command.address.trim());
     if (address === undefined || secret !== undefined && row.credentialKind !== "api_key" || address === before && secret === undefined && clientCredentials === undefined || carriesSecret(secret ?? clientCredentials?.clientSecret, [address, command.address ?? "", clientCredentials?.tokenEndpoint ?? "", clientCredentials?.clientId ?? ""])) return { reason: "invalid_command" };
+    // A saved key or sign in was given to one site. A new path on that site keeps it; a new site gets only a key typed for it.
+    if (row.credentialKind === "api_key" && originOf(address) !== originOf(before) && secret === undefined && clientCredentials?.clientSecret === undefined) return { reason: "invalid_command", cause: `The saved ${machine ? "client secret" : "key"} was given to ${hostOf(before) ?? "the old address"}, not ${hostOf(address) ?? "the new address"}.`, fix: `Type the ${machine ? "client ID and secret" : "API key"} for the new address with it.` };
     const draft: ConnectionDraft | undefined = model !== undefined
       ? { kind: "add_model", provider: model.provider, endpoint: address, label: model.label, ...(model.modelKey === undefined ? {} : { modelKey: model.modelKey }), wireProfile: model.wireProfile }
       : source !== undefined && source.protocol !== "executable" ? { kind: "add_tool_source", protocol: source.protocol, source: address, label: source.label } : undefined;
@@ -230,7 +235,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     return {
       change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" || command.credential.kind === "client_credentials" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : command.credential.kind === "client_credentials" ? { oauth: command.credential } : {}) },
       command: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }), credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, subscriptionProfile: profile! } : command.credential.kind === "client_credentials" ? { kind: "oauth", provider: hostOf(command.credential.tokenEndpoint) ?? "token address", subscriptionProfile: "generic_oauth" } : { kind: command.credential.kind as "api_key" | "none" } },
-      changes: [`add model connection ${label}`, `provider ${provider}`, `endpoint ${endpoint}`, command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : command.credential.kind === "client_credentials" ? `fetch a token from ${hostOf(command.credential.tokenEndpoint) ?? "the token address"} with your ${command.credential.clientAuthentication === "jwt_bearer" ? "service account key" : "client ID and secret"}, and keep it in ${secretStore()}` : "no credential is stored", "check the endpoint answers before saving anything"],
+      changes: [`add model connection ${label}`, `provider ${provider}`, `endpoint ${endpoint}`, ...(command.credential.kind === "oauth" ? signInLines(command.credential) : [command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : command.credential.kind === "client_credentials" ? `fetch a token from ${hostOf(command.credential.tokenEndpoint) ?? "the token address"} with your ${command.credential.clientAuthentication === "jwt_bearer" ? "service account key" : "client ID and secret"}, and keep it in ${secretStore()}` : "no credential is stored"]), "check the endpoint answers before saving anything"],
     };
   }
   if (command.kind === "add_agentcard") {
@@ -285,6 +290,6 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     command: command.protocol === "executable"
       ? { kind: "add_tool_source", protocol: "executable", source, label, credential: ref, packageBinding: packageBinding! }
       : { kind: "add_tool_source", protocol: command.protocol, source, label, credential: ref },
-    changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : client !== undefined ? `fetch a token from ${hostOf(client.tokenEndpoint) ?? "the token address"} with your client ID and secret, and keep both in ${secretStore()}` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
+    changes: [`add tool source ${label}`, `address ${source}`, ...(command.credential.kind === "oauth" ? signInLines(command.credential) : [command.credential.kind === "api_key" ? `store one API key in ${secretStore()}` : client !== undefined ? `fetch a token from ${hostOf(client.tokenEndpoint) ?? "the token address"} with your client ID and secret, and keep both in ${secretStore()}` : "no credential is stored"]), ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
   };
 };

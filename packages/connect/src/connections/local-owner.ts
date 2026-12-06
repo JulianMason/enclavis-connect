@@ -431,7 +431,7 @@ export const createLocalConnections = ({
           redirectUri: change.oauth.clientId === oauthClientMetadataUrl ? oauthRedirectFor(subscriptionProfile).replace("://localhost:", "://127.0.0.1:") : oauthRedirectFor(subscriptionProfile),
           grantLocator: locator,
           ...(change.oauth.grant === undefined ? {} : { grant: change.oauth.grant }),
-          ...(change.oauth.ownClient === true ? { ownClient: true } : {}),
+          ...(change.oauth.ownClient === true ? { ownClient: true } : {}), ...("issuer" in change.oauth && change.oauth.issuer !== undefined ? { issuer: change.oauth.issuer, ...(change.oauth.issuerResponse === true ? { issuerResponse: true } : {}) } : {}),
         });
         signInAdds.set(planId, { operationId: challenge.operationId, ownClient: change.oauth.ownClient === true });
         return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt, ...(challenge.userCode === undefined ? {} : { userCode: challenge.userCode }) });
@@ -777,7 +777,7 @@ export const createLocalConnections = ({
               throw error;
             }
             try {
-              const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, ...("publicClientId" in definition ? { clientId: definition.publicClientId } : { clientId: definition.clientId, clientSecret: definition.clientSecret, revocationEndpoint: definition.revocationEndpoint }), scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator }, ...(definition.grant === undefined ? {} : { grant: definition.grant }), ...(plan.change.oauth?.ownClient === true ? { ownClient: true } : {}) });
+              const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, ...("publicClientId" in definition ? { clientId: definition.publicClientId } : { clientId: definition.clientId, clientSecret: definition.clientSecret, revocationEndpoint: definition.revocationEndpoint }), scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator }, ...(definition.grant === undefined ? {} : { grant: definition.grant }), ...(plan.change.oauth?.ownClient === true ? { ownClient: true } : {}), ...(plan.change.oauth?.issuer === undefined ? {} : { issuer: plan.change.oauth.issuer, ...(plan.change.oauth.issuerResponse === true ? { issuerResponse: true } : {}) }) });
               reauthorizations.set(planId, challenge.operationId);
               return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt, ...(challenge.userCode === undefined ? {} : { userCode: challenge.userCode }) });
             } catch (error) {
