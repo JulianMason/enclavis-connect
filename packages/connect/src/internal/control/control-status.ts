@@ -14,6 +14,7 @@ import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
 import { withoutWaitingOnEnclavis } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import { codeRunnerContainment } from "../conductor/conductor-runtime-loader.js";
 
 /** Where an attached agent sends its model calls. Metadata, never a secret. */
 export interface AgentOrigin { readonly origin: string }
@@ -59,5 +60,6 @@ export const createControlStatus = async (
     builtToolsWaiting: waitingBuiltTools(database.database),
     schedulesNeedingYou: schedulesNeedingYou(database.database),
     signIns: waitingSignIns(),
+    codeRunner: await codeRunnerContainment(),
   };
 };

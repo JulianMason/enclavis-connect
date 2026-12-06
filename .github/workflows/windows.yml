@@ -102,6 +102,17 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath $unpacked
           $daemon = Get-ChildItem $unpacked -Recurse -Filter connectd.exe | Select-Object -First 1
           node scripts/headless-smoke.mjs (Join-Path $env:RUNNER_TEMP smoke) $daemon.FullName
+      # The code runner's guard, live from the zip: a code mode program tries a loopback TCP listener,
+      # a UDP socket, a DNS lookup, a signal to the daemon and a home file, each must fail, and it
+      # still calls a Connect tool. The AppContainer holds it, and no runner outlives the daemon.
+      - name: Code runner containment on loopback
+        run: |
+          $zip = Get-ChildItem artifacts/headless/*.zip | Select-Object -First 1
+          $held = Join-Path $env:RUNNER_TEMP containment
+          Expand-Archive $zip.FullName -DestinationPath $held
+          $daemon = Get-ChildItem $held -Recurse -Filter connectd.exe | Select-Object -First 1
+          & $daemon.FullName node-package (Join-Path $PWD scripts/runner-containment-smoke.mjs) (Join-Path $held work) $daemon.FullName --expect appcontainer
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       # The npm package for this platform, packed from the zip and installed from those files alone,
       # with nothing from a registry. Then its command starts, reports and stops Connect on a scratch
       # data folder. Nothing is published.

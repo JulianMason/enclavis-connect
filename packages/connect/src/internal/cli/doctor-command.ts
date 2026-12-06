@@ -1,5 +1,6 @@
 import { controlSocketPath, readHealth } from "../control/control-client.js";
 import { invokePackagedLifecycle } from "../host/sidecar-client.js";
+import { createConnectClient } from "../../client.js";
 
 /** Asks the daemon's lifecycle module, which owns start at login, without changing anything. */
 const readStartAtLogin = async (): Promise<{ readonly installed: boolean; readonly loaded: boolean } | undefined> => {
@@ -21,8 +22,9 @@ export const runDoctorCommand = async (args: readonly string[]): Promise<number>
   const health = await readHealth(controlSocketPath());
   // Only a Mac has the launch agent. Elsewhere the systemd user service starts Connect at login.
   const startAtLogin = process.platform === "darwin" ? await readStartAtLogin() : undefined;
+  const codeRunner = health === undefined ? undefined : await createConnectClient().status().then((status) => status.codeRunner, () => undefined);
   if (args.includes("--json")) {
-    process.stdout.write(`${JSON.stringify({ schema: "ConnectDoctorV1", running: health !== undefined, ...(health === undefined ? {} : { startedAt: health.startedAt, version: health.version, processId: health.processId, setByEnvironment: health.environment ?? [] }), ...(startAtLogin === undefined ? {} : { startAtLogin }) }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ schema: "ConnectDoctorV1", running: health !== undefined, ...(health === undefined ? {} : { startedAt: health.startedAt, version: health.version, processId: health.processId, setByEnvironment: health.environment ?? [] }), ...(startAtLogin === undefined ? {} : { startAtLogin }), ...(codeRunner === undefined ? {} : { codeRunner }) }, null, 2)}\n`);
     return health === undefined ? 1 : 0;
   }
   const lines = health === undefined
@@ -35,6 +37,7 @@ export const runDoctorCommand = async (args: readonly string[]): Promise<number>
     : installed ? "Start at login is installed but not active. It takes effect at your next login."
     : loaded ? "Connect is registered with the system for this session only. It will not start at your next login."
     : "Start at login is not installed. Run enclavis-connect install to start Connect when you log in.");
+  if (codeRunner !== undefined) lines.push(codeRunner.said);
   process.stdout.write(`${lines.join("\n")}\n`);
   return health === undefined ? 1 : 0;
 };

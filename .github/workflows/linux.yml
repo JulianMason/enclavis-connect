@@ -87,6 +87,27 @@ jobs:
         env:
           SMOKE_REQUIRE_SYSTEMD: "1"
         run: node scripts/linux-smoke.mjs artifacts/headless/enclavis-connect-*-linux-${{ matrix.arch }}.tar.gz
+      # The code runner's guard, live from the tarball: a code mode program tries a loopback TCP
+      # listener, a UDP socket, a DNS lookup, a signal to the daemon and a home file, each must fail,
+      # and it still calls a Connect tool. First as this host allows, then each level in turn: user
+      # namespaces allowed, then refused, then with no guard at all, which is the time before it.
+      - name: Code runner containment on loopback
+        if: ${{ !cancelled() }}
+        run: |
+          held="$RUNNER_TEMP/containment"
+          mkdir -p "$held"
+          tar -xzf artifacts/headless/enclavis-connect-*-linux-${{ matrix.arch }}.tar.gz -C "$held"
+          connectd=$(echo "$held"/enclavis-connect-*/connectd)
+          smoke() { "$connectd" node-package "$PWD/scripts/runner-containment-smoke.mjs" "$held/work-$1" "$connectd" ${2:+--expect "$2"}; }
+          smoke host
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi
+          smoke namespaces namespaces
+          namespaces=$(sysctl -n user.max_user_namespaces)
+          sudo sysctl -w user.max_user_namespaces=0
+          smoke seccomp seccomp
+          sudo sysctl -w user.max_user_namespaces="$namespaces"
+          mv "$(dirname "$connectd")/connectd-runner" "$held/connectd-runner.aside"
+          smoke none none
       # actions/upload-artifact v7.0.2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
@@ -188,6 +209,7 @@ jobs:
           test -x "/usr/lib/Enclavis Connect/bin/enclavis-connect"
           test "$(command -v enclavis-connect)" = /usr/bin/enclavis-connect
           test -f "/usr/lib/Enclavis Connect/resources/conductor-runtime.cjs"
+          test -x "/usr/lib/Enclavis Connect/resources/connectd-runner"
       # A user manager for this runner user, so the app can start its systemd user service.
       - name: Start the systemd user manager
         run: |
@@ -208,7 +230,9 @@ jobs:
           enclavis-connect-desktop >artifacts/smoke/desktop.log 2>&1 &
           app=$!
           for attempt in $(seq 1 90); do enclavis-connect status >/dev/null 2>&1 && break; sleep 2; done
-          enclavis-connect status
+          enclavis-connect status | tee artifacts/smoke/status.json
+          # The service runs the code runner under the guard the deb ships, at a level this host allows.
+          grep -E '"containment": ?"(namespaces|seccomp)"' artifacts/smoke/status.json
           systemctl --user is-active enclavis-connect.service
           for attempt in $(seq 1 60); do
             import -window root artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png
@@ -299,7 +323,8 @@ jobs:
           ./artifacts/desktop/*.AppImage --appimage-extract-and-run >artifacts/smoke/appimage.log 2>&1 &
           app=$!
           for attempt in $(seq 1 90); do test -x "$sidecar" && "$sidecar" owner status >/dev/null 2>&1 && break; sleep 2; done
-          "$sidecar" owner status
+          "$sidecar" owner status | tee artifacts/smoke/appimage-status.json
+          grep -E '"containment": ?"(namespaces|seccomp)"' artifacts/smoke/appimage-status.json
           systemctl --user is-active enclavis-connect.service
           shot=artifacts/smoke/connect-desktop-appimage-linux-${{ matrix.arch }}.png
           for attempt in $(seq 1 60); do
@@ -377,6 +402,15 @@ jobs:
           docker compose exec -T connect enclavis-connect status
           docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q connect)" | grep -x healthy
           docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q relay)" | grep -x healthy
+      # With the compose file's flags (no capability, no new privileges, Docker's own system call
+      # filter) user namespaces are refused, so the guard holds the code runner with its filter alone.
+      - name: Code runner containment in the container
+        working-directory: packaging/docker
+        run: |
+          export VERSION=$(node -p "require('../../packages/connect/package.json').version")
+          docker compose exec -T connect enclavis-connect status | grep -E '"containment": ?"seccomp"'
+          docker compose exec -T connect sh -c 'cat > /tmp/runner-containment-smoke.mjs' < ../../scripts/runner-containment-smoke.mjs
+          docker compose exec -T connect /opt/enclavis-connect/connectd node-package /tmp/runner-containment-smoke.mjs /tmp/containment /opt/enclavis-connect/connectd --expect seccomp
       - name: Stop on SIGTERM
         working-directory: packaging/docker
         run: |

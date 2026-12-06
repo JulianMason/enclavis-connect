@@ -85,10 +85,12 @@ export const replaceFile = async (destination: string, write: (temporary: string
 export const installStableConductor = async (): Promise<boolean> => {
   mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
   validateConductorSource();
-  const runtime = installedConductorRuntimePath();
-  const manifest = installedConductorManifestPath();
-  if (existsSync(runtime) && lstatSync(runtime).isFile() && existsSync(manifest) && lstatSync(manifest).isFile() && fileSha(runtime) === fileSha(conductorSourcePath()) && fileSha(manifest) === fileSha(conductorSourceManifestPath())) return false;
-  for (const [source, destination] of [[conductorSourcePath(), runtime], [conductorSourceManifestPath(), manifest]] as const) {
+  const files: (readonly [string, string])[] = [[conductorSourcePath(), installedConductorRuntimePath()], [conductorSourceManifestPath(), installedConductorManifestPath()]];
+  // On Linux the code runner's guard (apps/daemon/runner/connectd-runner.rs) ships beside the conductor.
+  const runnerGuard = join(conductorSourceDirectory(), "connectd-runner");
+  if (process.platform === "linux" && existsSync(runnerGuard)) files.push([runnerGuard, join(runtimeDirectory(), "connectd-runner")]);
+  if (files.every(([source, destination]) => existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source))) return false;
+  for (const [source, destination] of files) {
     await replaceFile(destination, (temporary) => runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle conductor asset copy", stdio: "ignore" }));
   }
   return true;
