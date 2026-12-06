@@ -380,6 +380,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     clock.every({ name: "service_logs_failed", everyMs: 60 * 60_000, run: boundServiceLogs });
     // A schedule's script wakes its harness through the same starts a room and a Channel use, in the script's folder.
     // The room wake form sets the work level itself: read only, or file changes when the person allowed them.
+    // Read only also keeps the tool servers to Connect's own.
     // The certified headless form follows the harness's own permission settings, so it runs only when changes are allowed.
     startScheduleRunner(clock, database.database, localCatalogue, async (agentId, prompt, key, place) => {
       const cwd = place.folder ?? homedir();
@@ -387,7 +388,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       if (found !== undefined) {
         const levels = place.writes ? (await roomWakeWorks(agentId, found.binaryPath)).own : [];
         const work = (["edit", "run"] as const).find((level) => levels.includes(level));
-        const ran = await runRoomWake({ agentId, executablePath: found.binaryPath, prompt, cwd, work: work ?? "read", own: true, connect: await agentAccess.roomWakeConnect?.(agentId), timeoutMs: 120_000, onOutput: () => undefined, signal: stopping.signal });
+        const ran = await runRoomWake({ agentId, executablePath: found.binaryPath, prompt, cwd, work: work ?? "read", own: true, connect: await agentAccess.roomWakeConnect?.(agentId), onlyConnect: !place.writes, timeoutMs: 120_000, onOutput: () => undefined, signal: stopping.signal });
         return ran.status === "completed" ? undefined : { failed: "It stopped with an error.", timed_out: "It ran past two minutes, so Connect stopped it.", stopped: "Connect stopped it.", signed_out: "It is signed out." }[ran.status];
       }
       if (!place.writes) return "It follows its own permission settings, so Connect cannot keep it to reading and did not start it.";

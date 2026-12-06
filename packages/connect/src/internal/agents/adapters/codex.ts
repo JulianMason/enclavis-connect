@@ -67,6 +67,14 @@ export const codexConnectOverrides = (modelOrigin: string, modelKey: string, hel
   return [`model_provider="${ownName}"`, `model=${model}`, `${table}.name="Enclavis Connect"`, `${table}.base_url=${baseUrl}`, `${table}.wire_api="responses"`, `${table}.requires_openai_auth=false`,
     `${table}.model_catalog_url=${catalogueUrl}`, `${table}.auth.command=${command}`, `${table}.auth.args=[${args.join(", ")}]`, `${table}.auth.refresh_interval_ms=0`].flatMap((value) => ["-c", value]);
 };
+/** Connect's tool server as overrides for one run that skips the owner's config.toml, approved as attach writes it. */
+export const codexConnectTools = (toolUrl: string, helper: readonly string[]): readonly string[] | undefined => {
+  const [command, ...args] = helper;
+  const url = tomlString(toolUrl);
+  const headers = command === undefined ? undefined : headersHelperLine(command, args);
+  if (url === undefined || headers === undefined) return undefined;
+  return [`url=${url}`, `http_headers_helper=${headers}`, `default_tools_approval_mode="approve"`].flatMap((value) => ["-c", `mcp_servers.${ownName}.${value}`]);
+};
 /**
  * The tool server table an earlier Connect wrote, when Codex signed in to it
  * with OAuth: the whole table, from its header to the end of Connect's block.

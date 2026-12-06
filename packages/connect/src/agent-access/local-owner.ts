@@ -267,7 +267,7 @@ export const createLocalAgentAccess = ({
       const command = leaf?.command;
       if (command === undefined || command === "" || row?.lifecycleState !== "attached" || !attachmentUsable(database, row) || row.modelCanary !== "pass" || await cachedAttachmentCredential(agentId, row.generation) === undefined) return undefined;
       const surface = await surfaceNow(false);
-      return typeof surface !== "object" ? undefined : { modelOrigin: surface.modelOrigin, modelKey: surface.modelKey, helper: [command, ...(leaf?.args ?? []), "--generation", String(row.generation), "--socket", controlSocketPath()] };
+      return typeof surface !== "object" ? undefined : { modelOrigin: surface.modelOrigin, modelKey: surface.modelKey, ...(surface.toolUrl === undefined ? {} : { toolUrl: surface.toolUrl }), helper: [command, ...(leaf?.args ?? []), "--generation", String(row.generation), "--socket", controlSocketPath()] };
     },
 
     observeExternalMcpHandshake: async (attachmentId, generation, stage) => serialize(() => externalMcp.observeHandshake(attachmentId, generation, stage)),

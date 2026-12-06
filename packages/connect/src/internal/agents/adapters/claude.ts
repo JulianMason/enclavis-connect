@@ -80,6 +80,8 @@ const clashes = (env: Record<string, unknown>, name: string): boolean => env[nam
  * Connect's own state, and the helper's arguments name no secret.
  */
 export const claudeConnectSettings = (modelOrigin: string, helper: readonly string[]): { readonly apiKeyHelper: string; readonly env: Readonly<Record<string, string>> } => ({ apiKeyHelper: helper.map(shellArg).join(" "), env: { ANTHROPIC_BASE_URL: modelOrigin, ANTHROPIC_MODEL: localModelAlias, ...fixedEnv } });
+/** Connect's tool server alone for one run: every server the owner configured is skipped. */
+export const claudeConnectTools = (toolUrl: string | undefined, helper: readonly string[]): readonly string[] => ["--strict-mcp-config", ...(toolUrl === undefined || helper.length === 0 ? [] : ["--mcp-config", JSON.stringify({ mcpServers: { [ownName]: { type: "http", url: toolUrl, headersHelper: [...helper, "--format", "http-headers"].map(shellArg).join(" ") } } })])];
 /** Claude Code's permission rule for every tool of Connect's server. */
 const toolRule = `mcp__${ownName}`;
 /**
