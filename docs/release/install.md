@@ -106,7 +106,7 @@ Connect with no window installs from a tarball, npm, Homebrew or Docker. See Oth
 
 ## Linux desktop app
 
-The desktop app runs on Linux on x64 and arm64. It needs a desktop with WebKitGTK, as on Ubuntu 24.04. There are two files for each chip: `Enclavis Connect_<version>_amd64.deb` or `_arm64.deb`, and `Enclavis Connect_<version>_amd64.AppImage` or `_aarch64.AppImage`. A `SHA256SUMS` file lists their checksums.
+The desktop app runs on Linux on x64 and arm64. It needs a desktop with WebKitGTK, as on Ubuntu 24.04. There are two files for each chip: `Enclavis-Connect-<version>-linux-x64.deb` or `-linux-arm64.deb`, and `Enclavis-Connect-<version>-linux-x64.AppImage` or `-linux-arm64.AppImage`. A `SHA256SUMS` file lists their checksums.
 
 1. Download your file and `SHA256SUMS` into one folder.
 2. Check it: `sha256sum --ignore-missing -c SHA256SUMS`. It must print `OK` beside your file. If it prints `FAILED`, delete the file.
@@ -115,7 +115,7 @@ The desktop app runs on Linux on x64 and arm64. It needs a desktop with WebKitGT
 
 When it opens, Connect starts its service as a systemd user service, `enclavis-connect.service`. It keeps data in `~/.local/share/enclavis-connect` and logs in `~/.local/state/enclavis-connect`, as in Headless Connect above. To keep it running after you log out, run `loginctl enable-linger`.
 
-You approve in the Connect window. Touch ID needs a Mac, so Linux has no Touch ID switch. The app does not update itself on Linux: install the newer file the same way. The deb puts the `enclavis-connect` and `connect` commands in `/usr/lib/Enclavis Connect/bin`. Link them onto your path to use them. `docs/platforms/linux.md` lists every difference from a Mac.
+You approve in the Connect window. Touch ID needs a Mac, so Linux has no Touch ID switch. The app does not update itself on Linux: install the newer file the same way. The deb puts the `enclavis-connect` command on your path at `/usr/bin/enclavis-connect`. It keeps the `connect` command in `/usr/lib/Enclavis Connect/bin`. Link it onto your path to use it. `docs/platforms/linux.md` lists every difference from a Mac.
 
 ## Other ways to install
 
@@ -154,7 +154,7 @@ The program is not signed yet. The first time you run it, Windows may show a blu
 
 ### npm
 
-`npm install -g enclavis-connect-headless` installs the `enclavis-connect`, `connect` and `enclavis-connectd` commands. It needs Node 18 or later to start the command. Connect itself runs on its own pinned Node. It covers Linux and Mac. On Windows, use the zip.
+`npm install -g enclavis-connect-headless` installs the `enclavis-connect`, `connect` and `enclavis-connectd` commands. It needs Node 18 or later to start the command. Connect itself runs on its own pinned Node. It covers Linux and Mac, and Windows on x64.
 
 npm fetches the one package for your system and checks every package against the integrity hash the registry holds for it. No package runs an install script. To check the daemon against the Enclavis checksums, use the tarball.
 
