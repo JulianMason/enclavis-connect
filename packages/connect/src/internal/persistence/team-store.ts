@@ -17,9 +17,9 @@ export const teamRole = (db: DatabaseSync, deviceId: string): TeamRole | undefin
   return row === undefined ? undefined : row.role ?? "member";
 };
 
-/** The member whose own sign in this connection is, if it is one. */
+/** The member whose own sign in this connection is, if it is one. A row is written under the plan before the connection settles, then moved to its id. */
 export const connectionMember = (db: DatabaseSync, connectionId: string): string | undefined =>
-  (db.prepare("SELECT device_id FROM team_connection_owners WHERE connection_id = ?").get(connectionId) as { device_id: string } | undefined)?.device_id;
+  (db.prepare("SELECT device_id FROM team_connection_owners WHERE connection_id = ? OR connection_id = (SELECT plan_id FROM tool_connections WHERE connection_id = ?)").get(connectionId, connectionId) as { device_id: string } | undefined)?.device_id;
 
 /**
  * A member's own connection is theirs alone. Any other caller, including the owner's own harnesses on
