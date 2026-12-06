@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, isAbsolute, resolve } from "node:path";
 import type { OutboundResponse } from "./http-request.js";
 
 /**
@@ -10,19 +10,22 @@ import type { OutboundResponse } from "./http-request.js";
  * The source names one absolute program, its exact arguments and the digest
  * the owner approved. Nothing is looked up on a PATH and no shell runs it, so
  * the program that starts is the program that was imported, or none starts.
- * Its environment holds only what was imported with it.
+ * Its environment holds only what was imported with it. When an argument
+ * names a script file, as for node or python, that file's digest is pinned
+ * too, since the script is the program that really runs.
  */
 export interface StdioSourceV1 {
   readonly command: string;
   readonly args: readonly string[];
   readonly sha256: string;
+  readonly script?: { readonly arg: number; readonly sha256: string };
 }
 
 const prefix = "stdio:";
 const maximumSourceLength = 2048;
 const maximumLineBytes = 1024 * 1024;
 
-export const stdioSource = ({ command, args, sha256 }: StdioSourceV1): string => `${prefix}${JSON.stringify({ command, args, sha256 })}`;
+export const stdioSource = ({ command, args, sha256, script }: StdioSourceV1): string => `${prefix}${JSON.stringify({ command, args, sha256, ...(script === undefined ? {} : { script: { arg: script.arg, sha256: script.sha256 } }) })}`;
 
 export const parseStdioSource = (source: string): StdioSourceV1 | undefined => {
   if (!source.startsWith(prefix) || source.length > maximumSourceLength) return undefined;
@@ -30,10 +33,19 @@ export const parseStdioSource = (source: string): StdioSourceV1 | undefined => {
   try { value = JSON.parse(source.slice(prefix.length)); } catch { return undefined; }
   const held = value as Partial<StdioSourceV1> | null;
   if (typeof held !== "object" || held === null || typeof held.command !== "string" || !isAbsolute(held.command) || !Array.isArray(held.args) || held.args.some((arg) => typeof arg !== "string") || typeof held.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(held.sha256)) return undefined;
-  return { command: held.command, args: held.args, sha256: held.sha256 };
+  const script = held.script;
+  if (script !== undefined && (typeof script !== "object" || script === null || !Number.isInteger(script.arg) || script.arg < 0 || script.arg >= held.args.length || typeof script.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(script.sha256))) return undefined;
+  return { command: held.command, args: held.args, sha256: held.sha256, ...(script === undefined ? {} : { script: { arg: script.arg, sha256: script.sha256 } }) };
 };
 
 export const fileSha256 = async (path: string): Promise<string> => createHash("sha256").update(await readFile(path)).digest("hex");
+/** Where an argument points, from the folder the program starts in. */
+const argumentPath = (arg: string): string => resolve(process.env.HOME ?? "/", arg);
+/** The first argument that is a file on this Mac, with its digest, or nothing. */
+export const scriptPin = async (args: readonly string[]): Promise<StdioSourceV1["script"]> => {
+  for (const [arg, value] of args.entries()) if (await stat(argumentPath(value)).then((found) => found.isFile(), () => false)) return { arg, sha256: await fileSha256(argumentPath(value)) };
+  return undefined;
+};
 
 /** The imported environment. Only string values are carried, and only these. */
 export const environmentOf = (secret: string | undefined): Record<string, string> => {
@@ -72,6 +84,12 @@ export const openStdio = async (source: string, secret: string | undefined): Pro
   const digest = await fileSha256(parsed.command).catch(() => undefined);
   if (digest === undefined) throw new Error(`the local tool program ${parsed.command} is not on this Mac any more`);
   if (digest !== parsed.sha256) throw new Error("the local tool program changed after it was imported");
+  if (parsed.script !== undefined) {
+    const script = argumentPath(parsed.args[parsed.script.arg]!);
+    const held = await fileSha256(script).catch(() => undefined);
+    if (held === undefined) throw new Error(`the local tool program ${script} is not on this Mac any more`);
+    if (held !== parsed.script.sha256) throw new Error("the local tool program changed after it was imported");
+  }
   const child = spawn(parsed.command, [...parsed.args], {
     stdio: ["pipe", "pipe", "ignore"],
     shell: false,

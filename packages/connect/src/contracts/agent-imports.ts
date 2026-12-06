@@ -13,6 +13,8 @@ export interface AgentImportItemV1 {
   readonly settingNames: readonly string[];
   readonly status: "new" | "imported" | "unsupported";
   readonly reason?: string;
+  /** A plain caution for an item that can still be imported. */
+  readonly note?: string;
 }
 export interface AgentImportPreviewV1 { readonly schema: "AgentImportPreviewV1"; readonly items: readonly AgentImportItemV1[]; readonly notCovered: readonly { readonly agent: string; readonly reason: string }[] }
 export interface AgentImportResultV1 { readonly schema: "AgentImportResultV1"; readonly imported: readonly string[]; readonly skipped: readonly string[]; readonly failed: readonly { readonly label: string; readonly reason: string }[] }

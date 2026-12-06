@@ -9,7 +9,7 @@ import type { Connections } from "../../connections/index.js";
 import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../contracts/agent-imports.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { Packages } from "../../packages/index.js";
-import { fileSha256, parseStdioSource, stdioSource } from "../upstream/stdio-source.js";
+import { fileSha256, parseStdioSource, scriptPin, stdioSource } from "../upstream/stdio-source.js";
 import type { AgentAdapter, AgentInstallationV1 } from "./agent-adapter.js";
 import { onPath } from "./adapters/agent-binary.js";
 import { readOwnedFile } from "./adapters/owned-file.js";
@@ -100,7 +100,8 @@ const serverFrom = (name: string, value: unknown): Omit<Found, "item"> & { reado
     const reason = command === undefined || !existsSync(command) ? "Connect could not find its program on this Mac. Install the program, then open Import again."
       : texts(entry.env_vars).length > 0 || typeof entry.bearer_token_env_var === "string" || Object.values(env).some((setting) => setting.includes("${")) ? "It reads settings from your shell, which Connect cannot see. Your harness still uses it as before."
         : entry.cwd !== undefined ? "It runs from its own folder, which Connect does not support yet. Your harness still uses it as before." : undefined;
-    return { env, item: { kind: "server", label, transport: "stdio", command: command ?? program, args, settingNames, identity: ["stdio", command ?? program, args], ...(reason === undefined ? {} : { reason }) } };
+    const note = reason === undefined && fetchesUnpinned(program, args) ? "Connect cannot pin the package this downloads, so a newer release can run without a check." : undefined;
+    return { env, item: { kind: "server", label, transport: "stdio", command: command ?? program, args, settingNames, identity: ["stdio", command ?? program, args], ...(reason === undefined ? {} : { reason }), ...(note === undefined ? {} : { note }) } };
   }
   const url = typeof entry.url === "string" ? entry.url : typeof entry.httpUrl === "string" ? entry.httpUrl : typeof entry.serverUrl === "string" ? entry.serverUrl : undefined;
   if (url === undefined) return undefined;
@@ -114,6 +115,15 @@ const serverFrom = (name: string, value: unknown): Omit<Found, "item"> & { reado
       : Object.keys(headers).some((header) => header.toLowerCase() !== "authorization") || authorization !== undefined && (bearer === undefined || bearer.includes("${")) ? "It sends custom headers, which Connect cannot carry yet. Your harness still uses it as before."
         : settingNames.size > Object.keys(headers).length ? "It reads settings from your shell, which Connect cannot see. Your harness still uses it as before." : undefined;
   return { env: {}, ...(bearer === undefined ? {} : { bearer }), item: { kind: "server", label, transport: "http", url: address ?? url, settingNames, identity: ["http", address ?? url], ...(reason === undefined ? {} : { reason }) } };
+};
+
+/** A package runner fetches what it starts. Connect pins the runner, so only an exact version keeps the package the same.
+ * ponytail: the first plain word after the runner is taken as the package; read each runner's options if that misleads. */
+const fetchesUnpinned = (program: string, args: readonly string[]): boolean => {
+  const name = basename(program);
+  const rest = ["npx", "bunx", "uvx"].includes(name) ? args : (name === "pipx" && args[0] === "run") || (["pnpm", "yarn"].includes(name) && args[0] === "dlx") || (name === "bun" && args[0] === "x") ? args.slice(1) : undefined;
+  const spec = rest?.find((arg) => !arg.startsWith("-"));
+  return rest !== undefined && (spec === undefined || !/(?:.@|==)v?\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(spec));
 };
 
 /** One preview and one import over the same read of the agents' files. */
@@ -189,7 +199,8 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         // An import applies each plan the moment it prepares it, so no sheet stays open to be replaced: these plans take no session.
         try {
           if (item.kind === "server") {
-            const source = item.transport === "stdio" ? stdioSource({ command: item.command!, args: item.args ?? [], sha256: await fileSha256(item.command!) }) : item.url!;
+            const script = item.transport === "stdio" ? await scriptPin(item.args ?? []) : undefined;
+            const source = item.transport === "stdio" ? stdioSource({ command: item.command!, args: item.args ?? [], sha256: await fileSha256(item.command!), ...(script === undefined ? {} : { script }) }) : item.url!;
             const secret = item.transport === "stdio" ? (Object.keys(candidate.env).length === 0 ? undefined : JSON.stringify(candidate.env)) : candidate.bearer;
             const plan = await connections.prepare({ kind: "add_tool_source", authorityId: "local", protocol: "mcp", source, label: item.label, credential: secret === undefined ? { kind: "none" } : { kind: "api_key", value: secret } }, undefined);
             if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
