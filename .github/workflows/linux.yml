@@ -90,7 +90,8 @@ jobs:
       # The code runner's guard, live from the tarball: a code mode program tries a loopback TCP
       # listener, a UDP socket, a DNS lookup, a signal to the daemon and a home file, each must fail,
       # and it still calls a Connect tool. First as this host allows, then each level in turn: user
-      # namespaces allowed, then refused, then with no guard at all, which is the time before it.
+      # namespaces allowed, then refused, then the system call filter refused as well, then with no
+      # guard at all, which is the time before it.
       - name: Code runner containment on loopback
         if: ${{ !cancelled() }}
         run: |
@@ -105,6 +106,12 @@ jobs:
           namespaces=$(sysctl -n user.max_user_namespaces)
           sudo sysctl -w user.max_user_namespaces=0
           smoke seccomp seccomp
+          # Docker's seccomp option with this profile refuses only installing a filter, so the guard
+          # holds the runner with the parent death signal alone. The base image is the Dockerfile's pin.
+          echo '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["seccomp"],"action":"SCMP_ACT_ERRNO"},{"names":["prctl"],"action":"SCMP_ACT_ERRNO","args":[{"index":0,"value":22,"op":"SCMP_CMP_EQ"}]}]}' > "$RUNNER_TEMP/no-filter.json"
+          mkdir -p "$held/home"
+          docker run --rm --user "$(id -u):$(id -g)" --security-opt seccomp="$RUNNER_TEMP/no-filter.json" -e HOME="$held/home" -v "$held:$held" -v "$PWD/scripts:$PWD/scripts:ro" "$(sed -n 's/^ARG BASE=//p' packaging/docker/Dockerfile)" \
+            "$connectd" node-package "$PWD/scripts/runner-containment-smoke.mjs" "$held/work-pdeathsig" "$connectd" --expect pdeathsig
           sudo sysctl -w user.max_user_namespaces="$namespaces"
           mv "$(dirname "$connectd")/connectd-runner" "$held/connectd-runner.aside"
           smoke none none
@@ -210,6 +217,11 @@ jobs:
           test "$(command -v enclavis-connect)" = /usr/bin/enclavis-connect
           test -f "/usr/lib/Enclavis Connect/resources/conductor-runtime.cjs"
           test -x "/usr/lib/Enclavis Connect/resources/connectd-runner"
+          # The deb's AppArmor profile lets its guard make a user namespace, so the guard holds the
+          # runner with namespaces on Ubuntu 24.04, where the tarball and the AppImage get the filter alone.
+          test -f /etc/apparmor.d/enclavis-connect-runner
+          sudo grep '^enclavis-connect-runner ' /sys/kernel/security/apparmor/profiles
+          ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR="/usr/lib/Enclavis Connect/resources" connectd node-package "$PWD/scripts/runner-containment-smoke.mjs" "$RUNNER_TEMP/deb-containment" /usr/bin/connectd --expect namespaces
       # A user manager for this runner user, so the app can start its systemd user service.
       - name: Start the systemd user manager
         run: |
@@ -231,8 +243,9 @@ jobs:
           app=$!
           for attempt in $(seq 1 90); do enclavis-connect status >/dev/null 2>&1 && break; sleep 2; done
           enclavis-connect status | tee artifacts/smoke/status.json
-          # The service runs the code runner under the guard the deb ships, at a level this host allows.
-          grep -E '"containment": ?"(namespaces|seccomp)"' artifacts/smoke/status.json
+          # The service runs the code runner under the guard the deb ships, held with namespaces through
+          # the deb's AppArmor profile.
+          grep -E '"containment": ?"namespaces"' artifacts/smoke/status.json
           systemctl --user is-active enclavis-connect.service
           for attempt in $(seq 1 60); do
             import -window root artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png
@@ -319,12 +332,14 @@ jobs:
           rm -f "$sidecar"
           hash -r
           if command -v enclavis-connect || test -e "$unit" || test -e "$sidecar"; then echo "The deb was not fully removed."; exit 1; fi
+          if test -e /etc/apparmor.d/enclavis-connect-runner || sudo grep '^enclavis-connect-runner ' /sys/kernel/security/apparmor/profiles; then echo "The deb left its AppArmor profile."; exit 1; fi
           chmod +x artifacts/desktop/*.AppImage
           ./artifacts/desktop/*.AppImage --appimage-extract-and-run >artifacts/smoke/appimage.log 2>&1 &
           app=$!
           for attempt in $(seq 1 90); do test -x "$sidecar" && "$sidecar" owner status >/dev/null 2>&1 && break; sleep 2; done
           "$sidecar" owner status | tee artifacts/smoke/appimage-status.json
-          grep -E '"containment": ?"(namespaces|seccomp)"' artifacts/smoke/appimage-status.json
+          # No AppArmor profile names the AppImage's guard, so Ubuntu 24.04 leaves it the filter alone.
+          grep -E '"containment": ?"seccomp"' artifacts/smoke/appimage-status.json
           systemctl --user is-active enclavis-connect.service
           shot=artifacts/smoke/connect-desktop-appimage-linux-${{ matrix.arch }}.png
           for attempt in $(seq 1 60); do
@@ -409,6 +424,8 @@ jobs:
         run: |
           export VERSION=$(node -p "require('../../packages/connect/package.json').version")
           docker compose exec -T connect enclavis-connect status | grep -E '"containment": ?"seccomp"'
+          # The health check asks status every 30 s. Status names the level without a code runner.
+          if docker compose exec -T connect sh -c 'cat /proc/[0-9]*/cmdline' | tr '\0' '\n' | grep -x code-runner; then echo "A status call started a code runner."; exit 1; fi
           docker compose exec -T connect sh -c 'cat > /tmp/runner-containment-smoke.mjs' < ../../scripts/runner-containment-smoke.mjs
           docker compose exec -T connect /opt/enclavis-connect/connectd node-package /tmp/runner-containment-smoke.mjs /tmp/containment /opt/enclavis-connect/connectd --expect seccomp
       - name: Stop on SIGTERM

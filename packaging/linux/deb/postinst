@@ -1,0 +1,13 @@
+#!/bin/sh
+# Places and loads the AppArmor profile for the code runner's guard where AppArmor knows user
+# namespace rules (abi 4.0, Ubuntu 24.04 and later). A profile that fails to load leaves the
+# install in place: the guard then holds the runner with its system call filter alone.
+set -e
+profile=/etc/apparmor.d/enclavis-connect-runner
+if [ "$1" = configure ] && [ -f /etc/apparmor.d/abi/4.0 ]; then
+  cp /usr/share/enclavis-connect/apparmor/enclavis-connect-runner "$profile"
+  if command -v apparmor_parser >/dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
+    apparmor_parser -r "$profile" || echo "Enclavis Connect: the AppArmor profile did not load. The code runner keeps its system call filter." >&2
+  fi
+fi
+exit 0
