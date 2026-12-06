@@ -31,9 +31,10 @@ const within = (seconds: string, now: number, most: number): boolean => /^\d{1,1
 /*
  * Replay keys. GitHub, Linear, Stripe and Slack sign no id Connect can trust,
  * so a call is known by its body digest and signed time: the same call sent
- * again within a day is seen. GitHub signs no time, so its key is the digest
- * alone, and a call sent again after the day the guard keeps runs again.
- * Google's key is its channel and message number.
+ * again within a day is seen, and a later one fails the time check. GitHub
+ * signs no time, so its key is the digest alone, and Google's key is its
+ * channel and message number. With no signed time a copy never gets too old,
+ * so the replay guard keeps those two keys for as long as the trigger lives.
  */
 const github: Verify = (headers, rawBody, secret) => {
   if (!same(headers["x-hub-signature-256"] ?? "", `sha256=${hmacHex(secret, rawBody)}`)) return MISMATCH;
