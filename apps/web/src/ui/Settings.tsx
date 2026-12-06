@@ -4,6 +4,7 @@ import type { CommandLineV1 } from "../../../../packages/connect/src/contracts/b
 import { clock, dayName } from "../data/say";
 import type { Health } from "../data/types";
 import { useHolds, type LanStatus } from "../product-control/Holds";
+import { onLan } from "../product-control/transport";
 import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
 import { Confirm } from "./AccountSheets";
@@ -110,8 +111,8 @@ function ControlApi() {
   );
 }
 
-/** The dashboard on other devices on the same network. Turning it on and pairing a device take the Connect window. A device only looks, approves and takes power away. */
-function LanDashboard() {
+/** The dashboard on other devices on the same network. Turning it on and pairing a device take the Connect window; turning it off and removing a device do not. A device only looks, approves and takes power away. */
+function LanDashboard({ off }: { off?: string }) {
   const holds = useHolds();
   const [lan, setLan] = useState<LanStatus>();
   const [pairing, setPairing] = useState<{ readonly code: string; readonly link?: string }>();
@@ -128,13 +129,13 @@ function LanDashboard() {
   const seen = (at: string) => `${dayName(Date.parse(at))} at ${clock(Date.parse(at))}`;
   const line = refused ?? (pairing ? <>On the other device, open the link or type the code <code>{pairing.code}</code>. It works once, for five minutes. Before you type it, check that the browser shows this fingerprint: <code>{lan.fingerprint}</code></>
     : lan.on ? <>Open <code>{lan.addresses.join(" or ")}</code> on the other device. Check that the browser shows this fingerprint: <code>{lan.fingerprint}</code></>
-    : "Connect makes its own certificate, so the browser warns the first time. You check its fingerprint here.");
+    : off ?? "Connect makes its own certificate, so the browser warns the first time. You check its fingerprint here.");
   return (
     <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Open this dashboard from a phone or another computer on your network. There you can look, answer approvals and take things away. Anything that adds power or shows a secret stays on {THIS_MAC}.</small></span>
       <span className="changed quiet"><span className="grow">{line}</span>
         {pairing ? <>{pairing.link ? <CopyName name={pairing.link} label="Copy link" className="btn" /> : null}<button type="button" className="btn" onClick={() => setPairing(undefined)}>Done</button></> : null}
-        {lan.on && !pairing ? <button type="button" className="btn" onClick={() => void change({ op: "pair" })}>Pair a device</button> : null}
-        <Switch aria-label="Local network" checked={lan.on} onCheckedChange={(on) => { if (on) void change({ op: "on" }); else setAsking("off"); }} />
+        {lan.on && !pairing ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change({ op: "pair" }); }}>Pair a device</button> : null}
+        <Switch aria-label="Local network" checked={lan.on} disabled={!lan.on && !!off} onCheckedChange={(on) => { if (on) void change({ op: "on" }); else setAsking("off"); }} />
       </span>
       {lan.devices.map((device) => (
         <span key={device.deviceId} className="changed quiet"><span className="grow">{device.name}<small>Paired {seen(device.pairedAt)}. Last seen {seen(device.lastSeenAt)}.</small></span>
@@ -263,7 +264,7 @@ export function Settings({ actions, health, onAction }: {
           <HarnessPort />
           <CommandLine off={off} />
           <ControlApi />
-          <LanDashboard />
+          <LanDashboard off={off} />
           <Updates off={update?.off} hostOff={restart?.off} check={button(update, "Check for updates")} />
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
@@ -273,7 +274,7 @@ export function Settings({ actions, health, onAction }: {
         <div className="list">
           <div className="set" data-find="set-diagnostics">{ICONS.doctor}<span>Health checks and the support file</span>{button(diagnostics, "Open diagnostics")}</div>
           <Telemetry />
-          <Feedback />
+          {onLan() ? null : <Feedback />}
         </div>
       </section>
     </div>

@@ -20,6 +20,8 @@ export interface ControlSession {
   readonly expiresInMs: number;
   readonly surfaceSessionId: string;
   readonly generation: number;
+  /** Set by Connect when the page came in through the local network door, which refuses what only the computer itself may see. */
+  readonly lan?: true;
 }
 
 /** Where a lifecycle change left the service. The Mac app sends stopped, ready or settling; the browser page sends settling. */

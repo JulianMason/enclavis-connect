@@ -1,7 +1,8 @@
 // Live smoke for a headless Connect: start it, status, attach a stand in harness and make one tool
 // call, run a relay with a paired member that makes a tool call and a model call, check the owner
 // pipe on Windows, stop it cleanly, then look for the stand in keys in plain text. Every listener is
-// on loopback and every outbound call off loopback lands on a local proxy that refuses it.
+// on loopback and every outbound call off loopback lands on a local proxy that refuses it. With
+// SMOKE_LAN=1 it also proves the dashboard on the machine's private address, for throwaway runners only.
 // Usage: node scripts/headless-smoke.mjs <empty work folder> <connectd program> [arguments before the mode]
 // For example: node scripts/headless-smoke.mjs D:\smoke D:\pkg\connectd.exe
 import { createServer, request } from "node:http";
@@ -11,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lanProof } from "./lan-smoke.mjs";
 
 const [work, program, ...prefix] = process.argv.slice(2);
 if (work === undefined || program === undefined) { console.error("Usage: node scripts/headless-smoke.mjs <empty work folder> <connectd program> [arguments before the mode]"); process.exit(2); }
@@ -155,6 +157,12 @@ try {
   const modelId = (rpcOf(models.text).data ?? []).map((entry) => entry.id).find((id) => id.includes("stub-model"));
   const chat = port === undefined ? { status: 0, text: "" } : await http(port, "POST", "/v1/chat/completions", { authorization: `Bearer ${token}` }, JSON.stringify({ model: modelId, messages: [{ role: "user", content: "say the word" }] }));
   out(chat.status === 200 && chat.text.includes(MARK.reply) && modelCalls.some((call) => call.startsWith("model=")), "model call: a member's chat completion goes through the relay to the loopback model stand in", { modelId, status: chat.status, text: chat.text.slice(0, 200) });
+
+  // The dashboard listens on the machine's private addresses, so it runs only where SMOKE_LAN=1 says the machine is a throwaway runner.
+  if (process.env.SMOKE_LAN === "1") {
+    try { out(true, "the dashboard on the local network", await lanProof(async (args) => { const ran = await owner(args); return { status: ran.code, stdout: ran.out, stderr: ran.err }; })); }
+    catch (error) { out(false, "the dashboard on the local network", error.message); }
+  }
 } finally {
   for (const child of children.reverse()) { child.kill(); await new Promise((done) => child.exitCode !== null ? done() : child.once("exit", done)); }
   // Stop. On Windows over the owner pipe, then the Run key goes; elsewhere with SIGTERM.

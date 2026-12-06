@@ -61,6 +61,7 @@ import { Brain } from "./Brain";
 import { useNotices } from "./notices";
 import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
+import { onLan } from "../product-control/transport";
 import { packageCommand, packageMend } from "../product-control/package-truth";
 import type { ConnectProps } from "./connect-props";
 import { MAC, THIS_MAC } from "../data/platform";
@@ -542,7 +543,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             onAct={recover}
           />
         ) : activity ? (
-          <Activity read={onToolCalls} events={builtTools} onGo={(key, name) => key === "built" ? go({ open: "built", detail: name, spot: null }) : key === "trust" ? openList("trust") : openThing(key, name)} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
+          <Activity read={onToolCalls} events={onLan() ? undefined : builtTools} onGo={(key, name) => key === "built" ? go({ open: "built", detail: name, spot: null }) : key === "trust" ? openList("trust") : openThing(key, name)} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
         ) : built ? (
           <BuiltTools control={builtTools} calls={onToolCalls} opens={detail ?? undefined} />
         ) : trusting ? (

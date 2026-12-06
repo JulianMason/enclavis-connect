@@ -93,7 +93,7 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const where = names.connection(address.connectionId);
     // A rule on this input asks every time, so the card offers no Always allow for it.
     const reason = frozenInputReason(frozen.policy_context);
-    const changed = agentId !== undefined && allowEndedByChange(agentId, address.connectionId, address.operationKey) ? "This tool changed since you chose Always allow, so it asks again." : undefined;
+    const changed = agentId !== undefined && allowEndedByChange(database, agentId, address.connectionId, address.operationKey) ? "This tool changed since you chose Always allow, so it asks again." : undefined;
     const access = agentId === undefined || where === undefined ? {} : { access: { agentId, connection: where } };
     const card: ApprovalCardV1 = { harness, ...access, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, ...(reason === undefined ? { remember: true, ...(changed === undefined ? {} : { reason: changed }) } : { remember: false, reason }), sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
     return { ...approval, card };
