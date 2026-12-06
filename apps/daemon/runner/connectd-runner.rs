@@ -181,10 +181,14 @@ mod guard {
         program
     }
 
-    fn filter_and_exec(command: &[OsString]) -> ! {
+    fn hold() {
         let program = filter(unsafe { getpid() } as u32);
         let header = Program { len: program.len() as u16, filter: program.as_ptr() };
         if unsafe { prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &header as *const Program) } != 0 { refuse("seccomp"); }
+    }
+
+    fn filter_and_exec(command: &[OsString]) -> ! {
+        hold();
         let error = Command::new(&command[0]).args(&command[1..]).exec();
         eprintln!("connectd-runner: exec failed: {error}");
         exit(REFUSED);
@@ -227,6 +231,8 @@ mod guard {
             filter_and_exec(command);
         }
         unsafe { close(alive[0]); }
+        // This process only waits now, and holds no less than the runner it waits for.
+        hold();
         let mut status = 0;
         loop {
             let waited = unsafe { waitpid(child, &mut status, 0) };

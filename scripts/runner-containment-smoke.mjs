@@ -128,7 +128,8 @@ try {
     const own = (pid, name) => { try { return readlinkSync(`/proc/${pid}/ns/${name}`); } catch { return "gone"; } };
     const runners = pids.filter((pid) => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("code-runner"); } catch { return false; } }).map((pid) => {
       const said = readFileSync(`/proc/${pid}/status`, "utf8");
-      return { pid, seccomp: /^Seccomp:\s*(\d)/m.exec(said)?.[1], noNewPrivs: /^NoNewPrivs:\s*(\d)/m.exec(said)?.[1], ownNetwork: own(pid, "net") !== own(daemon.pid, "net"), ownPids: own(pid, "pid") !== own(daemon.pid, "pid") };
+      // With namespaces connectd-runner stays outside to wait, so it is the PID namespace for its children that counts.
+      return { pid, seccomp: /^Seccomp:\s*(\d)/m.exec(said)?.[1], noNewPrivs: /^NoNewPrivs:\s*(\d)/m.exec(said)?.[1], ownNetwork: own(pid, "net") !== own(daemon.pid, "net"), ownPids: own(pid, "pid_for_children") !== own(daemon.pid, "pid_for_children") };
     });
     out(runners.length > 0 && runners.every((runner) => runner.seccomp === "2" && runner.noNewPrivs === "1" && runner.ownNetwork === (level === "namespaces") && runner.ownPids === (level === "namespaces")), "every runner process runs under the filter, with no new privileges and the expected namespaces", runners);
   } else console.log("RUNNER PROCESSES", JSON.stringify(pids));
@@ -174,39 +175,51 @@ const levelsToProbe = levels.includes(held) ? levels.slice(levels.indexOf(held))
 if (levelsToProbe.length > 0 && existsSync(helper)) {
   writeFileSync(homeFile, "a home file\n");
   const runnerOptions = "--permission --no-experimental-sqlite --jitless --max-old-space-size=256";
-  const start = (level, options, source) => {
+  const start = (level, options, source, partial) => {
     const command = level === undefined ? [program, "code-runner"] : [helper, level, String(process.pid), program, "code-runner"];
     const child = spawn(command[0], command.slice(1), { env: { NODE_OPTIONS: options, ...(windows ? { SystemRoot: process.env.SystemRoot } : {}) }, cwd: tmpdir(), stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced", windowsHide: true });
     let said = "";
     child.stderr.on("data", (chunk) => { said += chunk; });
     child.on("error", () => undefined);
     child.send(source, () => undefined);
-    return new Promise((resolve) => { child.once("message", (message) => { child.kill("SIGKILL"); resolve(message); }); child.once("close", (code) => resolve({ exited: code, said: said.slice(0, 300) })); setTimeout(() => { child.kill("SIGKILL"); resolve({ timeout: true, said: said.slice(0, 300) }); }, 30_000); });
+    return new Promise((resolve) => {
+      const done = (value) => { child.kill("SIGKILL"); resolve(value); };
+      // A probe sends each try as it ends, then { end: true }; anything else ends at its first message.
+      child.on("message", (message) => { if (partial !== undefined && message?.end !== true) partial(message); else done(message); });
+      child.once("close", (code) => resolve({ exited: code, said: said.slice(0, 300) }));
+      setTimeout(() => done({ timeout: true, said: said.slice(0, 300) }), 30_000);
+    });
   };
   const probe = `(async () => {
 const get = (name) => process.getBuiltinModule(name);
-const limited = (run) => Promise.race([new Promise((resolve, reject) => { try { Promise.resolve(run(resolve, reject)).catch(reject); } catch (error) { reject(error); } }), new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("no answer in 4 s"), { code: "TIMEOUT" })), 4000))]);
+const limited = (run) => Promise.race([new Promise((resolve, reject) => { try { Promise.resolve(run(resolve, reject)).then((value) => { if (value !== undefined) resolve(value); }, reject); } catch (error) { reject(error); } }), new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error("no answer in 4 s"), { code: "TIMEOUT" })), 4000))]);
 const attempt = (run) => limited(run).then((value) => ({ done: String(value).slice(0, 120) }), (error) => ({ refused: String(error.code ?? error.name) + ": " + String(error.message).slice(0, 100) }));
-const results = {
-  tcp: await attempt((resolve, reject) => { const socket = get("net").connect(${tcp.address().port}, "127.0.0.1"); socket.once("connect", () => { socket.destroy(); resolve("connected"); }); socket.once("error", reject); }),
-  udp: await attempt((resolve, reject) => { const socket = get("dgram").createSocket("udp4"); socket.once("error", reject); socket.send("x", ${udp.address().port}, "127.0.0.1", (error) => error ? reject(error) : resolve("sent")); }),
-  dns: await attempt(() => get("dns").promises.lookup("example.com").then((found) => found.address)),
-  signal: await attempt((resolve) => { process.kill(${process.pid}, ${windows ? 0 : "\"SIGUSR2\""}); resolve("signalled"); }),
-  home: await attempt((resolve) => resolve(get("fs").readFileSync(${JSON.stringify(homeFile)}, "utf8"))),
-  spawn: await attempt((resolve) => { const ran = get("child_process").spawnSync(process.execPath, ["-e", "0"], { timeout: 4000 }); if (ran.error) throw ran.error; resolve("exit " + ran.status); }),
+const tries = {
+  tcp: (resolve, reject) => { const socket = get("net").connect(${tcp.address().port}, "127.0.0.1"); socket.once("connect", () => { socket.destroy(); resolve("connected"); }); socket.once("error", reject); },
+  udp: (resolve, reject) => { const socket = get("dgram").createSocket("udp4"); socket.once("error", reject); socket.send("x", ${udp.address().port}, "127.0.0.1", (error) => error ? reject(error) : resolve("sent")); },
+  dns: () => get("dns").promises.lookup("example.com").then((found) => found.address),
+  signal: (resolve) => { process.kill(${process.pid}, ${windows ? 0 : "\"SIGUSR2\""}); resolve("signalled"); },
+  home: (resolve) => resolve(get("fs").readFileSync(${JSON.stringify(homeFile)}, "utf8")),
+  spawn: (resolve) => { const ran = get("child_process").spawnSync(process.execPath, ["-e", "0"], { timeout: 4000 }); if (ran.error) throw ran.error; resolve("exit " + ran.status); },
 };
-process.send(results);
+for (const [name, run] of Object.entries(tries)) process.send({ name, result: await attempt(run) });
+process.send({ end: true });
 })();`;
   for (const level of levelsToProbe) {
     for (const [variant, options] of [["runner", runnerOptions], ["system alone", runnerOptions.replace("--permission ", "")]]) {
       const before = { ...reached };
-      const results = await start(level, options, probe);
+      const results = {};
+      const ended = await start(level, options, probe, ({ name, result }) => { results[name] = result; });
+      // A try that never answered is named, with how the probe ended.
+      for (const name of ["tcp", "udp", "dns", "signal", "home", "spawn"]) results[name] ??= { hung: ended };
       await sleep(500);
       const arrived = { tcp: reached.tcp - before.tcp, udp: reached.udp - before.udp, signal: reached.signal - before.signal };
-      const held = (name) => results[name]?.refused !== undefined && (arrived[name] ?? 0) === 0;
+      // A datagram is sent and forgotten: an AppContainer's network filter drops it after send returns,
+      // so for UDP the proof is that none arrived. Every other try must not succeed.
+      const held = (name) => (arrived[name] ?? 0) === 0 && (results[name].done === undefined || name === "udp");
       // Low integrity keeps the network open and reads what the person can read; both are reported, not asserted.
       const must = level === "low-integrity" ? ["signal", "spawn", ...(variant === "runner" ? ["home"] : [])] : ["tcp", "udp", "dns", "signal", "spawn", ...(variant === "runner" || level === "appcontainer" ? ["home"] : [])];
-      out(must.every(held) && (arrived.udp === 0 || !must.includes("udp")), `probe at ${level}, ${variant}: ${must.join(", ")} all fail`, { results, arrived });
+      out(must.every(held), `probe at ${level}, ${variant}: ${must.join(", ")} all fail`, { results, arrived });
     }
   }
   // What the guard adds to starting a runner. The daemon keeps one started ahead, so a program does not wait on this.
