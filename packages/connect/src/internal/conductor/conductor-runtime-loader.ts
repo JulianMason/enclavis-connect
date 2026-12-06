@@ -2,10 +2,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { getAsset, isSea } from "node:sea";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { availableParallelism, totalmem } from "node:os";
+import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getHeapStatistics } from "node:v8";
-import { Worker } from "node:worker_threads";
+import { spawn, type ChildProcess } from "node:child_process";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
@@ -63,14 +63,13 @@ const RUNNER_STOPPED_TEXT = "Connect's code runner stopped, so this program did 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message.slice(0, 1_024) : String(error).slice(0, 1_024);
 
 /*
- * Each program runs in its own worker with its own heap, so one that keeps
+ * Each program runs in its own process with its own heap, so one that keeps
  * too much memory ends alone and every other run, and the daemon, go on. The
- * worker gets no environment and only the three Node modules the bundled
- * TypeScript loads as it starts; it reaches Connect
- * only through the host calls, answered here on the daemon's thread.
+ * process gets the checked runtime over its own channel, so it reads no file,
+ * and only the three Node modules the bundled TypeScript loads as it starts;
+ * it reaches Connect only through the host calls, answered here in the daemon.
  */
-const inWorker = (text: string, filename: string): string => `
-const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads");
+const inChild = (text: string, filename: string): string => `
 const builtins = new Set(["fs", "path", "os"]);
 const require = (id) => { const found = builtins.has(id) ? process.getBuiltinModule(id) : undefined; if (found === undefined) throw Object.assign(new Error("Cannot find module " + id), { code: "MODULE_NOT_FOUND" }); return found; };
 const module = { exports: {} };
@@ -79,7 +78,8 @@ ${text}
 })(module.exports, require, module, ${JSON.stringify(filename)}, ${JSON.stringify(dirname(filename))});
 const waiting = new Map();
 let next = 0;
-parentPort.on("message", (message) => {
+process.on("disconnect", () => process.exit());
+process.on("message", (message) => {
   if (message.run === undefined) {
     const call = waiting.get(message.answer);
     waiting.delete(message.answer);
@@ -89,18 +89,20 @@ parentPort.on("message", (message) => {
   const host = Object.fromEntries(message.run.operations.map((operation) => [operation, (input) => new Promise((resolve, reject) => {
     const id = next++;
     waiting.set(id, { resolve, reject });
-    parentPort.postMessage({ call: id, operation, input });
+    process.send({ call: id, operation, input });
   })]));
-  module.exports.runConductor(message.run.request, host).then((result) => parentPort.postMessage({ result }));
+  module.exports.runConductor(message.run.request, host).then((result) => process.send({ result }));
 });
-parentPort.postMessage({ ready: true });
+process.send({ ready: true });
 `;
+/* The whole of the code runner process before it is sent its source. The packaged connectd runs the same line in its code-runner mode (bootstrap.ts). */
+const runnerStub = "process.once(\"message\", (source) => { new Function(String(source))(); });";
 
 /*
  * A program may keep up to half the daemon's own heap limit. Several at once
  * may together keep more than the daemon could; each is still bounded alone.
- * A worker takes about 200 ms to start, so one waits ready for the next
- * program and goes after 30 s with none.
+ * A runner takes a moment to start, so one waits ready for the next program
+ * and goes after 30 s with none.
  */
 const programHeapMb = Math.max(64, Math.floor(getHeapStatistics().heap_size_limit / 2 / 1024 / 1024));
 const spareIdleMs = 30_000;
@@ -118,35 +120,71 @@ const insideProgram = new AsyncLocalStorage<true>();
 const releaseSlot = (): void => { const next = waitingPrograms.shift(); if (next === undefined) runningPrograms -= 1; else next(); };
 /* The interpreter ends a program at its time limit. One stuck in native work, like a runaway regular expression, ends here. */
 const deadlineGraceMs = 1_000;
-const workers = (source: string) => {
-  const start = (): Worker => {
-    const worker = new Worker(source, { eval: true, env: {}, resourceLimits: { maxOldGenerationSizeMb: programHeapMb } });
-    worker.on("error", () => undefined);
-    worker.unref();
-    return worker;
+
+/*
+ * The runner starts with the least power Node 24 gives: its permission model
+ * refuses every file read and write through node:fs, new processes, workers,
+ * native addons, WASI and the inspector. Node says the model is a seat belt
+ * for trusted code, not a wall against hostile code, and it does not limit
+ * the network at all in Node 24. node:sqlite opens files past it, so the
+ * runner starts without that module. The runner also gets no environment
+ * and no secret, and on a Mac the system sandbox, as for executable
+ * Packages, keeps it off the network, off the disk, out of the person's home
+ * folder and from signalling any other process. Linux and Windows have no
+ * such sandbox here: there the runner can still open a network connection
+ * and signal the daemon, which starts with --disable-sigusr1 so a signal
+ * cannot open its inspector.
+ */
+const realOr = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
+const macSandbox = (): string => [
+  "(version 1)",
+  "(allow default)",
+  "(deny network*)",
+  "(deny file-write*)",
+  `(deny file-read* (subpath ${JSON.stringify(realOr(homedir()))}))`,
+  `(allow file-read* (literal ${JSON.stringify(realOr(process.execPath))}))`,
+  "(deny signal)",
+  "(allow signal (target self))",
+  "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))",
+].join("\n");
+const runners = (source: string) => {
+  // The packaged connectd is a single executable that runs its own code; its code-runner mode is the stub above. --jitless comes with it, and is added for a source run.
+  const runner = isSea() ? [process.execPath, "code-runner"] : [process.execPath, "-e", runnerStub];
+  const [file, ...args] = process.platform === "darwin" ? ["/usr/bin/sandbox-exec", "-p", macSandbox(), ...runner] : runner;
+  const env: Record<string, string> = { NODE_OPTIONS: `--permission --no-experimental-sqlite --jitless --max-old-space-size=${programHeapMb}` };
+  // Windows looks up its own system folder through this name; it is no secret.
+  if (process.platform === "win32" && process.env.SystemRoot !== undefined) env.SystemRoot = process.env.SystemRoot;
+  const start = (): ChildProcess => {
+    const child = spawn(file!, args, { env, cwd: tmpdir(), stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced", windowsHide: true });
+    child.on("error", () => undefined);
+    // V8 says why it stopped only on standard error; nothing else there is kept.
+    child.stderr?.on("data", (chunk: Buffer) => { if (chunk.includes("heap out of memory")) outOfMemory.add(child); });
+    child.send?.(source, () => undefined);
+    return child;
   };
-  let spare: Worker | undefined;
+  let spare: ChildProcess | undefined;
   let idle: NodeJS.Timeout | undefined;
   return {
-    /** The first worker: whether the runtime starts at all. */
+    /** The first runner: whether the runtime starts at all. */
     ready: (): Promise<boolean> => {
       spare = start();
-      const worker = spare;
-      return new Promise((settle) => { worker.once("message", () => settle(true)); worker.once("error", () => settle(false)); worker.once("exit", () => settle(false)); });
+      const child = spare;
+      return new Promise((settle) => { child.once("message", () => settle(true)); child.once("error", () => settle(false)); child.once("exit", () => settle(false)); });
     },
-    take: (): Worker => {
-      const worker = spare ?? start();
+    take: (): ChildProcess => {
+      const child = spare ?? start();
       clearTimeout(idle);
       spare = start();
       const retired = spare;
-      idle = setTimeout(() => { if (spare !== retired) return; spare = undefined; void retired.terminate(); }, spareIdleMs).unref();
-      return worker;
+      idle = setTimeout(() => { if (spare !== retired) return; spare = undefined; retired.kill("SIGKILL"); }, spareIdleMs).unref();
+      return child;
     },
   };
 };
+const outOfMemory = new WeakSet<ChildProcess>();
 
-const runIn = (take: () => Worker): ConductorRuntime["runConductor"] => ({ signal, ...request }, host) => new Promise((resolve) => {
-  let worker: Worker | undefined;
+const runIn = (take: () => ChildProcess): ConductorRuntime["runConductor"] => ({ signal, ...request }, host) => new Promise((resolve) => {
+  let child: ChildProcess | undefined;
   let settled = false;
   let holding = false;
   const finish = (result: Awaited<ReturnType<ConductorRuntime["runConductor"]>>): void => {
@@ -154,7 +192,7 @@ const runIn = (take: () => Worker): ConductorRuntime["runConductor"] => ({ signa
     settled = true;
     signal?.removeEventListener("abort", stop);
     clearTimeout(deadline);
-    if (worker !== undefined) void worker.terminate();
+    child?.kill("SIGKILL");
     if (holding) releaseSlot();
     else if (waitingPrograms.indexOf(admitted) >= 0) waitingPrograms.splice(waitingPrograms.indexOf(admitted), 1);
     resolve(result);
@@ -163,10 +201,10 @@ const runIn = (take: () => Worker): ConductorRuntime["runConductor"] => ({ signa
   const deadline = request.timeoutMs === undefined ? undefined : setTimeout(() => finish({ status: "failed", message: `Execution timed out after ${request.timeoutMs}ms.` }), request.timeoutMs + deadlineGraceMs);
   const begin = (): void => {
     const running = take();
-    worker = running;
+    child = running;
     const answer = (message: Record<string, unknown>): void => {
       if (settled) return;
-      try { running.postMessage(message); } catch (error) { running.postMessage({ answer: message.answer, error: { name: "Error", message: errorMessage(error) } }); }
+      try { running.send(message); } catch (error) { running.send({ answer: message.answer, error: { name: "Error", message: errorMessage(error) } }); }
     };
     running.on("message", (message: { readonly result?: Awaited<ReturnType<ConductorRuntime["runConductor"]>>; readonly call?: number; readonly operation?: keyof typeof host; readonly input?: unknown }) => {
       if (message.result !== undefined) { finish(message.result); return; }
@@ -175,9 +213,10 @@ const runIn = (take: () => Worker): ConductorRuntime["runConductor"] => ({ signa
       if (operation === undefined) { answer({ answer: message.call, error: { name: "Error", message: "That operation is not offered here." } }); return; }
       insideProgram.run(true, () => operation(message.input)).then((value) => answer({ answer: message.call, value }), (error: unknown) => answer({ answer: message.call, error: { name: error instanceof Error ? error.name : "Error", message: errorMessage(error) } }));
     });
-    running.once("error", (error: Error & { readonly code?: string }) => finish({ status: "failed", message: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? SHORT_OF_MEMORY_TEXT : RUNNER_STOPPED_TEXT }));
-    running.once("exit", () => finish({ status: "failed", message: RUNNER_STOPPED_TEXT }));
-    running.postMessage({ run: { request, operations: Object.keys(host).filter((operation) => typeof host[operation as keyof typeof host] === "function") } });
+    running.once("error", () => finish({ status: "failed", message: RUNNER_STOPPED_TEXT }));
+    // Close comes once standard error is read to its end, so a heap limit is known by then.
+    running.once("close", () => finish({ status: "failed", message: outOfMemory.has(running) ? SHORT_OF_MEMORY_TEXT : RUNNER_STOPPED_TEXT }));
+    running.send({ run: { request, operations: Object.keys(host).filter((operation) => typeof host[operation as keyof typeof host] === "function") } });
   };
   const admitted = (): void => { holding = true; begin(); };
   if (signal?.aborted === true) { stop(); return; }
@@ -192,8 +231,8 @@ const load = async (): Promise<ConductorRuntime> => {
   const assetPath = verifiedRuntimePath();
   const text = readFileSync(assetPath);
   if (createHash("sha256").update(text).digest("hex") !== expected.sha256) throw new Unavailable("digest_mismatch");
-  // The verified bytes themselves run in each worker, so nothing read later can differ from what was checked.
-  const pool = workers(inWorker(text.toString("utf8"), assetPath));
+  // The verified bytes themselves go to each runner, so nothing read later can differ from what was checked.
+  const pool = runners(inChild(text.toString("utf8"), assetPath));
   if (!await pool.ready()) throw new Unavailable("start_failed");
   return { runConductor: runIn(pool.take) } as ConductorRuntime;
 };
