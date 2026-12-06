@@ -20,6 +20,7 @@ const NAMES = {
   telemetryEndpoint: "OTEL_EXPORTER_OTLP_ENDPOINT",
   telemetryHeaders: "OTEL_EXPORTER_OTLP_HEADERS",
   headless: "ENCLAVIS_CONNECT_HEADLESS",
+  credentialKeyFile: "ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE",
 } as const;
 type Setting = keyof typeof NAMES;
 const read = (setting: Setting): string | undefined => process.env[NAMES[setting]];
@@ -37,6 +38,8 @@ export const connectEnvironment = {
   updatePublicKey: (): string | undefined => read("updatePublicKey"),
   telemetryEndpoint: (): string | undefined => read("telemetryEndpoint"),
   telemetryHeaders: (): string | undefined => read("telemetryHeaders"),
+  /** A file that holds the sealed file store's key, such as a container secret. Connect reads it and never writes a key of its own. */
+  credentialKeyFile: (): string | undefined => read("credentialKeyFile") || undefined,
   /**
    * The owner runs Connect with no window, set to "on". Off by default on a Mac and always on for
    * Linux and Windows, which have no Connect window. Only then may the owner do a window only action

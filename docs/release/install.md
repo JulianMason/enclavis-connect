@@ -82,6 +82,7 @@ Connect reads a few settings from the environment of the process that starts it.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Where Connect sends telemetry. A telemetry address saved in Settings wins. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | Headers sent with telemetry. This is the only variable that may carry a secret. Connect never shows its value. |
 | `ENCLAVIS_CONNECT_HEADLESS` | Set to `on` to run Connect with no window. Off by default. See Headless Connect below. |
+| `ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE` | A file that holds the key for sealed secrets, kept outside the data folder. See Headless Connect and Docker below. |
 
 No variable turns off an approval rule or the check that refuses public addresses. Only `ENCLAVIS_CONNECT_HEADLESS` changes the check on the window, as below.
 
@@ -95,7 +96,7 @@ Connect can run with no window: on a Linux server, on Windows, or on a Mac the o
 
 - **Folders on Linux.** Data lives in `$XDG_DATA_HOME/enclavis-connect`, else `~/.local/share/enclavis-connect`. The owner socket is `$XDG_RUNTIME_DIR/enclavis-connect.sock`. The service logs, `connectd.log` and `connectd.error.log`, are in `$XDG_STATE_HOME/enclavis-connect`, else `~/.local/state/enclavis-connect`. `ENCLAVIS_CONNECT_DATA_DIR` and `ENCLAVIS_CONNECT_SOCKET` override them. With a named data folder, the socket and the logs stay in it.
 
-- **Secrets.** With no Mac keychain, Connect seals each secret with AES-256-GCM. The key is in `credential-key` and the sealed values are in `credentials.sealed`, both in the data folder with mode 0600. Connect refuses either file when anyone but its owner can read it. Anyone who can act as the owner's system account can read both, so on a server that account is the boundary.
+- **Secrets.** With no Mac keychain, Connect seals each secret with AES-256-GCM. The key is in `credential-key` and the sealed values are in `credentials.sealed`, both in the data folder with mode 0600. Connect refuses either file when anyone but its owner can read it. Anyone who can act as the owner's system account can read both, so on a server that account is the boundary. To keep the key out of the data folder and its backups, set `ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE` to a file that holds exactly 32 random bytes, owned by the user Connect runs as, with mode 0400 or 0600. Connect then reads the key from that file and never writes a key into the data folder. Make the file with `openssl rand 32 > credential-key`. If Connect already holds secrets, use its existing `credential-key` file instead, or they no longer open.
 - **Window only actions.** With `ENCLAVIS_CONNECT_HEADLESS=on`, or on Linux or Windows, the owner does them from their own command line on that box with an explicit confirm, or, on Linux, in the Connect window: `enclavis-connect control <action> <operation> [input] --confirm`. The confirm counts only on the owner's socket, never on the API port, and never while Touch ID is turned on. Without the setting, these actions are refused as before.
 - **Approvals.** A tool call that waits for the owner is approved the same way: `enclavis-connect control invocations.resume resume '{"invocationId":"<id>","continuationId":"<id>","decision":"approve"}' --confirm`. Use `"decision":"deny"` to refuse it. Touch ID and press for yes need the Connect window on a Mac, so a headless Connect refuses to turn them on.
 - **Sign in.** A provider with device sign in shows a code and an address to open on any computer. For any other provider, open the address Connect prints on another computer. When the page then tries to open a `localhost` address, copy that address and run `enclavis-connect sign-in finish '<address>'` on the Connect box.
@@ -178,6 +179,21 @@ docker compose -f packaging/docker/compose.yaml exec connect enclavis-connect de
 - The team server opens no port. Members reach it through a relay.
 - The relay listens on port 8443 inside the container, so it needs a certificate, as below. Put `fullchain.pem` and `privkey.pem` in `packaging/docker/secrets`, readable by user 10001. The compose file publishes the port on 127.0.0.1 only. Publish it on other addresses only when the relay should face other machines.
 - Docker checks health with `enclavis-connect status` for the server and `GET /health` for the relay.
+- By default the key for sealed secrets is in the volume, beside the secrets. To keep it out, give it to Connect as a compose secret. Make it with `openssl rand 32 > packaging/docker/secrets/credential-key`, then `sudo chown 10001 packaging/docker/secrets/credential-key` and `chmod 400 packaging/docker/secrets/credential-key`. Compose mounts a file secret with the owner and mode of the file, and Connect refuses a key that another user can read. Then add to `compose.yaml`:
+
+  ```yaml
+  services:
+    connect:
+      environment:
+        ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE: /run/secrets/credential_key
+      secrets: [credential_key]
+
+  secrets:
+    credential_key:
+      file: ./secrets/credential-key
+  ```
+
+  Keep a copy of the key somewhere safe. Without it, the sealed secrets in the volume do not open.
 
 ### systemd
 
