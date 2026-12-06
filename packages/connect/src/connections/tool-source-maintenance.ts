@@ -7,6 +7,7 @@ import type { OAuthOperations } from "../internal/credentials/oauth-operations.j
 import { isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { listCatalogueTools, listToolConnections, markToolSourceUnavailable, publishRefreshedToolSource, restoreToolSource, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import { recordConnectionCheck } from "../internal/persistence/model-connection-store.js";
+import { endRulesOnToolChange } from "../internal/persistence/approval-rule-store.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 import { isMcpAppDocument, readMcpAppArtifact, storeMcpAppBundle } from "../internal/artifacts/mcp-app.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
@@ -97,7 +98,10 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
     }
     const current = listCatalogueTools(database).filter((tool) => tool.connectionId === source.connectionId && tool.connectionGeneration === source.generation);
     if (toolDigest(current, artifacts) === toolDigest(discovered.tools, artifacts)) restoreToolSource(database, source, stamp);
-    else publishRefreshedToolSource(database, source, discovered.tools.map((tool) => ({
+    else {
+      // The source, not the owner, changed what a tool takes or whether it writes, so its Always allow ends and the next call asks again.
+      endRulesOnToolChange(database, source.connectionId, current.filter((tool) => { const fresh = discovered.tools.find((next) => next.operationKey === tool.operationKey); return fresh === undefined || fresh.inputSchema !== tool.inputSchema || (fresh.deliveryRecipe ?? "") !== (tool.deliveryRecipe ?? ""); }).map((tool) => tool.operationKey));
+      publishRefreshedToolSource(database, source, discovered.tools.map((tool) => ({
       operationKey: tool.operationKey,
       label: tool.label,
       description: tool.description,
@@ -105,6 +109,7 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
       deliveryRecipe: tool.deliveryRecipe,
       appArtifactId: tool.appResource === undefined ? undefined : storeMcpAppBundle(artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${source.label}: ${tool.label}`, stamp),
     })), stamp);
+    }
     recordConnectionCheck(database, source.connectionId, stamp, "answered");
     return "answered";
 };
