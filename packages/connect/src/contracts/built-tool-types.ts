@@ -183,7 +183,9 @@ export interface HarnessTokensV1 { readonly schema: "HarnessTokensV1"; readonly 
 export interface CommandLineV1 { readonly schema: "CommandLineV1"; readonly state: "linked" | "not_linked" | "no_app"; readonly onPath: boolean; readonly profile: string; readonly line: string; /** Connect added its marked line to profile. */ readonly added: boolean; /** The login shell is one Connect knows and its startup file can be written. */ readonly canAdd: boolean }
 export type HarnessTokenChangeV1 = { readonly op: "make"; readonly agentId: string; readonly name: string; readonly lifetimeMs: number | null } | { readonly op: "revoke"; readonly agentId: string; readonly tokenId: string } | { readonly op: "rotate"; readonly agentId: string; readonly tokenId: string; readonly overlapMs?: number } | { readonly op: "link_command"; readonly agentId: string };
 export type ScheduleRunResultV1 = "running" | "waiting" | "succeeded" | "failed" | "denied" | "expired" | "skipped" | "stopped";
-export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: string; readonly finishedAt?: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }
+/** What a script run that finished did: stayed quiet with no model, is waking its harness, or woke it. */
+export type ScheduleRunOutcomeV1 = "quiet" | "waking" | "woke";
+export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: string; readonly finishedAt?: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string; readonly outcome?: ScheduleRunOutcomeV1 }
 /** One live built tool with a fixed input on a timetable. It runs the live version under the scope of the harness it belongs to. */
 export interface ScheduleV1 {
   readonly scheduleId: string;
@@ -205,6 +207,8 @@ export interface ScheduleV1 {
   readonly createdAt: string;
   /** The latest runs, newest first. */
   readonly runs: readonly ScheduleRunV1[];
+  /** A schedule that runs a short script in place of a built tool: tool is its name, and runs may call only these tool paths. */
+  readonly script?: { readonly code: string; readonly tools: readonly string[] };
 }
 /** A person's change to a schedule. create, make_live, edit, resume and run_now give power and take the Connect window; pause, decline, remove and stop only take it away. Stop with an invocationId stops a built tool run a harness started. */
 export interface ScheduleChangeV1 {

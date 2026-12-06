@@ -305,6 +305,7 @@ const v119Replaced: Record<string, readonly string[]> = { paired_devices: paired
 const v119Expectation: SchemaExpectation = { ...v118Expectation, version: 119, tables: [...v118Expectation.tables.map((table) => v119Replaced[table.name] === undefined ? table : { name: table.name, columns: [...v119Replaced[table.name]] }), { name: "tool_input_rules", columns: [...toolInputRulesColumns] }, { name: "toolkit_agent_approvals", columns: [...toolkitAgentApprovalsColumns] }, { name: "agent_feedback", columns: [...agentFeedbackColumns] }, { name: "skill_library_events", columns: [...skillLibraryEventsColumns] }, { name: "set_owner_keys", columns: [...setOwnerKeysColumns] }] };
 const v120Expectation: SchemaExpectation = { ...v119Expectation, version: 120, tables: [...v119Expectation.tables, { name: "team_sso", columns: [...teamSsoColumns] }, { name: "team_sso_identities", columns: [...teamSsoIdentitiesColumns] }, { name: "team_sso_invites", columns: [...teamSsoInvitesColumns] }] };
 const v121Expectation: SchemaExpectation = { ...v120Expectation, version: 121, tables: [...v120Expectation.tables, { name: "reports", columns: [...reportsColumns] }, { name: "report_events", columns: [...reportEventsColumns] }, { name: "report_settings", columns: [...reportSettingsColumns] }] };
+const v122Expectation: SchemaExpectation = { ...v121Expectation, version: 122, tables: v121Expectation.tables.map((table) => table.name === "schedules" ? { ...table, columns: [...table.columns, "script_code", "script_tools", "state_json"] } : table.name === "schedule_runs" ? { ...table, columns: [...table.columns, "outcome"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -622,6 +623,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v119Expectation,
   v120Expectation,
   v121Expectation,
+  v122Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

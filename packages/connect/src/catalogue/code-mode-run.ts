@@ -9,7 +9,8 @@ import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { RUN_INPUT_BYTES, beginInvocation, claimInvocation, frozenConductorChildInvocation, pauseConductorInvocationForApproval, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
-import { trustPlaceFor } from "../internal/trust/trust-settings.js";
+import { scheduledCalls, trustPlaceFor } from "../internal/trust/trust-settings.js";
+import { scriptToolsOf } from "../internal/persistence/schedule-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { CODE_RUNNER_UNAVAILABLE, loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { codeSurfaceOn } from "./trust-gates.js";
@@ -194,7 +195,44 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
   if (conductorRuntime === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE)) : failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE);
   const { runConductor } = conductorRuntime;
   const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true), recheck: checkOnce });
-  const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxOutputBytes: maximumConductorOutputBytes }, {
+  const invoke = async (input: unknown): Promise<unknown> => {
+    const childOrdinal = nextOrdinal();
+    const called = asRecord(input);
+    const childInput = called?.input === undefined ? {} : asRecord(called.input);
+    if (childInput === undefined) throw new Error("invoke needs object input");
+    const { address, catalogueRevision: revision } = await located(called, "invoke");
+    const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);
+    if (notBuilt !== undefined) throw Object.assign(new Error(notBuilt), { name: "ConnectRefusal" });
+    const child: InvocationRequestV1 = {
+      schema: "InvocationRequestV1",
+      clientRequestId: `code-${invocationId}-${childOrdinal}`,
+      attachmentId: request.attachmentId,
+      address,
+      catalogueRevision: revision,
+      input: childInput,
+    };
+    const frozenChild = address.authorityId === "local" ? frozenConductorChildInvocation(database, invocationId, childOrdinal) : undefined;
+    const admittedChild = frozenChild === undefined ? child : { ...child, catalogueRevision: frozenChild.catalogue_revision };
+    lineage.set(lineageKey(admittedChild), { parentInvocationId: invocationId, childOrdinal });
+    try {
+      return await (frozenChild === undefined ? catalogue() : local).invoke(admittedChild, Math.max(1, deadline - Date.now()));
+    } finally { lineage.delete(lineageKey(admittedChild)); }
+  };
+  // A schedule's script runs unattended, so it gets invoke alone, for the tool paths the person confirmed. Read from the
+  // schedule, so a run resumed after an approval keeps the same limits; the request id only narrows what a program may do.
+  const script = scriptToolsOf(database, request.clientRequestId);
+  const scriptInvoke = script === undefined ? undefined : async (input: unknown): Promise<unknown> => {
+    const path = asRecord(input)?.path;
+    if (typeof path !== "string" || !script.tools.includes(path)) {
+      refusal = `This schedule's script may call only the tools the person confirmed${script.tools.length === 0 ? ", and it lists none" : `: ${script.tools.join(", ")}`}. Propose a new schedule to call another tool.`;
+      throw Object.assign(new Error(refusal), { name: "ConnectRefusal" });
+    }
+    // Each call reads the schedule's own Trust choices, as a built tool run does.
+    const key = `code-${invocationId}-${ordinal + 1}`;
+    scheduledCalls.set(key, script.scheduleId);
+    try { return await invoke(input); } finally { scheduledCalls.delete(key); }
+  };
+  const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxOutputBytes: maximumConductorOutputBytes }, scriptInvoke !== undefined ? { invoke: scriptInvoke } : {
     ...http,
     propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
     proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),
@@ -224,29 +262,7 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
       const { address, catalogueRevision, identity } = await located(asRecord(input), "describe");
       return readCallback("describe", { schema: "ConductorDescribeCallbackIdentityV1", ...identity }, () => catalogue().describe(address, catalogueRevision, request.attachmentId));
     },
-    invoke: async (input) => {
-      const childOrdinal = nextOrdinal();
-      const called = asRecord(input);
-      const childInput = called?.input === undefined ? {} : asRecord(called.input);
-      if (childInput === undefined) throw new Error("invoke needs object input");
-      const { address, catalogueRevision: revision } = await located(called, "invoke");
-      const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);
-      if (notBuilt !== undefined) throw Object.assign(new Error(notBuilt), { name: "ConnectRefusal" });
-      const child: InvocationRequestV1 = {
-        schema: "InvocationRequestV1",
-        clientRequestId: `code-${invocationId}-${childOrdinal}`,
-        attachmentId: request.attachmentId,
-        address,
-        catalogueRevision: revision,
-        input: childInput,
-      };
-      const frozenChild = address.authorityId === "local" ? frozenConductorChildInvocation(database, invocationId, childOrdinal) : undefined;
-      const admittedChild = frozenChild === undefined ? child : { ...child, catalogueRevision: frozenChild.catalogue_revision };
-      lineage.set(lineageKey(admittedChild), { parentInvocationId: invocationId, childOrdinal });
-      try {
-        return await (frozenChild === undefined ? catalogue() : local).invoke(admittedChild, Math.max(1, deadline - Date.now()));
-      } finally { lineage.delete(lineageKey(admittedChild)); }
-    },
+    invoke,
   });
   egress?.end(invocationId);
   if (result.status === "continuation") {

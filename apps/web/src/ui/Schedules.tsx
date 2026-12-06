@@ -21,6 +21,7 @@ type Trusts = (change: TrustChangeV1) => Promise<void>;
 const DAYS: readonly ScheduleDayV1[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
 const RESULT: Record<ScheduleRunV1["result"], string> = { running: "Running", waiting: "Waits for your answer", succeeded: "Done", failed: "Failed", denied: "Did not run", expired: "Did not run", skipped: "Skipped", stopped: "Stopped" };
+const OUTCOME: Record<NonNullable<ScheduleRunV1["outcome"]>, string> = { quiet: "Quiet", waking: "Waking", woke: "Woke" };
 const DONE: Record<ScheduleChangeV1["op"], string> = { create: "is on", make_live: "is on", resume: "is on", edit: "is saved", pause: "is paused", decline: "is declined", remove: "is removed", run_now: "runs now", stop: "is stopping", new_secret: "has a new secret", public: "is saved" };
 /* A trigger that waits for the owner cannot be public yet. */
 const WAITING: NonNullable<PublicUnavailable> = { said: "Turn the trigger on first.", signIn: false };
@@ -95,7 +96,7 @@ export function RunLine({ run, tool, as }: { run: ScheduleRunV1; tool?: string; 
   const why = [as ? `A schedule, as ${as}.` : "", run.reason ?? ""].filter(Boolean).join(" ");
   return (
     <li className="sched-run">
-      <span className="sched-said">{before} · <span className={run.result === "failed" ? "bad" : undefined}>{RESULT[run.result]}</span>{after}</span>
+      <span className="sched-said">{before} · <span className={run.result === "failed" ? "bad" : undefined}>{run.outcome ? OUTCOME[run.outcome] : RESULT[run.result]}</span>{after}</span>
       {why ? <span className="k-said">{why}</span> : null}
     </li>
   );
