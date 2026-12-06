@@ -47,6 +47,7 @@ import type { ProductChangeAfterV1 } from "../persistence/projection-changes.js"
 import { parseCatalogueSearchQuery, type CatalogueSearchQueryV1 } from "../../catalogue/search-query.js";
 import { publicChangeValid } from "../../catalogue/webhook-public.js";
 import { commitGivesPower, notePreparedPlan, reachGivesPower } from "./plan-authority.js";
+import type { LanDashboardChangeV1 } from "./lan-dashboard.js";
 
 export type ProductControlEffectV1 = "owner.query" | "owner.command" | "presentation.intent";
 export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "inspect" | "resume" | "cancel" | "retry" | "present";
@@ -103,7 +104,7 @@ type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: strin
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[]; readonly always?: readonly string[] };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "notices_read" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
-type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "network_port_set"; readonly port: number } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 } | { readonly kind: "telemetry_status" | "telemetry_test" } | { readonly kind: "telemetry_set"; readonly setting: { readonly endpoint: string; readonly headers?: string } | null } | { readonly kind: "api_status" } | { readonly kind: "api_change"; readonly op: "on" | "replace" | "off" };
+type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "network_port_set"; readonly port: number } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 } | { readonly kind: "telemetry_status" | "telemetry_test" } | { readonly kind: "telemetry_set"; readonly setting: { readonly endpoint: string; readonly headers?: string } | null } | { readonly kind: "api_status" } | { readonly kind: "api_change"; readonly op: "on" | "replace" | "off" } | { readonly kind: "lan_status" } | { readonly kind: "lan_change"; readonly change: LanDashboardChangeV1 };
 type CommandLineActionV1 = { readonly kind: "command_line" } | { readonly kind: "command_line_change"; readonly op: "link" | "shell" | "remove" };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type AgentTerminalStartRequestV1 = { readonly kind: "agent_terminal_start"; readonly agentId: string };
@@ -220,6 +221,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "models.set_enabled", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ModelSwitchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/models/switch" },
   { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
   { actionId: "product.api", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "ControlApiChangeV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/api" },
+  { actionId: "product.lan", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "LanDashboardChangeV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/lan" },
   { actionId: "product.telemetry", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "TelemetrySettingV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/telemetry" },
   { actionId: "product.command_line", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["query", "commit"], inputContract: "CommandLineChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/command-line" },
   { actionId: "product.update", version: 1, effect: "owner.command", owner: "Updater", legalOperations: ["query", "prepare", "commit"], inputContract: "ProductUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/update" },
@@ -506,6 +508,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "product.network" && operation === "query" && exact(item, [])) return { kind: "network_proxy_status" };
   if (id === "product.api" && operation === "query" && exact(item, [])) return { kind: "api_status" };
   if (id === "product.api" && operation === "commit" && exact(item, ["op"]) && (item.op === "on" || item.op === "replace" || item.op === "off")) return { kind: "api_change", op: item.op };
+  if (id === "product.lan" && operation === "query" && exact(item, [])) return { kind: "lan_status" };
+  if (id === "product.lan" && operation === "commit") return exact(item, ["op"]) && (item.op === "on" || item.op === "off" || item.op === "pair") ? { kind: "lan_change", change: { op: item.op } } : exact(item, ["op", "deviceId"]) && item.op === "remove" && boundedId(item.deviceId) ? { kind: "lan_change", change: { op: "remove", deviceId: item.deviceId } } : undefined;
   if (id === "product.telemetry" && operation === "query" && exact(item, [])) return { kind: "telemetry_status" };
   if (id === "product.telemetry" && operation === "commit" && exact(item, ["test"]) && item.test === true) return { kind: "telemetry_test" };
   if (id === "product.telemetry" && operation === "commit" && exact(item, ["setting"])) { const setting = item.setting === null ? null : isWireObject(item.setting) && isWireText(item.setting.endpoint) && (item.setting.headers === undefined || isWireText(item.setting.headers)) && Object.keys(item.setting).every((key) => key === "endpoint" || key === "headers") ? { endpoint: item.setting.endpoint, ...(item.setting.headers === undefined ? {} : { headers: item.setting.headers }) } : undefined; return setting === undefined ? undefined : { kind: "telemetry_set", setting }; }
@@ -758,6 +762,9 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (typed.kind === "api_change" && typed.op !== "off" && !seat) return error(403, "connect_window_required");
     return (await execute(typed.kind === "api_status" ? "/api/query" : "/api/apply", JSON.stringify(typed.kind === "api_status" ? {} : { op: typed.op }))) ?? error(404, "not_found");
   }
+  // On and a pairing code let a new device in, so each takes the Connect window. Off and removing a device only narrow.
+  if (typed.kind === "lan_change" && (typed.change.op === "on" || typed.change.op === "pair") && !seat) return error(403, "connect_window_required");
+  if (typed.kind === "lan_status" || typed.kind === "lan_change") return (await execute(typed.kind === "lan_status" ? "/lan/query" : "/lan/apply", JSON.stringify(typed.kind === "lan_status" ? {} : typed.change))) ?? error(404, "not_found");
   if (typed.kind === "telemetry_status" || typed.kind === "telemetry_set" || typed.kind === "telemetry_test") return (await execute(typed.kind === "telemetry_status" ? "/telemetry/query" : typed.kind === "telemetry_test" ? "/telemetry/test" : "/telemetry/apply", JSON.stringify(typed.kind === "telemetry_set" ? { setting: typed.setting } : {}))) ?? error(404, "not_found");
   if (typed.kind === "product_update_kept") return (await execute("/update/query", "{}")) ?? error(404, "not_found");
   if (typed.kind === "models_switch") return (await execute("/models/switch", JSON.stringify(typed.switch))) ?? error(404, "not_found");

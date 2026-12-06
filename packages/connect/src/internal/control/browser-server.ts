@@ -24,6 +24,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceSessionAuthority } from "./surface-session-authority.js";
+import { lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
@@ -38,7 +39,7 @@ const sessionTtlMs = 15 * 60_000;
 const maxBodyBytes = 16 * 1024;
 type Capability = { expiresAt: number };
 type AppCapability = Capability & { artifactId: string; sha256: string; mediaType: string; declaredArtifactIds: readonly string[]; documentServed: boolean; remoteBytes?: Buffer };
-type SessionCapability = Capability & { surfaceSessionId: string; generation: number };
+type SessionCapability = Capability & { surfaceSessionId: string; generation: number; deviceId?: string };
 type TicketReceipt = { issued_at: string; expiresAt: number; redeemed_at?: string; session_issued: boolean };
 export type IssuedBrowserTicket = { ticket: string; ticket_sha256: string; issued_at: string };
 export type BrowserReceiptStatus = { schema: "BrowserReceiptStatusV1"; ticket_sha256: string; state: "pending" | "redeemed" | "expired" | "unknown"; issued_at?: string; redeemed_at?: string; session_issued: boolean };
@@ -100,8 +101,8 @@ const headers = (contentType: string) => ({
 });
 const isText = <Value>(value: Value): value is Value & string => Object.prototype.toString.call(value) === "[object String]";
 
-const send = (response: ServerResponse, status: number, body: string | Buffer, contentType = "application/json"): void => {
-  response.writeHead(status, { ...headers(contentType), "content-length": Buffer.byteLength(body) });
+const send = (response: ServerResponse, status: number, body: string | Buffer, contentType = "application/json", cookie?: string): void => {
+  response.writeHead(status, { ...headers(contentType), "content-length": Buffer.byteLength(body), ...cookie === undefined ? {} : { "set-cookie": cookie } });
   response.end(body);
 };
 
@@ -185,13 +186,17 @@ export const startBrowserServer = async (projection: ProductProjection, database
     if (!entry || entry.expiresAt <= Date.now()) { if (entry) map.delete(value); return false; }
     return true;
   };
-  const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (request, response) => {
+  /* A device on the local network comes in with lanOrigin set; its server has already checked the Host. */
+  const handle = (request: IncomingMessage, response: ServerResponse, lanOrigin?: string): void => {
     void (async () => {
-      if (request.headers.host !== new URL(origin).host) { send(response, 400, JSON.stringify({ error: "invalid_host" })); return; }
+      if (lanOrigin === undefined && request.headers.host !== new URL(origin).host) { send(response, 400, JSON.stringify({ error: "invalid_host" })); return; }
+      const door = lanOrigin ?? origin;
       let path: string;
-      try { path = decodeURIComponent(new URL(request.url ?? "/", origin).pathname); } catch { send(response, 400, JSON.stringify({ error: "invalid_path" })); return; }
+      try { path = decodeURIComponent(new URL(request.url ?? "/", door).pathname); } catch { send(response, 400, JSON.stringify({ error: "invalid_path" })); return; }
       if (path.includes("\0") || path.includes("\\") || path.split("/").includes("..")) { send(response, 400, JSON.stringify({ error: "invalid_path" })); return; }
       if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } sendAsset(response, uiAssets["index.html"]); return; }
+      // The runtime identity and app views are for this machine only.
+      if (lanOrigin !== undefined && (path === "/v1/runtime-identity" || path.startsWith("/v1/apps/"))) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
       if (path === "/v1/runtime-identity") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const binding = runtimeIdentity.status(); if (binding.status === "verified") send(response, 200, JSON.stringify(binding.identity)); else send(response, 503, JSON.stringify(binding)); return; }
       const assetName = path.slice(1);
       if (assetName.endsWith(".map")) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
@@ -208,9 +213,24 @@ export const startBrowserServer = async (projection: ProductProjection, database
         response.end(artifact.html);
         return;
       }
-      if (!path.startsWith("/v1/ui/")) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
-      if (request.headers.origin !== origin) { send(response, 403, JSON.stringify({ error: "invalid_origin" })); return; }
+      const pairing = lanOrigin !== undefined && path === "/v1/lan/pair";
+      if (!path.startsWith("/v1/ui/") && !pairing) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
+      if (request.headers.origin !== door) { send(response, 403, JSON.stringify({ error: "invalid_origin" })); return; }
+      if (pairing) {
+        if (request.method !== "POST") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
+        const paired = pairLanDevice(request, await body(request));
+        send(response, paired.status, paired.body, "application/json", paired.cookie); return;
+      }
       const token = bearer(request);
+      // A paired device holds its own cookie in place of the window's one time link.
+      const device = lanOrigin === undefined ? undefined : lanDevice(request);
+      if (lanOrigin !== undefined && path === "/v1/ui/session" && request.method === "POST") {
+        if (device === undefined) { send(response, 401, JSON.stringify({ error: "pairing_required" })); return; }
+        const session = randomBytes(32).toString("base64url");
+        const surface = presentation.register();
+        sessions.set(session, { expiresAt: Date.now() + sessionTtlMs, ...surface, deviceId: device });
+        send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs, ...surface })); return;
+      }
       if (path === "/v1/ui/session" && request.method === "POST") {
         if (!valid(tickets, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_ticket" })); return; }
         const ticketSha256 = createHash("sha256").update(token!).digest("hex");
@@ -224,7 +244,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
         sessions.set(session, { expiresAt: Date.now() + sessionTtlMs, ...surface });
         send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs, ...surface })); return;
       }
-      if (!valid(sessions, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
+      // A session works only through the door it was made at, and a removed device loses its session at once.
+      if (!valid(sessions, token) || sessions.get(token!)?.deviceId !== device || lanOrigin !== undefined && device === undefined) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
       if (path === "/v1/ui/status") { send(response, 410, JSON.stringify({ error: "control_required" })); return; }
       if (request.method === "POST" && path !== "/v1/ui/lifecycle") {
         const raw = await body(request);
@@ -245,7 +266,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
       console.error(`Desktop command failed: ${error instanceof Error ? error.message : String(error)}`);
       send(response, 500, JSON.stringify({ error: "internal_error" }));
     });
-  });
+  };
+  const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (request, response) => handle(request, response));
   server.headersTimeout = 3_000;
   server.requestTimeout = 5_000;
   server.keepAliveTimeout = 1_000;
@@ -281,6 +303,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     appTickets.set(bridgeToken, { expiresAt: Date.now() + ticketTtlMs, artifactId: reference.artifactId, sha256: reference.sha256, mediaType: reference.mediaType, declaredArtifactIds: reference.declaredArtifactIds, documentServed: false, remoteBytes: bytes });
     return { schema: "McpAppOpenV1", artifactId: reference.artifactId, sha256: reference.sha256, declaredArtifactIds: reference.declaredArtifactIds, bridgeToken, url: `${origin}/v1/apps/${bridgeToken}` };
   };
+  if (credentials !== undefined) await startLanDashboard(database.database, credentials, handle);
   const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) { sessions.delete(key); presentation.close(value.surfaceSessionId); } for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
   expiry.unref();
   return {
@@ -310,6 +333,6 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // The window polls, so there is nearly always a connection open. Waiting for
     // it to close by itself would keep the daemon serving after the owner asked
     // it to stop.
-    close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); for (const value of sessions.values()) presentation.close(value.surfaceSessionId); sessions.clear(); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); }),
+    close: () => stopLanDashboard().then(() => new Promise<void>((resolve, reject) => { clearInterval(expiry); for (const value of sessions.values()) presentation.close(value.surfaceSessionId); sessions.clear(); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); })),
   };
 };

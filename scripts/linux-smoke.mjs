@@ -6,6 +6,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { connect as tcpConnect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -278,6 +280,54 @@ try {
   const members = (await cli(["remote", "team", "members"], teammate)).stdout;
   if (!members.includes("smoke-member")) fail(`the member does not see itself in the team: ${members.slice(0, 400)}`);
   console.log("the member joined the team and read its members through the relay");
+
+  step("the dashboard on the local network");
+  const plainOn = await cli(["lan", "on"], owner, { allowFail: true });
+  if (plainOn.status === 0 || !plainOn.stderr.includes("Connect window")) fail(`lan on without --confirm was not refused for the window: ${plainOn.stderr.slice(0, 300)}`);
+  const lan = JSON.parse((await cli(["lan", "on", "--confirm"])).stdout);
+  const lanOrigin = find(lan, "addresses")?.[0] ?? fail(`lan on gave no address: ${JSON.stringify(lan).slice(0, 300)}`);
+  const lanHost = new URL(lanOrigin).host;
+  if (!/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|\[f[cd])/i.test(lanHost)) fail(`the dashboard is not on a private address: ${lanHost}`);
+  const fingerprint = find(lan, "fingerprint") ?? fail("lan on gave no certificate fingerprint");
+  // TLS pinned to the fingerprint the window shows, as a person checks it by eye.
+  const lanFetch = (path, { method = "GET", host = lanHost, headers = {}, body } = {}) => new Promise((done, reject) => {
+    const url = new URL(path, lanOrigin);
+    const sent = httpsRequest({ host: url.hostname.replace(/^\[|\]$/g, ""), port: url.port, path: url.pathname, method, rejectUnauthorized: false, headers: { host, ...body === undefined ? {} : { "content-type": "application/json" }, ...headers } }, (response) => {
+      const seen = response.socket.getPeerCertificate().fingerprint256;
+      if (seen !== fingerprint) { reject(new Error(`the certificate ${seen} is not the one Connect showed`)); response.destroy(); return; }
+      let text = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { text += chunk; });
+      response.on("end", () => done({ status: response.statusCode, headers: response.headers, text }));
+    });
+    sent.on("error", reject); sent.end(body);
+  });
+  const pairWith = (code) => lanFetch("/v1/lan/pair", { method: "POST", headers: { origin: lanOrigin }, body: JSON.stringify({ code }) });
+  const lanCode = /"code"\s*:\s*"([0-9A-Z]{8})"/.exec((await cli(["lan", "pair", "--confirm"])).stdout)?.[1] ?? fail("lan pair printed no code");
+  const wrongCode = await pairWith(lanCode.replace(/^./, (letter) => letter === "2" ? "3" : "2"));
+  if (wrongCode.status !== 401 || !wrongCode.text.includes("pairing_code_wrong")) fail(`a wrong pairing code was not refused: ${wrongCode.status} ${wrongCode.text}`);
+  const tooSoon = await pairWith(lanCode);
+  if (tooSoon.status !== 429) fail(`the right code was taken at once after a wrong one: ${tooSoon.status} ${tooSoon.text}`);
+  const wrongHost = await lanFetch("/", { host: `connect.example:${new URL(lanOrigin).port}` });
+  if (wrongHost.status !== 400 || !wrongHost.text.includes("invalid_host")) fail(`a wrong Host header was not refused: ${wrongHost.status} ${wrongHost.text.slice(0, 200)}`);
+  await wait(2_500);
+  const paired = await pairWith(lanCode);
+  const cookie = String(paired.headers["set-cookie"] ?? "").split(";")[0];
+  if (paired.status !== 200 || !cookie.startsWith("__Host-enclavis-device=")) fail(`the pairing code did not pair: ${paired.status} ${paired.text}`);
+  const page = await lanFetch("/");
+  if (page.status !== 200 || !page.text.includes("<script")) fail(`the dashboard page did not load: ${page.status}`);
+  const lanSession = await lanFetch("/v1/ui/session", { method: "POST", headers: { origin: lanOrigin, cookie }, body: "{}" });
+  const lanToken = JSON.parse(lanSession.text).token ?? fail(`the paired device got no session: ${lanSession.status} ${lanSession.text}`);
+  const lanAsk = (headers) => lanFetch("/v1/ui/action", { method: "POST", headers: { origin: lanOrigin, authorization: `Bearer ${lanToken}`, ...headers }, body: JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }) });
+  const lanStatus = await lanAsk({ cookie });
+  if (lanStatus.status !== 200) fail(`the paired device could not read status: ${lanStatus.status} ${lanStatus.text.slice(0, 300)}`);
+  const noCookie = await lanAsk({});
+  if (noCookie.status !== 401) fail(`a session without its device cookie was let in: ${noCookie.status}`);
+  const replayed = await pairWith(lanCode);
+  if (replayed.status === 200) fail("a used pairing code paired a second time");
+  await cli(["lan", "off"]);
+  const [lanAddress, lanPort] = [new URL(lanOrigin).hostname.replace(/^\[|\]$/g, ""), Number(new URL(lanOrigin).port)];
+  const closed = await new Promise((done) => { const probe = tcpConnect({ host: lanAddress, port: lanPort }); probe.once("connect", () => { probe.destroy(); done(false); }); probe.once("error", (error) => done(error.code === "ECONNREFUSED")); });
+  if (!closed) fail(`port ${lanPort} on ${lanAddress} still answers after lan off`);
+  console.log(`paired over TLS at ${lanHost} with the shown fingerprint and loaded the page; a wrong Host, a wrong code, a reused code and a session without its cookie were refused; off closed the port`);
 
   step("stop cleanly on SIGTERM");
   await stop(remote, "remote run"); await stop(relay, "the relay");

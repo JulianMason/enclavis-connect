@@ -12,6 +12,7 @@ import type { WorkspaceOpenInput } from "../host/herdr-workspaces.js";
 import type { HeldRemovalRequestV1 } from "./held-removals.js";
 import type { ProjectChangeV1 } from "./project-commands.js";
 import type { ControlApiChangeV1 } from "./control-api-port.js";
+import type { LanDashboardChangeV1 } from "./lan-dashboard.js";
 import type { ProductControlActionV1 } from "./product-control.js";
 import type { CommunityChangeV1, FeedbackNoteV1 } from "../../contracts/hosted-types.js";
 
@@ -67,6 +68,7 @@ export type ControlInputTypesV1 = {
   "connections.tool_scope commit": Fields<"tool_scope">;
   "product.network commit": Fields<"network_port_set"> | Fields<"network_proxy_set">;
   "product.api commit": ControlApiChangeV1;
+  "product.lan commit": LanDashboardChangeV1;
   "product.telemetry commit": Fields<"telemetry_set"> | { readonly test: true };
   "workspaces.open commit": Without<WorkspaceOpenInput, "kind">;
 };

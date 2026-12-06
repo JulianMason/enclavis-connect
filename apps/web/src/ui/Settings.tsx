@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import type { CommandLineV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
-import { dayName } from "../data/say";
+import { clock, dayName } from "../data/say";
 import type { Health } from "../data/types";
-import { useHolds } from "../product-control/Holds";
+import { useHolds, type LanStatus } from "../product-control/Holds";
 import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
 import { Confirm } from "./AccountSheets";
@@ -106,6 +106,43 @@ function ControlApi() {
       )}
       {asking === "off" ? <Confirm title="Turn off the API port?" say={`Scripts that use the key stop at once, and Connect removes the key from ${MAC ? "your keychain" : "its sealed file"}.`} act="Turn off" onConfirm={() => change("off")} onClose={() => setAsking(undefined)} /> : null}
       {asking === "replace" ? <Confirm title="Replace the key?" say="Scripts that use the current key stop at once. Connect shows the new key once." act="Replace key" onConfirm={() => change("replace")} onClose={() => setAsking(undefined)} /> : null}
+    </div>
+  );
+}
+
+/** The dashboard on other devices on the same network. Turning it on and pairing a device take the Connect window. */
+function LanDashboard() {
+  const holds = useHolds();
+  const [lan, setLan] = useState<LanStatus>();
+  const [pairing, setPairing] = useState<{ readonly code: string; readonly link?: string }>();
+  const [refused, setRefused] = useState<string>();
+  const [asking, setAsking] = useState<"off" | LanStatus["devices"][number]>();
+  const ready = holds !== null;
+  const reread = () => { if (holds) void holds.lan().then(setLan, () => undefined); };
+  useEffect(reread, [ready]);
+  if (!holds || lan === undefined) return null;
+  const change = async (input: Parameters<typeof holds.changeLan>[0]) => {
+    const answer = await holds.changeLan(input);
+    setRefused(answer.refused); setPairing(answer.code === undefined ? undefined : { code: answer.code, link: answer.links?.[0] }); setAsking(undefined); reread();
+  };
+  const seen = (at: string) => `${dayName(Date.parse(at))} at ${clock(Date.parse(at))}`;
+  const line = refused ?? (pairing ? <>On the other device, open the link or type the code <code>{pairing.code}</code>. It works once, for five minutes.</>
+    : lan.on ? <>Open <code>{lan.addresses.join(" or ")}</code> on the other device. Check that the browser shows this fingerprint: <code>{lan.fingerprint}</code></>
+    : "Connect makes its own certificate, so the browser warns the first time. You check its fingerprint here.");
+  return (
+    <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Open this dashboard from a phone or another computer on your network. It does what the browser page on {THIS_MAC} does, and no more.</small></span>
+      <span className="changed quiet"><span className="grow">{line}</span>
+        {pairing ? <>{pairing.link ? <CopyName name={pairing.link} label="Copy link" className="btn" /> : null}<button type="button" className="btn" onClick={() => setPairing(undefined)}>Done</button></> : null}
+        {lan.on && !pairing ? <button type="button" className="btn" onClick={() => void change({ op: "pair" })}>Pair a device</button> : null}
+        <Switch aria-label="Local network" checked={lan.on} onCheckedChange={(on) => { if (on) void change({ op: "on" }); else setAsking("off"); }} />
+      </span>
+      {lan.devices.map((device) => (
+        <span key={device.deviceId} className="changed quiet"><span className="grow">{device.name}<small>Paired {seen(device.pairedAt)}. Last seen {seen(device.lastSeenAt)}.</small></span>
+          <button type="button" className="btn" onClick={() => setAsking(device)}>Remove</button>
+        </span>
+      ))}
+      {asking === "off" ? <Confirm title="Turn off the local network?" say="Devices on your network lose the dashboard at once. Paired devices stay paired for next time." act="Turn off" onConfirm={() => change({ op: "off" })} onClose={() => setAsking(undefined)} /> : null}
+      {asking !== undefined && asking !== "off" ? <Confirm title={`Remove ${asking.name}?`} say="It loses the dashboard at once. To use it again, pair it again." act="Remove" onConfirm={() => change({ op: "remove", deviceId: asking.deviceId })} onClose={() => setAsking(undefined)} /> : null}
     </div>
   );
 }
@@ -226,6 +263,7 @@ export function Settings({ actions, health, onAction }: {
           <HarnessPort />
           <CommandLine off={off} />
           <ControlApi />
+          <LanDashboard />
           <Updates off={update?.off} hostOff={restart?.off} check={button(update, "Check for updates")} />
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>

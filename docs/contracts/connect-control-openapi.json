@@ -385,6 +385,12 @@
                     "$ref": "#/components/schemas/product.api.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/product.lan.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.lan.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/product.telemetry.query"
                   },
                   {
@@ -4432,6 +4438,41 @@
           }
         },
         "title": "ControlApiChangeV1"
+      },
+      "LanDashboardChangeV1": {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "enum": [
+                  "on",
+                  "off",
+                  "pair"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "deviceId"
+            ],
+            "properties": {
+              "op": {
+                "const": "remove"
+              },
+              "deviceId": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "title": "LanDashboardChangeV1"
       },
       "TelemetrySettingV1": {
         "anyOf": [
@@ -8562,6 +8603,67 @@
         "x-connect-owner": "Network",
         "x-connect-window-only": "For on and replace, which answer the new key once. Off works from any caller on this Mac."
       },
+      "product.lan.query": {
+        "type": "object",
+        "title": "product.lan query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.lan"
+          },
+          "input": {
+            "type": "object",
+            "title": "LanDashboardChangeV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network"
+      },
+      "product.lan.commit": {
+        "type": "object",
+        "title": "product.lan commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.lan"
+          },
+          "input": {
+            "$ref": "#/components/schemas/LanDashboardChangeV1",
+            "description": "The fields come from the type Connect parses this input into. Connect also checks lengths and formats."
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Network",
+        "x-connect-window-only": "For on and pair, which let a new device in. Off and removing a device work from any caller on this machine."
+      },
       "product.telemetry.query": {
         "type": "object",
         "title": "product.telemetry query",
@@ -10752,6 +10854,7 @@
               "models.set_enabled",
               "product.network",
               "product.api",
+              "product.lan",
               "product.telemetry",
               "product.command_line",
               "product.update",
