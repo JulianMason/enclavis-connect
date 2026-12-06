@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
-import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1, SchedulePublicV1 } from "../../contracts/built-tool-types.js";
+import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1, SchedulePublicV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { changeSchedule } from "../../catalogue/schedules.js";
 import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, needsOf, renameBuiltTool, savedByAll, waitingBuiltTools } from "../persistence/built-tool-store.js";
@@ -16,7 +16,8 @@ import { findSchedule } from "../persistence/schedule-store.js";
 import { currentAuthorityRevision } from "../persistence/authority-revision.js";
 import { addTrial } from "../persistence/trial-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
-import { pastScheduleRuns, schedulesOfTools, waitingSchedules } from "../persistence/schedule-store.js";
+import { pastScheduleRuns, schedulesOfTools, scriptSchedules, waitingSchedules } from "../persistence/schedule-store.js";
+import { roomWakeCertified } from "../../agent-access/channel-wake.js";
 
 const SCHEDULES_PER_TOOL = 50;
 const publicOf = (database: DatabaseSync, scheduleId: string): { readonly public?: SchedulePublicV1 } => {
@@ -25,6 +26,12 @@ const publicOf = (database: DatabaseSync, scheduleId: string): { readonly public
   const label = listToolConnections(database).find((row) => row.connectionId === route.setupConnection)?.label;
   const setup = route.setupState === undefined ? undefined : { state: route.setupState, ...(route.setupSaid === undefined ? {} : { said: route.setupSaid }), ...(route.setupConnection === undefined ? {} : { connectionId: route.setupConnection }), ...(label === undefined ? {} : { connectionLabel: label }), ...(route.setupTarget === undefined ? {} : { target: route.setupTarget }) };
   return { public: { address: route.publicUrl, provider: route.provider, ...(setup === undefined ? {} : { setup }) } };
+};
+/* A script's tool path in plain words: what the tool does, and the connection it is in. */
+const toolLabelOf = (labels: readonly string[], path: string): string => {
+  const at = path.indexOf(".");
+  const source = labels.find((label) => (label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "tools") === path.slice(0, at));
+  return `${toolWords(path.slice(at + 1))}${source === undefined ? "" : ` in ${source}`}`;
 };
 import { agentLabelFor } from "../projection/agent-label.js";
 import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
@@ -144,6 +151,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       connectionLabels: Object.fromEntries(tool.connections.map((use) => [use.alias, connectionLabels.get(use.connectionId) ?? "Removed connection"])),
       limits: limitsOf(database, tool.source, tool.proposerAgent),
     })));
+    const readOf = (schedule: ScheduleV1) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...publicOf(database, schedule.scheduleId), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) });
     const read: BuiltToolsReadV1 = {
       schema: "BuiltToolsReadV1",
       tools,
@@ -153,7 +161,8 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       schedulesLeft: left,
       ...((said) => said === undefined ? {} : { publicUnavailable: { said, signIn: said === SIGNED_OUT } })(webhooks?.routes === undefined ? "Webhooks from the internet need Enclavis, which this Connect does not use." : webhooks.routes.unavailable()),
       publicSetup: { connections: listToolConnections(database).filter((row) => row.lifecycleState === "connected" && row.enabled && row.credentialKind === "api_key").map((row) => ({ connectionId: row.connectionId, label: row.label })), waiting: setupWaiting() },
-      schedules: schedules.map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...publicOf(database, schedule.scheduleId), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
+      schedules: schedules.map(readOf),
+      scripts: scriptSchedules(database).map((schedule) => ({ ...readOf(schedule), toolLabels: (schedule.script?.tools ?? []).map((tool) => toolLabelOf([...connectionLabels.values()], tool)), holdsReading: roomWakeCertified(schedule.agentId) })),
       pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
       events: Object.fromEntries(page.names.map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),
       eventNames: [...CONNECT_EVENTS, ...(database.prepare("SELECT DISTINCT name FROM tool_events WHERE tool_name <> 'connect' ORDER BY name LIMIT 500").all() as { name: string }[]).map((row) => row.name)],

@@ -120,6 +120,7 @@ The plugin sits behind a non-default feature, and the desktop crate refuses to c
 - A webhook trigger can be reachable from the internet. Enclavis gives it a public address and forwards each call to this Mac, which checks the signature before anything runs. This is proven live for Standard Webhooks; provider set up at GitHub, Linear and Stripe is built but not yet proven live.
 - A webhook trigger that waits for you shows the internet switch turned off, with the reason. The trigger block labels the signing secret on its own line.
 - A built tool may name no connection when it only works on its input. It then calls no host.
+- A schedule can run a short script with no model and wake its harness only when the script asks. The window lists script schedules with built tools. You see each tool it may call and the script before you turn it on, and you choose whether a wake may change files in the harness folder. README.md has the details.
 - A tool call's exported trace no longer reports a failure status when the tool's MCP server answers 405 to the closing of its session. That close decides nothing, so it is no longer counted as one of the call's upstream requests.
 
 ## The archive

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { OwnerConfirmationV1 } from "../../contracts/types.js";
@@ -93,7 +94,7 @@ import { createEnclavisAuthorityAdapter, type EnclavisAuthorityAdapter } from ".
 import { roomWakeCertified, roomWakeDeviceName, roomWakeWorks, runRoomWake, stopRoomWakeOrphan } from "../../agent-access/channel-wake.js";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
-import { liveAttachments } from "../persistence/attachment-store.js";
+import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
 import { attachmentUsable } from "../persistence/attachment-repair-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
 import { projectInvocationUsage } from "../projection/usage-projection.js";
@@ -377,7 +378,25 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     relabelBuiltTools(database.database, new Date().toISOString());
     lifetime.own("background jobs", clock.stop);
     clock.every({ name: "service_logs_failed", everyMs: 60 * 60_000, run: boundServiceLogs });
-    startScheduleRunner(clock, database.database, localCatalogue);
+    // A schedule's script wakes its harness through the same starts a room and a Channel use, in the script's folder.
+    // The room wake form sets the work level itself: read only, or file changes when the person allowed them.
+    // The certified headless form follows the harness's own permission settings, so it runs only when changes are allowed.
+    startScheduleRunner(clock, database.database, localCatalogue, async (agentId, prompt, key, place) => {
+      const cwd = place.folder ?? homedir();
+      const found = roomWakeCertified(agentId) ? agentAccess.roomWakeInstallation?.(agentId) : undefined;
+      if (found !== undefined) {
+        const levels = place.writes ? (await roomWakeWorks(agentId, found.binaryPath)).own : [];
+        const work = (["edit", "run"] as const).find((level) => levels.includes(level));
+        const ran = await runRoomWake({ agentId, executablePath: found.binaryPath, prompt, cwd, work: work ?? "read", own: true, connect: await agentAccess.roomWakeConnect?.(agentId), timeoutMs: 120_000, onOutput: () => undefined, signal: stopping.signal });
+        return ran.status === "completed" ? undefined : { failed: "It stopped with an error.", timed_out: "It ran past two minutes, so Connect stopped it.", stopped: "Connect stopped it.", signed_out: "It is signed out." }[ran.status];
+      }
+      if (!place.writes) return "It follows its own permission settings, so Connect cannot keep it to reading and did not start it.";
+      const attachment = findLiveAttachment(database.database, agentId);
+      const channel = attachment === undefined ? undefined : await agentAccess.channelWake?.({ agentId, attachmentGeneration: attachment.generation, toolkitId: attachment.toolkitId, message: prompt, idempotencyKey: key, cwd });
+      if (channel?.status === "completed") return undefined;
+      if (channel?.status === "failed") return "It stopped with an error.";
+      return channel === undefined || channel.reason === "agent_channel_wake_not_certified" ? "Connect cannot start it on its own yet." : "Connect could not start it as attached. Repair it in Enclavis Connect.";
+    });
     if (hosted !== undefined) startCatalogueFeed(clock, hosted.deployment);
     console.error(JSON.stringify({ event: "go_plan_billing_backfill", billed: billEarlierGoAttemptsAsPlan(database.database) }));
     startModelPriceFeed(clock, database.database);

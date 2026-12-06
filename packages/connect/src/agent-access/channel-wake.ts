@@ -26,13 +26,13 @@ const channelArguments = (agentId: string, message: string, idempotencyKey: stri
 };
 
 /** AgentAccess owns the only portable Channel start; ChannelDelivery never launches a CLI itself. */
-export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agentId: string, cwd?: string, supplied?: readonly string[]) => Promise<AgentAttachmentLeafV1 | undefined>; readonly grants: GrantRegister; readonly agentId: string; readonly attachmentGeneration: number; readonly message: string; readonly idempotencyKey: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }> => {
+export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agentId: string, cwd?: string, supplied?: readonly string[]) => Promise<AgentAttachmentLeafV1 | undefined>; readonly grants: GrantRegister; readonly agentId: string; readonly attachmentGeneration: number; readonly message: string; readonly idempotencyKey: string; readonly cwd?: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }> => {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.idempotencyKey) || input.message.length === 0 || input.message.length > 12_000) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
   // Only the safe, version-gated adapters with documented non-interactive
   // forms enter this map. Protected active-user clients are deliberately absent.
   const supplied = channelArguments(input.agentId, input.message, input.idempotencyKey);
   if (supplied === undefined) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
-  const leaf = await input.attachmentLeaf(input.agentId, undefined, supplied);
+  const leaf = await input.attachmentLeaf(input.agentId, input.cwd, supplied);
   if (leaf === undefined || leaf.attachmentGeneration !== input.attachmentGeneration) return { status: "unsupported", reason: "attachment_not_current" };
   if (!launchLeafIsSound(leaf)) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
   const grant = input.grants.issue(input.agentId);

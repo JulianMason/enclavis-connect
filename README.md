@@ -54,3 +54,25 @@ Connect signs in to `https://api.enclavis.io` by default. To use another Enclavi
 The browser UI is served by `connectd` on `127.0.0.1`. It is capability gated. There is no unauthenticated localhost admin API. The desktop app and the browser load the same built UI from `apps/web/dist`.
 
 The desktop shell stays light: one menu bar item to pause or resume Connect, and no updater, telemetry or background window. Use the in-product **Update** action for Herdr and agents.
+
+## Schedules
+
+A harness can ask Connect to run one of its built tools on a timetable, or when a webhook or event arrives. It proposes this with the `propose_schedule` tool. Nothing runs until you turn it on in **Built tools**.
+
+A schedule can also run a short script with no model. The script checks something and wakes the harness only when there is something to do. Each run reads `input`, which holds `state` from the last run, `now`, `runs` and the fixed `input`. Its only call is `catalogue.invoke({ path, input })`, and each path must be written out. Connect lists every tool the script calls. You confirm that list when you turn it on, and a run may call only those tools.
+
+A run returns nothing to stay quiet, or `{ state, done, wake }`. `state` is kept for the next run. `done: true` pauses the schedule. `wake` starts the harness once with that message. A quiet run starts no model.
+
+This script checks the latest CI run on `main` every 10 minutes. It wakes the harness only when a new run fails:
+
+```js
+const result = await catalogue.invoke({ path: "github.list_workflow_runs", input: { owner: "acme", repo: "shop", branch: "main", per_page: 1 } });
+const run = JSON.parse(result.output.canonicalJson).workflow_runs?.[0];
+if (!run || run.status !== "completed" || run.id === input.state) return;
+if (run.conclusion === "success") return { state: run.id };
+return { state: run.id, wake: `CI failed on main: ${run.html_url}. Find the cause and propose a fix.` };
+```
+
+The harness proposes it with `name`, `script` and `when: { kind: "every", minutes: 10 }`. The path is the one `search` gives for the tool. The harness may also send `folder`, the absolute path of the folder it works in. A wake then starts there. When you turn the schedule on, you choose whether a wake may change files in that folder. It is off by default, so a wake only reads. Without a folder, a wake starts in the home folder and only reads. If the folder is gone when a run starts, Connect skips that run and says why.
+
+Connect holds Claude Code and Codex to reading when a wake may not change files. Other harnesses follow their own permission settings, so Connect wakes them only when you allow file changes. A run that finds a listed tool missing is skipped. A new run never starts while a wake is still working. A changed script is a new proposal.

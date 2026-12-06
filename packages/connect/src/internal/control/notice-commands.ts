@@ -38,7 +38,7 @@ export const readNotices = (db: DatabaseSync, authorizations: readonly PendingCo
   if (built > 0) notices.push({ id: "built-tools-waiting", title: built === 1 ? "A built tool waits for you" : `${built} built tools wait for you`, body: "A harness proposed a tool for itself. It runs only after you make it live." });
   for (const [at, schedule] of schedulesNeedingYou(db).entries()) {
     const tool = toolWords(schedule.tool);
-    notices.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ?? "A harness proposed to run this tool on a schedule. It runs only after you turn it on." });
+    notices.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ?? (schedule.script ? "A harness proposed a script that checks on a schedule and wakes it when something changes. It runs only after you turn it on." : "A harness proposed to run this tool on a schedule. It runs only after you turn it on.") });
   }
   return { schema: "NoticesReadV1", notices };
 };
