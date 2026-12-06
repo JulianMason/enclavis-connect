@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
 /**
  * Whether this Mac user's default keychain can be used without a system dialog.
@@ -36,8 +37,8 @@ const stateOf = (said: string): KeychainState => {
   return error !== null && missingErrors.has(error[1]) ? "missing" : "unchecked";
 };
 
-/** One check of the default keychain, started now and shared with nobody. With no Mac keychain there is no dialog to raise. */
-const probe = (): Promise<KeychainState> => process.platform !== "darwin" ? Promise.resolve("ready") : new Promise<KeychainState>((resolve) => {
+/** One check of the default keychain, started now and shared with nobody. With no Mac keychain, or a headless Connect that keeps secrets in its sealed file, there is no dialog to raise. */
+const probe = (): Promise<KeychainState> => connectEnvironment.noMacDesktop() ? Promise.resolve("ready") : new Promise<KeychainState>((resolve) => {
   execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", program], { timeout: 10_000, encoding: "utf8" }, (_error, stdout) => resolve(stateOf(String(stdout ?? "").trim())));
 });
 

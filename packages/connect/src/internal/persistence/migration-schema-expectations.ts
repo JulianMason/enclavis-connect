@@ -24,6 +24,7 @@ import { agentFeedbackColumns, approvalAnswersV119Columns, pairedDevicesV119Colu
 import { teamSsoColumns, teamSsoIdentitiesColumns, teamSsoInvitesColumns } from "./migration-v120-team-sso.js";
 import { reportEventsColumns, reportSettingsColumns, reportsColumns } from "./migration-v121-reports.js";
 import { lanDashboardColumns, lanDevicesColumns } from "./migration-v123-lan-dashboard.js";
+import { approvalRulesEndedColumns } from "./migration-v124-approval-rules-ended.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -308,6 +309,7 @@ const v120Expectation: SchemaExpectation = { ...v119Expectation, version: 120, t
 const v121Expectation: SchemaExpectation = { ...v120Expectation, version: 121, tables: [...v120Expectation.tables, { name: "reports", columns: [...reportsColumns] }, { name: "report_events", columns: [...reportEventsColumns] }, { name: "report_settings", columns: [...reportSettingsColumns] }] };
 const v122Expectation: SchemaExpectation = { ...v121Expectation, version: 122, tables: v121Expectation.tables.map((table) => table.name === "schedules" ? { ...table, columns: [...table.columns, "script_code", "script_tools", "state_json", "wake_folder", "wake_writes"] } : table.name === "schedule_runs" ? { ...table, columns: [...table.columns, "outcome"] } : table) };
 const v123Expectation: SchemaExpectation = { ...v122Expectation, version: 123, tables: [...v122Expectation.tables, { name: "lan_dashboard", columns: [...lanDashboardColumns] }, { name: "lan_devices", columns: [...lanDevicesColumns] }] };
+const v124Expectation: SchemaExpectation = { ...v123Expectation, version: 124, tables: [...v123Expectation.tables, { name: "approval_rules_ended", columns: [...approvalRulesEndedColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -627,6 +629,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v121Expectation,
   v122Expectation,
   v123Expectation,
+  v124Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
