@@ -12,8 +12,15 @@ const KEY_PATTERNS: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
   /\b[0-9a-f]{24,}\b/gi,
   /\b(?:bearer|basic)\s+[^\s"',;]{8,}/gi,
-  /\b(?:token|key|apikey|api_key|password|passwd|pass|secret|cookie|session|authorization)["']?\s*[:=]\s*["']?[^\s"',;]{4,}/gi,
+  /(?:token|key|apikey|api_key|password|passwd|pass|secret|cookie|session|authorization)["']?\s*[:=]\s*["']?[^\s"',;]{4,}/gi,
 ];
+
+/*
+ * Any absolute path: POSIX, a home folder, a Windows drive or a UNC share.
+ * Folders before the last may hold spaces, so a profile name with a space is
+ * caught whole.
+ */
+const PATH = /(?:\b[A-Za-z]:[\\/]+|(?<![\w\\])\\{2,}[\w.$-]+\\+|~[\\/]+|(?<![\w.~\\/])\/+)(?=[^\s\\/"'`])(?:[^\\/\r\n"'`:*?<>|]+[\\/]+)*[^\\/\s"'`:*?<>|()]*/g;
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const own = (): readonly string[] => {
@@ -35,7 +42,7 @@ export const redactText = (text: string): string => {
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, "[address]")
     .replace(/\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}\b)?|(?<![\w:])::(?:ffff:)?[0-9a-f.]{1,15}\b/gi, "[address]")
     .replace(/\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|getaddrinfo \w+)\s+\S+/g, "$1 [host]")
-    .replace(/(?:\/(?:Users|home|private|var|tmp|Volumes|opt|root)\/|[A-Za-z]:\\Users\\|~\/)[^\s"'`:)]*/g, (path) => appPath(path) ?? "[path]")
+    .replace(PATH, (path) => appPath(path) ?? "[path]")
     .replace(/"[^"\n]*"/g, (quoted) => `"[${quoted.length - 2} chars]"`)
     .replace(/`[^`\n]*`/g, (quoted) => `\`[${quoted.length - 2} chars]\``)
     .replace(/'[^'\n]*'/g, (quoted) => /^'[A-Za-z_$][\w$.]{0,40}'$/.test(quoted) ? quoted : `'[${quoted.length - 2} chars]'`);

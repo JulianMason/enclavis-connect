@@ -90,7 +90,8 @@ export const watchForCrashes = (): void => {
 const shapeSeen = new Map<string, number>();
 const shapeOf = (value: unknown, depth = 0): unknown => {
   if (typeof value === "string") return value.length;
-  if (typeof value !== "object" || value === null || depth > 6) return typeof value === "object" ? value : typeof value;
+  if (typeof value !== "object" || value === null) return value === null ? null : typeof value;
+  if (depth > 6) return "[deeper]";
   if (Array.isArray(value)) return value.slice(0, 8).map((item) => shapeOf(item, depth + 1));
   return Object.fromEntries(Object.entries(value).slice(0, 40).map(([key, item]) => [/^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(key) ? key : `[key ${key.length}]`, shapeOf(item, depth + 1)]));
 };
