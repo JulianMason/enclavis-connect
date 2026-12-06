@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import type { OutboundResponse } from "./http-request.js";
 
 /**
@@ -46,6 +46,24 @@ export const scriptPin = async (args: readonly string[]): Promise<StdioSourceV1[
   for (const [arg, value] of args.entries()) if (await stat(argumentPath(value)).then((found) => found.isFile(), () => false)) return { arg, sha256: await fileSha256(argumentPath(value)) };
   return undefined;
 };
+
+/** The program and its script as they are on this Mac now, or nothing when the program is not here. */
+export const pinStdio = async (command: string, args: readonly string[]): Promise<StdioSourceV1 | undefined> => {
+  const sha256 = await fileSha256(command).catch(() => undefined);
+  if (sha256 === undefined) return undefined;
+  const script = await scriptPin(args);
+  return { command, args, sha256, ...(script === undefined ? {} : { script }) };
+};
+
+/** A package runner fetches what it starts. Connect pins the runner, so only an exact version keeps the package the same.
+ * ponytail: the first plain word after the runner is taken as the package; read each runner's options if that misleads. */
+export const fetchesUnpinned = (program: string, args: readonly string[]): boolean => {
+  const name = basename(program);
+  const rest = ["npx", "bunx", "uvx"].includes(name) ? args : (name === "pipx" && args[0] === "run") || (["pnpm", "yarn"].includes(name) && args[0] === "dlx") || (name === "bun" && args[0] === "x") ? args.slice(1) : undefined;
+  const spec = rest?.find((arg) => !arg.startsWith("-"));
+  return rest !== undefined && (spec === undefined || !/(?:.@|==)v?\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(spec));
+};
+export const UNPINNED_NOTE = "Connect cannot pin the package this downloads, so a newer release can run without a check.";
 
 /** The imported environment. Only string values are carried, and only these. */
 export const environmentOf = (secret: string | undefined): Record<string, string> => {
