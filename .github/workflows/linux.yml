@@ -235,6 +235,7 @@ jobs:
           enclavis-connect service uninstall
           sudo apt-get remove -y "$(dpkg-deb -f artifacts/desktop/*.deb Package)"
           rm -f "$sidecar"
+          hash -r
           if command -v enclavis-connect || test -e "$unit" || test -e "$sidecar"; then echo "The deb was not fully removed."; exit 1; fi
           chmod +x artifacts/desktop/*.AppImage
           ./artifacts/desktop/*.AppImage --appimage-extract-and-run >artifacts/smoke/appimage.log 2>&1 &
