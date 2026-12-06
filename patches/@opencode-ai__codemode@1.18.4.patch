@@ -1,0 +1,95 @@
+diff --git a/dist/interpreter/runtime.js b/dist/interpreter/runtime.js
+index b96dc5246f3cdbdde754dc4bb6ca68302ae43f30..4aaa4692d1cb0776a6bd0f05948f35270a14a083 100644
+--- a/dist/interpreter/runtime.js
++++ b/dist/interpreter/runtime.js
+@@ -31,6 +31,8 @@ const globalStaticMembers = {
+     URL: urlStatics,
+ };
+ const MAX_ARRAY_LENGTH = 4_294_967_295;
++// An iterator result has no prototype, so a program reads only its value and done.
++const iteratorResult = (value, done) => Object.assign(Object.create(null), { value, done });
+ const parseArrayIndex = (key) => {
+     const property = String(key);
+     if (!/^(0|[1-9]\d*)$/.test(property))
+@@ -1758,13 +1760,13 @@ export class Interpreter {
+             if (state.completed) {
+                 if (kind === "throw")
+                     return Effect.fail(new ProgramThrow(value));
+-                return Effect.succeed({ value: kind === "return" ? value : undefined, done: true });
++                return Effect.succeed(iteratorResult(kind === "return" ? value : undefined, true));
+             }
+             if (!state.started && kind !== "next") {
+                 state.completed = true;
+                 if (kind === "throw")
+                     return Effect.fail(new ProgramThrow(value));
+-                return Effect.succeed({ value, done: true });
++                return Effect.succeed(iteratorResult(value, true));
+             }
+             state.pending.push(request);
+             if (state.available) {
+@@ -1784,7 +1786,7 @@ export class Interpreter {
+                     const active = state.active;
+                     state.active = undefined;
+                     if (active) {
+-                        Deferred.doneUnsafe(active.response, Exit.isSuccess(exit) ? Exit.succeed({ value: exit.value, done: true }) : exit);
++                        Deferred.doneUnsafe(active.response, Exit.isSuccess(exit) ? Exit.succeed(iteratorResult(exit.value, true)) : exit);
+                     }
+                     yield* invocation.completeGeneratorRequests(state, asynchronous);
+                     state.completed = true;
+@@ -1808,10 +1810,10 @@ export class Interpreter {
+                 }
+                 if (asynchronous && pending.kind === "return") {
+                     const resolved = yield* Effect.exit(self.awaitValue(pending.value));
+-                    Deferred.doneUnsafe(pending.response, Exit.isSuccess(resolved) ? Exit.succeed({ value: resolved.value, done: true }) : resolved);
++                    Deferred.doneUnsafe(pending.response, Exit.isSuccess(resolved) ? Exit.succeed(iteratorResult(resolved.value, true)) : resolved);
+                     continue;
+                 }
+-                Deferred.doneUnsafe(pending.response, Exit.succeed({ value: pending.kind === "return" ? pending.value : undefined, done: true }));
++                Deferred.doneUnsafe(pending.response, Exit.succeed(iteratorResult(pending.kind === "return" ? pending.value : undefined, true)));
+             }
+         });
+     }
+@@ -1852,7 +1854,7 @@ export class Interpreter {
+         const state = this.generatorState;
+         if (!state?.active)
+             throw new InterpreterRuntimeError("Generator has no active request.", node);
+-        Deferred.doneUnsafe(state.active.response, Exit.succeed({ value, done: false }));
++        Deferred.doneUnsafe(state.active.response, Exit.succeed(iteratorResult(value, false)));
+         state.active = undefined;
+         return Effect.flatMap(this.takeGeneratorRequest(state), (request) => {
+             state.active = request;
+@@ -2247,6 +2249,11 @@ export class Interpreter {
+             if (reference.target instanceof CodeModeURL) {
+                 return Reflect.get(reference.target.url, reference.key);
+             }
++            // Plain data answers its own fields only, never what its prototype carries.
++            const prototype = Object.getPrototypeOf(reference.target);
++            if (prototype === null || prototype === Object.prototype) {
++                return Object.hasOwn(reference.target, reference.key) ? reference.target[reference.key] : undefined;
++            }
+             return Reflect.get(reference.target, reference.key);
+         });
+     }
+diff --git a/dist/stdlib/object.js b/dist/stdlib/object.js
+index e97ecc52c124b017818658f049c9884e9ec6cf13..e7617e427cc7657f1e5303df590cdc2796b4bc7c 100644
+--- a/dist/stdlib/object.js
++++ b/dist/stdlib/object.js
+@@ -1,6 +1,6 @@
+ import { Effect } from "effect";
+ import { AsyncIteratorSymbol, InterpreterRuntimeError, IteratorSymbol, IteratorSymbols, } from "../interpreter/model.js";
+-import { containsOpaqueReference } from "../interpreter/references.js";
++import { containsOpaqueReference, isRuntimeReference } from "../interpreter/references.js";
+ import { isBlockedMember } from "../tool-runtime.js";
+ import { isCodeModeValue, CodeModePromise } from "../values.js";
+ import { boundedData, coerceToString } from "./value.js";
+@@ -47,7 +47,9 @@ export const invokeObjectMethod = (name, args, node) => {
+             return Object.is(args[0], args[1]);
+         case "assign": {
+             const target = args[0];
+-            if (target === null || typeof target !== "object" || Array.isArray(target) || isCodeModeValue(target)) {
++            // Only plain data may be a target: never an interpreter reference, promise or intrinsic the host later trusts.
++            if (target === null || typeof target !== "object" || Array.isArray(target) || isRuntimeReference(target) ||
++                (Object.getPrototypeOf(target) !== null && Object.getPrototypeOf(target) !== Object.prototype)) {
+                 throw new InterpreterRuntimeError("Object.assign expects a data object target.", node);
+             }
+             const out = target;
