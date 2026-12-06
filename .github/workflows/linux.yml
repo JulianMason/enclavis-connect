@@ -230,7 +230,6 @@ jobs:
           grep -q window_seat_taken artifacts/smoke/seat.json || { echo "The window does not hold its seat."; exit 1; }
           code=$(api commit '{"op":"on"}'); cat artifacts/smoke/api.json; echo
           if [ "$code" != 403 ] || ! grep -q connect_window_required artifacts/smoke/api.json; then echo "A plain caller turned the API port on."; exit 1; fi
-          xdotool search --name "Enclavis Connect" windowactivate --sync key ctrl+comma
           /usr/bin/python3 - artifacts/smoke/a11y-tree.txt <<'PY'
           import sys, time
           import gi
@@ -245,19 +244,22 @@ jobs:
                   except Exception: continue
                   yield from walk(child, depth + 1)
 
-          def switch():
+          def control(name):
               for node, _ in walk(Atspi.get_desktop(0)):
                   try:
-                      if node.get_name() == "API port" and node.get_action_iface() is not None and node.get_action_iface().get_n_actions() > 0: return node
+                      if node.get_name() == name and node.get_action_iface() is not None and node.get_action_iface().get_n_actions() > 0: return node
                   except Exception: pass
 
+          # The Settings page first, then its API port switch, each pressed as a screen reader presses it.
           until = time.time() + 60
           while time.time() < until:
-              found = switch()
+              found = control("API port")
               if found is not None:
                   action = found.get_action_iface()
                   print("API port:", found.get_role_name(), [action.get_action_name(index) for index in range(action.get_n_actions())])
                   sys.exit(0 if action.do_action(0) else 1)
+              settings = control("Settings")
+              if settings is not None: settings.get_action_iface().do_action(0)
               time.sleep(2)
           with open(sys.argv[1], "w") as out:
               for node, depth in walk(Atspi.get_desktop(0)):
