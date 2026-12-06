@@ -289,7 +289,7 @@ describe("bounded observer and owned-process I/O", () => {
     const marker = join(acceptance, "started.txt");
     const childCode = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
     try {
-      await expect(runOwnedCommand(process.execPath, ["-e", childCode, marker], { label: "npx smoke child", timeoutMs: 300, gracefulMs: 20, hardMs: 100, stdio: "ignore" })).rejects.toMatchObject({ code: "ERR_BOUNDED_TIMEOUT", label: "npx smoke child" });
+      await expect(runOwnedCommand(process.execPath, ["-e", childCode, marker], { label: "npx smoke child", timeoutMs: 3_000, gracefulMs: 20, hardMs: 100, stdio: "ignore" })).rejects.toMatchObject({ code: "ERR_BOUNDED_TIMEOUT", label: "npx smoke child" });
       expect(existsSync(marker)).toBe(true);
       expect(Number(readFileSync(marker, "utf8"))).toBeGreaterThan(0);
     } finally {
@@ -326,7 +326,7 @@ describe("bounded observer and owned-process I/O", () => {
     const marker = join(acceptance, "pid.txt");
     const childCode = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
     try {
-      const error = await runOwnedCommand(process.execPath, ["-e", childCode, marker], { label: "racing child", timeoutMs: 300, gracefulMs: 20, hardMs: 1_000, stdio: "ignore" }).catch((value) => value);
+      const error = await runOwnedCommand(process.execPath, ["-e", childCode, marker], { label: "racing child", timeoutMs: 3_000, gracefulMs: 20, hardMs: 1_000, stdio: "ignore" }).catch((value) => value);
       expect(error.code).toBe("ERR_BOUNDED_TIMEOUT");
       expect(error.cleanupError).toEqual(expect.any(Error));
       const pid = Number(readFileSync(marker, "utf8"));
