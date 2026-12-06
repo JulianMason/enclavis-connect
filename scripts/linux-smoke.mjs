@@ -289,10 +289,11 @@ try {
   const lanHost = new URL(lanOrigin).host;
   if (!/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|\[f[cd])/i.test(lanHost)) fail(`the dashboard is not on a private address: ${lanHost}`);
   const fingerprint = find(lan, "fingerprint") ?? fail("lan on gave no certificate fingerprint");
-  // TLS pinned to the fingerprint the window shows, as a person checks it by eye.
+  // TLS pinned to the fingerprint the window shows, as a person checks it by eye. No agent, so every request
+  // makes a full handshake: a resumed session shows no certificate to check.
   const lanFetch = (path, { method = "GET", host = lanHost, headers = {}, body } = {}) => new Promise((done, reject) => {
     const url = new URL(path, lanOrigin);
-    const sent = httpsRequest({ host: url.hostname.replace(/^\[|\]$/g, ""), port: url.port, path: url.pathname, method, rejectUnauthorized: false, headers: { host, ...body === undefined ? {} : { "content-type": "application/json" }, ...headers } }, (response) => {
+    const sent = httpsRequest({ host: url.hostname.replace(/^\[|\]$/g, ""), port: url.port, path: url.pathname, method, rejectUnauthorized: false, agent: false, headers: { host, ...body === undefined ? {} : { "content-type": "application/json" }, ...headers } }, (response) => {
       const seen = response.socket.getPeerCertificate().fingerprint256;
       if (seen !== fingerprint) { reject(new Error(`the certificate ${seen} is not the one Connect showed`)); response.destroy(); return; }
       let text = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { text += chunk; });
