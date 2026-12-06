@@ -305,7 +305,7 @@ mod guard {
 mod guard {
     use super::{refuse, REFUSED};
     use std::ffi::{c_void, OsStr, OsString};
-    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::process::exit;
 
     type Handle = *mut c_void;
@@ -375,11 +375,17 @@ mod guard {
         fn CreateAppContainerProfile(name: *const u16, display: *const u16, description: *const u16, capabilities: *const SidAndAttributes, count: u32, sid: *mut *mut c_void) -> i32;
         fn DeriveAppContainerSidFromAppContainerName(name: *const u16, sid: *mut *mut c_void) -> i32;
     }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHGetKnownFolderPath(folder: *const [u8; 16], flags: u32, token: Handle, path: *mut *mut u16) -> i32;
+    }
 
     const STARTF_USESTDHANDLES: u32 = 0x100;
     const HANDLE_FLAG_INHERIT: u32 = 1;
     const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x8;
+    /// FOLDERID_LocalAppData, {F1B32785-6FBA-4FCF-9D55-7B8E7F157091}, as the GUID lies in memory.
+    const LOCAL_APP_DATA: [u8; 16] = [0x85, 0x27, 0xb3, 0xf1, 0xba, 0x6f, 0xcf, 0x4f, 0x9d, 0x55, 0x7b, 0x8e, 0x7f, 0x15, 0x70, 0x91];
     const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
     const PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES: usize = 0x0002_0009;
     const PROC_THREAD_ATTRIBUTE_JOB_LIST: usize = 0x0002_000d;
@@ -480,6 +486,12 @@ mod guard {
             if SetEntriesInAclW(1, &entry, dacl, &mut granted) != 0 { refuse("program access entry"); }
             let set = SetNamedSecurityInfoW(path.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), granted, std::ptr::null_mut());
             if set != 0 { eprintln!("connectd-runner: program access failed: os error {set}"); exit(REFUSED); }
+            // Windows puts an AppContainer's TEMP under LOCALAPPDATA and refuses to start one without
+            // it (os error 203). The daemon passes no environment, so it comes from the system.
+            let mut local: *mut u16 = std::ptr::null_mut();
+            if SHGetKnownFolderPath(&LOCAL_APP_DATA, 0, std::ptr::null_mut(), &mut local) != 0 { refuse("local app data folder"); }
+            let length = (0..).take_while(|&index| *local.add(index) != 0).count();
+            std::env::set_var("LOCALAPPDATA", OsString::from_wide(std::slice::from_raw_parts(local, length)));
         }
         sid
     }
@@ -531,7 +543,8 @@ mod guard {
         let directory = wide(&std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from("C:\\Windows")));
         let mut line = command_line(command);
         let mut information: ProcessInformation = unsafe { std::mem::zeroed() };
-        let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
+        // No console: a console needs its own host process, which the job's one process refuses.
+        let flags = EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS;
         let started = unsafe {
             match token {
                 Some(token) => CreateProcessAsUserW(token, std::ptr::null(), line.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), 1, flags, std::ptr::null_mut(), directory.as_ptr(), &mut startup.startup, &mut information),

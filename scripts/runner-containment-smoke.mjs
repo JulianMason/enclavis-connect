@@ -82,6 +82,7 @@ const daemonLog = [];
 const daemon = spawn(program, [], { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 for (const stream of [daemon.stdout, daemon.stderr]) stream.on("data", (chunk) => daemonLog.push(String(chunk)));
 const latency = {};
+let held = expected;
 
 try {
   // Part A: status names the level, and a code mode program tries the five things and calls a tool.
@@ -89,6 +90,7 @@ try {
   for (let i = 0; i < 120 && status?.database?.owner !== "connectd"; i++) { status = parse((await owner(["status"])).out); if (status?.database?.owner !== "connectd") await sleep(500); }
   out(status?.database?.owner === "connectd", "a headless Connect starts on loopback and status answers");
   const level = status?.codeRunner?.containment;
+  held ??= level;
   out(typeof level === "string" && level !== "unavailable" && (expected === undefined || level === expected), `status names the code runner's containment${expected === undefined ? "" : `, expected ${expected}`}`, status?.codeRunner);
   const connected = await owner(["team", "connect", JSON.stringify({ protocol: "mcp", source: `http://127.0.0.1:${mcp.address().port}/mcp`, label: "Notes", key: toolKey }), "--confirm"]);
   const plan = parse((await owner(["control", "agents.attach", "prepare", JSON.stringify({ kind: "attach", agentId: "external-mcp-client" })])).out);
@@ -167,8 +169,9 @@ try {
 // Part B: a raw probe in connectd-runner's hold, as a program that got out of the interpreter.
 const helper = join(dirname(program), windows ? "connectd-runner.exe" : "connectd-runner");
 const levels = linux ? ["namespaces", "seccomp"] : windows ? ["appcontainer", "low-integrity"] : [];
-const levelsToProbe = levels.slice(Math.max(0, levels.indexOf(expected)));
-if (levelsToProbe.length > 0 && existsSync(helper) && expected !== "none") {
+// From the level that holds here, as expected or as status named it, down to the weakest.
+const levelsToProbe = levels.includes(held) ? levels.slice(levels.indexOf(held)) : [];
+if (levelsToProbe.length > 0 && existsSync(helper)) {
   writeFileSync(homeFile, "a home file\n");
   const runnerOptions = "--permission --no-experimental-sqlite --jitless --max-old-space-size=256";
   const start = (level, options, source) => {
