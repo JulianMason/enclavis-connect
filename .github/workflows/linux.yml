@@ -131,7 +131,7 @@ jobs:
       - name: Install the Tauri Linux libraries and the smoke tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libxdo-dev libssl-dev pkg-config build-essential patchelf file xdg-utils xvfb openbox wmctrl xdotool imagemagick tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libxdo-dev libssl-dev pkg-config build-essential patchelf file xdg-utils xvfb openbox wmctrl xdotool imagemagick tesseract-ocr tesseract-ocr-eng at-spi2-core python3-gi gir1.2-atspi-2.0
       - name: Install and assert the pinned Rust toolchain
         run: |
           rustup toolchain install 1.97.1 --profile minimal
@@ -203,6 +203,8 @@ jobs:
           Xvfb :99 -screen 0 1280x800x24 >artifacts/smoke/xvfb.log 2>&1 &
           for attempt in $(seq 1 30); do xdotool getdisplaygeometry >/dev/null 2>&1 && break; sleep 1; done
           openbox >artifacts/smoke/openbox.log 2>&1 &
+          # The accessibility bus, so the seat proof below can press a switch in the window as a screen reader does.
+          busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true || echo "The accessibility bus did not answer."
           enclavis-connect-desktop >artifacts/smoke/desktop.log 2>&1 &
           app=$!
           for attempt in $(seq 1 90); do enclavis-connect status >/dev/null 2>&1 && break; sleep 2; done
@@ -218,11 +220,65 @@ jobs:
           grep -q Models artifacts/smoke/screen.txt
           grep -q Connections artifacts/smoke/screen.txt
           grep -q Running artifacts/smoke/screen.txt
+          # The window's seat. Turning the API port on takes the Connect window. A plain caller on the
+          # socket is refused even with the headless confirm, and cannot take the seat the window holds.
+          # The window's own switch turns the port on, and a plain caller turns it off again.
+          sock="$XDG_RUNTIME_DIR/enclavis-connect.sock"
+          api() { curl -sS --unix-socket "$sock" -H 'content-type: application/json' -H 'x-connect-confirm: yes' -o artifacts/smoke/api.json -w '%{http_code}' -d "{\"schema\":\"connect.control.v1\",\"actionId\":\"product.api\",\"operation\":\"$1\",\"input\":$2}" http://connect/v1/control/action; }
+          for attempt in $(seq 1 30); do test "$(curl -sS --unix-socket "$sock" -o artifacts/smoke/seat.json -w '%{http_code}' -X POST http://connect/v1/control/window-seat)" = 409 && break; sleep 1; done
+          cat artifacts/smoke/seat.json; echo
+          grep -q window_seat_taken artifacts/smoke/seat.json || { echo "The window does not hold its seat."; exit 1; }
+          code=$(api commit '{"op":"on"}'); cat artifacts/smoke/api.json; echo
+          if [ "$code" != 403 ] || ! grep -q connect_window_required artifacts/smoke/api.json; then echo "A plain caller turned the API port on."; exit 1; fi
+          xdotool search --name "Enclavis Connect" windowactivate --sync key ctrl+comma
+          /usr/bin/python3 - artifacts/smoke/a11y-tree.txt <<'PY'
+          import sys, time
+          import gi
+          gi.require_version("Atspi", "2.0")
+          from gi.repository import Atspi
+
+          def walk(node, depth=0):
+              if node is None or depth > 80: return
+              yield node, depth
+              for index in range(node.get_child_count()):
+                  try: child = node.get_child_at_index(index)
+                  except Exception: continue
+                  yield from walk(child, depth + 1)
+
+          def switch():
+              for node, _ in walk(Atspi.get_desktop(0)):
+                  try:
+                      if node.get_name() == "API port" and node.get_action_iface() is not None and node.get_action_iface().get_n_actions() > 0: return node
+                  except Exception: pass
+
+          until = time.time() + 60
+          while time.time() < until:
+              found = switch()
+              if found is not None:
+                  action = found.get_action_iface()
+                  print("API port:", found.get_role_name(), [action.get_action_name(index) for index in range(action.get_n_actions())])
+                  sys.exit(0 if action.do_action(0) else 1)
+              time.sleep(2)
+          with open(sys.argv[1], "w") as out:
+              for node, depth in walk(Atspi.get_desktop(0)):
+                  try: out.write(f"{'  ' * depth}{node.get_role_name()} {node.get_name()!r}\n")
+                  except Exception: pass
+          print("The API port switch was not found in the window.")
+          sys.exit(1)
+          PY
+          for attempt in $(seq 1 30); do api query '{}' >/dev/null; grep -q '"on":true' artifacts/smoke/api.json && break; sleep 1; done
+          cat artifacts/smoke/api.json; echo
+          grep -q '"on":true' artifacts/smoke/api.json || { echo "The window's switch did not turn the API port on."; exit 1; }
+          import -window root artifacts/smoke/connect-desktop-api-on-linux-${{ matrix.arch }}.png
+          test "$(api commit '{"op":"off"}')" = 200 || { cat artifacts/smoke/api.json; echo "The API port did not turn off."; exit 1; }
+          api query '{}' >/dev/null; grep -q '"on":false' artifacts/smoke/api.json || { cat artifacts/smoke/api.json; echo "The API port is still on."; exit 1; }
           wmctrl -c "Enclavis Connect"
           for attempt in $(seq 1 30); do kill -0 "$app" 2>/dev/null || break; sleep 1; done
           if kill -0 "$app" 2>/dev/null; then echo "The window did not quit."; exit 1; fi
           wait "$app"
           enclavis-connect status >/dev/null
+          # With the window gone the seat is free, and a plain caller still cannot take it.
+          test "$(curl -sS --unix-socket "$sock" -o artifacts/smoke/seat.json -w '%{http_code}' -X POST http://connect/v1/control/window-seat)" = 403 || { cat artifacts/smoke/seat.json; echo "A plain caller took the window's seat."; exit 1; }
       # The AppImage on its own: the deb, its service and the service's placed connectd are removed
       # first, so the AppImage must set them up again. The runner has no FUSE, so the AppImage runs
       # with --appimage-extract-and-run, the documented form that unpacks it to a temporary folder.
