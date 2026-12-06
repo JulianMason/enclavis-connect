@@ -1,3 +1,4 @@
+import { YOUR_MAC } from "./platform";
 /* ==================== what Connect knows about an agent ====================
 
    Every agent Connect can install or look after, and the facts it would have
@@ -225,7 +226,7 @@ export const factsFor = (name: string): Agent | undefined => KNOWN.find((a) => a
 /* Agents Connect finds on the Mac under a name no catalogue row carries. */
 const FOUND_AS: Record<string, { readonly face: { logo: string } | { mark: string }; readonly said?: string }> = {
   "DeepSeek Harness": { face: { logo: "deepseek.svg" }, said: "DeepSeek's own harness, at the prompt" },
-  OpenClaw: { face: { mark: "openclaw.ai.svg" }, said: "An open assistant that runs on your Mac and answers where you chat" },
+  OpenClaw: { face: { mark: "openclaw.ai.svg" }, said: `An open assistant that runs on ${YOUR_MAC} and answers where you chat` },
 };
 
 /** The agent's own line about itself, known or only found on the Mac. */

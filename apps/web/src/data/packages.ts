@@ -1,5 +1,6 @@
 import type { Limit, Thing, World } from "./types";
 import { marksOf } from "./world";
+import { THIS_MAC, YOUR_MAC } from "./platform";
 
 /* ==================== what Connect knows about a package ==================
 
@@ -114,7 +115,7 @@ export const PACKS: PackFacts[] = [
     }],
     unsupported: [
       "A shell hook that would run every time a harness starts",
-      "A background service that would start with your Mac",
+      `A background service that would start with ${YOUR_MAC}`,
     ],
     helpers: ["checks/sources.py"],
   },
@@ -279,7 +280,7 @@ export const readSource = (said: string): { pack?: PackFacts; bad?: PackBad } =>
     return {
       bad: {
         said: "Something of that name is already installed",
-        why: "This bundle installs itself as Data Room. Data Room from Enclavis is already on this Mac, and two things of one name could not be told apart afterwards.",
+        why: `This bundle installs itself as Data Room. Data Room from Enclavis is already on ${THIS_MAC}, and two things of one name could not be told apart afterwards.`,
         tech: "Target collision: packages/data-room, held by packages.enclavis.com/data-room",
       },
     };
@@ -346,10 +347,10 @@ export const atLeast = (held: string, least: string): boolean => {
  *  cannot. An extension is never moved to a different agent to make it fit. */
 export const extFits = (world: World, ext: PackExt): { ok: boolean; why: string } => {
   const held = agentVersion(world, ext.agent);
-  if (!held) return { ok: false, why: `${ext.agent} is not on this Mac` };
+  if (!held) return { ok: false, why: `${ext.agent} is not on ${THIS_MAC}` };
   return atLeast(held, ext.least)
     ? { ok: true, why: `${ext.agent} ${held}` }
-    : { ok: false, why: `${ext.agent} on this Mac is ${held}, and this needs ${ext.least} or later` };
+    : { ok: false, why: `${ext.agent} on ${THIS_MAC} is ${held}, and this needs ${ext.least} or later` };
 };
 
 /** Whether this extension lands, which is compatibility and the chosen agents

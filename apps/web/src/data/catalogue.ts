@@ -2,6 +2,7 @@ import { countActs, stockActs } from "./acts";
 import { connHand } from "../flows/steps";
 import type { Area } from "./types";
 import type { FlowStep } from "../flows/types";
+import { THIS_MAC } from "./platform";
 
 /** One place an agent could be let out to. `kind` is how it speaks, which is
  *  the agent's business; the door you walk through is yours. */
@@ -127,7 +128,7 @@ export const KINDS: Service[] = [
   service("A GraphQL API", null, "GraphQL", null,
     [["Queries", "a query"], ["Mutations", "a mutation"]], { open: true, note: "Address and token" }),
   service("A command line tool", null, "Command line", null,
-    [["Records", "a record"], ["Collections", "a collection"]], { own: true, note: "A command on this Mac" }),
+    [["Records", "a record"], ["Collections", "a collection"]], { own: true, note: `A command on ${THIS_MAC}` }),
   service("A Google service", null, "Google Discovery", "https://www.googleapis.com/discovery/v1",
     [["Files", "a file"], ["People", "a person"]], { sign: true, note: "Sign in, no address" }),
 ];

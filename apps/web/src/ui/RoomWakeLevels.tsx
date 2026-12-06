@@ -8,6 +8,7 @@ import { AgentFace, ago } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
 import { ICONS } from "./icons";
+import { THIS_MAC, YOUR_MAC } from "../data/platform";
 
 type Run = (key: string, input: RoomWakeChange) => Promise<EnclavisAccountSnapshotV1 | string>;
 type Teammate = EnclavisRoomWakeSnapshotV1["teammates"][number];
@@ -29,8 +30,8 @@ const teammatesSay = (levels: Levels): string =>
 const askSays = (agent: string, ask: Ask): { title: string; say: string; act: string } => {
   const { row, next } = ask;
   if (next.work === "full" && row.levels.work !== "full") return row.audience === "own"
-    ? { title: "Give your own requests full access?", say: `When you ask ${agent} from a room, it can run any command on this Mac as you, with no limits.`, act: "Give full access" }
-    : { title: `Give ${row.who} full access?`, say: `A message from ${row.who} can make ${agent} run any command on this Mac as you, with no limits. Choose this only for someone you trust with your Mac.`, act: "Give full access" };
+    ? { title: "Give your own requests full access?", say: `When you ask ${agent} from a room, it can run any command on ${THIS_MAC} as you, with no limits.`, act: "Give full access" }
+    : { title: `Give ${row.who} full access?`, say: `A message from ${row.who} can make ${agent} run any command on ${THIS_MAC} as you, with no limits. Choose this only for someone you trust with ${YOUR_MAC}.`, act: "Give full access" };
   const whose = row.audience === "own" ? "Your own change" : row.audience === "teammates" ? "A teammate's change" : `A change ${row.who} asks for`;
   return { title: "Merge changes without asking?", say: `${whose} lands in your checked out branch. Connect merges only when your folder is clean and nothing conflicts, and otherwise adds a branch. Nothing is pushed.`, act: "Merge without asking" };
 };

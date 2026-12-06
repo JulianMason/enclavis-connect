@@ -38,8 +38,8 @@ pub fn connect_reveal_project_folder(project_id: String) -> Result<(), String> {
         .and_then(|links| links.iter().find(|link| link.get("projectId").and_then(serde_json::Value::as_str) == Some(project_id.as_str())))
         .and_then(|link| link.get("folder")).and_then(serde_json::Value::as_str).map(PathBuf::from)
         .filter(|folder| folder.is_absolute() && folder.is_dir())
-        .ok_or_else(|| "That folder is no longer on this Mac.".to_string())?;
+        .ok_or_else(|| super::FOLDER_GONE.to_string())?;
     super::opener(&["-R"]).arg(&folder)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn().map(|_| ()).map_err(|_| "Finder could not be opened.".to_string())
+        .spawn().map(|_| ()).map_err(|_| super::NO_FINDER.to_string())
 }

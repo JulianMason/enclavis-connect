@@ -5,6 +5,7 @@ import { addTo, findThing, listOf, marksOf, putFieldIn, renameFieldIn, setFieldI
 import { agentSnagFor } from "./agent-snags";
 import { asOptions, pickSummary } from "./steps";
 import type { Flow, FlowStep, Option, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /** A catalogue agent as a row. The flow and the Agents page both offer these,
  *  so both build the row here rather than each writing its own version of the
@@ -190,7 +191,7 @@ export const accessSteps = (world: World, name: (v: Values) => string, mood?: Ag
 const NEEDS_DESKTOP: FlowStep = {
   kind: "note", title: "Pointing Connect at a program needs Connect Desktop.",
   lines: [
-    "A browser cannot see the programs on this Mac",
+    `A browser cannot see the programs on ${THIS_MAC}`,
     "The harnesses above are the ones Connect knows how to fetch itself",
     "Connect Desktop can attach anything already installed here",
   ],
@@ -214,12 +215,12 @@ export const attachAgentFlow = (world: World, mood?: AgentMood, limited?: boolea
              both, which offered to download a program already on the Mac. */
           ...marksOf(world, "agents").filter((a) => a.idle).map((a) => ({
             name: a.name, logo: a.logo, mark: a.mark, icon: a.icon,
-            note: onThisMac(a) ? "On this Mac" : "Install",
+            note: onThisMac(a) ? `On ${THIS_MAC}` : "Install",
             get: onThisMac(a) ? undefined : factsFor(a.name),
           })),
           ...agentsToGet(world).map(agentOption),
           {
-            name: "Something else on this Mac", icon: "agents", other: true,
+            name: `Something else on ${THIS_MAC}`, icon: "agents", other: true,
             note: limited ? "Needs Connect Desktop" : "Point Connect at it",
           },
         ],

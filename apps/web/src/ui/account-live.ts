@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createControlTransport } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import { FINDER } from "../data/platform";
 
 export type RoomWakeChange = Readonly<Record<string, string | boolean | null>>;
 /** Commits a change through the window, which then refreshes everything that counts it. */
@@ -24,13 +25,13 @@ export const chooseFolder = async (): Promise<string | null> => {
 
 export const revealFolder = async (projectId: string): Promise<void> => {
   try { await invoke()?.("connect_reveal_project_folder", { projectId }); }
-  catch (error) { throw new Error(said(error, "Finder could not show that folder. It may have moved. Choose Change to link it again.")); }
+  catch (error) { throw new Error(said(error, `${FINDER} could not show that folder. It may have moved. Choose Change to link it again.`)); }
 };
 
 /** Shows the folder a harness reads Skills from in Finder. The host looks the folder up itself. */
 export const revealSkillFolder = async (agentId: string): Promise<void> => {
   try { await invoke()?.("connect_reveal_skill_folder", { agentId }); }
-  catch (error) { throw new Error(said(error, "Finder could not show that folder. It may have moved.")); }
+  catch (error) { throw new Error(said(error, `${FINDER} could not show that folder. It may have moved.`)); }
 };
 
 /** Where an enclavis-connect:// link asked the window to go. The host already checked the link and keeps only this. */

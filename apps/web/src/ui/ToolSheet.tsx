@@ -16,6 +16,7 @@ import { ScreenTab } from "./ToolScreen";
 import { FilesTab, FolderDiff, HistoryTab, RunsTab, SkillsTab } from "./ToolTabs";
 import { openScope } from "./ToolScope";
 import { openTrust } from "./Trust";
+import { THIS_MAC } from "../data/platform";
 
 /* Three tabs: what it is and when it runs, what it is made of, and what it keeps. Its screen opens from its own button. */
 const TABS = ["Overview", "Files", "Data"] as const;
@@ -124,7 +125,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
       const folder = await control.files(version.name, version.version, "all");
       if (folder.left > 0 || folder.unlisted > 0) { toast("This tool is too big to copy here. A harness can copy it with the connect command."); return; }
       await navigator.clipboard.writeText(fileOf(version, folder));
-      toast("Copied. Paste it into Bring in a tool, on this Mac or another.");
+      toast(`Copied. Paste it into Bring in a tool, on ${THIS_MAC} or another.`);
     } catch { toast("Connect could not copy. Try again."); }
   };
   const title = toolWords(version.name);

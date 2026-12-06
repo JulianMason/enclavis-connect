@@ -4,6 +4,7 @@ import type { AgentMood, Thing, World } from "../data/types";
 import { marksOf, sayIn, setFieldIn } from "../data/world";
 import { agentSnagFor } from "./agent-snags";
 import type { Flow, FlowStep, Values } from "./types";
+import { FINDER, THIS_MAC, YOUR_MAC_UP } from "../data/platform";
 
 /* ==================== looking after one you already have ====================
 
@@ -122,8 +123,8 @@ const folderOf = (v: Values): string => (v.folder?.other ? PICKED : String(v.fol
 /* The picker belongs to the Mac, so Connect stands aside while it is open
    rather than drawing one of its own. */
 const pickerStep: FlowStep = {
-  kind: "wait", title: "Your Mac's folder picker is open",
-  working: "Waiting for you to choose a folder in Finder",
+  kind: "wait", title: `${YOUR_MAC_UP}'s folder picker is open`,
+  working: `Waiting for you to choose a folder in ${FINDER}`,
   done: `Chose ${PICKED}`,
   cta: "Use this folder",
 };
@@ -135,9 +136,9 @@ const pickerStep: FlowStep = {
 const needsDesktop: FlowStep = {
   kind: "note", title: "Choosing a folder needs Connect Desktop.",
   lines: [
-    "A browser cannot open the folder picker on this Mac",
+    `A browser cannot open the folder picker on ${THIS_MAC}`,
     "The folders above are the ones Connect has opened before",
-    "Connect Desktop can open any folder on this Mac",
+    `Connect Desktop can open any folder on ${THIS_MAC}`,
   ],
   cta: "Close",
 };
@@ -163,7 +164,7 @@ const benchSteps = (who: (v: Values) => string, mood?: AgentMood, limited?: bool
       ...FOLDERS.map((f) => ({ name: f.name, icon: "connections", note: f.note, was: !!f.was })),
       {
         name: "Choose another folder", icon: "connections",
-        note: limited ? "Needs Connect Desktop" : "Anywhere on this Mac", other: true,
+        note: limited ? "Needs Connect Desktop" : `Anywhere on ${THIS_MAC}`, other: true,
       },
     ],
     /* Everything after this depends on which folder, so the rest of the line
@@ -230,7 +231,7 @@ export const repairFlow = (thing: Thing, mood?: AgentMood): Flow => ({
       lines: [
         "Connect owns this file and writes it from your settings",
         "The edits made by hand will be overwritten",
-        "Nothing else on this Mac is touched",
+        `Nothing else on ${THIS_MAC} is touched`,
       ],
       cta: "Put it back",
     },
@@ -278,7 +279,7 @@ export const detachFlow = (thing: Thing): Flow => ({
       lines: [
         `${thing.name} loses your models and connections`,
         "Connect stops writing its config",
-        "It stays on this Mac and keeps working on its own",
+        `It stays on ${THIS_MAC} and keeps working on its own`,
         "You can attach it again at any time",
       ],
       cta: "Detach it",
@@ -292,7 +293,7 @@ export const detachFlow = (thing: Thing): Flow => ({
     const off = ["Model access", "Model", "Tool access", "Skills"].reduce(
       (world, field) => setFieldIn(world, "agents", thing.name, field, "Nothing until it is attached", null),
       setAgent(w, thing.name, {
-        attach: "Detached", drift: false, warn: false, meta: "On this Mac · not attached",
+        attach: "Detached", drift: false, warn: false, meta: `On ${THIS_MAC} · not attached`,
       }),
     );
     /* The confirmation promises Connect stops writing the config, so the line
@@ -321,7 +322,7 @@ export const uninstallFlow = (thing: Thing): Flow => {
     land: thing.name,
     steps: [
       {
-        kind: "note", title: `${thing.name} comes off this Mac.`,
+        kind: "note", title: `${thing.name} comes off ${THIS_MAC}.`,
         lines: [
           factsFor(thing.name)?.gone ?? "Its own settings and history stay where they are",
           `${thing.name} loses your models and connections`,
@@ -334,7 +335,7 @@ export const uninstallFlow = (thing: Thing): Flow => {
       {
         kind: "wait", title: "Uninstalling",
         working: `Removing ${thing.name}`,
-        done: `${thing.name} is off this Mac. Its own settings and history stay.`,
+        done: `${thing.name} is off ${THIS_MAC}. Its own settings and history stay.`,
         cta: "Done",
       },
     ],

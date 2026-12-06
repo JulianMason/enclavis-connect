@@ -2,6 +2,7 @@ import { IMPORT_FOUND } from "../data/skills";
 import type { SkillMood, World } from "../data/types";
 import { agentStep, enableTicks, reviewStep } from "./enable-skill";
 import type { FlowStep, Snag } from "./types";
+import { FINDER, THIS_MAC, YOUR_MAC_UP } from "../data/platform";
 
 /* ==================== a skill out of a folder on this Mac ====================
 
@@ -30,9 +31,9 @@ const PICKED = IMPORT_FOUND.source;
 const needsDesktop: FlowStep = {
   kind: "note", title: "Reading a folder needs Connect Desktop.",
   lines: [
-    "A browser cannot open the folder picker on this Mac",
+    `A browser cannot open the folder picker on ${THIS_MAC}`,
     "It cannot read the files in a folder you name either",
-    "Connect Desktop can import from any folder on this Mac",
+    `Connect Desktop can import from any folder on ${THIS_MAC}`,
   ],
   cta: "Close",
 };
@@ -40,8 +41,8 @@ const needsDesktop: FlowStep = {
 /* The picker belongs to the Mac, so Connect stands aside while it is open
    rather than drawing one of its own. */
 const pickerStep: FlowStep = {
-  kind: "wait", title: "Your Mac's folder picker is open",
-  working: "Waiting for you to choose a folder in Finder",
+  kind: "wait", title: `${YOUR_MAC_UP}'s folder picker is open`,
+  working: `Waiting for you to choose a folder in ${FINDER}`,
   done: `Chose ${PICKED}`,
   cta: "Use this folder",
 };

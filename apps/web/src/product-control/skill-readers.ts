@@ -2,6 +2,7 @@ import { listed } from "../data/say";
 import type { PackageHarness, Thing } from "../data/types";
 import type { ProductIntent } from "./Ceremony";
 import { packageBusy } from "./package-truth";
+import { THIS_MAC } from "../data/platform";
 
 /* ==================== which harnesses see a Skill ====================
 
@@ -70,8 +71,8 @@ export const harnessChange = (thing: Thing, harness: PackageHarness, on: boolean
   const holders = all.filter((other) => other.copy !== "none").map((other) => other.agentId);
   if (on) {
     if (harness.needsRepair) return mend(harness);
-    if (harness.readsSkills === false) return { why: `${harness.name} cannot read Skills in the version on this Mac, so Connect cannot give it one.` };
-    if (harness.readsSkills === undefined) return { why: `Connect does not know which version of ${harness.name} is on this Mac yet, so it cannot tell whether it reads Skills. Try again in a moment.` };
+    if (harness.readsSkills === false) return { why: `${harness.name} cannot read Skills in the version on ${THIS_MAC}, so Connect cannot give it one.` };
+    if (harness.readsSkills === undefined) return { why: `Connect does not know which version of ${harness.name} is on ${THIS_MAC} yet, so it cannot tell whether it reads Skills. Try again in a moment.` };
     if (lifecycle === "disabled" || lifecycle === "failed") return { intent: { ...base, command: "enable" } };
     return { intent: { ...base, command: "set_targets", agentIds: [...holders, harness.agentId] } };
   }

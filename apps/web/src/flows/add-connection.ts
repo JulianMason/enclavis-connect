@@ -16,6 +16,7 @@ import { placeIn, placeStep } from "./link-repair";
 import { addTo, linkIn, marksOf } from "../data/world";
 import { asOptions, connHand, pickSummary } from "./steps";
 import type { Flow, FlowStep, Option, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* The registry is 2,813 services, and the file carrying them is over half of
    everything this app ships. Nobody sees a row of it until they open the
@@ -158,7 +159,7 @@ export const shopFor = async (world: World, house?: string, mail?: string): Prom
   /* What is already running on this Mac comes first, because it is the one
      thing you can add without leaving the room. */
   const here = (house ? [] : marksOf(world, "connections").filter((c) => c.state === "Found on this Mac"))
-    .map((c) => ({ ...c, here: true, note: "Found on this Mac, not connected yet" }));
+    .map((c) => ({ ...c, here: true, note: `Found on ${THIS_MAC}, not connected yet` }));
   const rest = reg().EVERYTHING
     .filter((s: Row) => !house || HOUSE_OF[s.name] === house)
     .filter((s: Row) => !mail || !(held.get(s.name) ?? []).includes(mail))
@@ -253,7 +254,7 @@ const sameNote = (world: World, w: any, mail: string, row: Thing): FlowStep => (
   title: `${w.name} returned ${mail}, which is already connected`,
   lines: [
     `You connected ${w.name} as ${mail} ${row.link?.checked ?? "earlier"}, and it is ${String(row.state).toLowerCase()}.`,
-    "Connect threw away the pass this sign in came back with. It was never written to this Mac.",
+    `Connect threw away the pass this sign in came back with. It was never written to ${THIS_MAC}.`,
     "The connection you already have is kept, with its permissions, its harness access and its label.",
     `Your connection count stays at ${marksOf(world, "connections").length}.`,
   ],
@@ -437,8 +438,8 @@ const reviewStep = (world: World, held?: Thing): FlowStep => ({
          back. */
       who ? `${w.name}, as ${who.mail}`
         : v.key ? `${w.name}, with the key ending ${tail(v.key)}`
-          : w.here ? `${w.name}, already running on this Mac and started by you`
-            : `${w.name}, run by ${v.cmd || v.address || "a command on this Mac"}`,
+          : w.here ? `${w.name}, already running on ${THIS_MAC} and started by you`
+            : `${w.name}, run by ${v.cmd || v.address || `a command on ${THIS_MAC}`}`,
       ...(placeIn(v) ? [`In the ${placeIn(v)} workspace, and no other`] : []),
       scopes.length ? scopeLine(scopes) : "Its actions are read from the service itself",
       `${openTo(world, v.who)} may use it, and ${LIMIT_WORD[DEFAULT_LIMIT].toLowerCase()}`,
@@ -451,7 +452,7 @@ const reviewStep = (world: World, held?: Thing): FlowStep => ({
     return [
       ...scopesFor(w.name).map((s) => `${s.scope} · ${s.said}`),
       who ? `Profile from ${who.from}` : "No profile. Nothing signed in, so nothing named anybody.",
-      "The pass is kept on this Mac. Connect sends it nowhere.",
+      `The pass is kept on ${THIS_MAC}. Connect sends it nowhere.`,
     ];
   },
   moreWord: "In detail",

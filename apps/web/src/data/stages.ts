@@ -10,6 +10,7 @@ import { scopesFor } from "./links";
 import { SECTION_KEYS } from "./types";
 import { homeMarks, linkIn, sayIn } from "./world";
 import type { Attend, Stage, World } from "./types";
+import { THIS_MAC, THIS_MAC_UP, YOUR_MAC } from "./platform";
 
 /* ==================== the states Home can be in ====================
    Everything Journey 1 has to prove is a failure, a wait or a way in, and
@@ -39,7 +40,7 @@ const SIGN_IN_AGAIN: Attend = {
 const OLLAMA_GONE: Attend = {
   id: "ollama-gone",
   title: "Ollama is no longer reachable",
-  body: "The four models on this Mac cannot answer. Nothing is lost. Ollama is most likely not running.",
+  body: `The four models on ${THIS_MAC} cannot answer. Nothing is lost. Ollama is most likely not running.`,
   level: "Degraded",
   act: "Try it again",
   to: { open: "models", detail: "Ollama" },
@@ -98,7 +99,7 @@ const AGENT_TROUBLE: Record<string, Attend> = {
   },
   old: {
     id: "cursor-old",
-    title: "The Cursor CLI on this Mac is too old to drive",
+    title: `The Cursor CLI on ${THIS_MAC} is too old to drive`,
     body: "Cursor's own installer put it there. That version cannot read the config Connect writes, so it would get no models and no tools.",
     level: "Degraded",
     act: "Look again",
@@ -108,7 +109,7 @@ const AGENT_TROUBLE: Record<string, Attend> = {
   },
   denied: {
     id: "droid-denied",
-    title: "This Mac refused the last install",
+    title: `${THIS_MAC_UP} refused the last install`,
     body: "Droid was not installed and nothing was left behind. The folder it writes to is not yours to write to.",
     level: "Blocked",
     act: "Try it again",
@@ -120,7 +121,7 @@ const AGENT_TROUBLE: Record<string, Attend> = {
      download that failed to arrive. The program is there and will not run. */
   damaged: {
     id: "droid-damaged",
-    title: "Droid is on this Mac and will not run",
+    title: `Droid is on ${THIS_MAC} and will not run`,
     body: "The file is there and the Mac refuses to start it. Connect can fetch it again.",
     level: "Blocked",
     act: "Install it again",
@@ -262,7 +263,7 @@ export const STAGES: Stage[] = [
   {
     ...base, key: "offline", title: "Offline",
     health: "Ready", offline: true, trouble: "offline", signed: "in", who: "jay@enclavis.ai",
-    because: "This Mac is offline. What runs here still runs.",
+    because: `${THIS_MAC_UP} is offline. What runs here still runs.`,
   },
   {
     ...base, key: "restart-succeeded", title: "Restart succeeded",
@@ -382,7 +383,7 @@ export const STAGES: Stage[] = [
   {
     ...base, key: "browser-host-limited", title: "Browser, host limited",
     health: "Ready", limited: true, signed: "in", who: "jay@enclavis.ai",
-    because: "This is Connect in a browser. Starting, stopping and removing belong to the app on your Mac.",
+    because: `This is Connect in a browser. Starting, stopping and removing belong to the app on ${YOUR_MAC}.`,
   },
   /* The five ways adding a provider ends badly. Connect is otherwise having
      an ordinary day in all of them: what is written down here is what the
@@ -479,7 +480,7 @@ export const STAGES: Stage[] = [
     attend: [AGENT_TROUBLE["damaged"]!],
     agents: {
       Droid: {
-        install: "Damaged", meta: "On this Mac \u00b7 will not run",
+        install: "Damaged", meta: `On ${THIS_MAC} \u00b7 will not run`,
         say: {
           "Installed by": "Connect, on 12 August",
           "Would land at": ["Found at", "~/.factory/bin/droid"],

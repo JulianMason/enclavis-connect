@@ -9,6 +9,7 @@ import { BrainSettings } from "./BrainSettings";
 import { ICONS } from "./icons";
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./Menu";
 import { WarnNote } from "./Note";
+import { THIS_MAC } from "../data/platform";
 
 /** Reads what Brain knows, with search or backfill choices when given, and makes one change. A refusal throws with Connect's reason and code. */
 export interface MemoryControl {
@@ -49,7 +50,7 @@ const timeOf = (iso: string): string => new Date(iso).toLocaleTimeString(undefin
 const dollars = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 const topicOf = (item: MemoryItemV1): string => item.topic || "Other";
 const DONE_SEEN = "enclavis.brain.pastDoneSeen";
-const RESUME_REFUSED = "Only the Connect app on this Mac can let Brain go on learning.";
+const RESUME_REFUSED = `Only the Connect app on ${THIS_MAC} can let Brain go on learning.`;
 /* How far a backfill is, in sessions, or in notes files when it picked only those. */
 const sofar = (progress: NonNullable<MemoryBackfillV1["progress"]>): string => {
   const [done, of, word] = progress.sessions ? [progress.sessionsDone, progress.sessions, "session"] : [progress.filesDone, progress.files, "notes file"];

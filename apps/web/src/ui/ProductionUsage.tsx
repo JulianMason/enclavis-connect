@@ -21,6 +21,7 @@ import { UsageCallRow } from "./usage/rows";
 import { ShareSheet } from "./usage/ShareSheet";
 import { DIMENSIONS, SPLITS, took } from "./usage/words";
 import { Year } from "./usage/Year";
+import { THIS_MAC_UP } from "../data/platform";
 
 const PERIODS: readonly RangeKey[] = [...RANGES.map(([item]) => item), "custom"];
 
@@ -125,7 +126,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, shadow, o
     {rangeError ? <WarnNote role="status">{rangeError}</WarnNote> : null}
     {asked.error ? <WarnNote role="status">{asked.error}</WarnNote> : null}
     <div className="scroll">
-      {stopped ? <p className="a-note">Connect is stopped. These are the last recorded calls.</p> : offline ? <p className="a-note">This Mac is offline. Provider limits cannot be checked.</p> : usage.status === "degraded" ? <p className="a-note">Connect could not read some calls, so these totals may be low.</p> : null}
+      {stopped ? <p className="a-note">Connect is stopped. These are the last recorded calls.</p> : offline ? <p className="a-note">{THIS_MAC_UP} is offline. Provider limits cannot be checked.</p> : usage.status === "degraded" ? <p className="a-note">Connect could not read some calls, so these totals may be low.</p> : null}
       {filters.length ? <div className="whom" aria-label="Narrowed to">{filters.map((item, index) => <button key={`${item.dimension}:${item.key}`} type="button" className="chip on" aria-label={`Stop narrowing to ${item.label}`} onClick={() => setFilters(filters.filter((_, at) => at !== index))}>{item.label}</button>)}<button type="button" className="pill" onClick={() => { setFilters([]); setGroupBy("model"); }}>Show all</button></div> : null}
       <Plans limits={limits} faces={faces} />
       {span === null ? <p className="a-none">Choose the first and last day, then show them.</p> : report === undefined || totals === undefined ? <p className="a-none">{asked.error ? "Usage is not available for this choice." : onQuery ? "Reading usage…" : "Usage is not available here."}</p> : <>

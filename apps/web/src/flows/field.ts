@@ -14,6 +14,7 @@ import {
 } from "./package-manage";
 import { asOptions, checking, inSentence, pickSummary, wayStep } from "./steps";
 import type { Flow, FlowStep } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* ---------------- the actions beside a field ---------------- */
 
@@ -200,7 +201,7 @@ export const leaveFlow = (key: SectionKey, thing: Thing): Flow => ({
   steps: [
     {
       kind: "note", title: `${thing.name} goes. Here is what that means.`,
-      lines: [`Your harnesses lose ${thing.name} straight away`, "Nothing else on this Mac is touched"],
+      lines: [`Your harnesses lose ${thing.name} straight away`, `Nothing else on ${THIS_MAC} is touched`],
       cta: "Remove it",
       danger: true,
     },

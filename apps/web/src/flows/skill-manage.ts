@@ -9,6 +9,7 @@ import { useConnectionFlow } from "./use-connection";
 import type { Field, SkillMood, Thing, World } from "../data/types";
 import { dropFrom, findThing } from "../data/world";
 import type { Flow, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* ==================== looking after a skill that is already on ==============
 
@@ -235,7 +236,7 @@ export const disableSkillFlow = (thing: Thing): Flow => {
             ? `The copy in each harness's folder is removed: ${copies.map((c) => c.agent).join(", ")}`
             : "No harness holds a copy of it",
           "It stays on this page, so turning it back on is one press",
-          "Nothing else on this Mac is touched",
+          `Nothing else on ${THIS_MAC} is touched`,
         ],
         cta: "Turn it off",
         danger: true,
@@ -260,7 +261,7 @@ export const uninstallSkillFlow = (thing: Thing): Flow => ({
   steps: [
     {
       kind: "note",
-      title: `${thing.name} goes from this Mac.`,
+      title: `${thing.name} goes from ${THIS_MAC}.`,
       lines: [
         "The copy in every harness's folder is removed",
         "The revision Connect saved is deleted",
@@ -389,7 +390,7 @@ export const skillTechFlow = (thing: Thing): Flow => {
           ? `Imported from ${f.source}`
           : `Published by ${f?.who ?? "Enclavis"}`,
         lines: [
-          `From ${f?.source ?? "this Mac"}`,
+          `From ${f?.source ?? THIS_MAC}`,
           `Version ${f?.version ?? "1.0"}, revision ${f?.revision ?? "1"}`,
           `Licence ${f?.licence ?? "not stated in the folder"}`,
           `${f?.files.length ?? 0} files${f?.helpers.length ? `, ${f.helpers.length} of which can run` : ", none of which can run"}`,

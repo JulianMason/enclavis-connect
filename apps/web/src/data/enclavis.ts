@@ -2,6 +2,7 @@ import { aConnection, scopesFor } from "./links";
 import { area, countActs } from "./acts";
 import { model } from "./ways-in";
 import type { Attend, Field, SignedState, Thing, World } from "./types";
+import { THIS_MAC } from "./platform";
 
 /* The Enclavis Account, which Connect does not need.
  *
@@ -79,8 +80,8 @@ const place = (well: boolean): Thing => ({
   keys: null,
   fields: [
     ["Comes from", "Your Enclavis Account"],
-    ["Credential", "The account, not a key. Nothing was written to this Mac"],
-    ["Runs", "On Enclavis hosts, not on this Mac"],
+    ["Credential", `The account, not a key. Nothing was written to ${THIS_MAC}`],
+    ["Runs", `On Enclavis hosts, not on ${THIS_MAC}`],
     ["Models", "3 available", "Manage"],
     ["Harness access", "Every attached harness", "Change"],
   ] as Field[],
@@ -93,8 +94,8 @@ const place = (well: boolean): Thing => ({
  *  not allowed a second. */
 const hostedFacts = (sends: string): Field[] => [
   ["Provided by", `Your ${HOST} Account`],
-  ["Runs", `On ${HOST} hosts, not on this Mac`],
-  ["What leaves this Mac", sends],
+  ["Runs", `On ${HOST} hosts, not on ${THIS_MAC}`],
+  [`What leaves ${THIS_MAC}`, sends],
   ["Approval", "Whatever its Harness access says. Nothing hosted carries a rule of its own"],
 ];
 
@@ -107,7 +108,7 @@ const HOSTED_MODELS: Thing[] = [
   hosted(model("enclavis-reason-1", HOST, undefined, "400k tokens", "Included in your Enclavis Account"),
     "The prompt a harness sends it, and nothing else. Your files stay here unless a harness puts one in a prompt"),
   hosted(model("enclavis-code-1", HOST, undefined, "256k tokens", "Included in your Enclavis Account"),
-    "The code a harness sends it. Nothing is read from this Mac on its own"),
+    `The code a harness sends it. Nothing is read from ${THIS_MAC} on its own`),
   hosted(model("enclavis-embed-1", HOST, undefined, "8k tokens", "Included in your Enclavis Account", null),
     "The text a harness sends it to be indexed"),
 ];

@@ -9,6 +9,7 @@ import { asOptions, pickSummary } from "./steps";
 import { checking, keyStep, planHand, wayStep } from "./steps";
 import { snagFor } from "./snags";
 import type { Flow, FlowStep, Snag } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* Who may use it. A provider is a key and a bill, which is authority, and
    authority handed over without being named is the thing this app exists to
@@ -150,7 +151,7 @@ export const addModelFlow = (world: World, mood?: Mood): Flow => ({
       fields: [
         ["Address", v.address || p.address, "Change"],
         p.local
-          ? ["Credential", "Not needed. It runs on this Mac"]
+          ? ["Credential", `Not needed. It runs on ${THIS_MAC}`]
           : signed
             ? ["Credential", `${planWord(p)}, signed in`, "Change"]
             : ["Keys", keyLine(keys ?? []), "Manage"],

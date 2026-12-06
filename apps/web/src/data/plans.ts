@@ -2,6 +2,7 @@ import { sum, allTokens } from "./stats";
 import type { Call } from "./types";
 import { tokens, soon } from "./say";
 import { HOME_SEAT, NOW, TODAY, HOUR, DAY, recordFor, type UsageMood } from "./usage";
+import { THIS_MAC } from "./platform";
 
 /** Where a figure came from. Connect knows three kinds of number and says
  *  which is which, because a count it made itself is not the same claim as a
@@ -16,7 +17,7 @@ export const SAID_WORD: Record<Said, string> = {
 
 export const SAID_NOTE =
   "Provider-reported is what the provider itself stated. Measured by Connect is "
-  + "what went through this Mac. An estimate is worked out from those. Connect "
+  + `what went through ${THIS_MAC}. An estimate is worked out from those. Connect `
   + "never states an exact figure for what is left.";
 
 export interface Limit {
@@ -122,7 +123,7 @@ export const PLANS: Plan[] = [
   },
   {
     name: "Ollama", logo: "ollama.svg", from: "Ollama", local: true,
-    price: "Free. It runs on this Mac", tier: "No limit but this machine",
+    price: `Free. It runs on ${THIS_MAC}`, tier: "No limit but this machine",
   },
 ];
 

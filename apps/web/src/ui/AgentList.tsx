@@ -9,6 +9,7 @@ import { agentOption, agentsToGet } from "../flows/attach-agent";
 import type { Option } from "../flows/types";
 import { Face } from "./Cluster";
 import type { Marked } from "./icons";
+import { THIS_MAC } from "../data/platform";
 
 interface AgentListProps {
   world: World;
@@ -140,7 +141,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
         {onImport ? <button type="button" className="add" onClick={onImport}>Import from your harnesses</button> : null}
       </div>
       <div className="shelves agents">
-        {([["Attached", driven], ["On this Mac", idle]] as const).map(([title, list]) => list.length ? (
+        {([["Attached", driven], [`On ${THIS_MAC}`, idle]] as const).map(([title, list]) => list.length ? (
           <section key={title} className="shelf">
             <div className="shelf-top">
               <h4>{title}<span className="count num">{list.length}</span></h4>

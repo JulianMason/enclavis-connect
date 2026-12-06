@@ -17,6 +17,7 @@ import type { Self } from "../data/connect";
 import { copyLine, usingLine } from "../data/skill-state";
 import type { Copy } from "../data/skill-state";
 import type { AccessControl, AccessTarget, Attend, Field, Limit, PackageHarness, Stage, Thing, World } from "../data/types";
+import { KEYCHAIN, MAC, THIS_MAC } from "../data/platform";
 
 export interface ProductControlProjection {
   readonly stage: Stage;
@@ -46,7 +47,7 @@ const signInText = (method: string | undefined, fields: readonly { readonly name
 };
 /* A paused schedule in one line; the page Fix opens says the rest. */
 const PAUSED: Record<RunFixV1, string> = { scope: "Tool access does not cover it", access_ended: "Its access ended", edit: "Needs an edit", run: "Failed three times" };
-const KINDS: Record<string, string> = { mcp: "MCP server", openapi: "OpenAPI", graphql: "GraphQL", discovery: "Found on this Mac", website: "Website", custom: "Custom", executable: "Program on this Mac" };
+const KINDS: Record<string, string> = { mcp: "MCP server", openapi: "OpenAPI", graphql: "GraphQL", discovery: "Found on this Mac", website: "Website", custom: "Custom", executable: `Program on ${THIS_MAC}` };
 const kindText = (protocol: string): string => KINDS[protocol] ?? protocol;
 const fileName = (path: string): string => path.split("/").filter(Boolean).at(-1) ?? path;
 /* A program is stored as its launch line. People know it by the program's
@@ -92,8 +93,8 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
     ...(identity === undefined ? {} : { build: identity.commit.slice(0, 12) }),
     parts: [
       { name: "Local service", state: "Working", note: "Running" },
-      { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? "Saved on this Mac" : "Cannot be read" },
-      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : keychain?.what ?? "Cannot save to your keychain" },
+      { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? `Saved on ${THIS_MAC}` : "Cannot be read" },
+      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? `In ${KEYCHAIN}` : keychain?.what ?? "Cannot save to your keychain" },
       { name: "Models", state: status.product.connections.models.every((model) => ["Ready", "Disabled"].includes(modelState(model))) ? "Working" : "Degraded", note: `${diagnostics.inventory.models} ${diagnostics.inventory.models === 1 ? "provider" : "providers"}` },
       { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
       { name: "Harnesses", state: status.product.agentAccess.status === "degraded" ? "Degraded" : "Working", note: `${diagnostics.inventory.attachedAgents} attached` },
@@ -103,7 +104,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
       ["Started", diagnostics.startedAt],
       ["Version", diagnostics.version],
       ["Records", diagnostics.database.path],
-      ["Credential store", credentials === "Ready" ? "Keychain found and unlocked" : keychain ? `${keychain.todo} Code ${keychain.code}` : "Not checked yet"],
+      ["Credential store", credentials === "Ready" ? MAC ? "Keychain found and unlocked" : "Sealed file ready" : keychain ? `${keychain.todo} Code ${keychain.code}` : "Not checked yet"],
       ["Build", identity === undefined ? "Not checked" : identity.commit],
       ["Harness Orchestration Pane", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
     ],
@@ -371,7 +372,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     icon: "agents",
     ...agentFace(item.displayName),
     state: status,
-    meta: version ? `Version ${version}` : item.installed ? "On this Mac" : "Not on this Mac",
+    meta: version ? `Version ${version}` : item.installed ? `On ${THIS_MAC}` : `Not on ${THIS_MAC}`,
     install,
     attach: attached,
     /* An outside MCP app talks to Connect over MCP and has no terminal to put in a pane. */
@@ -532,7 +533,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   /* On a new install the first useful step comes before the pane: a model, then a harness already on this Mac. */
   const found = product.agentAccess.agents.filter((item) => item.installed && !item.attached);
   if (product.connections.models.length + product.enclavisConnections.models.length === 0) items.push({ id: "first-model", title: "Add a model", body: "Nothing can answer yet", level: "Waiting", act: "Add", to: { open: "models" }, icon: "models" });
-  else if (found.length > 0 && !product.agentAccess.agents.some((item) => item.attached && item.attachmentKind !== "enclavis_chat")) items.push({ id: "first-harness", title: found.length === 1 ? `Attach ${found[0]!.displayName}` : "Attach a harness", body: found.length === 1 ? "On this Mac, not attached" : `${found.length} on this Mac, not attached`, level: "Waiting", act: "Attach", to: { open: "agents" }, ...(found.length === 1 ? { icon: "agents", ...agentFace(found[0]!.displayName) } : { icon: "agents" }) });
+  else if (found.length > 0 && !product.agentAccess.agents.some((item) => item.attached && item.attachmentKind !== "enclavis_chat")) items.push({ id: "first-harness", title: found.length === 1 ? `Attach ${found[0]!.displayName}` : "Attach a harness", body: found.length === 1 ? `On ${THIS_MAC}, not attached` : `${found.length} on ${THIS_MAC}, not attached`, level: "Waiting", act: "Attach", to: { open: "agents" }, ...(found.length === 1 ? { icon: "agents", ...agentFace(found[0]!.displayName) } : { icon: "agents" }) });
   if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available")) {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : "update" as const;
     items.push({
@@ -616,7 +617,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
       ...providerFace(first),
       state,
       ...(state === "Needs attention" ? { warn: true } : state === "Disabled" ? { idle: true } : {}),
-      meta: first.authorityId === "enclavis" ? "Your Enclavis account" : "Connected from this Mac",
+      meta: first.authorityId === "enclavis" ? "Your Enclavis account" : `Connected from ${THIS_MAC}`,
       authority: first.authorityId === "enclavis" ? "Enclavis" : undefined,
       ...(connections.length === 1
         ? { control: control(first) }

@@ -5,6 +5,7 @@ import { Face } from "./Cluster";
 import { WarnNote } from "./Note";
 import { Sheet } from "./Sheet";
 import { useOnce } from "./use-once";
+import { THIS_MAC } from "../data/platform";
 
 type Project = EnclavisRoomWakeSnapshotV1["projects"][number];
 type Link = EnclavisRoomWakeSnapshotV1["links"][number];
@@ -84,7 +85,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
       <div className="panel acct-sheet">
         {project === undefined ? <>
           <div className="body-top"><h3>Add a Project folder</h3></div>
-          <p className="ask">Which Project should your harnesses work on from this Mac?</p>
+          <p className="ask">Which Project should your harnesses work on from {THIS_MAC}?</p>
           {projects.length > SEARCH_FROM ? (
             <div className="hunt"><input type="search" placeholder="Find a Project" aria-label="Find a Project" value={hunt} onChange={(event) => setHunt(event.target.value)} autoFocus /></div>
           ) : null}
@@ -114,7 +115,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
           </div>
         </> : <>
           <div className="body-top"><h3>Choose a folder for {project.name}</h3></div>
-          <p className="ask">Pick the folder on this Mac that holds {project.name}. It must be inside a git repository with at least one commit.</p>
+          <p className="ask">Pick the folder on {THIS_MAC} that holds {project.name}. It must be inside a git repository with at least one commit.</p>
           {current ? <p className="acct-say" title={current.folder}>Linked to {lastPart(current.folder)} now. The new folder replaces it.</p> : null}
           {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
           {desktop ? (

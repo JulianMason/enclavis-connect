@@ -36,6 +36,7 @@ import { restartWords } from "./running-harness";
 import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay } from "./skill-readers";
 import { accessCommand, BUSY, disposition, ENDED, envelope, errorText, LOST, packageSourceInput, plannedOf, raisedAccess, record, REPLAN, targetKey } from "./change";
 import { actLabel, afterRelease, AGENT_TESTING, AGENT_WORKING, agentStep, authorityOf, inPlaceId, intentTitle, kindOf, PACKAGE_SAY, readersChange, subjectOf, takesOut, waitingOf, workingLabel, type AuthorityId, type Decision, type Pending, type Planned, type ProductIntent } from "./intent";
+import { KEYCHAIN, THIS_MAC, THIS_MAC_UP, YOUR_MAC } from "../data/platform";
 
 export type { ProductIntent, WorkspaceHarness } from "./intent";
 
@@ -413,7 +414,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const unfolded = !listed || more;
   /* A key goes only to the address it was added with; each protocol refuses to send it anywhere else. */
   const keyHost = hostOfAddress((intent.kind === "add_model" ? endpoint : source).trim()) || undefined;
-  const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : intent.kind === "edit_connection" ? "New API key (optional)" : "API key (optional)"} note={keyHost ? `Saved in your Mac keychain and sent only to ${keyHost}. Harnesses never see it.` : "Saved in your Mac keychain. Harnesses never see it."}><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
+  const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : intent.kind === "edit_connection" ? "New API key (optional)" : "API key (optional)"} note={keyHost ? `Saved in ${KEYCHAIN} and sent only to ${keyHost}. Harnesses never see it.` : `Saved in ${KEYCHAIN}. Harnesses never see it.`}><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
   const moreRow = <button type="button" className="a-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button>;
   const wayRow = signsIn ? <div className="field"><label id="cer-sign">How to connect</label><div className="seg" role="group" aria-labelledby="cer-sign">{([["key", "API key"], ["client", "Client ID and secret"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => setWay(key)}>{word}</button>)}</div></div> : null;
   const credentialBox = <>{wayRow}{signsIn && way === "client" ? <ClientCredentialsFields draft={client} onDraft={setClient} /> : keyBox}</>;
@@ -447,7 +448,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         {keychainSay ? <WarnNote role="status"><strong>{keychainSay.what}</strong> {keychainSay.todo}<span className="unavailable-code">{keychainSay.code}</span></WarnNote> : null}
         {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
           {intent.signIn || intent.serviceAccount ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{(intent.signIn ? [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const : [["key", "API key"], ["account", "Service account key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
-          {way === "account" ? <ServiceAccountFields draft={keyFile} onDraft={setKeyFile} /> : signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
+          {way === "account" ? <ServiceAccountFields draft={keyFile} onDraft={setKeyFile} /> : signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on ${THIS_MAC}.`) : <>
             {keyFirst}
             {unfolded ? <>
               <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
@@ -475,7 +476,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {intent.clientCredentials ? <ClientCredentialsFields draft={client} onDraft={setClient} replacing={savedClient !== undefined} /> : intent.keyed ? keyBox : null}
         </> : intent.kind === "reauthorize" ? <>{say("Connect opens your browser so you can sign in to this service again.")}{own ? <OwnClientStep own={own} onOwn={setOwn} /> : null}</>
           : intent.kind === "disconnect" ? say(intent.browser ? "Harnesses stop using Browser. Chrome removes the Browse extension at its next start." : intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
-          : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[agentStep(intent)] ? <p className="ask" role="status">{AGENT_TESTING[agentStep(intent)]}</p> : intent.newPass && !intent.unavailableReason ? null : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
+          : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[agentStep(intent)] ? <p className="ask" role="status">{AGENT_TESTING[agentStep(intent)]}</p> : intent.newPass && !intent.unavailableReason ? null : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? `Connect takes its settings out of this harness. The harness stays on ${YOUR_MAC}.` : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
             {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
             {changeLines}
             {skillLines.length ? <><p className="ask">Skills it gets:</p><ul className="lines">{skillLines.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
@@ -499,12 +500,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           </>
           : intent.kind === "resume_approval" ? intent.card ? <ApprovalCard card={intent.card} /> : say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))
-          : intent.kind === "workbench_update" ? <>{note(intent.unavailableReason, intent.operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Harness Orchestration Pane." : `Connect updates the Harness Orchestration Pane${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)}{changeLines}</>
+          : intent.kind === "workbench_update" ? <>{note(intent.unavailableReason, intent.operation === "install" ? `The Harness Orchestration Pane lets your harnesses work side by side in one window. Connect installs it on ${THIS_MAC}.` : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Harness Orchestration Pane." : `Connect updates the Harness Orchestration Pane${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)}{changeLines}</>
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and names the skill before you add it.")
           : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Harnesses lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")
           : intent.kind === "finish_sign_in" ? null
-          : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your harnesses can use it once it is on.`)
+          : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on ${THIS_MAC}. Your harnesses can use it once it is on.`)
           : <>
             {note(intent.unavailableReason, intent.command === "set_targets" || intent.command === "release_copy" ? targetsSay(intent) : takesOut(intent) ? `Connect takes the copies of ${intent.label} out of your harnesses' folders. It stays installed and off.` : PACKAGE_SAY[intent.command](intent.label))}
             {readerLines}
@@ -517,7 +518,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             ]) : null}
           </>}
         {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
-          {unfolded && account ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]]) : null}
+          {unfolded && account ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", THIS_MAC_UP], ["enclavis", "Your Enclavis account"]]) : null}
           {listed || own ? null : credentialBox}
         </> : null}
         <div className="note-acts">

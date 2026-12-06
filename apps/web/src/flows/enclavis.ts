@@ -1,6 +1,7 @@
 import { HOST, hostedFor, hostedNow, hostedOut } from "../data/enclavis";
 import type { World } from "../data/types";
 import type { Flow } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* Signing out of the Enclavis Account.
  *
@@ -35,8 +36,8 @@ const standing = (world: World): string[] => {
       : []),
     ...(thins.length
       ? [thins.length > 3
-        ? `${thins.length} harnesses keep working on what is on this Mac, with less to reach for.`
-        : `${named(thins)} ${thins.length > 1 ? "keep" : "keeps"} working on what is on this Mac, with less to reach for.`]
+        ? `${thins.length} harnesses keep working on what is on ${THIS_MAC}, with less to reach for.`
+        : `${named(thins)} ${thins.length > 1 ? "keep" : "keeps"} working on what is on ${THIS_MAC}, with less to reach for.`]
       : []),
   ];
 };

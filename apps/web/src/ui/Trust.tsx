@@ -6,6 +6,7 @@ import { Confirm } from "./AccountSheets";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Switch } from "./Switch";
 import { useTouchId } from "./touchId";
+import { THIS_MAC } from "../data/platform";
 
 /** Reads every trust setting and where each value comes from, and makes one change. A refusal throws with Connect's reason. */
 export interface TrustControl {
@@ -166,7 +167,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   const row = (setting: TrustSettingV1) => {
     if (setting.window !== undefined) return (
       <div key={setting.key} className="set" data-find={`trust:${setting.key}`}>
-        <span>{setting.label}{touchId === undefined ? <small>Set in the Connect app on this Mac.</small> : touchId === null ? <small>Touch ID needs a Mac. Here you approve in this window.</small> : null}</span>
+        <span>{setting.label}{touchId === undefined ? <small>Set in the Connect app on {THIS_MAC}.</small> : touchId === null ? <small>Touch ID needs a Mac. Here you approve in this window.</small> : null}</span>
         {typeof touchId === "boolean" ? <Switch checked={touchId} aria-label={setting.label} onCheckedChange={flipTouchId} /> : null}
       </div>
     );

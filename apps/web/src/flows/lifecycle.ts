@@ -1,5 +1,6 @@
 import type { Health, SignedState, World } from "../data/types";
 import type { Flow, FlowStep } from "./types";
+import { MAC, THIS_MAC } from "../data/platform";
 
 /* ---------------- starting, stopping and leaving ---------------- */
 
@@ -65,7 +66,7 @@ const restarting = (fails?: boolean): Flow => ({
       snag: fails
         ? {
           say: "Connect stopped and did not come back",
-          why: "Your harnesses have no models and no connections until it is running. Nothing on this Mac was deleted or changed.",
+          why: `Your harnesses have no models and no connections until it is running. Nothing on ${THIS_MAC} was deleted or changed.`,
           tech: "connectd exited with status 1 four seconds after starting and wrote nothing to its log. The address it wants is free.",
           fix: "Try it again",
         }
@@ -86,13 +87,13 @@ const KEEP: FlowStep[] = [
   {
     kind: "note", title: "Here is what goes and what stays.",
     lines: [
-      "The app is removed from this Mac",
+      `The app is removed from ${THIS_MAC}`,
       "Your keys, your connections and your harness settings stay where they are",
       "Install Connect again and everything is where you left it",
     ],
     cta: "Remove the app",
   },
-  { kind: "wait", title: "Removing", working: "Removing the app", done: "The app is gone. Everything you set up is still on this Mac.", cta: "Close" },
+  { kind: "wait", title: "Removing", working: "Removing the app", done: `The app is gone. Everything you set up is still on ${THIS_MAC}.`, cta: "Close" },
 ];
 
 /* The destructive path asks twice, and the second question cannot be answered
@@ -103,8 +104,8 @@ const DROP: FlowStep[] = [
   {
     kind: "note", title: "Here is what gets deleted.",
     lines: [
-      "The app is removed from this Mac",
-      "Every key Connect holds for you is deleted from your keychain",
+      `The app is removed from ${THIS_MAC}`,
+      `Every key Connect holds for you is deleted from ${MAC ? "your keychain" : "its sealed file"}`,
       "Every connection, every rule and all of Connect's own records go with it",
       "The harness settings Connect wrote and manages are removed",
       "This cannot be undone. There is no copy anywhere else",

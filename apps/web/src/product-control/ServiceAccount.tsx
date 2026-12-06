@@ -1,4 +1,5 @@
 import { Box } from "./ClientCredentials";
+import { KEYCHAIN } from "../data/platform";
 
 /** A Google Cloud service account key as the person pastes it, and the region its models run in. Kept only until the change is saved. */
 export type ServiceAccountDraft = { readonly file: string; readonly location: string };
@@ -26,7 +27,7 @@ export const serviceAccountInput = (draft: ServiceAccountDraft) => {
 export const ServiceAccountFields = ({ draft, onDraft }: { draft: ServiceAccountDraft; onDraft: (next: ServiceAccountDraft) => void }) => {
   const unread = draft.file.trim() !== "" && keyFileOf(draft.file) === undefined;
   return <>
-    <Box id="cer-account" label="Service account key" note={unread ? "This is not a service account key. Paste the whole JSON file Google Cloud gave you." : "Paste the JSON key file. Saved in your Mac keychain and used only to get tokens from Google. Harnesses never see it."}><textarea id="cer-account" value={draft.file} onChange={(event) => onDraft({ ...draft, file: event.target.value })} placeholder='{"type": "service_account", ...}' spellCheck={false} autoComplete="off" /></Box>
+    <Box id="cer-account" label="Service account key" note={unread ? "This is not a service account key. Paste the whole JSON file Google Cloud gave you." : `Paste the JSON key file. Saved in ${KEYCHAIN} and used only to get tokens from Google. Harnesses never see it.`}><textarea id="cer-account" value={draft.file} onChange={(event) => onDraft({ ...draft, file: event.target.value })} placeholder='{"type": "service_account", ...}' spellCheck={false} autoComplete="off" /></Box>
     <Box id="cer-region" label="Region" note="Where your models run, for example us-central1."><input id="cer-region" value={draft.location} onChange={(event) => onDraft({ ...draft, location: event.target.value })} autoComplete="off" spellCheck={false} /></Box>
   </>;
 };

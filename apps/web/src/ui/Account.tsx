@@ -10,6 +10,7 @@ import { AgentRows, FolderRows, lastPart, plural, ProposalCards, type RoomWakeLi
 import { ICONS } from "./icons";
 import { refusalSays } from "../product-control/plain";
 import { useHolds } from "../product-control/Holds";
+import { THIS_MAC } from "../data/platform";
 
 /* The Enclavis Account, which Connect does not need. Everything on the canvas
  * works with no account at all. Signing in adds models Enclavis hosts,
@@ -125,7 +126,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
     const result = await run("link", { projectId: project.projectId, folder });
     if (typeof result === "string") return result;
     const linked = result.roomWake?.links.find((item) => item.projectId === project.projectId)?.folder ?? folder;
-    setSaid({ where: "folders", text: `Linked ${project.name} to ${lastPart(linked)} on this Mac.` });
+    setSaid({ where: "folders", text: `Linked ${project.name} to ${lastPart(linked)} on ${THIS_MAC}.` });
     shut();
     return undefined;
   };
@@ -188,7 +189,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
         </div>
       ) : (
         <div className="acct-who">
-          <span className="acct-named"><span>Connect works fully without an account. Your models, harnesses and files stay on this Mac.</span></span>
+          <span className="acct-named"><span>Connect works fully without an account. Your models, harnesses and files stay on {THIS_MAC}.</span></span>
           <span className={`state${waiting ? " idle" : " off"}`}>{waiting ? "Waiting" : "Signed out"}</span>
         </div>
       )}
@@ -196,7 +197,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
       {note ? <p className={`acct-note${note.warn ? " warn" : ""}`} role="status">{ICONS[note.warn ? "warn" : "info"]}<span>{note.text}</span></p> : null}
       {ended ? <p className="acct-note">{ICONS["info"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
       {inn && !well ? (
-        <p className="acct-note warn">{ICONS["warn"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span>
+        <p className="acct-note warn">{ICONS["warn"]}<span><strong>{hostWhy(mood)}</strong> Everything on {THIS_MAC} keeps working.</span>
           {mood === "hosted-down" && onRefresh ? <button type="button" className="field-act" disabled={retrying} onClick={() => void askAgain(onRefresh)}>{retrying ? "Trying" : "Try again"}</button> : null}
         </p>
       ) : null}
@@ -214,8 +215,8 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
           <>
             <p className="acct-say">
               {mood === "no-browser"
-                ? `Once your browser opens the ${HOST} sign in page, sign in there and Connect picks it up. Everything on this Mac keeps working.`
-                : `Your browser is open on the ${HOST} sign in page. Connect picks it up when you finish there, and everything on this Mac keeps working.`}
+                ? `Once your browser opens the ${HOST} sign in page, sign in there and Connect picks it up. Everything on ${THIS_MAC} keeps working.`
+                : `Your browser is open on the ${HOST} sign in page. Connect picks it up when you finish there, and everything on ${THIS_MAC} keeps working.`}
             </p>
             <dl className="fields flat">
               <div>
@@ -242,13 +243,13 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
             {roomWake ? <Landings landings={roomWake.landings} linked={linkedRun} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
 
             <h4 className="a-head">Harnesses in Enclavis rooms</h4>
-            {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your harnesses answer again once Connect reconnects.</span></p> : null}
+            {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach {THIS_MAC} right now. Your harnesses answer again once Connect reconnects.</span></p> : null}
             {noteAt("agents")}
-            {roomWake?.deviceName ? <p className="acct-say">Teammates see this Mac as {roomWake.deviceName}.</p> : null}
+            {roomWake?.deviceName ? <p className="acct-say">Teammates see {THIS_MAC} as {roomWake.deviceName}.</p> : null}
             {roomWake === undefined ? (
               <p className="acct-say" role="status">{live ? "Loading your harnesses." : "Your harnesses appear here once Connect is running."}</p>
             ) : roomWake.agents.length === 0 ? (
-              <p className="acct-say">No harness on this Mac can answer in rooms yet. Harnesses you add to Connect appear here.</p>
+              <p className="acct-say">No harness on {THIS_MAC} can answer in rooms yet. Harnesses you add to Connect appear here.</p>
             ) : (
               <AgentRows agents={roomWake.agents} busy={busy} onToggle={live ? (agent) => void toggle(agent) : undefined}
                 levels={(agent) => <AgentLevels agent={agent} teammates={roomWake.teammates} busy={busy} run={live ? run : undefined} />} />
@@ -256,7 +257,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
 
             {roomWake ? <>
               <h4 className="a-head">Project folders</h4>
-              <p className="acct-say">Harnesses work on a separate copy of the folder. What happens when they finish is set for each harness above. Nothing is pushed. The harness runs as you on this Mac.</p>
+              <p className="acct-say">Harnesses work on a separate copy of the folder. What happens when they finish is set for each harness above. Nothing is pushed. The harness runs as you on {THIS_MAC}.</p>
               {noteAt("folders")}
               {roomWake.links.length === 0
                 ? <p className="acct-say">No Project folders yet. Link one so your harnesses can work on it when someone asks.</p>
@@ -268,13 +269,13 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
               {live ? <button type="button" className="add acct-more" onClick={(event) => void openFolders(event.currentTarget)}>Add a Project folder</button> : null}
             </> : null}
 
-            <h4 className="a-head">Enclavis on this Mac</h4>
+            <h4 className="a-head">Enclavis on {THIS_MAC}</h4>
             <dl className="fields flat">
               {models > 0 ? <div><dt>Models</dt><dd>{plural(models, `${HOST} model`)} in your Models list</dd><button className="field-act" onClick={() => onThing("models", "")}>Open Models</button></div> : null}
               {connections > 0 ? <div><dt>Connections</dt><dd>{plural(connections, `${HOST} connection`)} in your Connections list</dd><button className="field-act" onClick={() => onThing("connections", "")}>Open Connections</button></div> : null}
               {tools.length > 0 ? <div><dt>Tools</dt><dd>{tools.map((source) => source.label).join(", ")}</dd><span></span></div> : null}
             </dl>
-            <p className="acct-say acct-stays">Your keys, your files, your local models and every credential you added yourself stay on this Mac.</p>
+            <p className="acct-say acct-stays">Your keys, your files, your local models and every credential you added yourself stay on {THIS_MAC}.</p>
           </>
         ) : (
           <>
@@ -304,7 +305,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
       {open?.kind === "discard" && proposal ? (
         <Confirm
           title="Discard this change?"
-          say={`The change ${proposal.requestedBy || "a teammate"} proposed to ${proposal.projectName} is deleted from this Mac. Your folder is not touched.`}
+          say={`The change ${proposal.requestedBy || "a teammate"} proposed to ${proposal.projectName} is deleted from ${THIS_MAC}. Your folder is not touched.`}
           act="Discard" onConfirm={() => decide(proposal, false)}
           onClose={open.fromReview ? () => setOpen({ kind: "review", proposalId: proposal.proposalId }) : shut}
         />

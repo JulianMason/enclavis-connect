@@ -133,9 +133,9 @@ pub async fn connect_reset(app: AppHandle, apply: bool) -> Result<String, String
 #[tauri::command]
 pub fn connect_open_log() -> Result<(), String> {
     let log = super::log_dir()?.join("connectd.error.log");
-    if !log.exists() { return Err("Connect has not written a log on this Mac yet.".to_string()); }
-    let status = super::opener(&["-a", "Console"]).arg(&log).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|_| "Console could not open the log.".to_string())?;
-    if status.success() { Ok(()) } else { Err("Console could not open the log.".to_string()) }
+    if !log.exists() { return Err(super::NO_LOG_YET.to_string()); }
+    let status = super::opener(&["-a", "Console"]).arg(&log).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|_| super::NO_LOG_VIEWER.to_string())?;
+    if status.success() { Ok(()) } else { Err(super::NO_LOG_VIEWER.to_string()) }
 }
 
 /// Quits this window and opens it again.

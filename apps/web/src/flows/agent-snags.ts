@@ -1,5 +1,6 @@
 import type { AgentMood } from "../data/types";
 import type { Snag } from "./types";
+import { YOUR_MAC_UP } from "../data/platform";
 
 /* ==================== the ways an agent goes wrong ====================
 
@@ -46,7 +47,7 @@ export const agentSnagFor = (
        are about who has to allow it rather than about what broke. */
     case "denied":
       return {
-        say: "Your Mac would not let Connect install that",
+        say: `${YOUR_MAC_UP} would not let Connect install that`,
         why: "Nothing was written and nothing was changed. The install stopped before it started.",
         tech: `Permission denied writing to ${where}`,
         fix: "Try again",

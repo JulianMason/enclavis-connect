@@ -8,6 +8,7 @@ import { waysFor, type Reading } from "../data/ways";
 import type { Call, Spot } from "../data/types";
 import { Read, Ridge, Windows } from "./charts";
 import { Ways } from "./Ways";
+import { THIS_MAC } from "../data/platform";
 
 /* What one thing has done, under its own settings. The same numbers the usage
    page uses, cut to this thing and to the window you pick, so a setting and its
@@ -44,7 +45,7 @@ export function Trail({ list, ways, shadow, onOpen, onSpot, memo }: {
             <Read
               label="Cost"
               value={sums.paid > 0.005 ? money(sums.paid) : sums.list > 0.005 ? "On a plan" : "Free"}
-              under={sums.list > 0.005 ? `${money(sums.list)} of work` : "on this Mac"}
+              under={sums.list > 0.005 ? `${money(sums.list)} of work` : `on ${THIS_MAC}`}
             />
             <Read
               label="First token" value={secs(middle(seen, (c) => c.ttft))}

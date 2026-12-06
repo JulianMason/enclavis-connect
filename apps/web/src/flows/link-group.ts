@@ -4,6 +4,7 @@ import type { Thing, World } from "../data/types";
 import { listed as commaList } from "../data/say";
 import { dropFrom, linkIn } from "../data/world";
 import type { Flow, FlowStep, Option, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* Taking a connection away, and the four true things about doing it.
  *
@@ -55,8 +56,8 @@ const meansFor = (world: World, thing: Thing): string[] => {
   const said = [
     "Your harnesses lose it the moment you press this. Nothing is checked first and nothing has to answer.",
     link?.signed
-      ? `Its pass, its list of actions, and the name and picture ${house} returned for it are deleted from this Mac.`
-      : "Its way in and its list of actions are deleted from this Mac.",
+      ? `Its pass, its list of actions, and the name and picture ${house} returned for it are deleted from ${THIS_MAC}.`
+      : `Its way in and its list of actions are deleted from ${THIS_MAC}.`,
   ];
   if (kin.length) {
     said.push(`${commaList(kin.map(serviceOf))} for ${link?.signed?.mail} keep working. Each holds its own pass.`);
@@ -69,7 +70,7 @@ const meansFor = (world: World, thing: Thing): string[] => {
 /** The part that is finished, and is finished the same way in every ending.
  *  It is said first and said whole, because a provider answering no is not a
  *  removal that failed: nothing here waited on the answer. */
-const LOCAL = "It is gone from this Mac. The pass, the permissions and the profile are deleted, and your harnesses lost it the moment you pressed remove.";
+const LOCAL = `It is gone from ${THIS_MAC}. The pass, the permissions and the profile are deleted, and your harnesses lost it the moment you pressed remove.`;
 
 const houseOf = (thing: Thing): string => thing.link?.signed?.house ?? serviceOf(thing);
 
@@ -78,9 +79,9 @@ const doneFor = (thing: Thing): string => {
   const house = houseOf(thing);
   switch (reachOf(thing)) {
     case "none":
-      return "Removed. The way in is deleted from this Mac. Nothing was signed in, so there is nothing to revoke.";
+      return `Removed. The way in is deleted from ${THIS_MAC}. Nothing was signed in, so there is nothing to revoke.`;
     case "one":
-      return "Removed from this Mac.";
+      return `Removed from ${THIS_MAC}.`;
     default:
       return `Removed here. The pass at ${house} was left alone on purpose, because Connect could not drop it without reaching connections you did not name. Its own connected apps page is where that pass can go.`;
   }
@@ -255,7 +256,7 @@ export const dropGroupFlow = (head: string, rows: Thing[]): Flow => ({
     },
     takeStep(
       "Removing",
-      "Removed from this Mac.",
+      `Removed from ${THIS_MAC}.`,
       rows.some((t) => reachOf(t) === "one"),
       "Next",
     ),
@@ -281,7 +282,7 @@ export const dropGroupFlow = (head: string, rows: Thing[]): Flow => ({
         const owed = asked.filter((t) => revokeOf(t) !== "confirmed");
         return [
           going.length > 1
-            ? "They are gone from this Mac. Their passes, permissions and profiles are deleted, and your harnesses lost them the moment you pressed remove."
+            ? `They are gone from ${THIS_MAC}. Their passes, permissions and profiles are deleted, and your harnesses lost them the moment you pressed remove.`
             : LOCAL,
           ...asked.map((t) => {
             const house = houseOf(t);

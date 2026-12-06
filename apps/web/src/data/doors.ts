@@ -1,4 +1,5 @@
 import type { Service } from "./catalogue";
+import { THIS_MAC } from "./platform";
 
 /** The three doors. Which protocol carries the words is the agent's business;
  *  which door you walk through is yours, and it is the only half anyone is
@@ -60,7 +61,7 @@ export const signsIn = (w: Placeish, way: Way): boolean => !way.own && (way.sign
 export const doorOf = (w: Placeish, way: Way): Door => (way.own ? "own" : signsIn(w, way) ? "sign" : "key");
 
 export const doorWord = (w: Placeish, door: Door): string =>
-  door === "own" ? `Run ${w.name} on this Mac`
+  door === "own" ? `Run ${w.name} on ${THIS_MAC}`
     : door === "sign" ? `Sign in with ${w.name}`
       : `Paste a key from ${w.name}`;
 
@@ -70,7 +71,7 @@ export const doorNote = (w: Placeish, door: Door): string =>
       : `You make the key in ${w.name}, then paste it here`;
 
 export const doorShort = (door: Door): string =>
-  door === "own" ? "Runs on this Mac" : door === "sign" ? "Sign in" : "Paste a key";
+  door === "own" ? `Runs on ${THIS_MAC}` : door === "sign" ? "Sign in" : "Paste a key";
 
 /* The ways a service speaks, folded to the doors they open. Gmail speaks two
    ways and both of them are the same Google sign in, so Gmail is never asked a

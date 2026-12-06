@@ -14,6 +14,7 @@ import { addTo, findThing, marksOf } from "../data/world";
 import { enableEnd } from "./enable-skill";
 import { listed } from "../data/say";
 import type { Flow, FlowStep, Option, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* ==================== installing a package ================================
 
@@ -66,7 +67,7 @@ const inspectStep = (world: World, f: PackFacts): FlowStep => ({
     `Skills: ${listed(f.skills)}. These are writing, and they go to the harnesses you choose.`,
     f.needs.length
       ? `Connections: ${listed(f.needs)}. It reads the accounts you already have, and it cannot connect any of them itself.`
-      : "Connections: none. It reaches nothing outside this Mac.",
+      : `Connections: none. It reaches nothing outside ${THIS_MAC}.`,
     `Tools: ${listed(f.tools)}.`,
     `Harnesses: written for ${listed(f.agents)}. Nothing else is offered it.`,
     `Authority: ${LIMIT_WORD[f.limit].toLowerCase()} by default${f.asks.length
@@ -174,7 +175,7 @@ const approveStep = (world: World, f: PackFacts): FlowStep => ({
         ? `Accounts read: ${f.needs.map((s) => (plan.uses[s]
           ? `${s} · ${accountOf(marksOf(world, "connections").find((c) => c.name === plan.uses[s]) as Thing)}`
           : `${s}, not connected yet`)).join("; ")}.`
-        : "It reads no account on this Mac.",
+        : `It reads no account on ${THIS_MAC}.`,
       f.asks.length
         ? `Always asks you first: ${listed(f.asks)}.`
         : "Nothing it does writes, sends or deletes on its own.",
@@ -232,7 +233,7 @@ const installSteps = (world: World, f: PackFacts): FlowStep[] => [
       const stopped = parts.filter((p) => p.end === "stopped");
       return stopped.length
         ? [
-          `Nothing half written. The ${stopped.length} parts that never started are not on this Mac at all.`,
+          `Nothing half written. The ${stopped.length} parts that never started are not on ${THIS_MAC} at all.`,
           `Recover is on the ${f.name} page. It starts again at ${stopped[0]?.what}, and it does not repeat what already landed.`,
         ]
         : ["Its work shows under the harnesses, skills and connections it enabled. A package keeps no history of its own."];
@@ -268,7 +269,7 @@ const sourceSteps = (world: World, said: string): FlowStep[] => {
   if (findThing(world, "packages", read.pack.name)) {
     return [refuseStep({
       said: "Something of that name is already installed",
-      why: `${read.pack.name} is already on this Mac. Installing it twice would leave two rows nothing afterwards could tell apart.`,
+      why: `${read.pack.name} is already on ${THIS_MAC}. Installing it twice would leave two rows nothing afterwards could tell apart.`,
       tech: `Target collision: packages/${read.pack.name.toLowerCase().replace(/\s+/g, "-")}`,
     })];
   }
@@ -291,7 +292,7 @@ const linkStep = (world: World): FlowStep => ({
    has read. */
 const fileStep = (world: World): FlowStep => ({
   id: "file", kind: "pick",
-  title: "Choose a bundle on this Mac",
+  title: `Choose a bundle on ${THIS_MAC}`,
   options: [
     { name: "~/Downloads/research-desk-2.0.tgz", icon: "packages", note: "Archive · 1.2 MB · yesterday" },
     { name: "~/Downloads/desk-widget.zip", icon: "packages", note: "Archive · 340 KB · last week" },
@@ -325,7 +326,7 @@ export const installPackageFlow = (world: World, only?: string): Flow => {
          ways in stand under the list rather than behind another button. */
       tail: [
         { name: "Add from a link", icon: "connections", note: "A repository, a package address or a bundle" },
-        { name: "Choose a file", icon: "connections", note: "An archive already on this Mac" },
+        { name: "Choose a file", icon: "connections", note: `An archive already on ${THIS_MAC}` },
       ],
       then: (picked: Option) => {
         if (picked.name === "Add from a link") return [linkStep(world)];
