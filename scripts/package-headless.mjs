@@ -84,10 +84,12 @@ if (target !== "darwin-arm64" && !windows) copyFileSync(daemon, join(artifacts, 
 // connectd-runner holds the code runner on Linux and Windows and ends it with the daemon on a Mac
 // (apps/daemon/runner/connectd-runner.rs). Linux and Windows build it with their own rustc, so they
 // build on their own system; on Linux the C library is linked in, so one build runs on any glibc, the
-// Docker image's older one too. A Mac builds either Mac target.
+// Docker image's older one too. It is not position independent, so it has no dynamic section: the
+// AppImage build (linuxdeploy) skips such a file, where it moves a static-pie one's and breaks it.
+// A Mac builds either Mac target.
 if (!host && !darwin) fail(`build ${target} on ${target}: its code runner guard is built with that system's rustc`);
 const helper = join(stage, windows ? "connectd-runner.exe" : "connectd-runner");
-const flags = darwin ? ["--target", target === "darwin-x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"] : windows ? [] : ["-C", "target-feature=+crt-static"];
+const flags = darwin ? ["--target", target === "darwin-x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"] : windows ? [] : ["-C", "target-feature=+crt-static", "-C", "relocation-model=static"];
 execFileSync("rustc", ["--edition", "2021", "-O", ...flags, join(root, "apps/daemon/runner/connectd-runner.rs"), "-o", helper], { stdio: "inherit" });
 if (windows) rmSync(join(stage, "connectd-runner.pdb"), { force: true });
 if (target.startsWith("linux")) copyFileSync(helper, join(artifacts, `connectd-runner-${target}`));
