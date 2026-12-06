@@ -94,6 +94,8 @@ jobs:
           if ($got -ne $want) { exit 1 }
           node scripts/package-headless.mjs --target win32-x64 --node-archive $zip
       - name: Live smoke from the zip
+        env:
+          SMOKE_LAN: "1"
         run: |
           $zip = Get-ChildItem artifacts/headless/*.zip | Select-Object -First 1
           $unpacked = Join-Path $env:RUNNER_TEMP unpacked
