@@ -387,7 +387,7 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       } else {
         // The old switch: off makes every teammate read only, on gives teammates the agent's usual level.
         const work = "allowProposals" in change ? change.allowProposals ? defaultLevels(change.agentKey, true).teammates.work : "read" : undefined;
-        const next = "allowProposals" in change ? { ...current, teammates: { ...current.teammates, work: work! }, ...(change.allowProposals ? { teammatesChosen: true } : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" as const }])) }) }
+        const next = "allowProposals" in change ? { ...current, teammates: { ...current.teammates, work: work! }, ...(change.allowProposals ? { teammatesChosen: true as const } : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" as const }])) }) }
           : changeLevels(current, worksOf(change.agentKey, change.audience === "own"), nameOf(change.agentKey), change.audience, "remove" in change ? null : { work: change.work, finish: change.finish }, "confirmed" in change && change.confirmed === true, (id) => teammates().find((item) => item.accountId === id)?.name);
         if (typeof next === "string") return next;
         const chosen = "audience" in change && change.audience === "teammates";
