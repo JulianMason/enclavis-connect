@@ -12,26 +12,22 @@ import { connectEnvironment, defaultDataDirectory } from "../lifecycle/connect-e
  * The daemon is the only reader and the only writer. Desktop, the CLI, agents,
  * prompts and logs never receive upstream credential material.
  *
- * The secret never appears in an argument vector. `security` prompts twice for
- * the value when `-w` is its final operand, and insists on a terminal rather
- * than accepting a pipe. The macOS-bundled `expect` utility supplies that
- * private pseudo-terminal; its own source and command line contain only the
- * prompt protocol, never the secret.
+ * The secret never appears in an argument vector. A write is one
+ * `add-generic-password` line read by `security -i` from its standard input,
+ * with the value hex encoded by `-X`.
  *
- * No `security` command runs unless the default keychain exists and is
- * unlocked, so none of them can raise a system dialog; see keychain-state.ts.
+ * No `security` command runs unless the keychain exists and is unlocked, so
+ * none of them can raise a system dialog; see keychain-state.ts.
  */
 const securityExecutable = "/usr/bin/security";
-const expectExecutable = "/usr/bin/expect";
 // Only the owner's real data directory uses the installed app's service. Any other data directory
 // (a test or scratch daemon) gets its own service unless one is named, so it never writes there.
 const dataDirectory = resolve(connectEnvironment.dataDirectory() ?? defaultDataDirectory());
 const serviceName = process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim()
   || (dataDirectory === resolve(userInfo().homedir, "Library", "Application Support", "Enclavis Connect") ? "com.enclavis.connect" : `com.enclavis.connect.data-${createHash("sha256").update(dataDirectory).digest("hex").slice(0, 16)}`);
 const commandTimeoutMs = 10_000;
-// `security -w`'s interactive reader silently keeps only its first 128 bytes.
-// Leave deliberate headroom below that limit: this is an OS-command transport
-// limit, not a limit on the credential material Connect can safely custody.
+// Material is kept in chunks of at most this many bytes. The format dates from
+// the `security -w` prompt, which kept only 128 bytes; items stored then still read.
 const securityPromptChunkBytes = 96;
 const maximumCredentialChunks = 128;
 const chunkManifestPrefix = "enclavis-keychain-chunks-v1";
@@ -80,56 +76,31 @@ const settleCommand = (error: ExecFileException | null, stdout: string, stderr: 
   resolve({ code: error === null ? 0 : isExitStatus(error.code) ? error.code : 1, stdout, stderr });
 };
 
-const passwordPromptProgram = [
-  "log_user 0",
-  "set timeout 10",
-  "set secret [read stdin]",
-  "spawn /usr/bin/security add-generic-password -a $env(ENCLAVIS_CONNECT_KEYCHAIN_ACCOUNT) -s $env(ENCLAVIS_CONNECT_KEYCHAIN_SERVICE) -U -w",
-  "expect \"password data for new item:\"",
-  "send -- \"$secret\\r\"",
-  "expect \"retype password for new item:\"",
-  "send -- \"$secret\\r\"",
-  "expect eof",
-  "set outcome [wait]",
-  "exit [lindex $outcome 3]",
-].join("\n");
-
-const runSecurity = async (args: readonly string[], maxBuffer = 1024 * 1024, timeout = commandTimeoutMs): Promise<CommandOutcome> => {
-  await requireUsableKeychain();
-  return new Promise((resolve, reject) => {
-    const child = execFile(securityExecutable, [...args], { timeout, maxBuffer, encoding: "utf8" }, (error, stdout, stderr) => {
-      settleCommand(error, stdout, stderr, resolve, reject);
-    });
-    child.stdin?.end();
+const spawnSecurity = (args: readonly string[], input?: string, maxBuffer = 1024 * 1024, timeout = commandTimeoutMs): Promise<CommandOutcome> => new Promise((resolve, reject) => {
+  const child = execFile(securityExecutable, [...args], { timeout, maxBuffer, encoding: "utf8" }, (error, stdout, stderr) => {
+    settleCommand(error, stdout, stderr, resolve, reject);
   });
+  child.stdin?.on("error", () => undefined);
+  child.stdin?.end(input);
+});
+
+/** Runs one `security` command, naming the keychain file last when one is given. */
+const runSecurity = async (args: readonly string[], keychain?: string, maxBuffer?: number, timeout?: number): Promise<CommandOutcome> => {
+  await requireUsableKeychain(keychain);
+  return spawnSecurity(keychain === undefined ? args : [...args, keychain], undefined, maxBuffer, timeout);
 };
 
-/**
- * `security` deliberately refuses a pipe for `-w`: it reads the password from
- * a terminal and asks for the same value twice. A pseudo-terminal lets us keep
- * the password off argv while preserving the OS command's normal verification.
- */
-const writeSecurityPassword = async (locator: CredentialLocator, secret: string): Promise<CommandOutcome> => {
-  await requireUsableKeychain();
-  return new Promise((resolve, reject) => {
-    const child = execFile(expectExecutable, ["-c", passwordPromptProgram], {
-      timeout: commandTimeoutMs,
-      maxBuffer: 1024 * 1024,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        ENCLAVIS_CONNECT_KEYCHAIN_ACCOUNT: locator.account,
-        ENCLAVIS_CONNECT_KEYCHAIN_SERVICE: serviceName,
-      },
-    }, (error, stdout, stderr) => {
-      settleCommand(error, stdout, stderr, resolve, reject);
-    });
-    const input = child.stdin;
-    if (input !== null) {
-      input.on("error", () => undefined);
-      input.end(secret);
-    }
-  });
+/** One word of a `security -i` line. Its parser reads quotes and backslashes, so neither may appear. */
+const interactiveWord = (value: string): string => {
+  if (/["\\\r\n]/.test(value)) throw new Error("the macOS credential store cannot name this value on its command line");
+  return `"${value}"`;
+};
+
+const writeSecurityPassword = async (locator: CredentialLocator, secret: string, keychain?: string): Promise<CommandOutcome> => {
+  const words = ["add-generic-password", "-a", interactiveWord(locator.account), "-s", interactiveWord(serviceName), "-U", "-X", Buffer.from(secret, "utf8").toString("hex")];
+  if (keychain !== undefined) words.push(interactiveWord(keychain));
+  await requireUsableKeychain(keychain);
+  return spawnSecurity(["-i"], `${words.join(" ")}\n`);
 };
 
 /**
@@ -187,27 +158,33 @@ const splitForSecurityPrompt = (secret: string): readonly string[] => {
  * program's. It reads item attributes only, so it never asks for keychain
  * access and never sees a value.
  */
-export const itemPresent = async (service: string, account: string): Promise<boolean> => {
-  const outcome = await runSecurity(["find-generic-password", "-a", account, "-s", service]);
+export const itemPresent = async (service: string, account: string, keychain?: string): Promise<boolean> => {
+  const outcome = await runSecurity(["find-generic-password", "-a", account, "-s", service], keychain);
   if (outcome.code === 0) return true;
   if (outcome.code === 44) return false;
   throw new Error("the macOS credential store could not say whether the credential is stored");
 };
 
-export const createOsCredentialStore = (): CredentialStore => {
+/**
+ * The keychain store. Connect itself names no keychain and uses the default
+ * one. Only a test names a keychain file of its own, so it never writes to the
+ * login keychain.
+ */
+export const createOsCredentialStore = (options: { readonly keychain?: string } = {}): CredentialStore => {
+  const { keychain } = options;
   const writeOne = async (locator: CredentialLocator, secret: string): Promise<void> => {
-    const written = await writeSecurityPassword(locator, secret);
+    const written = await writeSecurityPassword(locator, secret, keychain);
     if (written.code !== 0) throw new Error("the macOS credential store refused to store the credential");
-    const stored = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"]);
+    const stored = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"], keychain);
     if (stored.code === 0 && storedValue(stored.stdout) === secret) return;
-    const removed = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName]);
+    const removed = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName], keychain);
     if (removed.code !== 0 && removed.code !== 44) throw new Error("the macOS credential store did not retain the credential and refused to remove the unusable item");
     throw new Error("the macOS credential store did not retain the credential");
   };
   // A read the keychain cannot answer without a dialog reads as nothing stored,
   // exactly as a refused read always has; the store status says why.
   const readOne = async (locator: CredentialLocator): Promise<string | undefined> => {
-    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"]).catch((error: unknown) => {
+    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"], keychain).catch((error: unknown) => {
       if (error instanceof KeychainUnavailableError) return undefined;
       throw error;
     });
@@ -215,7 +192,7 @@ export const createOsCredentialStore = (): CredentialStore => {
     return storedValue(outcome.stdout);
   };
   const removeOne = async (locator: CredentialLocator): Promise<void> => {
-    const outcome = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName]);
+    const outcome = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName], keychain);
     if (outcome.code !== 0 && outcome.code !== 44) throw new Error("the macOS credential store refused to remove the credential");
   };
   const removeChunks = async (locator: CredentialLocator, manifest: ChunkManifest): Promise<void> => {
@@ -267,7 +244,7 @@ export const createOsCredentialStore = (): CredentialStore => {
       return secret;
     }
   },
-  present: async (locator) => itemPresent(serviceName, locator.account),
+  present: async (locator) => itemPresent(serviceName, locator.account, keychain),
   remove: async (locator) => {
     const stored = await readOne(locator);
     const manifest = stored === undefined ? undefined : decodeManifest(stored);
@@ -287,7 +264,7 @@ const quotedAttribute = (record: string, name: string): string | undefined =>
  * attributes only, so it never asks for keychain access and never sees a value.
  */
 export const listCredentialAccounts = async (): Promise<readonly string[]> => {
-  const outcome = await runSecurity(["dump-keychain"], 256 * 1024 * 1024, 60_000);
+  const outcome = await runSecurity(["dump-keychain"], undefined, 256 * 1024 * 1024, 60_000);
   if (outcome.code !== 0) throw new Error("the macOS credential store could not list its items");
   const accounts: string[] = [];
   for (const record of outcome.stdout.split(/^keychain: /m)) {

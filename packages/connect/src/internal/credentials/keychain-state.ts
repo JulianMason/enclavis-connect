@@ -13,10 +13,11 @@ import { execFile } from "node:child_process";
  */
 export type KeychainState = "ready" | "missing" | "locked" | "unchecked";
 
-const program = [
+/* A named keychain file comes in through the environment, so its path is never read as code. */
+const program = (named: boolean): string => [
   "ObjC.import(\"Security\");",
   "$.SecKeychainSetUserInteractionAllowed(false);",
-  "var keychain = Ref(); var error = $.SecKeychainCopyDefault(keychain); var status = Ref();",
+  `var keychain = Ref(); var error = ${named ? "$.SecKeychainOpen($.NSProcessInfo.processInfo.environment.objectForKey(\"ENCLAVIS_CONNECT_KEYCHAIN_FILE\").js, keychain)" : "$.SecKeychainCopyDefault(keychain)"}; var status = Ref();`,
   "error !== 0 ? \"error \" + error : ((error = $.SecKeychainGetStatus(keychain[0], status)) !== 0 ? \"error \" + error : \"status \" + status[0]);",
 ].join(" ");
 // errSecNoDefaultKeychain, and errSecNoSuchKeychain for a default whose file is gone.
@@ -36,9 +37,10 @@ const stateOf = (said: string): KeychainState => {
   return error !== null && missingErrors.has(error[1]) ? "missing" : "unchecked";
 };
 
-/** One check of the default keychain, started now and shared with nobody. With no Mac keychain there is no dialog to raise. */
-const probe = (): Promise<KeychainState> => process.platform !== "darwin" ? Promise.resolve("ready") : new Promise<KeychainState>((resolve) => {
-  execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", program], { timeout: 10_000, encoding: "utf8" }, (_error, stdout) => resolve(stateOf(String(stdout ?? "").trim())));
+/** One check of the default keychain, or of the named keychain file, started now and shared with nobody. With no Mac keychain there is no dialog to raise. */
+const probe = (keychain?: string): Promise<KeychainState> => process.platform !== "darwin" ? Promise.resolve("ready") : new Promise<KeychainState>((resolve) => {
+  const env = keychain === undefined ? process.env : { ...process.env, ENCLAVIS_CONNECT_KEYCHAIN_FILE: keychain };
+  execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", program(keychain !== undefined)], { timeout: 10_000, encoding: "utf8", env }, (_error, stdout) => resolve(stateOf(String(stdout ?? "").trim())));
 });
 
 /** Checks the default keychain for the status line. Status checks already under way are shared. */
@@ -70,8 +72,8 @@ export class KeychainUnavailableError extends Error {
  * without running one. Called before every command, each time with its own
  * check: no earlier answer, and no status line check, stands in for it.
  */
-export const requireUsableKeychain = async (): Promise<void> => {
+export const requireUsableKeychain = async (keychain?: string): Promise<void> => {
   // Remaining race: a lock that lands between this check and the spawn that follows it.
-  const state = await probe();
+  const state = await probe(keychain);
   if (state !== "ready") throw new KeychainUnavailableError(state);
 };

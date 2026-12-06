@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { composeProductionHost, type ProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
@@ -19,6 +19,9 @@ import type { ConnectionPlanV1 } from "../../packages/connect/src/contracts/type
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import { openControlPipe } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 
+// The store module fixes its keychain service when it loads, before a test names its data directory.
+// A test service keeps every host composed here off the items of the installed app.
+vi.hoisted(() => { process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE = "com.enclavis.connect.conformance"; });
 // Every host composed here launches each agent binary its discovery finds.
 // Searching only the system folders keeps this machine's agents out of it.
 process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH = "/usr/bin:/bin";
@@ -338,41 +341,45 @@ describe("a model connection survives a daemon restart", () => {
 });
 
 /*
- * The adapter writes to the default keychain. Its `security -w` prompt must end the command line,
- * so no keychain file can be named there. So the test runs only where ENCLAVIS_CONNECT_TEST_KEYCHAIN
- * names a scratch keychain that is the default now. It never writes to the login keychain.
+ * The adapter runs against a keychain file this test makes and deletes, never the login keychain.
+ * The test leaves the user's keychain search list as it found it.
  */
-const scratchKeychainIsDefault = (): boolean => {
-  const named = process.env.ENCLAVIS_CONNECT_TEST_KEYCHAIN;
-  if (process.platform !== "darwin" || named === undefined || basename(named).startsWith("login.keychain")) return false;
-  const current = execFileSync("/usr/bin/security", ["default-keychain"], { encoding: "utf8" }).trim().replace(/^"|"$/g, "");
-  return current === resolve(named);
-};
+const security = (...args: string[]): string => execFileSync("/usr/bin/security", args, { encoding: "utf8" });
 
 describe("the macOS credential adapter", () => {
-  it.skipIf(!scratchKeychainIsDefault())("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux and Windows keep secrets in the sealed file)", async () => {
-    const store = createOsCredentialStore();
+  it.skipIf(process.platform !== "darwin")("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux and Windows keep secrets in the sealed file)", async () => {
+    const searchList = security("list-keychains", "-d", "user");
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-keychain-"));
+    const keychain = join(directory, "conformance.keychain-db");
+    const password = randomBytes(16).toString("hex");
+    const store = createOsCredentialStore({ keychain });
     const locator = credentialLocator(`conformance-${process.pid}`, "api_key", 1);
     try {
+      security("create-keychain", "-p", password, keychain);
+      security("unlock-keychain", "-p", password, keychain);
+      security("set-keychain-settings", keychain);
       await expect(store.read(locator)).resolves.toBeUndefined();
       await store.put(locator, "sk-conformance-value");
       await expect(store.read(locator)).resolves.toBe("sk-conformance-value");
+      // The default keychain never holds it.
+      await expect(createOsCredentialStore().read(locator)).resolves.toBeUndefined();
       await store.put(locator, "sk-conformance-rotated");
       await expect(store.read(locator)).resolves.toBe("sk-conformance-rotated");
-      // The macOS `security -w` prompt silently truncates after 128 bytes, so
-      // a provider token must round-trip through the bounded chunk format.
+      // A provider token longer than one chunk round-trips through the chunk format.
       const longCredential = `sk-${"a".repeat(192)}`;
       await store.put(locator, longCredential);
       await expect(store.read(locator)).resolves.toBe(longCredential);
       await expect(store.put(locator, "")).rejects.toThrow(/empty credential material/);
       await expect(store.put(locator, "line\nbreak")).rejects.toThrow(/line break/);
-    } finally {
       await store.remove(locator);
+      await expect(store.read(locator)).resolves.toBeUndefined();
+      // Removing what is already gone is the intended terminal state, so a repeated
+      // disconnect settles instead of failing.
+      await expect(store.remove(locator)).resolves.toBeUndefined();
+    } finally {
+      try { if (existsSync(keychain)) security("delete-keychain", keychain); } finally { rmSync(directory, { recursive: true, force: true }); }
     }
-    await expect(store.read(locator)).resolves.toBeUndefined();
-    // Removing what is already gone is the intended terminal state, so a repeated
-    // disconnect settles instead of failing.
-    await expect(store.remove(locator)).resolves.toBeUndefined();
+    expect(security("list-keychains", "-d", "user")).toBe(searchList);
   }, 20_000);
 });
 
