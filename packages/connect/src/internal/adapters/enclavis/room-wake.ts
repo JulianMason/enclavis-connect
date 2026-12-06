@@ -7,11 +7,11 @@ import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeStageV1, RoomWakeWorksV1
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { BackgroundClock } from "../../background-clock.js";
 import type { RemoteChannel } from "./remote-channel.js";
-import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
+import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, raisesLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
 import { commitMessage, decideProposal, finishCheckout, landChange, linkFolder, prepareCheckout, roomWakeProjectId, sweepCheckouts, undoLanding, type RoomWakeChangeV1, type RoomWakeCheckoutV1, type RoomWakeLinkV1, type RoomWakeProposalV1 } from "./room-wake-project.js";
 
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
-export interface RoomWakeOwner { snapshot(): EnclavisRoomWakeSnapshotV1; change(change: RoomWakeChangeV1): Promise<string | undefined>; close(): void }
+export interface RoomWakeOwner { snapshot(): EnclavisRoomWakeSnapshotV1; change(change: RoomWakeChangeV1, window: boolean): Promise<string | undefined>; close(): void }
 type WakeRecord = Omit<EnclavisRoomWakeV1, "status" | "requestedBy"> & { readonly wakeId: string; readonly agentKey: string; readonly requestedBy?: string; readonly requesterAccount?: string; readonly status: EnclavisRoomWakeV1["status"] | "skipped"; readonly process?: RoomWakeProcessV1; readonly checkout?: RoomWakeCheckoutV1 };
 type Outcome = Pick<RoomWakeOutcomeV1, "wakeId" | "decision" | "filesChanged"> & { readonly attempts: number; readonly queuedAt?: string };
 type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo: boolean; readonly work: RoomWakeWorkV1; readonly own: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly onStage: (stage: RoomWakeStageV1) => void; readonly signal: AbortSignal };
@@ -373,20 +373,23 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); return; }
     if (channel.snapshot().state === "ready" && channel.negotiated(roomWakeCapabilityV1)) await report();
   };
-  const applyChange = async (change: RoomWakeChangeV1): Promise<string | undefined> => {
+  // Turning wake on, raising a level and linking a folder give a harness more reach, so they take the Connect window.
+  // Pausing, lowering and unlinking stay open to every owner caller. A confirmation in the change is never the window.
+  const applyChange = async (change: RoomWakeChangeV1, window: boolean): Promise<string | undefined> => {
     if ("projects" in change) { await listProjects().catch(() => undefined); return undefined; }
     if ("agentKey" in change) {
       if (!agents.some((agent) => agent.agentKey === change.agentKey)) return "That harness is not on this Mac.";
       const current = levelsOf(change.agentKey);
-      if ("enabled" in change) state.enabled = { ...state.enabled, [change.agentKey]: change.enabled };
-      else if ("allowProposals" in change) {
-        // The old switch: off makes every teammate read only, on gives teammates the agent's usual level.
-        const work = change.allowProposals ? defaultLevels(change.agentKey, true).teammates.work : "read";
-        state.levels = { ...state.levels, [change.agentKey]: { ...current, teammates: { ...current.teammates, work }, ...(change.allowProposals ? {} : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" }])) }) } };
+      if ("enabled" in change) {
+        if (change.enabled && !enabled(change.agentKey) && !window) return "connect_window_required";
+        state.enabled = { ...state.enabled, [change.agentKey]: change.enabled };
       } else {
-        const known = (id: string): string | undefined => teammates().find((item) => item.accountId === id)?.name;
-        const next = changeLevels(current, worksOf(change.agentKey, change.audience === "own"), nameOf(change.agentKey), change.audience, "remove" in change ? null : { work: change.work, finish: change.finish }, "confirmed" in change && change.confirmed === true, known);
+        // The old switch: off makes every teammate read only, on gives teammates the agent's usual level.
+        const work = "allowProposals" in change ? change.allowProposals ? defaultLevels(change.agentKey, true).teammates.work : "read" : undefined;
+        const next = "allowProposals" in change ? { ...current, teammates: { ...current.teammates, work: work! }, ...(change.allowProposals ? {} : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" as const }])) }) }
+          : changeLevels(current, worksOf(change.agentKey, change.audience === "own"), nameOf(change.agentKey), change.audience, "remove" in change ? null : { work: change.work, finish: change.finish }, "confirmed" in change && change.confirmed === true, (id) => teammates().find((item) => item.accountId === id)?.name);
         if (typeof next === "string") return next;
+        if (raisesLevels(current, next) && !window) return "connect_window_required";
         state.levels = { ...state.levels, [change.agentKey]: next };
       }
     } else if ("seen" in change) {
@@ -401,6 +404,7 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       state.landings = state.landings.map((item) => item.landingId === landing.landingId ? { ...item, undone: undone.undone } : item);
       console.error(JSON.stringify({ event: "room_wake_landing_undone", landingId: landing.landingId, wakeId: landing.wakeId, undone: undone.undone }));
     } else if ("folder" in change) {
+      if (change.folder !== null && !window) return "connect_window_required";
       if (change.folder === null) { const { [change.projectId]: _removed, ...rest } = state.links; state.links = rest; }
       else {
         if (!projects.some((project) => project.projectId === change.projectId)) await listProjects().catch(() => undefined);

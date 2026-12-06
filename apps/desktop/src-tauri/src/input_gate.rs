@@ -35,6 +35,8 @@ pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
         Some("built_tools.trial" | "built_tools.run" | "built_tools.restore" | "built_tools.skill" | "built_tools.screen" | "trust.change") => true,
         // Brain's limit is a trust setting, and learning from past work sends old sessions to a model at a cost. Scan, pause, stop, forget and an agent's mode give nothing away.
         Some("memory.change") => matches!(envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str), Some("spend" | "backfill_start" | "backfill_resume")),
+        // Tools or an Always allow may give a harness more. Only clearing every tool gives nothing away; connectd checks the rest against what the harness has now.
+        Some("connections.tool_scope") => envelope.get("input").is_some_and(|input| input.get("scope").and_then(serde_json::Value::as_str) != Some("selected") || [input.get("names"), input.get("always")].iter().any(|list| list.and_then(serde_json::Value::as_array).is_some_and(|list| !list.is_empty()))),
         Some("schedules.change") => matches!(envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str), Some("create" | "make_live" | "edit" | "resume" | "run_now" | "new_secret")),
         _ => false,
     }

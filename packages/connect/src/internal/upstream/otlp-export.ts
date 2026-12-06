@@ -67,7 +67,7 @@ export const telemetryStatus = (): TelemetryStatusV1 => {
   return { schema: "TelemetryStatusV1", source: saved !== undefined ? "setting" : now !== undefined ? "environment" : "none", ...(now === undefined ? {} : { endpoint: now.endpoint }), headersSaved: saved !== undefined ? headersSaved : Object.keys(now?.headers ?? {}).length > 0 };
 };
 
-/** Saves or clears the window's address. Headers go to the keychain; leaving them out keeps the saved ones. */
+/** Saves or clears the window's address. Headers go to the keychain; leaving them out keeps the saved ones for the same site only. */
 export const setTelemetrySetting = async (value: TelemetrySettingV1 | undefined): Promise<TelemetryStatusV1> => {
   if (credentialStore === undefined) throw new Error("telemetry export has not started");
   if (value === undefined) {
@@ -83,6 +83,10 @@ export const setTelemetrySetting = async (value: TelemetrySettingV1 | undefined)
     if (headers !== undefined) {
       if (Object.keys(headers).length === 0) await credentialStore.remove(headersLocator); else await credentialStore.put(headersLocator, value.headers!.trim());
       savedHeaders = headers; headersSaved = Object.keys(headers).length > 0;
+    } else if (saved === undefined || new URL(saved).origin !== new URL(endpoint).origin) {
+      // Saved headers often carry a key for the old collector, so a new site never receives them unasked.
+      await credentialStore.remove(headersLocator);
+      savedHeaders = undefined; headersSaved = false;
     }
     saved = endpoint;
   }

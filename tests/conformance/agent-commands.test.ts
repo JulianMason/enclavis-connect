@@ -137,7 +137,11 @@ describe("the browser transport of the agent command boundary", () => {
   it("carries a command from the page and says where the owner answered", async () => {
     const { access, asked } = stub();
     const { browser, token } = await opened(access);
-    const prepared = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "attach", agentId: "claude-code" } }, 5_000);
+    // Attaching gives a harness power, so its yes takes the Connect window; the page is not the window.
+    const refused = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } }, 5_000);
+    expect(refused.status).toBe(403);
+    expect(JSON.parse(refused.body)).toStrictEqual({ error: "connect_window_required" });
+    const prepared = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "detach", agentId: "claude-code" } }, 5_000);
     expect(prepared.status).toBe(200);
     expect(JSON.parse(prepared.body)).toStrictEqual(plan);
     const answered = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } }, 5_000);
@@ -158,6 +162,8 @@ describe("the browser transport of the agent command boundary", () => {
     // the daemon is still working and can never say what happened.
     const { access } = stub({ delayMs: 7_000 });
     const { browser, token } = await opened(access);
+    // A detach, whose yes the page may give, waits the same way as an attach in the window.
+    expect((await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "detach", agentId: "claude-code" } }, 5_000)).status).toBe(200);
     const answered = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } }, 30_000);
     expect(answered.status).toBe(200);
     expect(JSON.parse(answered.body)).toStrictEqual(applied);
@@ -222,7 +228,7 @@ describe("the owner socket transport of the agent command boundary", () => {
     const broke = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "attach", agentId: "codex" } });
     expect(broke.status).toBe(500);
     expect(JSON.parse(broke.body).error).toBe("internal_error");
-    const applyBroke = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } });
+    const applyBroke = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "deny" } });
     expect(applyBroke.status).toBe(500);
     expect(JSON.parse(applyBroke.body).error).toBe("internal_error");
   });

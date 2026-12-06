@@ -88,6 +88,12 @@ export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLower
   return work !== stored.work && !works.includes(work) ? "unsupported_level" : { work, finish };
 };
 
+/** Whether anyone may do more after a change: a higher work or finish level, or a removed rule that sat below the teammates level. */
+export const raisesLevels = (before: RoomWakeAgentLevelsV1, after: RoomWakeAgentLevelsV1): boolean => {
+  const above = (next: Levels, was: Levels): boolean => workOrder.indexOf(next.work) > workOrder.indexOf(was.work) || finishes.indexOf(next.finish) > finishes.indexOf(was.finish);
+  return above(after.teammates, before.teammates) || above(after.own, before.own) || [...new Set([...Object.keys(before.rules), ...Object.keys(after.rules)])].some((id) => above(after.rules[id] ?? after.teammates, before.rules[id] ?? before.teammates));
+};
+
 /** Teammates may propose changes when any teammate level lets the agent change files. */
 export const allowsProposals = (levels: RoomWakeAgentLevelsV1): boolean => [levels.teammates, ...Object.values(levels.rules)].some((item) => item.work !== "read");
 

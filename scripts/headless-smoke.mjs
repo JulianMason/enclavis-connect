@@ -97,15 +97,15 @@ try {
     out(check.code === 0, "the owner pipe and its socket file refuse another Windows user", { code: check.code });
   }
 
-  // A tool source and a model, both loopback stand ins, added from the owner's command line.
-  const connected = await owner(["team", "connect", JSON.stringify({ protocol: "mcp", source: `http://127.0.0.1:${portOf(mcp)}/mcp`, label: "Notes", key: keys.tool })]);
+  // A tool source and a model, both loopback stand ins, added from the owner's command line. Each change that gives power takes --confirm.
+  const connected = await owner(["team", "connect", JSON.stringify({ protocol: "mcp", source: `http://127.0.0.1:${portOf(mcp)}/mcp`, label: "Notes", key: keys.tool }), "--confirm"]);
   out(connected.code === 0, "a tool source on a loopback stand in is added", { code: connected.code, err: connected.err.slice(0, 300) });
-  const added = await owner(["team", "add_model", JSON.stringify({ provider: "vllm", endpoint: `http://127.0.0.1:${portOf(model)}/v1`, label: "Stub", key: keys.model })]);
+  const added = await owner(["team", "add_model", JSON.stringify({ provider: "vllm", endpoint: `http://127.0.0.1:${portOf(model)}/v1`, label: "Stub", key: keys.model }), "--confirm"]);
   out(added.code === 0, "a model on a loopback stand in is added", { code: added.code, err: added.err.slice(0, 300) });
 
   // A stand in harness: Other MCP app, attached from the owner's command line, then one tool call with its pass.
   const plan = parse((await owner(["control", "agents.attach", "prepare", JSON.stringify({ kind: "attach", agentId: "external-mcp-client" })])).out);
-  const attached = parse((await owner(["control", "agents.attach", "commit", JSON.stringify({ planId: find(plan, "planId"), planDigest: find(plan, "planDigest"), decision: "approve" })])).out);
+  const attached = parse((await owner(["control", "agents.attach", "commit", JSON.stringify({ planId: find(plan, "planId"), planDigest: find(plan, "planDigest"), decision: "approve" }), "--confirm"])).out);
   const endpoint = find(attached, "endpoint"), pass = find(attached, "credential");
   out(typeof endpoint === "string" && typeof pass === "string", "a stand in harness is attached from the owner's command line", { status: find(attached, "status"), endpoint, reason: find(attached, "reason") });
   if (typeof endpoint === "string" && typeof pass === "string") {
@@ -133,7 +133,7 @@ try {
   let listening = false;
   for (let i = 0; i < 60 && !listening; i++) { listening = parse((await owner(["devices", "list"])).out)?.listening === true; if (!listening) await sleep(250); }
   out(set.code === 0 && listening, "the server listens on the loopback relay", { code: set.code, err: set.err.slice(0, 200) });
-  const invite = await owner(["team", "invite", JSON.stringify({ role: "member", name: "Adaeze" })]);
+  const invite = await owner(["team", "invite", JSON.stringify({ role: "member", name: "Adaeze" }), "--confirm"]);
   const code = parse(invite.out)?.code;
   const paired = await owner(["remote", "pair", "--relay", relayAt, "--code", String(code ?? ""), "--name", "Adaeze"], member);
   out(code !== undefined && paired.code === 0, "a member pairs from an invite code", { invite: invite.code, pair: paired.code, err: `${invite.err}${paired.err}`.slice(0, 300) });

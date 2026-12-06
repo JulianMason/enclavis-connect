@@ -18,7 +18,7 @@ import { runReachCommand } from "./reach-command.js";
 import { runProjectsCommand } from "./projects-command.js";
 import { runGovernanceCommand } from "./governance-command.js";
 import { runReportCommand } from "./report-command.js";
-import { runControlCommand, runSignInCommand, runSystemdService } from "./headless-command.js";
+import { runControlCommand, runSignInCommand, runSystemdService, said } from "./headless-command.js";
 import { runWindowsService } from "./windows-service.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 
@@ -120,19 +120,21 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
   } else if (command === "import") {
     // No arguments shows what the owner's agents use. --all or named items imports them.
     try {
-      const chosen = args.slice(1);
+      const chosen = args.slice(1).filter((word) => word !== "--confirm");
       const preview = await requestControl("agents.import_preview", "query", {}) as { items: Array<{ itemId: string; status: string }> };
       const itemIds = chosen.includes("--all") ? preview.items.filter((item) => item.status === "new").map((item) => item.itemId) : chosen;
-      const result = itemIds.length === 0 ? preview : await requestControl("agents.import", "commit", { itemIds });
+      const result = itemIds.length === 0 ? preview : await requestControl("agents.import", "commit", { itemIds }, undefined, undefined, args.includes("--confirm"));
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     } catch (error) {
-      console.error(error instanceof Error ? error.message : "connectd import failed");
+      console.error(said(error));
       process.exitCode = 1;
     }
   } else if (command === "room-wake") {
     // The Account screen's room wake controls: agent switches, Project folder links and waiting proposals.
-    const [verb = "status", first, second, third, fourth] = args.slice(1).filter((word) => word !== "--yes");
+    const [verb = "status", first, second, third, fourth] = args.slice(1).filter((word) => word !== "--yes" && word !== "--confirm");
     const confirmed = args.includes("--yes");
+    // --yes answers the risk question; only --confirm on a headless Connect stands in for its window.
+    const confirm = args.includes("--confirm");
     const resolve = (path: string): string => path.startsWith("/") ? path : `${process.cwd()}/${path}`;
     const change = verb === "on" || verb === "off" ? first && { agentKey: first, enabled: verb === "on" }
       : verb === "proposals" && first && (second === "on" || second === "off") ? { agentKey: first, allowProposals: second === "on" }
@@ -163,7 +165,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
         const picked = projectChange !== undefined && refreshed?.state === "ready" && refreshed.roomWake !== undefined ? pickProject(projectChange.projectId, refreshed.roomWake, projectChange.folder === null) : undefined;
         if (typeof picked === "string") throw new Error(picked);
         const sent = picked === undefined ? change : { ...projectChange!, projectId: picked.projectId };
-        const account = (sent ? await requestControl("enclavis.room_wake", "commit", sent) : refreshed ?? await requestControl("enclavis.account", "query", {})) as Account;
+        const account = (sent ? await requestControl("enclavis.room_wake", "commit", sent, undefined, undefined, confirm) : refreshed ?? await requestControl("enclavis.account", "query", {})) as Account;
         const wake = account.roomWake;
         if (wake === undefined) process.stdout.write("Room wake starts once Connect is signed in to Enclavis.\n");
         else if (verb === "levels") {
@@ -184,7 +186,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
       } catch (error) {
         const text = error instanceof Error ? error.message : "connectd room wake failed";
         const refused = /"message":"((?:[^"\\]|\\.)*)"/.exec(text);
-        console.error(refused ? JSON.parse(`"${refused[1]}"`) as string : text);
+        console.error(refused ? JSON.parse(`"${refused[1]}"`) as string : said(error));
         process.exitCode = 1;
       }
     }
@@ -218,10 +220,12 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     }
   } else if (command === "service") {
     // The port harnesses reach Connect at, which takes effect at the next restart, and the proxy outbound calls use.
-    const [verb, key, value] = args.slice(1);
+    const confirm = args.includes("--confirm");
+    const words = args.filter((word) => word !== "--confirm");
+    const [verb, key, value] = words.slice(1);
     const port = Number(value);
-    const connectionId = args[4] === "--connection" ? args[5] : undefined;
-    const proxyUsage = key === "proxy" && (verb === "get" ? args.length === 3 : verb === "set" && value !== undefined && (args.length === 4 || (args.length === 6 && connectionId !== undefined)));
+    const connectionId = words[4] === "--connection" ? words[5] : undefined;
+    const proxyUsage = key === "proxy" && (verb === "get" ? words.length === 3 : verb === "set" && value !== undefined && (words.length === 4 || (words.length === 6 && connectionId !== undefined)));
     if (!proxyUsage && (key !== "port" || !(verb === "get" || (verb === "set" && Number.isInteger(port) && port >= 1024 && port <= 65_535)))) {
       console.error("Usage: enclavis-connect service get port | service set port <number from 1024 to 65535> | service get proxy | service set proxy <http, https, socks5 or socks5h address | none> | service set proxy <address | direct | none> --connection <connection id>");
       process.exitCode = 2;
@@ -231,18 +235,18 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
           const plan = await requestControl("connections.edit", "prepare", { kind: "edit_connection", connectionId, proxy: value === "none" ? null : value }) as { status: string; planId: string; planDigest?: string; reason?: string; changeSummary?: { redactedChanges: readonly string[] } };
           if (plan.status !== "ready" || plan.planDigest === undefined) throw new Error(`Connect did not plan the change: ${plan.reason ?? plan.status}`);
           process.stdout.write(`${plan.changeSummary?.redactedChanges.join("\n") ?? ""}\n`);
-          const result = await requestControl("connections.edit", "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }) as { status: string; reason?: string; detail?: string };
+          const result = await requestControl("connections.edit", "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }, undefined, undefined, confirm) as { status: string; reason?: string; detail?: string };
           if (result.status !== "applied") throw new Error(`Connect did not save it: ${result.detail ?? result.reason ?? result.status}`);
           process.stdout.write("Saved.\n");
         } else if (key === "proxy") {
-          const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { setting: value === "none" ? null : { proxy: value } });
+          const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { setting: value === "none" ? null : { proxy: value } }, undefined, undefined, confirm);
           process.stdout.write(`${JSON.stringify(network, null, 2)}\n`);
         } else {
-          const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { port }) as { readonly harnessPort?: number };
+          const network = await requestControl("product.network", verb === "get" ? "query" : "commit", verb === "get" ? {} : { port }, undefined, undefined, confirm) as { readonly harnessPort?: number };
           process.stdout.write(verb === "get" ? `${network.harnessPort ?? "Connect picks a free port at its next start."}\n` : `Harnesses reach Connect at port ${network.harnessPort} after you restart Connect. Then repair each attached harness.\n`);
         }
       } catch (error) {
-        console.error(error instanceof Error ? error.message : "connectd service failed");
+        console.error(said(error));
         process.exitCode = 1;
       }
     }

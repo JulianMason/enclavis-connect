@@ -31,6 +31,22 @@ export const setToolScope = (db: DatabaseSync, agentId: string, connectionId: st
     .run(agentId, connectionId, kind, JSON.stringify(kind === "selected" ? [...new Set(names)] : []), at);
 };
 
+/**
+ * Whether this scope gives the harness more than it has now: more tools, the tools that read where it
+ * had chosen ones, or access back that ended. A pair Connect has not seen yet has every tool.
+ * ponytail: `read` from `selected` counts as more, since which tools read can change.
+ */
+export const toolScopeWidens = (db: DatabaseSync, agentId: string, connectionId: string, kind: ToolScopeKind, names: readonly string[], now = Date.now()): boolean => {
+  const raw = db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes WHERE agent_id = ? AND connection_id = ?").get(agentId, connectionId) as Raw | undefined;
+  if (raw === undefined) return false;
+  const current = shown(db, raw, now);
+  if (current.ended) return true;
+  if (current.kind === "all") return false;
+  if (kind === "all") return true;
+  if (kind === "read") return current.kind !== "read";
+  return current.kind === "read" || names.some((name) => !current.names.includes(name));
+};
+
 /* A pair Connect has not seen yet gets every tool, and its clock starts when the later of the harness and the connection arrived. */
 const scopeOf = (db: DatabaseSync, agentId: string, connectionId: string, now: number): ToolScopeV1 => {
   const at = new Date(now).toISOString();

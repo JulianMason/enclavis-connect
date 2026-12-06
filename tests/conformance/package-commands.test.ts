@@ -47,6 +47,9 @@ describe("the public local Package control boundary", () => {
       request.on("error", reject); request.end(raw);
     });
     expect(await call("/v1/control/action", { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: plan.command })).toEqual({ status: 200, body: `${JSON.stringify(plan)}\n` });
+    // An install gives power, so a plain socket caller is sent to the Connect window. Turning a Package off is not.
+    expect(await call("/v1/control/action", { schema: "connect.control.v1", actionId: "packages.install", operation: "commit", input: { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" } })).toMatchObject({ status: 403 });
+    expect(await call("/v1/control/action", { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: { kind: "disable", packageId: "skill.example", revision: 1 } })).toMatchObject({ status: 200 });
     expect(await call("/v1/control/action", { schema: "connect.control.v1", actionId: "packages.install", operation: "commit", input: { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" } })).toEqual({ status: 200, body: `${JSON.stringify(result)}\n` });
   });
 
