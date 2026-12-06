@@ -4,10 +4,10 @@ import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
 import { keychainSaid } from "../product-control/keychain";
 import type { LifecyclePhaseV1 } from "../product-control/types";
-import { refused } from "../product-control/plain";
+import { ON_HOST_ONLY, refused } from "../product-control/plain";
 import { settledRepairs } from "../product-control/repair-said";
 import { useProductChanges } from "../product-control/useProductChanges";
-import { Ceremony, ControlTransportFailure, createControlTransport, mayHaveRun, onAnsweredAgain, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
+import { Ceremony, ControlTransportFailure, createControlTransport, mayHaveRun, onAnsweredAgain, onLan, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import type { ProviderLimitV1, UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
@@ -294,7 +294,8 @@ export function App() {
     anchor.click();
     URL.revokeObjectURL(url);
   }, [status]);
-  useEffect(() => { if (!SCENARIOS) { void refresh(); void refreshPackageSources(); } }, [refresh, refreshPackageSources]);
+  /* A device on the local network may not read the package lists, and the first status read is where it learns it came in that way. */
+  useEffect(() => { if (!SCENARIOS) void refresh().then(() => onLan() ? setPackageSourceFailure(ON_HOST_ONLY) : refreshPackageSources()); }, [refresh, refreshPackageSources]);
   /* A change that got no answer may have run, so the window reads everything again as soon as Connect answers. */
   useEffect(() => SCENARIOS ? undefined : onAnsweredAgain(refresh), [refresh]);
   useEffect(() => {
@@ -421,6 +422,8 @@ export function App() {
   /* While the service does not answer, the window says why. What it showed before stays as it
      was, hidden, and comes back in place once a read works again. */
   const outage = !SCENARIOS && (projection === null || failure !== null);
+  /* Permissions and Brain are for the computer that runs Connect only, so a device on the local network does not read them. */
+  const lan = onLan();
   useEffect(() => { document.body.toggleAttribute("data-outage", outage); }, [outage]);
   return (<>
     {outage ? (
@@ -434,7 +437,7 @@ export function App() {
     {SCENARIOS || projection ? <HoldProvider value={holds}>
     <div className="shell" style={outage ? { display: "none" } : undefined}>
       <div className={`stage app-stage${still ? " still" : ""}`}>
-        <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onPlanLimits={SCENARIOS ? undefined : planLimits} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onUsageShare={SCENARIOS ? undefined : transport.shareUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} memory={SCENARIOS ? undefined : memory} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
+        <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onPlanLimits={SCENARIOS ? undefined : planLimits} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onUsageShare={SCENARIOS ? undefined : transport.shareUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS || lan ? undefined : trust} memory={SCENARIOS || lan ? undefined : memory} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
         {signIn ? (
           <Confirm key={signIn.requestId} title="Sign in request" say={`${signIn.name} asks to use your tools.${signIn.uses.length ? "" : " It can use no tools yet."}`} act="Allow" keep="Deny" onConfirm={() => answerSignIn(signIn, true)} onKeep={() => void answerSignIn(signIn, false)} onClose={() => setHiddenSignIns((hidden) => [...hidden, signIn.requestId])}>
             {signIn.uses.length ? <div className="list sign-in-uses">{signIn.uses.map((use) => <div key={use.label} className="set"><span>{use.label}</span><small>{use.access}</small></div>)}</div> : null}

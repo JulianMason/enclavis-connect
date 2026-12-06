@@ -119,6 +119,8 @@ export const rolledBack = (reason: string | undefined, stop: { readonly model?: 
   return plain(reason);
 };
 
+/** What a device on the local network sees in place of something only the computer that runs Connect may read. That computer may be a Mac, Windows or Linux, and the device names none of them. */
+export const ON_HOST_ONLY = "Open Connect on the computer that runs it to see this.";
 /** Only the Connect app can do this, never this page. `why` says what and why; this adds the fix. */
 export const inApp = (why: string): string => `${why} Open the Connect app on ${THIS_MAC} and do it there.`;
 

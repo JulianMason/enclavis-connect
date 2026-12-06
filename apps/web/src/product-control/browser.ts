@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import type { BrowserStatusV1 } from "../../../../packages/connect/src/contracts/browser-setup";
 import type { Field, Thing, World } from "../data/types";
-import { createControlTransport } from "./transport";
+import { createControlTransport, onLan } from "./transport";
 
 /* Where the Browser connection stands, read once for the whole page: the
    setup row and the Connected row are one Browser, so they read one answer. */
@@ -43,7 +43,8 @@ const subscribe = (tell: () => void) => {
 };
 const quiet = () => () => {};
 
-export const useBrowser = (on = true): BrowserStatusV1 | null => useSyncExternalStore(on ? subscribe : quiet, () => (on ? held : null));
+/* A device on the local network may not read the Browser connection, so it does not ask. */
+export const useBrowser = (on = true): BrowserStatusV1 | null => { const asks = on && !onLan(); return useSyncExternalStore(asks ? subscribe : quiet, () => (asks ? held : null)); };
 
 /* Until the extension is paired Browser is a setup step, not a connection, so
    it is neither listed nor counted. Once paired it is one row like the others:

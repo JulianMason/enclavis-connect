@@ -4,6 +4,7 @@ import type { CommandLineV1 } from "../../../../packages/connect/src/contracts/b
 import { clock, dayName } from "../data/say";
 import type { Health } from "../data/types";
 import { useHolds, type LanStatus } from "../product-control/Holds";
+import { onLan } from "../product-control/transport";
 import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
 import { Confirm } from "./AccountSheets";
@@ -273,7 +274,7 @@ export function Settings({ actions, health, onAction }: {
         <div className="list">
           <div className="set" data-find="set-diagnostics">{ICONS.doctor}<span>Health checks and the support file</span>{button(diagnostics, "Open diagnostics")}</div>
           <Telemetry />
-          <Feedback />
+          {onLan() ? null : <Feedback />}
         </div>
       </section>
     </div>

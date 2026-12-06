@@ -229,7 +229,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
         const session = randomBytes(32).toString("base64url");
         const surface = presentation.register();
         sessions.set(session, { expiresAt: Date.now() + sessionTtlMs, ...surface, deviceId: device });
-        send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs, ...surface })); return;
+        // The page hides what this door refuses, so it learns here that it came in through the local network.
+        send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs, ...surface, lan: true })); return;
       }
       if (path === "/v1/ui/session" && request.method === "POST") {
         if (!valid(tickets, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_ticket" })); return; }

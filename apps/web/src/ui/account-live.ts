@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createControlTransport } from "../product-control";
+import { createControlTransport, onLan } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { FINDER } from "../data/platform";
 
@@ -104,7 +104,8 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
   const signedIn = account !== undefined && SIGNED_IN.has(account.state);
 
   useEffect(() => {
-    if (transport === undefined || !signedIn) return;
+    // A device on the local network may not read the account; the status still carries what it shows.
+    if (transport === undefined || !signedIn || onLan()) return;
     let gone = false;
     let reading = false;
     const read = async () => {

@@ -3,7 +3,8 @@ import { toast } from "sonner";
 
 import type { MemoryBackfillV1, MemoryChangeV1, MemoryItemV1, MemoryReadQueryV1, MemoryReadV1 } from "../../../../packages/connect/src/contracts/memory-types";
 import { clock, count, dayName, listed } from "../data/say";
-import { ControlTransportFailure } from "../product-control";
+import { ControlTransportFailure, onLan } from "../product-control";
+import { ON_HOST_ONLY } from "../product-control/plain";
 import { BrainBackfill, roughCost } from "./BrainBackfill";
 import { BrainSettings } from "./BrainSettings";
 import { ICONS } from "./icons";
@@ -110,7 +111,7 @@ export function Brain({ control, modelName }: { control?: MemoryControl; modelNa
   const finished = all?.backfill.state === "done" ? all.backfill.finishedAt : null;
   useEffect(() => { if (finished) try { localStorage.setItem(DONE_SEEN, finished); } catch { /* a page with no storage says it every visit */ } }, [finished]);
 
-  if (control === undefined) return <div className="panel" key="brain"><div className="body-top"><h3>Brain</h3></div><p className="a-none">Brain shows when Connect is running.</p></div>;
+  if (control === undefined) return <div className="panel" key="brain"><div className="body-top"><h3>Brain</h3></div><p className="a-none">{onLan() ? ON_HOST_ONLY : "Brain shows when Connect is running."}</p></div>;
   if (all === undefined) return <div className="panel" key="brain"><div className="body-top"><h3>Brain</h3></div><p className="a-none" role="status">Reading Brain.</p></div>;
 
   const change = (next: MemoryChangeV1) => control.change(next).finally(reread);

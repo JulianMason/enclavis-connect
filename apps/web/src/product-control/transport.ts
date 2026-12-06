@@ -1,4 +1,4 @@
-import { confirmAgain, refused } from "./plain";
+import { confirmAgain, ON_HOST_ONLY, refused } from "./plain";
 import type { ControlSession, ControlTransport, ProductControlEnvelope, ProductControlError, ProductControlOperation, ProductStatus } from "./types";
 import { MAC, THIS_MAC } from "../data/platform";
 
@@ -126,13 +126,13 @@ const persistedSession = (): ControlSession | undefined => {
     const surface = JSON.parse(sessionStorage.getItem(SURFACE_KEY) ?? "null") as Partial<ControlSession> | null;
     const generation = surface?.generation;
     if (!token || !surface || surface.schema !== "BrowserSessionV1" || typeof surface.expiresInMs !== "number" || typeof surface.surfaceSessionId !== "string" || typeof generation !== "number" || !Number.isSafeInteger(generation)) return undefined;
-    return { schema: "BrowserSessionV1", token, expiresInMs: surface.expiresInMs, surfaceSessionId: surface.surfaceSessionId, generation };
+    return { schema: "BrowserSessionV1", token, expiresInMs: surface.expiresInMs, surfaceSessionId: surface.surfaceSessionId, generation, ...surface.lan === true ? { lan: true } : {} };
   } catch { return undefined; }
 };
 
 const persistSession = (session: ControlSession): void => {
   sessionStorage.setItem(SESSION_KEY, session.token);
-  sessionStorage.setItem(SURFACE_KEY, JSON.stringify({ schema: session.schema, expiresInMs: session.expiresInMs, surfaceSessionId: session.surfaceSessionId, generation: session.generation }));
+  sessionStorage.setItem(SURFACE_KEY, JSON.stringify({ schema: session.schema, expiresInMs: session.expiresInMs, surfaceSessionId: session.surfaceSessionId, generation: session.generation, lan: session.lan }));
 };
 
 const clearSession = (): void => {
@@ -155,6 +155,8 @@ const browserDownload = (name: string, body: Blob): "saved" => {
 // One page holds one session. Its signed link works once, so every transport in the page shares the one exchange.
 let session: ControlSession | undefined;
 let sessionPromise: Promise<ControlSession> | undefined;
+/** True once Connect said this page came in through the local network. Known from the first status read on. */
+export const onLan = (): boolean => session?.lan === true;
 
 const browserTransport = (): ControlTransport => {
   session ??= persistedSession();
@@ -193,6 +195,7 @@ const browserTransport = (): ControlTransport => {
       }, envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS, envelope.operation);
     } catch (error) {
       if (error instanceof ControlTransportFailure && error.code === "invalid_or_expired_session") { session = undefined; clearSession(); }
+      if (error instanceof ControlTransportFailure && error.code === "connect_local_only" && envelope.operation === "query") throw new ControlTransportFailure(error.code, ON_HOST_ONLY, error.status);
       if (mayHaveRun(error)) askUntilAnswered(status);
       throw error;
     }

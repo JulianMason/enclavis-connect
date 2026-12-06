@@ -7,6 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "./Switch";
 import { useTouchId } from "./touchId";
 import { THIS_MAC } from "../data/platform";
+import { onLan } from "../product-control/transport";
+import { ON_HOST_ONLY } from "../product-control/plain";
 
 /** Reads every trust setting and where each value comes from, and makes one change. A refusal throws with Connect's reason. */
 export interface TrustControl {
@@ -154,7 +156,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   /* A search can open this page again on another tab while it is open. */
   useEffect(() => setTab(opens === undefined ? "home" : `harness:${opens}`), [opens]);
   const change = (next: TrustChangeV1, done: string) => { void control?.change(next).then(() => { toast(done); reread(); }, (error: unknown) => toast(said(error))); };
-  if (control === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none">Permissions show when Connect is running.</p></div>;
+  if (control === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none">{onLan() ? ON_HOST_ONLY : "Permissions show when Connect is running."}</p></div>;
   if (read === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none" role="status">Reading permissions.</p></div>;
 
   const agent = read.harnesses.find((item) => `harness:${item.agentId}` === tab);
