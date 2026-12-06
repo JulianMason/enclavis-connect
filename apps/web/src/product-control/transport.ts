@@ -172,7 +172,7 @@ const browserTransport = (): ControlTransport => {
     try { return await open(); }
     catch (error) {
       if (!(error instanceof ControlTransportFailure && error.code === "pairing_required")) throw error;
-      const typed = fromHash("pair") ?? window.prompt("Type the pairing code from the Connect window.");
+      const typed = fromHash("pair") ?? window.prompt("First check that the certificate fingerprint this browser shows matches the one in the Connect window. If it does not, stop. If it does, type the pairing code from the Connect window.");
       if (!typed) throw error;
       await pair(typed);
       return open();

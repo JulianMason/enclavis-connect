@@ -92,6 +92,7 @@ const SAID: Record<string, string> = {
   lan_no_private_address: "This machine has no address on a home or office network, so other devices cannot reach it. Join one, then try again.",
   lan_device_not_found: "That device is already removed. Refresh to see the list.",
   pairing_required: "This device is not paired with Connect yet. Type the pairing code from the Connect window.",
+  connect_local_only: "Do this on the computer that runs Connect. From another device you can look, answer approvals and take things away, but not add them.",
   pairing_code_wrong: "That code is wrong or has run out. Check the code in the Connect window, then try again.",
   pairing_wait: "That was too many wrong codes. Wait a while, then try again.",
   local_user_required: `Connect only lets the person using ${THIS_MAC} do this. Open Connect on ${THIS_MAC}, then try again.`,

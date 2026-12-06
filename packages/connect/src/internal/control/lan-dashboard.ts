@@ -16,8 +16,9 @@ import { lanFingerprint, makeLanIdentity, type LanIdentity } from "./lan-certifi
  * window shows; it then holds a secret cookie bound to it, and the owner can
  * remove it. A request whose Host names anything but the address it arrived
  * on is refused, so a web page that points its own name here gets nothing.
- * What a device can do is what the browser page on this machine can do: the
- * same routes and the same caller, never the window's seat.
+ * A device may ask only for the actions in lanActions below: it can look,
+ * answer approvals and take power away, never add it, and never the window's
+ * seat. A new action stays closed to the network until it is named there.
  */
 export interface LanDeviceV1 { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly lastSeenAt: string }
 export interface LanDashboardStatusV1 { readonly schema: "LanDashboardStatusV1"; readonly on: boolean; readonly port?: number; readonly addresses: readonly string[]; readonly fingerprint?: string; readonly devices: readonly LanDeviceV1[] }
@@ -39,10 +40,14 @@ const digest = (text: string): string => createHash("sha256").update(text, "utf8
 let database: DatabaseSync | undefined;
 let store: CredentialStore | undefined;
 let route: Route | undefined;
-let open: { readonly servers: readonly Server[]; readonly port: number; readonly addresses: readonly string[]; readonly fingerprint: string } | undefined;
+/** One listener for each private address the machine has now. The map changes as the network does. */
+let open: { readonly listeners: Map<string, Server>; readonly port: number; readonly identity: LanIdentity & { readonly fingerprint: string }; readonly watch: ReturnType<typeof setInterval> } | undefined;
 let pairing: { readonly code: string; readonly expiresAt: number } | undefined;
 /** One change at a time, so an off that arrives while on is still binding cannot leave a listener open. */
 let queue: Promise<unknown> = Promise.resolve();
+const queued = <T>(work: () => Promise<T>): Promise<T> => { const next = queue.then(work); queue = next.catch(() => undefined); return next; };
+/** How often the interfaces are read again while the switch is on. Reading them is one local system call. */
+const followMs = 2_000;
 
 /** Wrong codes per source address. Each one doubles the wait before the next try. */
 const waits = new Map<string, { readonly misses: number; readonly until: number }>();
@@ -67,7 +72,7 @@ const refuse = (response: ServerResponse, status: number, error: string): void =
 const gate = (request: IncomingMessage, response: ServerResponse): void => {
   const local = request.socket.localAddress?.replace(/^::ffff:/, "");
   const held = open;
-  if (held === undefined || local === undefined || !held.addresses.includes(local) || request.headers.host !== hostOf(local, held.port)) { refuse(response, 400, "invalid_host"); return; }
+  if (held === undefined || local === undefined || !held.listeners.has(local) || request.headers.host !== hostOf(local, held.port)) { refuse(response, 400, "invalid_host"); return; }
   if (route === undefined) { refuse(response, 503, "lan_dashboard_unavailable"); return; }
   route(request, response, `https://${hostOf(local, held.port)}`);
 };
@@ -111,31 +116,54 @@ const identity = async (credentials: CredentialStore): Promise<LanIdentity & { r
   return { ...made, fingerprint: lanFingerprint(made)! };
 };
 
+/*
+ * A device that opens a socket and sends nothing, or sends its headers a byte
+ * at a time, loses the socket: the handshake, the headers, the whole request
+ * and any quiet spell each have a time limit, checked every second.
+ */
+const listenerFor = ({ key, cert }: LanIdentity): Server => {
+  const made = createServer({ key, cert, handshakeTimeout: quietMs, maxHeaderSize: 16 * 1024, requireHostHeader: true, connectionsCheckingInterval: 1_000 }, gate);
+  made.headersTimeout = 3_000;
+  made.requestTimeout = quietMs;
+  made.keepAliveTimeout = 1_000;
+  made.setTimeout(quietMs, (socket) => socket.destroy());
+  return made;
+};
+
+/** Joins private addresses the machine gained and lets go of ones it lost. Every address shares the one port. */
+const follow = async (): Promise<void> => {
+  const held = open;
+  if (held === undefined) return;
+  const live = lanAddresses();
+  for (const [address, listener] of held.listeners) if (!live.includes(address)) { held.listeners.delete(address); await shutAll([listener]); }
+  for (const address of live) {
+    if (held.listeners.has(address)) continue;
+    const listener = listenerFor(held.identity);
+    if (await bindTo(listener, address, held.port).catch(() => false) && open === held) held.listeners.set(address, listener);
+    else await shutAll([listener]);
+  }
+};
+
 const listen = async (credentials: CredentialStore): Promise<boolean> => {
   const addresses = lanAddresses();
   if (addresses.length === 0) return false;
-  const { key, cert, fingerprint } = await identity(credentials);
-  const servers: Server[] = [];
-  const bound: string[] = [];
+  const made = await identity(credentials);
+  const listeners = new Map<string, Server>();
   let port = setting().port ?? LAN_DASHBOARD_DEFAULT_PORT;
   try {
     for (const address of addresses) {
-      const server = createServer({ key, cert, handshakeTimeout: quietMs, maxHeaderSize: 16 * 1024, requireHostHeader: true }, gate);
-      server.headersTimeout = 3_000;
-      server.requestTimeout = 5_000;
-      server.keepAliveTimeout = 1_000;
-      server.maxHeadersCount = 32;
-      server.setTimeout(quietMs, (socket) => socket.destroy());
+      const listener = listenerFor(made);
       // Every address shares one port, so each link differs only by its address.
-      const placed = await bindTo(server, address, port) || bound.length === 0 && await bindTo(server, address, 0);
+      const placed = await bindTo(listener, address, port) || listeners.size === 0 && await bindTo(listener, address, 0);
       if (!placed) continue;
-      port = (server.address() as AddressInfo).port;
-      servers.push(server);
-      bound.push(address);
+      port = (listener.address() as AddressInfo).port;
+      listeners.set(address, listener);
     }
-  } catch (error) { await shutAll(servers); throw error; }
-  if (servers.length === 0) throw new Error("Connect could not open a port on the local network.");
-  open = { servers, port, addresses: bound, fingerprint };
+  } catch (error) { await shutAll([...listeners.values()]); throw error; }
+  if (listeners.size === 0) throw new Error("Connect could not open a port on the local network.");
+  const watch = setInterval(() => void queued(follow).catch(() => undefined), followMs);
+  watch.unref();
+  open = { listeners, port, identity: made, watch };
   save(true, port);
   return true;
 };
@@ -144,7 +172,9 @@ const shut = async (): Promise<void> => {
   const held = open;
   open = undefined;
   pairing = undefined;
-  if (held !== undefined) await shutAll(held.servers);
+  if (held === undefined) return;
+  clearInterval(held.watch);
+  await shutAll([...held.listeners.values()]);
 };
 
 const devices = (): LanDeviceV1[] => (database?.prepare("SELECT device_id, name, paired_at, last_seen_at FROM lan_devices ORDER BY paired_at").all() as Array<{ device_id: string; name: string; paired_at: string; last_seen_at: string }> | undefined ?? [])
@@ -152,7 +182,9 @@ const devices = (): LanDeviceV1[] => (database?.prepare("SELECT device_id, name,
 
 export const lanDashboardStatus = (): LanDashboardStatusV1 => {
   const held = open;
-  return { schema: "LanDashboardStatusV1", on: held !== undefined, ...held === undefined ? { addresses: [] } : { port: held.port, addresses: held.addresses.map((address) => `https://${hostOf(address, held.port)}`), fingerprint: held.fingerprint }, devices: devices() };
+  // Only an address the machine still has and Connect still listens on is shown.
+  const live = held === undefined ? [] : lanAddresses().filter((address) => held.listeners.has(address));
+  return { schema: "LanDashboardStatusV1", on: held !== undefined, ...held === undefined ? { addresses: [] } : { port: held.port, addresses: live.map((address) => `https://${hostOf(address, held.port)}`), fingerprint: held.identity.fingerprint }, devices: devices() };
 };
 
 /** Called once by the browser server. The switch left on means the dashboard opens again on start. */
@@ -161,8 +193,7 @@ export const startLanDashboard = async (owner: DatabaseSync, credentials: Creden
   store = credentials;
   route = browserRoute;
   if (!setting().on) return;
-  const started = listen(credentials).catch((error: unknown) => { console.error(JSON.stringify({ event: "lan_dashboard_not_started", message: error instanceof Error ? error.message.slice(0, 200) : "unknown" })); });
-  queue = started;
+  const started = queued(() => listen(credentials)).catch((error: unknown) => { console.error(JSON.stringify({ event: "lan_dashboard_not_started", message: error instanceof Error ? error.message.slice(0, 200) : "unknown" })); });
   await started;
 };
 
@@ -209,12 +240,49 @@ export const lanDevice = (request: IncomingMessage): string | undefined => {
   return row.device_id;
 };
 
-/** Turns the dashboard on or off, shows a new pairing code, or removes a device. Only on and pair need the window. */
-export const changeLanDashboard = (change: LanDashboardChangeV1): Promise<Answer> => {
-  const next = queue.then(() => apply(change));
-  queue = next.catch(() => undefined);
-  return next;
+type Asks = (operation: unknown, input: Readonly<Record<string, unknown>>) => boolean;
+const always: Asks = () => true;
+/**
+ * The only actions a paired device may ask for. Each one looks, answers an
+ * approval, or takes power away. Anything not named here is for this machine
+ * only, so a new action stays closed to the network until it is added.
+ */
+const lanActions: Readonly<Record<string, Asks>> = {
+  "product.status": always,
+  "product.changes": always,
+  "notices.read": always,
+  "invocations.tool_calls": always,
+  "invocations.usage": always,
+  "invocations.plan_limits": always,
+  "invocations.inspect": always,
+  "built_tools.read": always,
+  // An approval answers one call. Remembering it would let later calls through too.
+  "invocations.resume": (_operation, input) => input.remember === undefined,
+  "invocations.cancel": always,
+  "calls.undo": always,
+  "removals.hold": always,
+  "removals.undo": always,
+  "product.pause": (operation, input) => operation === "query" || input.paused === true,
+  "connections.hold_sends": (_operation, input) => input.on === true,
+  "models.set_enabled": (_operation, input) => input.enabled === false,
+  "tokens.change": (_operation, input) => input.op === "revoke",
+  "schedules.change": (_operation, input) => input.op === "pause" || input.op === "decline" || input.op === "remove" || input.op === "stop",
+  "built_tools.decide": (_operation, input) => input.decision === "decline" || input.decision === "retire",
+  "product.lan": (operation, input) => operation === "query" || input.op === "off" || input.op === "remove",
 };
+
+/** Whether a paired device may send this control envelope. The action then runs with its usual checks, as from the browser page. */
+export const lanAllows = (raw: string): boolean => {
+  let envelope: unknown;
+  try { envelope = JSON.parse(raw); } catch { return false; }
+  if (typeof envelope !== "object" || envelope === null) return false;
+  const { actionId, operation, input } = envelope as { readonly actionId?: unknown; readonly operation?: unknown; readonly input?: unknown };
+  const asks = typeof actionId === "string" && Object.hasOwn(lanActions, actionId) ? lanActions[actionId] : undefined;
+  return asks !== undefined && typeof input === "object" && input !== null && !Array.isArray(input) && asks(operation, input as Record<string, unknown>);
+};
+
+/** Turns the dashboard on or off, shows a new pairing code, or removes a device. Only on and pair need the window. */
+export const changeLanDashboard = (change: LanDashboardChangeV1): Promise<Answer> => queued(() => apply(change));
 
 const apply = async (change: LanDashboardChangeV1): Promise<Answer> => {
   if (database === undefined || store === undefined) return { status: 503, body: JSON.stringify({ error: "lan_dashboard_unavailable" }) };
@@ -232,5 +300,5 @@ const apply = async (change: LanDashboardChangeV1): Promise<Answer> => {
   if (held === undefined) return { status: 409, body: JSON.stringify({ error: "lan_dashboard_off" }) };
   const code = Array.from({ length: 8 }, () => codeLetters[randomInt(codeLetters.length)]).join("");
   pairing = { code, expiresAt: Date.now() + pairingMs };
-  return { status: 200, body: JSON.stringify({ schema: "LanPairingV1", code, expiresAt: new Date(pairing.expiresAt).toISOString(), links: held.addresses.map((address) => `https://${hostOf(address, held.port)}/#pair=${code}`) }) };
+  return { status: 200, body: JSON.stringify({ schema: "LanPairingV1", code, expiresAt: new Date(pairing.expiresAt).toISOString(), links: [...held.listeners.keys()].map((address) => `https://${hostOf(address, held.port)}/#pair=${code}`) }) };
 };

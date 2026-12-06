@@ -8,6 +8,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { createServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect as tcpConnect } from "node:net";
+import { connect as tlsConnect } from "node:tls";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -291,8 +292,8 @@ try {
   const fingerprint = find(lan, "fingerprint") ?? fail("lan on gave no certificate fingerprint");
   // TLS pinned to the fingerprint the window shows, as a person checks it by eye. No agent, so every request
   // makes a full handshake: a resumed session shows no certificate to check.
-  const lanFetch = (path, { method = "GET", host = lanHost, headers = {}, body } = {}) => new Promise((done, reject) => {
-    const url = new URL(path, lanOrigin);
+  const lanFetch = (path, { at = lanOrigin, method = "GET", host = new URL(at).host, headers = {}, body } = {}) => new Promise((done, reject) => {
+    const url = new URL(path, at);
     const sent = httpsRequest({ host: url.hostname.replace(/^\[|\]$/g, ""), port: url.port, path: url.pathname, method, rejectUnauthorized: false, agent: false, headers: { host, ...body === undefined ? {} : { "content-type": "application/json" }, ...headers } }, (response) => {
       const seen = response.socket.getPeerCertificate().fingerprint256;
       if (seen !== fingerprint) { reject(new Error(`the certificate ${seen} is not the one Connect showed`)); response.destroy(); return; }
@@ -317,15 +318,62 @@ try {
   if (page.status !== 200 || !page.text.includes("<script")) fail(`the dashboard page did not load: ${page.status}`);
   const lanSession = await lanFetch("/v1/ui/session", { method: "POST", headers: { origin: lanOrigin, cookie }, body: "{}" });
   const lanToken = JSON.parse(lanSession.text).token ?? fail(`the paired device got no session: ${lanSession.status} ${lanSession.text}`);
-  const lanAsk = (headers) => lanFetch("/v1/ui/action", { method: "POST", headers: { origin: lanOrigin, authorization: `Bearer ${lanToken}`, ...headers }, body: JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }) });
+  const lanAct = (envelope, headers = { cookie }) => lanFetch("/v1/ui/action", { method: "POST", headers: { origin: lanOrigin, authorization: `Bearer ${lanToken}`, ...headers }, body: JSON.stringify({ schema: "connect.control.v1", ...envelope }) });
+  const lanAsk = (headers) => lanAct({ actionId: "product.status", operation: "query", input: {} }, headers);
   const lanStatus = await lanAsk({ cookie });
   if (lanStatus.status !== 200) fail(`the paired device could not read status: ${lanStatus.status} ${lanStatus.text.slice(0, 300)}`);
   const noCookie = await lanAsk({});
   if (noCookie.status !== 401) fail(`a session without its device cookie was let in: ${noCookie.status}`);
   const replayed = await pairWith(lanCode);
   if (replayed.status === 200) fail("a used pairing code paired a second time");
-  await cli(["lan", "off"]);
+  // The device may look and take power away. Anything else, stopping Connect and reading a token included, is for this machine only.
+  for (const [what, envelope] of [
+    ["stop Connect", { actionId: "product.lifecycle", operation: "commit", input: { action: "stop" } }],
+    ["uninstall Connect", { actionId: "product.lifecycle", operation: "commit", input: { action: "uninstall" } }],
+    ["read a harness token", { actionId: "tokens.read", operation: "query", input: { agentId: "codex" } }],
+    ["show a pairing code", { actionId: "product.lan", operation: "commit", input: { op: "pair" } }],
+  ]) {
+    const refused = await lanAct(envelope);
+    if (refused.status !== 403 || !refused.text.includes("connect_local_only")) fail(`a paired device could ${what}: ${refused.status} ${refused.text.slice(0, 300)}`);
+  }
+  const lanPaused = await lanAct({ actionId: "product.pause", operation: "query", input: {} });
+  if (lanPaused.status !== 200) fail(`the paired device could not read the pause switch: ${lanPaused.status} ${lanPaused.text.slice(0, 300)}`);
+  if (find(JSON.parse((await cli(["lan"])).stdout), "on") !== true) fail("the dashboard went off after the refused actions");
+  console.log("a paired device was refused stop, uninstall, a token read and a pairing code with connect_local_only, and could still read status");
   const [lanAddress, lanPort] = [new URL(lanOrigin).hostname.replace(/^\[|\]$/g, ""), Number(new URL(lanOrigin).port)];
+  // A socket that sends nothing, or sends its headers a line a second, is closed by the time limits.
+  const heldFor = (trickle) => new Promise((done) => {
+    const started = Date.now();
+    let drip;
+    const socket = tlsConnect({ host: lanAddress, port: lanPort, rejectUnauthorized: false }, () => { if (trickle) { socket.write("GET / HTTP/1.1\r\n"); drip = setInterval(() => socket.write("x-slow: 1\r\n"), 1_000); } });
+    const cap = setTimeout(() => { clearInterval(drip); socket.destroy(); done(Infinity); }, 30_000);
+    socket.on("data", () => undefined);
+    socket.on("error", () => undefined);
+    socket.once("close", () => { clearInterval(drip); clearTimeout(cap); done(Date.now() - started); });
+  });
+  const [silent, slow] = await Promise.all([heldFor(false), heldFor(true)]);
+  if (!(silent < 15_000) || !(slow < 15_000)) fail(`a socket stayed open: silent ${silent} ms, slow headers ${slow} ms`);
+  console.log(`a silent socket closed after ${silent} ms and a slow header socket after ${slow} ms`);
+  // A new private address joins while the switch is on, and a gone one leaves.
+  const ip = (...args) => spawnSync("sudo", ["-n", "ip", ...args], { encoding: "utf8" });
+  const listening = () => spawnSync("ss", ["-ltnH", `sport = :${lanPort}`], { encoding: "utf8" }).stdout;
+  const lanList = async () => find(JSON.parse((await cli(["lan"])).stdout), "addresses") ?? [];
+  const added = ip("link", "add", "enclavis0", "type", "dummy");
+  if (added.status !== 0) console.log(`UNPROVED: no test interface here, so following the network did not run (${added.stderr.trim()})`);
+  else {
+    const joined = `https://10.213.7.1:${lanPort}`;
+    try {
+      ip("addr", "add", "10.213.7.1/24", "dev", "enclavis0"); ip("link", "set", "enclavis0", "up");
+      await until("the dashboard joining a new address", 30_000, async () => (await lanList()).includes(joined));
+      const there = await lanFetch("/", { at: joined });
+      if (there.status !== 200 || !there.text.includes("<script")) fail(`the page did not load on the new address: ${there.status}`);
+      if (!listening().includes("10.213.7.1:")) fail(`ss shows no listener on the new address: ${listening()}`);
+    } finally { ip("link", "del", "enclavis0"); }
+    await until("the dashboard leaving a gone address", 30_000, async () => !(await lanList()).includes(joined) && !listening().includes("10.213.7.1:"));
+    if (!(await lanList()).includes(lanOrigin)) fail("the first address left the list with the test one");
+    console.log("a new private address joined the dashboard and served the page; when it went, its listener closed and it left the list");
+  }
+  await cli(["lan", "off"]);
   const closed = await new Promise((done) => { const probe = tcpConnect({ host: lanAddress, port: lanPort }); probe.once("connect", () => { probe.destroy(); done(false); }); probe.once("error", (error) => done(error.code === "ECONNREFUSED")); });
   if (!closed) fail(`port ${lanPort} on ${lanAddress} still answers after lan off`);
   console.log(`paired over TLS at ${lanHost} with the shown fingerprint and loaded the page; a wrong Host, a wrong code, a reused code and a session without its cookie were refused; off closed the port`);

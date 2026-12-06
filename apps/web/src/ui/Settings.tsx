@@ -110,7 +110,7 @@ function ControlApi() {
   );
 }
 
-/** The dashboard on other devices on the same network. Turning it on and pairing a device take the Connect window. */
+/** The dashboard on other devices on the same network. Turning it on and pairing a device take the Connect window. A device only looks, approves and takes power away. */
 function LanDashboard() {
   const holds = useHolds();
   const [lan, setLan] = useState<LanStatus>();
@@ -126,11 +126,11 @@ function LanDashboard() {
     setRefused(answer.refused); setPairing(answer.code === undefined ? undefined : { code: answer.code, link: answer.links?.[0] }); setAsking(undefined); reread();
   };
   const seen = (at: string) => `${dayName(Date.parse(at))} at ${clock(Date.parse(at))}`;
-  const line = refused ?? (pairing ? <>On the other device, open the link or type the code <code>{pairing.code}</code>. It works once, for five minutes.</>
+  const line = refused ?? (pairing ? <>On the other device, open the link or type the code <code>{pairing.code}</code>. It works once, for five minutes. Before you type it, check that the browser shows this fingerprint: <code>{lan.fingerprint}</code></>
     : lan.on ? <>Open <code>{lan.addresses.join(" or ")}</code> on the other device. Check that the browser shows this fingerprint: <code>{lan.fingerprint}</code></>
     : "Connect makes its own certificate, so the browser warns the first time. You check its fingerprint here.");
   return (
-    <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Open this dashboard from a phone or another computer on your network. It does what the browser page on {THIS_MAC} does, and no more.</small></span>
+    <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Open this dashboard from a phone or another computer on your network. There you can look, answer approvals and take things away. Anything that adds power or shows a secret stays on {THIS_MAC}.</small></span>
       <span className="changed quiet"><span className="grow">{line}</span>
         {pairing ? <>{pairing.link ? <CopyName name={pairing.link} label="Copy link" className="btn" /> : null}<button type="button" className="btn" onClick={() => setPairing(undefined)}>Done</button></> : null}
         {lan.on && !pairing ? <button type="button" className="btn" onClick={() => void change({ op: "pair" })}>Pair a device</button> : null}

@@ -2,7 +2,10 @@
 
 Status: built. The Linux smoke proves it live on a GitHub runner. It turns the switch on in a
 headless install, pairs over TLS on the runner's private address and loads the page. It checks
-that a wrong Host header, a wrong code and a reused code are refused. It then turns the switch off
+that a wrong Host header, a wrong code and a reused code are refused. It checks that a paired
+device gets `connect_local_only` for stop, uninstall, a token read and a pairing code. It checks
+that a silent socket and a slow header socket are closed. It adds a test interface, sees the
+dashboard join that address and leave it when the interface goes. It then turns the switch off
 and checks that the port is closed.
 
 ## What it is
@@ -27,7 +30,16 @@ and IPv6 unique local fc00::/7. It never binds to a public address. IPv6 link lo
 because a browser cannot put the zone in an address. Every address shares one port. Connect tries
 4792 first, then any free port, and keeps the port it got.
 
-A new network interface is bound only when the switch is turned on again or Connect starts again.
+While the switch is on, Connect reads the interfaces again every two seconds. That read is one
+local system call. A new private address gets a listener on the same port. An address the machine
+lost has its listener closed. Status and pairing links show only addresses that are live now. Node
+gives no event for a network change, so a short timed read is the check.
+
+Each listener has time limits. The TLS handshake must end within five seconds. The headers must
+arrive within three seconds and the whole request within five. A socket that is quiet for five
+seconds is closed, and a kept alive socket waits one second. Node checks these every second. So a
+device cannot hold a socket open by sending nothing, or by sending its headers a byte at a time.
+There is no count cap on sockets.
 
 ## TLS
 
@@ -36,6 +48,14 @@ than 30 days are left. The key and certificate are stored with the other credent
 `lan_tls_key`. They are never logged. The window shows the SHA-256 fingerprint, so the owner can
 check it against the browser's warning. The certificate names no address, so every browser warns
 once.
+
+The first visit is the weak point. The browser cannot know the certificate yet, so it warns, and
+the person decides. If someone on the network stands in the middle on that first visit, the
+browser shows their certificate instead. So the window, the pairing prompt and the install guide
+all say: compare the fingerprint the browser shows with the one in the Connect window, before you
+type the code. If they differ, stop. A code typed into the wrong page lets the stander pair in
+your place, within the five minutes the code lives. After pairing, the browser keeps its choice for
+that certificate, so a later different certificate warns again.
 
 ## The Host check
 
@@ -60,9 +80,45 @@ next try. There is no fixed count cap. While a source waits, it gets 429 `pairin
 
 A paired device opens a browser session with its cookie. The session is bound to that device and
 to the LAN door. It works only with the same cookie, and a loopback session does not work on the
-LAN door. The session acts as the browser page on this machine does, as caller kind
-`browser-local-user`. It never gets the window seat. On the LAN door, the runtime identity and app
-views answer 404. Removing a device ends its session at its next request.
+LAN door. It never gets the window seat. On the LAN door, the runtime identity and app views
+answer 404. Removing a device ends its session at its next request.
+
+A device can look, answer approvals and take power away. It cannot add power, change what runs on
+this machine or see a secret. One gate in the LAN door checks each control action against an
+allow list, `lanActions` in `packages/connect/src/internal/control/lan-dashboard.ts`. An action
+not on the list gets 403 `connect_local_only`. A new action is closed to the network until someone
+adds it. An allowed action then runs with its usual checks, as caller kind `browser-local-user`,
+as from the browser page on this machine.
+
+The allow list:
+
+| Action | What the device may send |
+|--------|--------------------------|
+| `product.status` | any |
+| `product.changes` | any |
+| `notices.read` | any |
+| `invocations.tool_calls` | any |
+| `invocations.usage` | any |
+| `invocations.plan_limits` | any |
+| `invocations.inspect` | any |
+| `built_tools.read` | any |
+| `invocations.resume` | approve or deny one call, never remember it |
+| `invocations.cancel` | any |
+| `calls.undo` | any |
+| `removals.hold` | any |
+| `removals.undo` | any |
+| `product.pause` | read, or pause only |
+| `connections.hold_sends` | hold only |
+| `models.set_enabled` | turn off only |
+| `tokens.change` | revoke only |
+| `schedules.change` | pause, decline, remove or stop |
+| `built_tools.decide` | decline or retire |
+| `product.lan` | read, off or remove a device |
+
+So a device cannot stop, restart, update, roll back or uninstall Connect. It cannot read a harness
+token or any other secret. It cannot set up the browser tool, turn the dashboard on or pair a
+device. It cannot change the proxy, the port, the API, telemetry or the command line. It cannot
+add a connection, a package, a schedule or a built tool, or turn one on.
 
 ## Turning it off
 
@@ -72,10 +128,8 @@ port open.
 
 ## Limits as built
 
-- A paired device has every power of the browser page on this machine. That includes stopping
-  Connect, where the page offers it.
+- The first visit trusts the person to compare the fingerprint, as in TLS above.
 - The cookie belongs to the address it was set on. If the machine gets a new address, the device
   pairs again.
 - The wait is per source address. A device that changes its IPv6 address gets a fresh wait. The
   short life of the code and its 40 bits bound the guesses that gives.
-- There is no cap on open connections beyond the timeouts the loopback page uses.

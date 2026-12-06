@@ -24,7 +24,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceSessionAuthority } from "./surface-session-authority.js";
-import { lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
+import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
@@ -250,6 +250,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if (request.method === "POST" && path !== "/v1/ui/lifecycle") {
         const raw = await body(request);
         if (path === "/v1/ui/action") {
+          // The one gate for a device on the local network: an action not on its list is for this machine only.
+          if (lanOrigin !== undefined && !lanAllows(raw)) { send(response, 403, JSON.stringify({ error: "connect_local_only" })); return; }
           const session = sessions.get(token!);
           if (session === undefined) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
           const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation, identity: session.surfaceSessionId }));
