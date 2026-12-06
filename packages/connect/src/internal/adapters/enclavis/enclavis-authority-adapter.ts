@@ -64,7 +64,7 @@ export interface EnclavisAuthorityAdapter {
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal, heard?: () => void): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
   startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady" | "principal">): void;
-  changeRoomWake(change: RoomWakeChangeV1): Promise<string | undefined>;
+  changeRoomWake(change: RoomWakeChangeV1, window: boolean): Promise<string | undefined>;
   /** Takes webhook calls Enclavis forwards from public addresses. */
   startWebhooks(options: Omit<WebhookRoutesOptions, "channel" | "accountReady">): void;
   readonly webhookRoutes: WebhookRoutes;
@@ -219,7 +219,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
       const bytes = Buffer.concat(chunks); if (bytes.length !== reference.size || createHash("sha256").update(bytes).digest("hex") !== reference.sha256) throw new Error("Enclavis artifact digest did not match its reference"); return bytes;
     },
     startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready", principal: () => account.snapshot().principal }); },
-    changeRoomWake: async (change) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change),
+    changeRoomWake: async (change, window) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change, window),
     startCatalogueServe: (options) => { catalogueServe ??= startCatalogueServe({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
     startWebhooks: (options) => { webhooks ??= startWebhookRoutes({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); webhooksStarted(); },
     webhookRoutes,

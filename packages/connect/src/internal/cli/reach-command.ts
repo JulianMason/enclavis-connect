@@ -15,6 +15,7 @@ const untilStopped = (close: () => Promise<void>): Promise<void> => new Promise(
 /** A refusal from the control socket carries its plain message; show that alone. */
 const said = (error: unknown): string => {
   const text = error instanceof Error ? error.message : String(error);
+  if (text.includes("connect_window_required")) return "This needs the Connect window. On a headless Connect, run it again with --confirm to do it from here.";
   const found = /"message":"((?:[^"\\]|\\.)*)"/.exec(text);
   return found ? JSON.parse(`"${found[1]}"`) as string : text;
 };
@@ -30,7 +31,9 @@ const usage: Record<string, string> = {
 
 /** The relay, the device end, paired devices and shared sets, each in plain words. */
 export const runReachCommand = async (command: string, args: readonly string[]): Promise<number> => {
-  const [verb, first, second] = args;
+  const [verb, first, second] = args.filter((word) => word !== "--confirm");
+  // On a headless Connect, --confirm stands in for the window for a change that gives power.
+  const confirmed = args.includes("--confirm");
   try {
     if (command === "relay") {
       const cert = flag(args, "cert"); const key = flag(args, "key"); const port = Number(flag(args, "port"));
@@ -90,7 +93,7 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       const [action, input = "{}"] = command === "team" ? [verb!, first] : [first!, second];
       // "@file" reads the input from a file, as a set is too large to type.
       const value = JSON.parse(input.startsWith("@") ? readFileSync(input.slice(1), "utf8") : input) as unknown;
-      if (command === "team") { out(await requestControl(TEAM_READS.includes(action as never) ? "team.read" : "team.change", TEAM_READS.includes(action as never) ? "query" : "commit", { action, input: value })); return 0; }
+      if (command === "team") { out(await requestControl(TEAM_READS.includes(action as never) ? "team.read" : "team.change", TEAM_READS.includes(action as never) ? "query" : "commit", { action, input: value }, undefined, undefined, confirmed)); return 0; }
       const answer = await teamAction(dataDirectory(), action, value);
       if (answer.status === 200) { out(JSON.parse(answer.body)); return 0; }
       console.error(said(answer.body));
@@ -159,7 +162,7 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       if (verb === "preview" || !args.includes("--yes")) { out(plan); if (verb === "import") console.error("Nothing was imported. Read the plan, then run this again with --yes."); return 0; }
       // Each key is read from a file the person names, so it never shows in the list of running programs.
       const keys = Object.fromEntries(args.flatMap((word, at) => args[at - 1] === "--key-file" && word.includes("=") ? [[word.slice(0, word.indexOf("=")), readFileSync(word.slice(word.indexOf("=") + 1), "utf8").trim()]] : []));
-      out(await requestControl("sets.import", "commit", { bundle, planDigest: plan.planDigest, ...(Object.keys(keys).length === 0 ? {} : { keys }) }));
+      out(await requestControl("sets.import", "commit", { bundle, planDigest: plan.planDigest, ...(Object.keys(keys).length === 0 ? {} : { keys }) }, undefined, undefined, confirmed));
       return 0;
     }
   } catch (error) {

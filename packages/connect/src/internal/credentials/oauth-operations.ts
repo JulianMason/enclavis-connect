@@ -30,10 +30,14 @@ export interface OAuthBeginRequest {
   readonly grant?: "device_code";
   /** The client is an app the owner registered. It is kept with the grant once a sign in through it succeeds, and not before. */
   readonly ownClient?: true;
+  /** RFC 9207: the issuer the server's metadata names. A callback that carries another iss is refused. */
+  readonly issuer?: string;
+  /** The metadata says the server always sends iss, so a callback without it is refused. */
+  readonly issuerResponse?: true;
 }
 
 /** An app the owner registered, as kept with a grant it signed in. */
-export interface OwnedOAuthClient { readonly tokenEndpoint: string; readonly redirectUri: string; readonly clientId: string; readonly clientSecret?: string }
+export interface OwnedOAuthClient { readonly tokenEndpoint: string; readonly redirectUri: string; readonly clientId: string; readonly clientSecret?: string; /** The address of the tool source it signed in. */ readonly source: string }
 
 /** What a machine to machine sign in sends to its token address. It lives only in Keychain once saved. */
 export interface OAuthClientCredentials {
@@ -101,9 +105,9 @@ export class OAuthCleanupPendingError extends Error {
 
 export interface OAuthOperations {
   begin(request: OAuthBeginRequest): Promise<OAuthChallenge>;
-  complete(callback: { readonly operationId: string; readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus>;
+  complete(callback: { readonly operationId: string; readonly state: string; readonly code?: string; readonly error?: string; readonly iss?: string }): Promise<OAuthOperationStatus>;
   /** The loopback callback knows OAuth state, never a Connect operation ID. */
-  completeByState(callback: { readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus>;
+  completeByState(callback: { readonly state: string; readonly code?: string; readonly error?: string; readonly iss?: string }): Promise<OAuthOperationStatus>;
   status(operationId: string): Promise<OAuthOperationStatus>;
   statusForConnection(connectionId: string): Promise<OAuthOperationStatus>;
   challengeForConnection(connectionId: string): Promise<OAuthChallenge | undefined>;
@@ -421,7 +425,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       }
     });
   };
-  const completeOperation = async (callback: { readonly operationId: string; readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus> => {
+  const completeOperation = async (callback: { readonly operationId: string; readonly state: string; readonly code?: string; readonly error?: string; readonly iss?: string }): Promise<OAuthOperationStatus> => {
     const row = rowFor(database, callback.operationId);
     if (!row) return { status: "rejected", reason: "unknown_operation" };
     if (row.lifecycleState !== "pending_callback") return publicStatus(row);
@@ -431,9 +435,11 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     }
     if (!row.operationLocator || !row.stateSha256 || (!callback.code && !callback.error) || callback.state.length === 0 || callback.state.length > 512) return { status: "rejected", reason: "invalid_callback" };
     const transient = await credentials.read({ kind: "oauth_operation", account: row.operationLocator });
-    let privateState: { state?: unknown; codeVerifier?: unknown; tokenEndpoint?: unknown; clientId?: unknown; clientSecret?: unknown; revocationEndpoint?: unknown; redirectUri?: unknown; ownClient?: unknown };
+    let privateState: { state?: unknown; codeVerifier?: unknown; tokenEndpoint?: unknown; clientId?: unknown; clientSecret?: unknown; revocationEndpoint?: unknown; redirectUri?: unknown; ownClient?: unknown; issuer?: unknown; issuerResponse?: unknown };
     try { privateState = JSON.parse(transient ?? "{}") as typeof privateState; } catch { return { status: "rejected", reason: "invalid_callback" }; }
     if (typeof privateState.state !== "string" || digest(privateState.state) !== row.stateSha256 || !same(privateState.state, callback.state)) return { status: "rejected", reason: "invalid_callback" };
+    // RFC 9207: an answer from another sign in server is never taken, so a code it mixed in is not sent to this one's token address.
+    if (typeof privateState.issuer === "string" && (callback.iss === undefined ? privateState.issuerResponse === true : callback.iss !== privateState.issuer)) return { status: "rejected", reason: "invalid_callback" };
     if (callback.error) {
       await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
       if (!mark(row.operationId, "failed", "provider_denied", ["pending_callback"])) return await status(row.operationId);
@@ -544,7 +550,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
         database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, subscription_profile, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'authorize', ?, ?, 'staging', ?, ?, ?, ?, ?, NULL, ?, ?)")
           .run(operationId, request.connectionId ?? null, prepared.provider, prepared.subscriptionProfile, operationLocator.account, grantLocator.account, digest(state), requestDigest, expiresAt, stamp, stamp);
         try {
-          await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, ...(device === undefined ? {} : { grant: "device_code", deviceCode: device.deviceCode, verificationUrl: device.verificationUrl, ...(device.userCode === undefined ? {} : { userCode: device.userCode }), intervalSeconds: device.intervalSeconds }), authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, ...(prepared.clientSecret === undefined ? {} : { clientSecret: prepared.clientSecret }), ...(prepared.revocation === undefined ? {} : { revocationEndpoint: prepared.revocation.toString() }), redirectUri: prepared.redirect.toString(), scopes: prepared.scopes, authorizationParameters: prepared.authorizationParameters, ...(request.ownClient === true ? { ownClient: true } : {}) }));
+          await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, ...(device === undefined ? {} : { grant: "device_code", deviceCode: device.deviceCode, verificationUrl: device.verificationUrl, ...(device.userCode === undefined ? {} : { userCode: device.userCode }), intervalSeconds: device.intervalSeconds }), authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, ...(prepared.clientSecret === undefined ? {} : { clientSecret: prepared.clientSecret }), ...(prepared.revocation === undefined ? {} : { revocationEndpoint: prepared.revocation.toString() }), redirectUri: prepared.redirect.toString(), scopes: prepared.scopes, authorizationParameters: prepared.authorizationParameters, ...(request.ownClient === true ? { ownClient: true } : {}), ...(request.issuer === undefined ? {} : { issuer: request.issuer, ...(request.issuerResponse === true ? { issuerResponse: true } : {}) }) }));
           if (!mark(operationId, "pending_callback", undefined, ["staging"])) throw new Error("Connect could not start its OAuth operation");
         } catch (error) {
           try { await credentials.remove(operationLocator); } catch { /* original durable failure is clearer */ }
@@ -612,7 +618,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     acquire: async ({ connectionId, grantLocator, ...typed }) => {
       // A change that leaves the secret out keeps the one saved with the grant.
       const saved = typed.clientSecret === undefined ? storedGrant(await credentials.read(grantLocator).catch(() => undefined)) : undefined;
-      const client = validClientCredentials({ ...typed, clientSecret: typed.clientSecret ?? (saved?.grant === "client_credentials" ? saved.clientSecret : undefined) });
+      // The saved secret goes only to the token site it was first given to.
+      const client = validClientCredentials({ ...typed, clientSecret: typed.clientSecret ?? (saved?.grant === "client_credentials" && saved.tokenEndpoint !== undefined && safeUrl(saved.tokenEndpoint, true)?.origin === safeUrl(typed.tokenEndpoint, true)?.origin ? saved.clientSecret : undefined) });
       return client === undefined ? { status: "unavailable", reason: "missing_grant", detail: typeof typed.tokenEndpoint === "string" && safeUrl(typed.tokenEndpoint, true) === undefined ? "The token address must start with https, or be on this computer." : "Check the token address, client ID and secret." } : await fetchClientToken(connectionId, grantLocator, client, undefined, true);
     },
 
@@ -635,9 +642,10 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     },
 
     ownedClients: async () => {
-      const rows = database.prepare("SELECT grant_locator FROM oauth_operations WHERE operation_kind = 'authorize' AND lifecycle_state = 'succeeded' AND grant_locator IS NOT NULL GROUP BY grant_locator ORDER BY MAX(updated_at) DESC").all() as { grant_locator?: unknown }[];
-      const grants = await Promise.all(rows.map(async (row) => typeof row.grant_locator === "string" ? storedGrant(await credentials.read({ kind: "oauth_grant", account: row.grant_locator }).catch(() => undefined)) : undefined));
-      return grants.flatMap((grant) => grant?.ownClient === true && grant.tokenEndpoint !== undefined && grant.clientId !== undefined && typeof grant.redirectUri === "string" ? [{ tokenEndpoint: grant.tokenEndpoint, redirectUri: grant.redirectUri, clientId: grant.clientId, ...(grant.clientSecret === undefined ? {} : { clientSecret: grant.clientSecret }) }] : []);
+      // Each app comes with the source it signed in, so a reuse can stay with that source.
+      const rows = database.prepare("SELECT o.grant_locator, t.source FROM oauth_operations o JOIN tool_connections t ON t.connection_id = o.connection_id WHERE o.operation_kind = 'authorize' AND o.lifecycle_state = 'succeeded' AND o.grant_locator IS NOT NULL GROUP BY o.grant_locator ORDER BY MAX(o.updated_at) DESC").all() as { grant_locator?: unknown; source?: unknown }[];
+      const grants = await Promise.all(rows.map(async (row) => typeof row.grant_locator === "string" && typeof row.source === "string" ? { source: row.source, grant: storedGrant(await credentials.read({ kind: "oauth_grant", account: row.grant_locator }).catch(() => undefined)) } : undefined));
+      return grants.flatMap((item) => item?.grant?.ownClient === true && item.grant.tokenEndpoint !== undefined && item.grant.clientId !== undefined && typeof item.grant.redirectUri === "string" ? [{ tokenEndpoint: item.grant.tokenEndpoint, redirectUri: item.grant.redirectUri, clientId: item.grant.clientId, ...(item.grant.clientSecret === undefined ? {} : { clientSecret: item.grant.clientSecret }), source: item.source }] : []);
     },
 
     maintain: async ({ connectionId, grantLocator, earlyMs, force = false, proxy }) => {

@@ -32,7 +32,9 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
       if (profile === "claude_subscription" && code !== undefined) { const fragments = code.split("#"); code = fragments[0]; if (fragments[1]) state = fragments[1]; }
       const error = address.searchParams.get("error") ?? undefined;
       if (!state || (!code && !error)) { response.writeHead(400, headers); response.end("OAuth callback is incomplete."); return; }
-      const callback: { state: string; code?: string; error?: string } = { state };
+      const callback: { state: string; code?: string; error?: string; iss?: string } = { state };
+      const iss = address.searchParams.get("iss");
+      if (iss !== null) callback.iss = iss;
       if (code) callback.code = code;
       if (error) callback.error = error;
       const outcome = await operations.completeByState(callback);

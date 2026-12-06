@@ -46,6 +46,7 @@ import { parsePolicyExplanationQuery, type PolicyExplanationQueryV1, type Policy
 import type { ProductChangeAfterV1 } from "../persistence/projection-changes.js";
 import { parseCatalogueSearchQuery, type CatalogueSearchQueryV1 } from "../../catalogue/search-query.js";
 import { publicChangeValid } from "../../catalogue/webhook-public.js";
+import { commitGivesPower, notePreparedPlan, reachGivesPower } from "./plan-authority.js";
 
 export type ProductControlEffectV1 = "owner.query" | "owner.command" | "presentation.intent";
 export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "inspect" | "resume" | "cancel" | "retry" | "present";
@@ -588,12 +589,14 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "agent_import_preview" || typed.kind === "agent_import") {
     const humanCaller = caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined;
     if (!humanCaller) return error(403, "local_user_required");
+    // An import adds connections and Packages, so it takes the window as adding one does.
+    if (typed.kind === "agent_import" && !(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
     return (await execute(typed.kind === "agent_import" ? "/agent-imports/apply" : "/agent-imports/preview", JSON.stringify(typed.kind === "agent_import" ? { itemIds: typed.itemIds } : {}))) ?? error(404, "not_found");
   }
   if (typed.kind === "connect_pause" || typed.kind === "removal_hold" || typed.kind === "removal_undo" || typed.kind === "call_undo" || typed.kind === "tool_scope") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     if (typed.kind === "call_undo") return (await execute("/calls/undo", JSON.stringify({ invocationId: typed.invocationId }))) ?? error(404, "not_found");
-    if (typed.kind === "tool_scope") return (await execute("/connections/tool-scope", JSON.stringify({ agentId: typed.agentId, connectionId: typed.connectionId, scope: typed.scope, names: typed.names, always: typed.always }))) ?? error(404, "not_found");
+    if (typed.kind === "tool_scope") return (await execute("/connections/tool-scope", JSON.stringify({ agentId: typed.agentId, connectionId: typed.connectionId, scope: typed.scope, names: typed.names, always: typed.always, window: caller.kind === "local-control" && caller.window === true }))) ?? error(404, "not_found");
     return (await execute(typed.kind === "connect_pause" ? "/pause" : typed.kind === "removal_hold" ? "/removals/hold" : "/removals/undo", JSON.stringify(typed.kind === "connect_pause" ? { paused: typed.paused } : typed.kind === "removal_hold" ? typed.hold : { holdId: typed.holdId }))) ?? error(404, "not_found");
   }
   if (descriptor.actionId === "product.update" && !(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
@@ -741,10 +744,13 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "enclavis_sign_out") return (await execute("/enclavis/sign-out", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_retry") return (await execute("/enclavis/retry", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_allow") return (await execute("/enclavis/allow", "{}")) ?? error(404, "not_found");
-  if (typed.kind === "enclavis_room_wake") return (await execute("/enclavis/room-wake", JSON.stringify(typed.change))) ?? error(404, "not_found");
+  // Raising what a teammate may do, turning wake on and linking a folder take the Connect window; the owner says which.
+  if (typed.kind === "enclavis_room_wake") return (await execute("/enclavis/room-wake", JSON.stringify({ change: typed.change, window: seat }))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify(Object.fromEntries(Object.entries(typed).filter(([key]) => key !== "kind"))))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
+  // A proxy, a port and a telemetry address each choose where Connect's traffic goes, and a model turned back on spends again, so each takes the Connect window. Clearing or turning off does not.
+  if ((typed.kind === "network_port_set" || (typed.kind === "network_proxy_set" || typed.kind === "telemetry_set") && typed.setting !== null || typed.kind === "models_switch" && typed.switch.enabled) && !seat) return error(403, "connect_window_required");
   if (typed.kind === "network_proxy_status" || typed.kind === "network_proxy_set" || typed.kind === "network_port_set") return (await execute(typed.kind === "network_proxy_status" ? "/network/query" : "/network/apply", JSON.stringify(typed.kind === "network_proxy_set" ? { setting: typed.setting } : typed.kind === "network_port_set" ? { port: typed.port } : {}))) ?? error(404, "not_found");
   if (typed.kind === "api_status" || typed.kind === "api_change") {
     // A new key is shown once, to the person, so turning the API on and replacing its key take the Connect window. Off only takes the key away.
@@ -761,8 +767,8 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "notices_read") return (await execute("/notices", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_changes") return (await execute("/changes", JSON.stringify(typed.after ?? null))) ?? error(404, "not_found");
   // Pairing, removing and importing are the person's own choices; a harness and a paired device only read.
-  // Letting a device reach more than reads, and who may join by single sign on, take the Connect window.
-  if (typed.kind === "reach" && (typed.path === "/devices/reach" && typed.input.reach === "full" || typed.path === "/team/sso-change") && !seat) return error(403, "connect_window_required");
+  // A reach change that gives power takes the Connect window (plan-authority.ts).
+  if (typed.kind === "reach" && reachGivesPower(typed) && !seat) return error(403, "connect_window_required");
   if (typed.kind === "reach") return typed.path.endsWith("/read") || caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined ? (await execute(typed.path, JSON.stringify(typed.input))) ?? error(404, "not_found") : error(403, "local_user_required");
   // Only the person sets governance; the handler asks for the window when a change gives less protection.
   if (typed.kind === "governance" || typed.kind === "reports") return caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined ? (await execute(typed.path, JSON.stringify({ input: typed.input, window: seat }))) ?? error(404, "not_found") : error(403, "local_user_required");
@@ -771,7 +777,11 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "skill_copies_inspect") return (await execute("/packages/inspect-copies", "{}")) ?? error(404, "not_found");
   if (typed.kind === "connection_recheck") return (await execute("/connections/recheck", JSON.stringify({ connectionId: typed.connectionId }))) ?? error(404, "not_found");
   if (typed.kind === "agent_terminal_start") return (await execute("/agents/start-in-terminal", JSON.stringify({ agentId: typed.agentId }))) ?? error(404, "not_found");
-  return (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");
+  // A plan that gives power is confirmed from the Connect window. Removing and narrowing commit from any owner caller.
+  if (operation === "commit" && typed.kind === "confirmation" && commitGivesPower(descriptor.actionId, typed) && !seat) return error(403, "connect_window_required");
+  const answer = (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");
+  if (operation === "prepare") notePreparedPlan(descriptor.actionId, typed, answer);
+  return answer;
 };
 /* The one input parser: the API document checks its spelled out inputs against it. */
 export { action as parseProductControlInput };

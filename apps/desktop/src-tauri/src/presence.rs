@@ -61,6 +61,12 @@ pub(crate) fn yes_of(envelope: &serde_json::Value) -> Option<(String, bool)> {
         }
         return Some((format!("run {name} on a schedule"), true));
     }
+    // Every tool or an Always allow lets a harness act with no card, so Touch ID asks for those.
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("connections.tool_scope") {
+        let always = input.get("always").and_then(serde_json::Value::as_array).is_some_and(|list| !list.is_empty());
+        let every = input.get("scope").and_then(serde_json::Value::as_str) == Some("all");
+        return Some((if always { "always allow tools for a harness" } else { "change the tools a harness can use" }.to_string(), always || every));
+    }
     // Learning from past work sends the chosen sessions to Brain's model and spends money, so it always matters.
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("memory.change") {
         match input.get("op").and_then(serde_json::Value::as_str) {

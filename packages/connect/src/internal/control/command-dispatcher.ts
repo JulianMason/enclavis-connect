@@ -34,12 +34,12 @@ import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-cal
 import { dispatchProductControl } from "./product-control.js";
 import { changeControlApi, controlApiStatus, type ControlApiChangeV1 } from "./control-api-port.js";
 import { sendTelemetryTest, setTelemetrySetting, telemetryStatus, type TelemetrySettingV1 } from "../upstream/otlp-export.js";
-import { noteAnsweredVia, rememberApproval, setAlwaysAllowed } from "../persistence/approval-rule-store.js";
+import { alwaysAllowAdds, noteAnsweredVia, rememberApproval, setAlwaysAllowed } from "../persistence/approval-rule-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
 import { readNotices } from "./notice-commands.js";
 import { readHostedApprovals } from "./control-status.js";
-import { setToolScope } from "../persistence/tool-scope-store.js";
+import { setToolScope, toolScopeWidens } from "../persistence/tool-scope-store.js";
 import { renameToolConnection } from "../persistence/tool-connection-store.js";
 import { outboundProxyStatus, setOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
 import { rememberedPort, rememberPort } from "../agents/loopback-address.js";
@@ -146,7 +146,18 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       if (asked.minutes !== undefined && !setDebugLog(database, asked.connectionId, asked.minutes === 0 ? undefined : new Date(at.getTime() + asked.minutes * 60_000).toISOString())) return { status: 404, body: JSON.stringify({ error: "connection_not_found" }) };
       return { status: 200, body: JSON.stringify(readDebugLog(database, asked.connectionId, at.toISOString())) };
     }
-    if (path === "/connections/tool-scope") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { agentId: string; connectionId: string; scope: "all" | "read" | "selected"; names: string[]; always?: string[] }; setToolScope(database, asked.agentId, asked.connectionId, asked.scope, asked.names, new Date().toISOString()); if (asked.always !== undefined) setAlwaysAllowed(database, asked.agentId, asked.connectionId, asked.always, new Date().toISOString(), trustAmount(database, "always_allow_lifetime", { agentId: asked.agentId })); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ToolScopeV1", ...asked }) }; }
+    if (path === "/connections/tool-scope") {
+      if (database === undefined) return unavailable("connections_unavailable");
+      const { window, ...asked } = JSON.parse(raw) as { agentId: string; connectionId: string; scope: "all" | "read" | "selected"; names: string[]; always?: string[]; window?: boolean };
+      const at = new Date().toISOString();
+      const lifetime = trustAmount(database, "always_allow_lifetime", { agentId: asked.agentId });
+      // More tools, or an Always allow for a tool that has none, take the Connect window, as a looser Trust choice does. Fewer stay open.
+      if (window !== true && (toolScopeWidens(database, asked.agentId, asked.connectionId, asked.scope, asked.names) || asked.always !== undefined && alwaysAllowAdds(database, asked.agentId, asked.connectionId, asked.always, at, lifetime))) return { status: 403, body: JSON.stringify({ error: "connect_window_required" }) };
+      setToolScope(database, asked.agentId, asked.connectionId, asked.scope, asked.names, at);
+      if (asked.always !== undefined) setAlwaysAllowed(database, asked.agentId, asked.connectionId, asked.always, at, lifetime);
+      projectionChanged(database);
+      return { status: 200, body: JSON.stringify({ schema: "ToolScopeV1", ...asked }) };
+    }
     if (path.startsWith("/built-tools/")) return internal ? handleBuiltTools(path, raw, database, agents, localOwner, webhooks === undefined ? undefined : { ...webhooks, ...(enclavis === undefined ? {} : { routes: enclavis.webhookRoutes }) }) : undefined;
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
@@ -194,8 +205,10 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     }
     if (path === "/enclavis/room-wake") {
       if (enclavis === undefined) return unavailable("enclavis_unavailable");
-      const change = parseRoomWakeChange(JSON.parse(raw));
-      const refused = change === undefined ? "That change is not one Connect understands." : await enclavis.changeRoomWake(change);
+      const asked = JSON.parse(raw) as { change: unknown; window?: boolean };
+      const change = parseRoomWakeChange(asked.change);
+      const refused = change === undefined ? "That change is not one Connect understands." : await enclavis.changeRoomWake(change, asked.window === true);
+      if (refused === "connect_window_required") return { status: 403, body: JSON.stringify({ error: refused }) };
       return refused === undefined ? { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) } : { status: 422, body: JSON.stringify({ error: "room_wake_refused", message: refused }) };
     }
     if (path === "/enclavis/retry") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.retryRefused(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }

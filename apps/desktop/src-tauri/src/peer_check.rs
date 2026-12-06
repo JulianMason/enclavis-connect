@@ -7,6 +7,14 @@
 //! taken for it. The peer must satisfy this executable's own designated
 //! requirement: the same signing certificate and identifier for a signed
 //! release, the same code hash for an ad hoc preview.
+//!
+//! Linux has no code signature to check. There the peer must run as this same
+//! account and its executable must hold the same bytes as this one. That stops
+//! a script or another program that only sends a header, but not every program
+//! of the same account: the kernel names the peer by the pid that connected,
+//! so a program that connects, hands the socket to a child and then execs this
+//! app passes, and so does one that can trace the window or change its service
+//! unit. On Linux the owner's system account stays the boundary.
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -59,10 +67,36 @@ mod mac {
     }
 }
 
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::fs::File;
+    use std::io::Read;
+
+    pub(super) fn peer_is_this_app(fd: i32) -> bool {
+        let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
+        let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&mut peer as *mut libc::ucred).cast(), &mut length) } != 0 { return false; }
+        peer.pid > 0 && peer.uid == unsafe { libc::getuid() } && same_bytes(&format!("/proc/{}/exe", peer.pid), "/proc/self/exe")
+    }
+
+    fn same_bytes(left: &str, right: &str) -> bool {
+        let (Ok(mut left), Ok(mut right)) = (File::open(left), File::open(right)) else { return false };
+        match (left.metadata(), right.metadata()) { (Ok(one), Ok(other)) if one.len() == other.len() => {} _ => return false }
+        let (mut one, mut other) = (vec![0u8; 65_536], vec![0u8; 65_536]);
+        loop {
+            let Ok(read) = left.read(&mut one) else { return false };
+            if read == 0 { return true; }
+            if right.read_exact(&mut other[..read]).is_err() || one[..read] != other[..read] { return false; }
+        }
+    }
+}
+
 /// Exit status 0 when the peer on `fd` is this app, 1 when it is not or cannot be told.
 pub fn run(fd: i32) -> i32 {
     #[cfg(target_os = "macos")]
     { if mac::peer_is_this_app(fd) { 0 } else { 1 } }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    { if linux::peer_is_this_app(fd) { 0 } else { 1 } }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     { let _ = fd; 1 }
 }

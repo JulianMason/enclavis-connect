@@ -18,7 +18,8 @@ type SuppliedClient = { readonly clientId: string; readonly clientSecret?: strin
  */
 export interface OwnClients { readonly supplied?: SuppliedClient; readonly owned?: () => Promise<readonly OwnedOAuthClient[]> }
 /** A sign in found from a provider's metadata. `ownClient` marks a client the owner registered, kept with the grant once it works. */
-export type FoundSignIn = OAuthInput & { readonly ownClient?: true };
+/** `issuer` and `issuerResponse` carry RFC 9207: the issuer its metadata names, and whether it says every answer names it. */
+export type FoundSignIn = OAuthInput & { readonly ownClient?: true; readonly issuer?: string; readonly issuerResponse?: true };
 type FoundClient = SuppliedClient & { readonly ownClient?: true };
 
 /**
@@ -66,12 +67,14 @@ const probe = async (source: string): Promise<string | undefined | false> => {
  * The client for one provider: the owner's own app when they give one, keeping the saved secret when they give only
  * the same client ID; else an own app that already signed in through this token address and callback; else a saved
  * registration while the callback address it names still holds; else one RFC 7591 registration.
+ * A kept app or registration is reused only for a source on the same site it signed in, so a source that
+ * names another provider's server cannot borrow an app the owner made for that provider.
  */
 const clientFor = async (credentials: CredentialStore, issuer: string, server: Record<string, unknown>, redirectUri: string, source: string, scopes: readonly string[], { supplied, owned }: OwnClients): Promise<FoundClient | SignInUnavailable> => {
-  const locator = { kind: "oauth_client" as const, account: createHash("sha256").update(issuer).digest("hex").slice(0, 32) };
-  const host = new URL(source).host;
+  const { host, origin } = new URL(source);
+  const locator = { kind: "oauth_client" as const, account: createHash("sha256").update(issuer).update("\n").update(origin).digest("hex").slice(0, 32) };
   const tokenEndpoint = endpoint(server.token_endpoint);
-  const own = (await owned?.().catch(() => []) ?? []).filter((client) => client.tokenEndpoint === tokenEndpoint && client.redirectUri === redirectUri);
+  const own = (await owned?.().catch(() => []) ?? []).filter((client) => client.tokenEndpoint === tokenEndpoint && client.redirectUri === redirectUri && URL.parse(client.source)?.origin === origin);
   const keptSecret = supplied?.clientSecret === undefined ? own.find((client) => client.clientId === supplied?.clientId)?.clientSecret : undefined;
   if (supplied !== undefined) return { ...supplied, ...(keptSecret === undefined ? {} : { clientSecret: keptSecret }), ownClient: true };
   const first = own[0];
@@ -156,7 +159,7 @@ const signInThrough = async (issuer: string, source: string, scopes: readonly st
   const client = clients.supplied === undefined && known !== undefined ? { clientId: known.clientId } : clients.supplied === undefined && clientMetadataUrl !== undefined && server.client_id_metadata_document_supported === true ? { clientId: clientMetadataUrl } : await clientFor(credentials, issuer, server, redirectUri, source, scopes, clients);
   if ("cause" in client) return client;
   const revocationEndpoint = endpoint(server.revocation_endpoint);
-  return { kind: "oauth", provider: issuerUrl.host, authorizationEndpoint, tokenEndpoint, ...client, scopes, subscriptionProfile: "generic_oauth", ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }), ...extra };
+  return { kind: "oauth", provider: issuerUrl.host, authorizationEndpoint, tokenEndpoint, ...client, scopes, subscriptionProfile: "generic_oauth", ...(revocationEndpoint === undefined ? {} : { revocationEndpoint }), ...extra, issuer: server.issuer as string, ...(server.authorization_response_iss_parameter_supported === true ? { issuerResponse: true as const } : {}) };
 };
 
 /** How a tool source signs in, found from its address: an MCP server's metadata, or the scopes a Discovery document names. */

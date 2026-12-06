@@ -296,7 +296,7 @@ const placeRuntime = async (): Promise<boolean> => {
 /** Linux: the same placed files, run by the systemd user service. A change to them or to the unit restarts it. */
 const installSystemd = async (restart = false): Promise<void> => {
   const filesChanged = await placeRuntime();
-  const desired = systemdUnit({ sidecar: installedSidecarPath(), conductor: runtimeDirectory(), version: serviceVersion(), piExtension: installedPiExtensionPath() });
+  const desired = systemdUnit({ sidecar: installedSidecarPath(), conductor: runtimeDirectory(), version: serviceVersion(), piExtension: installedPiExtensionPath(), window: process.env.APPIMAGE ?? join(dirname(sidecarPath()), "enclavis-connect-desktop") });
   const unitChanged = !existsSync(unitPath()) || readFileSync(unitPath(), "utf8") !== desired;
   // systemd makes the log files but not their folder.
   mkdirSync(serviceLogDirectory(dataDirectory()), { recursive: true, mode: 0o700 });
