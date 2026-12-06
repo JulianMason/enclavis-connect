@@ -68,7 +68,7 @@ writeFileSync(identity, `${JSON.stringify({ schema: "EnclavisBuildIdentityV1", s
 const blob = join(work, "connectd.blob");
 const config = join(work, "sea-config.json");
 // A blob made for another platform cannot carry this host's V8 code cache (Node SEA docs).
-writeFileSync(config, JSON.stringify({ main: join("artifacts", "connectd-sea-entry.cjs"), mainFormat: "commonjs", output: blob, execArgv: ["--jitless"], assets: { "pi-connect-extension.mjs": extension, "runtime-build-identity.json": identity, "conductor-runtime-manifest.json": join(artifacts, "conductor-runtime-manifest.json"), "opencode-plugin-runtime.json": join(artifacts, "opencode-plugin-runtime.json"), "opencode-plugin-runtime-manifest.json": join(artifacts, "opencode-plugin-runtime-manifest.json") }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: host }, null, 2));
+writeFileSync(config, JSON.stringify({ main: join("artifacts", "connectd-sea-entry.cjs"), mainFormat: "commonjs", output: blob, execArgv: ["--jitless", "--disable-sigusr1"], assets: { "pi-connect-extension.mjs": extension, "runtime-build-identity.json": identity, "conductor-runtime-manifest.json": join(artifacts, "conductor-runtime-manifest.json"), "opencode-plugin-runtime.json": join(artifacts, "opencode-plugin-runtime.json"), "opencode-plugin-runtime-manifest.json": join(artifacts, "opencode-plugin-runtime-manifest.json") }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: host }, null, 2));
 execFileSync(seaNode, ["--jitless", "--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 
 const daemon = join(stage, windows ? "connectd.exe" : "connectd");

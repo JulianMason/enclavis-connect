@@ -12,6 +12,9 @@ const fail = (error: Error): void => {
 if (process.argv[2] === "node-package") {
   process.argv.splice(1, 2);
   runMain(process.argv[1]);
+} else if (process.argv[2] === "code-runner") {
+  // The daemon starts this mode under Node's permission model and sends the checked code runner over the channel (conductor-runtime-loader.ts).
+  process.once("message", (source) => { new Function(String(source))(); });
 } else {
   // The service's stderr is its error log, so each line there starts with the UTC time it was written.
   if (process.argv[2] === undefined) {
