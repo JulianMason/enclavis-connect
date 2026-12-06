@@ -13,7 +13,7 @@ export type RoomWakeLinkV1 = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposalV1 = EnclavisRoomWakeSnapshotV1["proposals"][number];
 export type RoomWakeChangeV1 = { readonly agentKey: string; readonly enabled: boolean } | { readonly agentKey: string; readonly allowProposals: boolean } | { readonly projectId: string; readonly folder: string | null } | { readonly proposalId: string; readonly decision: "accept" | "discard" } | { readonly projects: "refresh" }
   | { readonly agentKey: string; readonly audience: string; readonly work: EnclavisRoomWakeWorkV1; readonly finish: EnclavisRoomWakeFinishV1; readonly confirmed?: boolean } | { readonly agentKey: string; readonly audience: string; readonly remove: true } | { readonly landingId: string; readonly undo: true } | { readonly landingId: string; readonly seen: true };
-export interface RoomWakeCheckoutV1 { readonly mode: RoomWakeModeV1; readonly repo: string; readonly worktree: string; readonly branch: string; readonly startCommit: string; readonly dirty: boolean }
+export interface RoomWakeCheckoutV1 { readonly mode: RoomWakeModeV1; readonly repo: string; readonly worktree: string; readonly gitDir: string; readonly branch: string; readonly startCommit: string; readonly dirty: boolean }
 
 const diffLimit = 200_000;
 const projectIdPattern = /^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$/;
@@ -39,13 +39,18 @@ export const parseRoomWakeChange = (value: unknown): RoomWakeChangeV1 | undefine
 };
 
 class GitFailure extends Error {}
-const git = (cwd: string, args: readonly string[]): Promise<string> => new Promise((resolve, reject) => {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
+const git = (cwd: string, args: readonly string[], extra: NodeJS.ProcessEnv = {}): Promise<string> => new Promise((resolve, reject) => {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C", ...extra };
   for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"]) delete env[name];
   execFile("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { cwd, env, maxBuffer: 32 * 1024 * 1024, timeout: 120_000 }, (error, stdout, stderr) => {
     if (error === null) resolve(stdout); else reject(new GitFailure(String(stderr || error.message).trim().split("\n")[0] ?? "git failed"));
   });
 });
+// The agent can rewrite its worktree's .git file and .gitattributes. So a step in the worktree names the git folder Connect
+// recorded when it made the worktree, and reads attributes from the start commit, so a filter or textconv the agent planted
+// never runs. Git before 2.40 ignores GIT_ATTR_SOURCE; there only drivers in the owner's own config can be named.
+const inWorktree = (checkout: RoomWakeCheckoutV1, args: readonly string[]): Promise<string> =>
+  git(checkout.worktree, [`--git-dir=${checkout.gitDir}`, `--work-tree=${checkout.worktree}`, ...args], { GIT_ATTR_SOURCE: checkout.startCommit });
 const quiet = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, () => undefined);
 let serial: Promise<unknown> = Promise.resolve();
 // ponytail: one lock for every git step of room wake; per repo locks if wakes queue behind each other.
@@ -81,7 +86,8 @@ export const prepareCheckout = (root: string, link: RoomWakeLinkV1, mode: RoomWa
     startCommit = (await git(repo, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"])).trim();
   }
   await git(repo, ["worktree", "add", "--quiet", "-b", branch, worktree, startCommit]);
-  return { mode, repo, worktree, branch, startCommit, dirty };
+  const gitDir = (await git(worktree, ["rev-parse", "--absolute-git-dir"])).trim();
+  return { mode, repo, worktree, gitDir, branch, startCommit, dirty };
 });
 
 const identity = async (link: RoomWakeLinkV1): Promise<string[]> => {
@@ -101,12 +107,12 @@ export const finishCheckout = (checkout: RoomWakeCheckoutV1, link: RoomWakeLinkV
   let files: string[] = []; let resultCommit: string | null = null; let diff = "";
   try {
     if (keep) {
-      await git(checkout.worktree, ["add", "--all"]);
-      files = (await git(checkout.worktree, ["diff", "--cached", "--name-only", "-z"])).split("\0").filter(Boolean);
+      await inWorktree(checkout, ["add", "--all"]);
+      files = (await inWorktree(checkout, ["diff", "--cached", "--name-only", "-z", "--no-ext-diff", "--no-textconv"])).split("\0").filter(Boolean);
       if (files.length > 0 && checkout.mode !== "ask") {
-        await git(checkout.worktree, [...await identity(link), "commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", message]);
-        resultCommit = (await git(checkout.worktree, ["rev-parse", "HEAD"])).trim();
-        if (checkout.mode === "propose") diff = (await git(checkout.worktree, ["diff", "--no-color", "--no-ext-diff", checkout.startCommit, resultCommit])).slice(0, diffLimit);
+        await inWorktree(checkout, [...await identity(link), "commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", message]);
+        resultCommit = (await inWorktree(checkout, ["rev-parse", "HEAD"])).trim();
+        if (checkout.mode === "propose") diff = (await inWorktree(checkout, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", checkout.startCommit, resultCommit])).slice(0, diffLimit);
       }
     }
   } finally {
