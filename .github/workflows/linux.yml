@@ -108,10 +108,11 @@ jobs:
           smoke seccomp seccomp
           # Docker's seccomp option with this profile refuses only installing a filter, so the guard
           # holds the runner with the parent death signal alone. The base image is the Dockerfile's pin.
-          # The host's user list names this user, as Connect looks itself up when it starts.
+          # The host's user list names this user, as Connect looks itself up when it starts. An init
+          # process reaps the ended runners, else they stay as zombies and look alive to the check.
           echo '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["seccomp"],"action":"SCMP_ACT_ERRNO"},{"names":["prctl"],"action":"SCMP_ACT_ERRNO","args":[{"index":0,"value":22,"op":"SCMP_CMP_EQ"}]}]}' > "$RUNNER_TEMP/no-filter.json"
           mkdir -p "$held/home"
-          docker run --rm --user "$(id -u):$(id -g)" --security-opt seccomp="$RUNNER_TEMP/no-filter.json" -e HOME="$held/home" -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro -v "$held:$held" -v "$PWD/scripts:$PWD/scripts:ro" "$(sed -n 's/^ARG BASE=//p' packaging/docker/Dockerfile)" \
+          docker run --rm --init --user "$(id -u):$(id -g)" --security-opt seccomp="$RUNNER_TEMP/no-filter.json" -e HOME="$held/home" -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro -v "$held:$held" -v "$PWD/scripts:$PWD/scripts:ro" "$(sed -n 's/^ARG BASE=//p' packaging/docker/Dockerfile)" \
             "$connectd" node-package "$PWD/scripts/runner-containment-smoke.mjs" "$held/work-pdeathsig" "$connectd" --expect pdeathsig
           sudo sysctl -w user.max_user_namespaces="$namespaces"
           mv "$(dirname "$connectd")/connectd-runner" "$held/connectd-runner.aside"
