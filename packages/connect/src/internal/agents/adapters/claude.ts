@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { requireUsableKeychain } from "../../credentials/keychain-state.js";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
-import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
+import { ask, atLeast, onPath, probeEnvironment, provedWindow, removeCanaryFolder, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
@@ -557,7 +557,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         });
       });
     } finally {
-      rmSync(workDir, { recursive: true, force: true });
+      await removeCanaryFolder(workDir);
     }
   };
 

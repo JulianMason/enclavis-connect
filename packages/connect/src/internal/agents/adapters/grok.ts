@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
-import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
+import { atLeast, ask, onPath, probeEnvironment, provedWindow, removeCanaryFolder, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { holdsTomlFragment, stripTomlFragment, tomlString, tomlTables, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
@@ -203,7 +203,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
         child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
         child.on("close", (code) => finish(code === 0 ? { ran: true, detail: "the harness ran and finished" } : { ran: false, detail: `the harness exited with code ${String(code ?? -1)}` }));
       });
-    } finally { rmSync(workDir, { recursive: true, force: true }); }
+    } finally { await removeCanaryFolder(workDir); }
   };
 
   return { agentId, displayName, pane: paneRefusedForEnvironmentPass(agentId), detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, acceptCanaryRewrite, launchArguments, runCanary };

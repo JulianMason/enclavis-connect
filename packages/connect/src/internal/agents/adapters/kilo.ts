@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
-import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
+import { atLeast, ask, onPath, probeEnvironment, provedWindow, removeCanaryFolder, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { openCodeImageModel, takesImages } from "../model-endpoint-cards.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
@@ -172,7 +172,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
         child.on("close", (code) => finish(code === 0 && stdout.split("\n").some(hasCanaryReply) ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: failureDetail(`the harness exited without a model reply (code ${String(code ?? -1)})`, stderr, request.grantToken) }));
       });
       return held;
-    } finally { rmSync(directory, { recursive: true, force: true }); }
+    } finally { await removeCanaryFolder(directory); }
   };
   return { agentId, displayName, pane: paneRefusedForEnvironmentPass(agentId), detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, launchEnvironment, runCanary };
 };
