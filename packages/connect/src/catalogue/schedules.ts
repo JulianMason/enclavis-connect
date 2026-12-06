@@ -60,8 +60,8 @@ export const scriptResult = (value: unknown): { readonly state?: string; readonl
   if (state !== undefined && Buffer.byteLength(state, "utf8") > 16_384) return "The script's state must be JSON of at most 16 KiB.";
   return { ...(state === undefined ? {} : { state }), ...(value.done === true ? { done: true } : {}), ...(value.wake === undefined ? {} : { wake: value.wake as string }) };
 };
-/** Whether a path names a folder that is there now. */
-const isFolder = (path: string): boolean => { try { return statSync(path).isDirectory(); } catch { return false; } };
+/** Whether a path names a folder that is there now, by that path itself: a folder swapped for a link elsewhere is gone. */
+const isFolder = (path: string): boolean => { try { return realpathSync(path) === path && statSync(path).isDirectory(); } catch { return false; } };
 /** The folder a wake starts in, as the harness named it: an absolute path to a folder that is there now, with links followed. */
 const wakeFolder = (value: unknown): string | undefined | { readonly refused: string } => {
   if (value === undefined) return undefined;
@@ -191,7 +191,8 @@ export const startScheduleRunner = (clock: BackgroundClock, database: DatabaseSy
     wakes.add(run.runId);
     const schedule = findSchedule(database, run.scheduleId);
     const folder = schedule?.script?.folder;
-    const woke = wake!(run.agentId, wakePrompt(schedule?.tool ?? "a schedule", result.wake), requestId(run.scheduleId, run.runId), { ...(folder === undefined ? {} : { folder }), writes: schedule?.script?.writes === true }).catch((error: unknown) => error instanceof Error ? error.message : String(error)).then((problem) => {
+    // The folder is looked at again here: the script ran first, and an approval may have waited.
+    const woke = (folder !== undefined && !isFolder(folder) ? Promise.resolve(`The folder ${folder} is gone, so it did not start.`) : wake!(run.agentId, wakePrompt(schedule?.tool ?? "a schedule", result.wake), requestId(run.scheduleId, run.runId), { ...(folder === undefined ? {} : { folder }), writes: schedule?.script?.writes === true }).catch((error: unknown) => error instanceof Error ? error.message : String(error))).then((problem) => {
       const now = new Date().toISOString();
       if (problem !== undefined) { setRunOutcome(database, run.runId, null); fail(run.scheduleId, run.runId, `${agent} did not wake. ${problem}${done}`, now); }
       else if (updateScheduleRun(database, run.runId, "settle", { result: "succeeded", reason: `Woke ${agent}.${done}` }, now)) { setRunOutcome(database, run.runId, "woke"); updateSchedule(database, run.scheduleId, "count", ["live", "paused"], { failures: 0 }, now); }
