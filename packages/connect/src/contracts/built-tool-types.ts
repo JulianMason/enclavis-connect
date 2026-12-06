@@ -134,6 +134,8 @@ export interface BuiltToolFilesV1 {
 }
 
 /** Every version for the review view. Labels name the proposer and each connection, keyed by its alias. */
+/** A schedule as the Connect window reads it: who runs it, who proposed it, whether each run that changes something asks first, and its public address. */
+export type ScheduleReadV1 = ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; readonly asksEachRun: boolean; readonly public?: SchedulePublicV1 };
 export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
   /** Per tool, how many older versions the list leaves out to stay one answer. */
@@ -145,7 +147,9 @@ export interface BuiltToolsReadV1 {
   /** Per tool, how many more schedules it has than the read shows. */
   readonly schedulesLeft: Readonly<Record<string, number>>;
   readonly tools: readonly (BuiltToolSummaryV1 & { readonly proposerLabel: string; /** Who saved this version: You, or the harness. */ readonly savedByLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
-  readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean; readonly public?: SchedulePublicV1 })[];
+  readonly schedules: readonly ScheduleReadV1[];
+  /** Schedules that run a script, newest first, with each tool the script may call in plain words, and whether Connect can keep the woken harness to reading. */
+  readonly scripts: readonly (ScheduleReadV1 & { readonly toolLabels: readonly string[]; readonly holdsReading: boolean })[];
   /** Why no webhook trigger can be made reachable from the internet now, in plain words, and whether signing in to Enclavis is the way on. */
   readonly publicUnavailable?: { readonly said: string; readonly signIn: boolean };
   /** What setting a hook up at a provider can use: the person's connections, and the providers still waiting for sign in setup. */
@@ -207,8 +211,9 @@ export interface ScheduleV1 {
   readonly createdAt: string;
   /** The latest runs, newest first. */
   readonly runs: readonly ScheduleRunV1[];
-  /** A schedule that runs a short script in place of a built tool: tool is its name, and runs may call only these tool paths. */
-  readonly script?: { readonly code: string; readonly tools: readonly string[] };
+  /** A schedule that runs a short script in place of a built tool: tool is its name, and runs may call only these tool paths.
+   * A wake starts in folder when the harness named one, else in the home folder, and may change files only when writes is true. */
+  readonly script?: { readonly code: string; readonly tools: readonly string[]; readonly folder?: string; readonly writes: boolean };
 }
 /** A person's change to a schedule. create, make_live, edit, resume and run_now give power and take the Connect window; pause, decline, remove and stop only take it away. Stop with an invocationId stops a built tool run a harness started. */
 export interface ScheduleChangeV1 {
@@ -220,6 +225,8 @@ export interface ScheduleChangeV1 {
   readonly when?: ScheduleTimetableV1;
   readonly agentId?: string;
   readonly invocationId?: string;
+  /** For make_live of a script schedule with a folder: whether a wake may change files there. Off, or left out, keeps it to reading. */
+  readonly wakeWrites?: boolean;
   /** For public: on gives a webhook trigger an address at Enclavis, which keeps calls while this Mac is away; off takes it away. The provider says who signs its calls, and a secret the provider made is given here. */
   readonly public?: { readonly on: boolean; readonly provider?: WebhookProviderV1; readonly secret?: string; readonly setup?: WebhookSetupV1 };
 }

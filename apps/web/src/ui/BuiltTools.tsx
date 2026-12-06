@@ -10,7 +10,8 @@ import type { ToolCallReader } from "./Activity";
 import { Community } from "./Community";
 import { WarnNote } from "./Note";
 import { plural } from "./RoomWakeRows";
-import { PastRuns, nextRun } from "./Schedules";
+import { PastRuns, STATUS, nextRun } from "./Schedules";
+import { ScriptSheet } from "./ScriptSchedule";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
 import { STATE, said } from "./ToolParts";
@@ -104,6 +105,7 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
   const [read, setRead] = useState<BuiltToolsReadV1 | null>(null);
   const [lost, setLost] = useState(false);
   const [open, setOpen] = useState<string | null>(opens ?? null);
+  const [script, setScript] = useState<string | null>(null);
   useEffect(() => { if (opens) setOpen(opens); }, [opens]);
   const [past, setPast] = useState(false);
   const [bringing, setBringing] = useState(false);
@@ -131,15 +133,35 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
     : lost && !read ? "Connect could not read its built tools. It tries again in a moment."
       : !read ? "Reading built tools." : "No built tools yet. When a harness builds one, it shows here.";
   const opened = open === null ? [] : versionsOf(open);
+  // Scripts belong to no tool, so they lead the first page.
+  const scripts = page === undefined || page.start === 0 ? read?.scripts ?? [] : [];
+  // Needs attention opens a script by its name, as it opens a tool.
+  const scripted = read?.scripts.find((item) => item.scheduleId === script) ?? (open !== null && opened.length === 0 ? read?.scripts.find((item) => item.tool === open) : undefined);
 
   return (
     <div className="panel" key="built">
       <div className="body-top"><h3>Built tools</h3></div>
-      {read && names.length > 0 ? <p className="a-note" role="status">{waiting === 0 ? "Nothing waits for you." : `${plural(waiting, "thing")} ${waiting === 1 ? "waits" : "wait"} for you.`}</p> : null}
+      {read && names.length + scripts.length > 0 ? <p className="a-note" role="status">{waiting === 0 ? "Nothing waits for you." : `${plural(waiting, "thing")} ${waiting === 1 ? "waits" : "wait"} for you.`}</p> : null}
       {lost && read ? <WarnNote role="status">Connect is not answering. What you see may be out of date.</WarnNote> : null}
       <div className="scroll">
-        {names.length === 0 ? <p className="a-none" role="status">{none}</p> : (
+        {names.length + scripts.length === 0 ? <p className="a-none" role="status">{none}</p> : (
           <ul className="rows activity">
+            {scripts.map((item) => (
+              <li key={item.scheduleId} className="go">
+                <button type="button" className="go-btn" onClick={() => setScript(item.scheduleId)} onKeyDown={(event) => { if (event.key === " ") event.preventDefault(); }}>
+                  <span className="row-face">
+                    <span className="named">
+                      <h4>{toolWords(item.tool)}</h4>
+                      <span className="s">A script that can wake {item.agentLabel}</span>
+                    </span>
+                  </span>
+                  <span className="end">
+                    <span className={`state${item.status === "proposed" || item.pauseReason ? " warn" : item.status === "live" ? "" : " idle"}`}>{STATUS[item.status]}</span>
+                    <span className="s">{item.toolLabels.length === 0 ? "Calls no tools" : `Calls ${plural(item.toolLabels.length, "tool")}`} · {nextRun([item]) ?? item.agentLabel}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
             {names.map((name) => {
               const versions = versionsOf(name);
               const wait = versions.find((tool) => tool.status === "proposed") ?? (schedulesOf(name).some((item) => item.status === "proposed") ? versions[0] : undefined);
@@ -184,6 +206,7 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
       {control && read && opened.length > 0 ? createPortal(<ToolSheet key={open} versions={opened} read={read} control={control} {...(calls ? { calls } : {})} onDone={() => setTick((value) => value + 1)} onRenamed={(name) => { setOpen(name); setTick((value) => value + 1); }} onClose={() => setOpen(null)} />, document.body) : null}
       {bringing && control && read ? createPortal(<BringIn harnesses={read.harnesses} control={control} onDone={(name) => { setBringing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setBringing(false)} />, document.body) : null}
       {sharing && control && read ? createPortal(<Community harnesses={read.harnesses} control={control} onDone={(name) => { setSharing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setSharing(false)} />, document.body) : null}
+      {control && scripted ? createPortal(<ScriptSheet key={scripted.scheduleId} script={scripted} onChange={async (change) => { const changed = await control.schedule(change); setTick((value) => value + 1); return changed; }} onTrust={async (change) => { await control.trust(change); setTick((value) => value + 1); }} onClose={() => { setScript(null); setOpen(null); }} />, document.body) : null}
       {past && read ? createPortal(<PastRuns runs={read.pastRuns} onClose={() => setPast(false)} />, document.body) : null}
     </div>
   );

@@ -19,7 +19,7 @@ type Actions = BuiltToolFilesV1["actions"];
 type Trusts = (change: TrustChangeV1) => Promise<void>;
 
 const DAYS: readonly ScheduleDayV1[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
+export const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
 const RESULT: Record<ScheduleRunV1["result"], string> = { running: "Running", waiting: "Waits for your answer", succeeded: "Done", failed: "Failed", denied: "Did not run", expired: "Did not run", skipped: "Skipped", stopped: "Stopped" };
 const OUTCOME: Record<NonNullable<ScheduleRunV1["outcome"]>, string> = { quiet: "Quiet", waking: "Waking", woke: "Woke" };
 const DONE: Record<ScheduleChangeV1["op"], string> = { create: "is on", make_live: "is on", resume: "is on", edit: "is saved", pause: "is paused", decline: "is declined", remove: "is removed", run_now: "runs now", stop: "is stopping", new_secret: "has a new secret", public: "is saved" };
@@ -259,7 +259,7 @@ function WebhookKey({ changed, onClose }: { changed: ScheduleChangedV1; onClose:
   );
 }
 
-function Row({ schedule, schema, actions, events, unavailable, setup, onChange, onTrust, onAdd }: { schedule: Schedule; schema: string; actions?: Actions; events?: readonly string[]; unavailable?: PublicUnavailable; setup?: PublicSetup; onChange: Change; onTrust?: Trusts; onAdd?: { readonly words: string; readonly run: () => void } }) {
+export function Row({ schedule, schema, actions, events, unavailable, setup, onChange, onTrust, onAdd }: { schedule: Schedule; schema: string; actions?: Actions; events?: readonly string[]; unavailable?: PublicUnavailable; setup?: PublicSetup; onChange: Change; onTrust?: Trusts; onAdd?: { readonly words: string; readonly run: () => void } }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [past, setPast] = useState(false);
@@ -297,7 +297,7 @@ function Row({ schedule, schema, actions, events, unavailable, setup, onChange, 
           {going ? pill("Stop", "stop") : null}
           {schedule.status === "live" ? pill("Pause", "pause") : null}
           {schedule.status === "proposed" ? pill("Decline", "decline") : null}
-          {schedule.status !== "declined" ? <button type="button" className="pill" disabled={busy} onClick={() => setEditing(true)}>Edit</button> : null}
+          {schedule.status !== "declined" && !schedule.script ? <button type="button" className="pill" disabled={busy} onClick={() => setEditing(true)}>Edit</button> : null}
           {schedule.when.kind === "webhook" && schedule.status !== "declined" ? pill("New secret", "new_secret") : null}
           {schedule.status !== "proposed" ? pill("Remove", "remove") : null}
           {onAdd ? <button type="button" className="pill" disabled={busy} onClick={onAdd.run}>{onAdd.words}</button> : null}

@@ -1805,6 +1805,10 @@
           "invocationId": {
             "type": "string"
           },
+          "wakeWrites": {
+            "type": "boolean",
+            "description": "For make_live of a script schedule with a folder: whether a wake may change files there. Off, or left out, keeps it to reading."
+          },
           "public": {
             "type": "object",
             "required": [
