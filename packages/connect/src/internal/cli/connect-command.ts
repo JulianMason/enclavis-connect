@@ -8,12 +8,12 @@ import { AGENT_METADATA, agentIdNamed } from "../agents/agent-adapter.js";
 /*
  * `connect`: Connect's tools and built tools from a shell, for the person and
  * for a harness that prefers one. It talks to connectd over the owner socket
- * only. With a harness token (ENCLAVIS_CONNECT_TOKEN or --token) it acts as that
- * harness, with that harness's Toolkit and Trust settings. Without one, the
+ * only. With a harness token (ENCLAVIS_CONNECT_TOKEN, or the first line of
+ * standard input with --token-stdin) it acts as that harness, with that harness's Toolkit and Trust settings. Without one, the
  * person names the harness to act as with --as, and Connect gives a five
  * minute pass for it. Answers are JSON on standard output.
  */
-const USAGE = `Usage: connect <command> [arguments] [--token TOKEN | --as HARNESS]
+const USAGE = `Usage: connect <command> [arguments] [--token-stdin | --as HARNESS]
   list                        every tool you may call
   search TEXT                 tools that match TEXT
   describe PATH               a tool's input
@@ -29,7 +29,8 @@ const USAGE = `Usage: connect <command> [arguments] [--token TOKEN | --as HARNES
   restore NAME VERSION        save an older version again as the newest
   run NAME [JSON]             run a built tool's live version
   export NAME                 copy a built tool's data to your Downloads folder (the person only)
-A harness token comes from Connect, on the harness's page under Tokens.
+A harness token comes from Connect, on the harness's page under Tokens. Set it in ENCLAVIS_CONNECT_TOKEN,
+or pass --token-stdin and send it as the first line of standard input. Connect takes no token on the command line.
 Harnesses: ${AGENT_METADATA.map(([id]) => id).join(", ")}`;
 
 /** A refusal as one plain sentence with its cause and its fix, and the reason code a program can read. */
@@ -41,7 +42,9 @@ const parseArgs = (args: readonly string[]): { readonly words: string[]; readonl
   const flags = new Map<string, string>();
   for (let index = 0; index < args.length; index += 1) {
     const word = args[index]!;
-    if (["--token", "--as", "-m", "--message", "--out"].includes(word)) { const value = args[index + 1]; if (value === undefined) throw new Refusal(`${word} needs a value.`); flags.set(word === "--message" ? "-m" : word, value); index += 1; }
+    if (word === "--token") throw new Refusal("Connect takes no token on the command line, where other programs can read it. Set ENCLAVIS_CONNECT_TOKEN, or pass --token-stdin and send the token on standard input.");
+    if (word === "--token-stdin") { flags.set(word, ""); continue; }
+    if (["--as", "-m", "--message", "--out"].includes(word)) { const value = args[index + 1]; if (value === undefined) throw new Refusal(`${word} needs a value.`); flags.set(word === "--message" ? "-m" : word, value); index += 1; }
     else words.push(word);
   }
   return { words, flags };
@@ -98,7 +101,7 @@ const toolRefusal = (out: unknown, fallback: string): Refusal => {
 
 /** One of Connect's MCP tools, called as the harness. */
 const tool = async (who: Who, name: string, args: object): Promise<Record<string, unknown>> => {
-  if (who.token === undefined && who.agentId === undefined) throw new Refusal("Pass a harness token with --token or ENCLAVIS_CONNECT_TOKEN, or name the harness to act as with --as.");
+  if (who.token === undefined && who.agentId === undefined) throw new Refusal("Set a harness token in ENCLAVIS_CONNECT_TOKEN or send it with --token-stdin, or name the harness to act as with --as.");
   const bearer = who.token ?? (await requestGrant(who.agentId!).catch((error: Error) => { throw new Refusal(`Connect gave no pass for this harness: ${error.message}. Attach it on its page in Connect, then try again.`, "no_pass"); })).token;
   const answer = await viaSocket(bearer, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   const value = parsed(answer.body) as { result?: { structuredContent?: unknown; content?: { text?: unknown }[]; isError?: boolean }; error?: { message?: unknown } } | string;
@@ -246,7 +249,8 @@ export const runConnectCommand = async (args: readonly string[]): Promise<number
     const [name, ...rest] = words;
     const command = name === undefined ? undefined : commands[name];
     if (command === undefined) { console.error(USAGE); return 2; }
-    const token = flags.get("--token") ?? process.env.ENCLAVIS_CONNECT_TOKEN;
+    if (flags.has("--token-stdin") && name === "execute" && rest[0] === "-") throw new Refusal("--token-stdin and execute - both read standard input. Set ENCLAVIS_CONNECT_TOKEN instead, or pass the program as a file.");
+    const token = flags.has("--token-stdin") ? readFileSync(0, "utf8").split(/\r?\n/, 1)[0]!.trim() : process.env.ENCLAVIS_CONNECT_TOKEN;
     const as = flags.get("--as");
     const agentId = as === undefined ? undefined : agentIdNamed(as);
     if (as !== undefined && agentId === undefined) return fail(`Connect knows no harness named ${as}. Harnesses: ${AGENT_METADATA.map(([id]) => id).join(", ")}.`, "unknown_harness");

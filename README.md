@@ -49,6 +49,8 @@ npm install -g ./artifacts/enclavis-connect-0.1.0-c4.0.tgz && enclavis-connect
 
 `enclavis-connect` with no subcommand starts the one local `connectd` and opens the UI with a one-use capability URL. `status`, `install`, `start`, `stop` and `uninstall --preserve|--remove` manage the daemon.
 
+The `connect` command calls Connect's tools from a shell. To act as a harness, give it that harness's token in `ENCLAVIS_CONNECT_TOKEN`, or pass `--token-stdin` and send the token as the first line of standard input. It takes no token on the command line, where other programs on the computer can read it. Run `connect` with no command for the full list.
+
 Connect signs in to `https://api.enclavis.io` by default. To use another Enclavis deployment, set `ENCLAVIS_CONNECT_DEPLOYMENT` and `ENCLAVIS_CONNECT_SIGN_IN_ORIGIN` (the origin of that deployment's sign-in page).
 
 The browser UI is served by `connectd` on `127.0.0.1`. It is capability gated. There is no unauthenticated localhost admin API. The desktop app and the browser load the same built UI from `apps/web/dist`.
