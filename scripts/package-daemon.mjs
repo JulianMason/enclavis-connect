@@ -100,7 +100,7 @@ const buildIdentity = { schema: "EnclavisBuildIdentityV1", source_commit: source
 writeFileSync(buildIdentityPath, `${JSON.stringify(buildIdentity)}\n`);
 rmSync(executable, { force: true });
 // Keep the SEA daemon's V8 heap deterministic and within the packaged idle budget.
-writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, execArgv: ["--jitless"], assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs"), "runtime-build-identity.json": buildIdentityPath, "conductor-runtime-manifest.json": conductorManifestPath, "opencode-plugin-runtime.json": pluginRuntime, "opencode-plugin-runtime-manifest.json": pluginRuntimeManifestPath }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: true }, null, 2));
+writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, execArgv: ["--jitless", "--disable-sigusr1"], assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs"), "runtime-build-identity.json": buildIdentityPath, "conductor-runtime-manifest.json": conductorManifestPath, "opencode-plugin-runtime.json": pluginRuntime, "opencode-plugin-runtime-manifest.json": pluginRuntimeManifestPath }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: true }, null, 2));
 execFileSync(seaNode, ["--jitless", "--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);

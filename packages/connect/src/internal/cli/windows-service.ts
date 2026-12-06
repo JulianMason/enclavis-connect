@@ -15,7 +15,7 @@ const runKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const valueName = "Enclavis Connect";
 const reg = (args: readonly string[]) => spawnSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "reg.exe"), args, { encoding: "utf8", windowsHide: true, timeout: 30_000 });
 /** The daemon program: the packaged connectd.exe, or Node with the daemon script in a source checkout. */
-const daemon = (): string[] => isSea() ? [process.execPath] : [process.execPath, "--jitless", process.argv[1]!];
+const daemon = (): string[] => isSea() ? [process.execPath] : [process.execPath, "--jitless", "--disable-sigusr1", process.argv[1]!];
 /** The Run key line. Windows paths cannot hold a double quote, so quoting each part is enough. */
 export const runKeyLine = (): string => [...daemon(), "owner", "service", "start"].map((part) => `"${part}"`).join(" ");
 

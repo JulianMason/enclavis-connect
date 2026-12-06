@@ -64,7 +64,7 @@ const logFile = (name: string): string => {
 /** The service files the desktop app keeps in its data folder, so the service never runs from where the app was opened. */
 export interface ServiceRuntime { readonly sidecar: string; readonly conductor: string; readonly version: string; readonly piExtension: string; readonly window: string }
 export const systemdUnit = (runtime?: ServiceRuntime): string => {
-  const start = runtime !== undefined ? [runtime.sidecar] : isSea() ? [process.execPath] : [process.execPath, "--jitless", process.argv[1]!];
+  const start = runtime !== undefined ? [runtime.sidecar] : isSea() ? [process.execPath] : [process.execPath, "--jitless", "--disable-sigusr1", process.argv[1]!];
   // The service command is the headless choice; the desktop app's service names its window for the seat check instead.
   const placed = runtime === undefined ? [["ENCLAVIS_CONNECT_HEADLESS", "on"]] : [["ENCLAVIS_CONNECT_WINDOW_PATH", runtime.window], ["ENCLAVIS_CONNECT_SIDECAR", runtime.sidecar], ["ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR", runtime.conductor], ["ENCLAVIS_CONNECT_RUNTIME_VERSION", runtime.version], ["ENCLAVIS_CONNECT_PI_EXTENSION", runtime.piExtension]];
   // The data folder and socket this command uses, so the service listens where this command line looks.
