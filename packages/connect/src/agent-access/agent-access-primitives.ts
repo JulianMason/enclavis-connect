@@ -13,6 +13,7 @@ import type { GrantRegister } from "../internal/agents/grants.js";
 import type { AttachmentApplyFailure, CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { type KeychainState, KeychainUnavailableError, requireUsableKeychain } from "../internal/credentials/keychain-state.js";
+import { connectEnvironment } from "../internal/lifecycle/connect-environment.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
@@ -240,6 +241,9 @@ const keychainCause = (displayName: string, state: KeychainState): string => {
   return `Connect did not change ${displayName}, because ${cause}. This change uses sign ins kept there, so macOS would interrupt it with a dialog. ${fix} Then try again.`;
 };
 const keychainRefused = (planId: string, displayName: string, state: KeychainState): AgentResultV1 => rejectedResult(planId, "apply_failed", keychainCause(displayName, state));
+
+/** Connect keeps a harness pass in the keychain only on a Mac with its window; a headless Connect keeps it in its sealed file. A harness that opens the keychain itself still does. */
+export const passesInKeychain = (): boolean => !connectEnvironment.noMacDesktop();
 
 /** The keychain answer when an apply that uses the keychain cannot use it now; nothing when it can or when the apply does not use it. */
 const keychainRefusal = async (planId: string, displayName: string, usesKeychain: boolean): Promise<AgentResultV1 | undefined> => {

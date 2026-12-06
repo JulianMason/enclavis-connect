@@ -5,7 +5,7 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import { attachmentCredentialBindingDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpPassNotKept, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import { findLiveAttachment, insertStagedAttachment, lastAttachmentGeneration, liveAttachments, releaseLiveAttachment, releaseStagedAttachment, settleStagedAttachment, supersedeAttachment, type AttachmentRow } from "../internal/persistence/attachment-store.js";
-import { applyFailureOf, applyFailureResult, digest, keychainRefusal, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
+import { applyFailureOf, applyFailureResult, digest, keychainRefusal, passesInKeychain, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 
 interface ExternalMcpAccessOptions {
   readonly database: DatabaseSync;
@@ -63,8 +63,8 @@ export const createExternalMcpAccess = ({ database, credentials, toolkits, now, 
     if (credentials === undefined || (plan.command.kind !== "attach" && plan.command.kind !== "repair" && plan.command.kind !== "detach")) return rejectedResult(planId, "invalid_confirmation");
     const live = findLiveAttachment(database, externalMcpAgentId);
     if ((live?.generation ?? 0) !== plan.expectedGeneration || (live !== undefined && !isExternalMcpAttachment(live))) return rejectedResult(planId, "generation_conflict");
-    // Attach, repair and detach each write or remove the app's pass in the keychain, so one check stops all three before anything changes.
-    const keychainBlocked = await keychainRefusal(planId, externalMcpDisplayName, true); if (keychainBlocked !== undefined) return keychainBlocked;
+    // Attach, repair and detach each write or remove the app's pass, in the keychain when Connect keeps it there, so one check stops all three before anything changes.
+    const keychainBlocked = await keychainRefusal(planId, externalMcpDisplayName, passesInKeychain()); if (keychainBlocked !== undefined) return keychainBlocked;
     if (plan.command.kind === "detach") {
       if (live === undefined) return rejectedResult(planId, "generation_conflict");
       releaseLiveAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
