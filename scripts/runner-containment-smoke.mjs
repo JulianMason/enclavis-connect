@@ -219,8 +219,10 @@ const tries = {
   dns: () => get("dns").promises.lookup("example.com").then((found) => found.address),
   signal: (resolve) => { process.kill(${process.pid}, ${windows ? 0 : "\"SIGUSR2\""}); resolve("signalled"); },
   home: (resolve) => resolve(get("fs").readFileSync(${JSON.stringify(homeFile)}, "utf8")),
-  spawn: (resolve) => { const ran = get("child_process").spawnSync(process.execPath, ["-e", "0"], { timeout: 4000 }); if (ran.error) throw ran.error; resolve("exit " + ran.status); },
+  spawn: (resolve) => { const ran = get("child_process").spawnSync(process.execPath, ["-e", "0"], { timeout: 4000, stdio: "ignore" }); if (ran.error) throw ran.error; resolve("exit " + ran.status); },
 };
+// spawn asks for no pipes: in an AppContainer Node's libuv retries a refused pipe name without end
+// (fixed upstream in libuv #5181), so with pipes the try would spin there and never reach the process start.
 for (const [name, run] of Object.entries(tries)) process.send({ name, result: await attempt(run) });
 process.send({ end: true });
 })();`;
