@@ -77,6 +77,28 @@ Harnesses Connect does not fetch: Claude Code, Cursor CLI, OpenCode, Pi, Hermes,
 - Desktop updates check the app with `codesign`. The Linux app does not update itself: Check for updates says so. Install the newer deb or AppImage.
 - `doctor` and `docs` say "this computer" rather than "this Mac". A few reach texts still say "on your Mac".
 
+## Code runner containment
+
+Each code mode program runs in its own process. On Linux the guard `connectd-runner`, beside `connectd`, holds that process at the strongest level the system allows. `enclavis-connect status` and `doctor` name the level. Before the first program they name the level a runner would start at, found once with a quick check, and start no runner.
+
+| Level | What holds the runner |
+|-------|-----------------------|
+| `namespaces` | Its own network, process and mount namespaces, the system call filter, and it ends with Connect. |
+| `seccomp` | The system call filter: no network, no signal to Connect, and it ends with Connect. It still sees other processes. |
+| `pdeathsig` | The system refused the filter. It ends with Connect, and Node's permission model is all that limits it. |
+| `none` | The guard is missing. Connect ends its runners when it stops, and a runner ends when its link to Connect closes. A runner busy in one long step when Connect is killed lives until that step ends. |
+
+Ubuntu 24.04 refuses user namespaces to programs AppArmor does not name. So the package decides the level there:
+
+| Package | Level on Ubuntu 24.04 |
+|---------|-----------------------|
+| deb | `namespaces`. The deb places an AppArmor profile at `/etc/apparmor.d/enclavis-connect-runner` and loads it. The profile lets only `/usr/lib/Enclavis Connect/resources/connectd-runner` make a user namespace. Removing the deb unloads and deletes it. |
+| Tarball | `seccomp`. It ships no profile, because a profile for a folder you can write would let any program there make namespaces. |
+| AppImage | `seccomp`, for the same reason. |
+| Docker | `seccomp`. The compose file's flags refuse user namespaces. |
+
+Where AppArmor does not restrict user namespaces and the system allows them, every package can reach `namespaces`.
+
 ## Docker
 
 `packaging/docker` builds from the Linux tarball, on `debian:bookworm-slim` pinned by digest. Connect keeps its data in `/data/connect`, one folder below the volume, because it refuses to own the home folder itself. The workflow builds the image on both runners, starts the team server and the relay with compose, checks both health checks and `enclavis-connect status`, then stops them with SIGTERM.
@@ -108,7 +130,7 @@ Then it proves the AppImage alone. It removes the service, the deb and the servi
 Each runner job installs, runs `pnpm run ci` (typecheck, cargo test, the full vitest suite, the guard and the generated file check), checks the Node archive against the pin and SHASUMS256.txt, builds its own tarball, then runs `scripts/linux-smoke.mjs`. The smoke uses loopback only, with a stand in model provider, a stand in MCP server and a stand in Cursor CLI. No real account or key is used. It:
 
 1. unpacks the tarball and starts `connectd` with only XDG folders set;
-2. checks `status`, the socket in the runtime folder and the data in the XDG data folder;
+2. checks `status`, the socket in the runtime folder and the data in the XDG data folder, and that status named the code runner's level without starting a runner;
 3. adds the stand in provider and tool server, makes a toolkit where `echo` needs approval, and attaches the stand in Cursor CLI, which makes its own check call through Connect;
 4. calls `ping` from an `execute` program, as a harness does by default, then turns code mode off;
 5. calls `echo` as a plain tool, which waits; approving without `--confirm` is refused, approving with it runs the call once;

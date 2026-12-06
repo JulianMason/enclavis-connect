@@ -4,7 +4,8 @@ import { createServer, type Server } from "node:http";
 import { readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
 import { composeProductionHost, type ProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { acquireOwnerLock, ownerLockIsHeld } from "../../packages/connect/src/internal/lifecycle/owner-lock.js";
@@ -336,8 +337,20 @@ describe("a model connection survives a daemon restart", () => {
   });
 });
 
+/*
+ * The adapter writes to the default keychain. Its `security -w` prompt must end the command line,
+ * so no keychain file can be named there. So the test runs only where ENCLAVIS_CONNECT_TEST_KEYCHAIN
+ * names a scratch keychain that is the default now. It never writes to the login keychain.
+ */
+const scratchKeychainIsDefault = (): boolean => {
+  const named = process.env.ENCLAVIS_CONNECT_TEST_KEYCHAIN;
+  if (process.platform !== "darwin" || named === undefined || basename(named).startsWith("login.keychain")) return false;
+  const current = execFileSync("/usr/bin/security", ["default-keychain"], { encoding: "utf8" }).trim().replace(/^"|"$/g, "");
+  return current === resolve(named);
+};
+
 describe("the macOS credential adapter", () => {
-  it.skipIf(process.platform !== "darwin")("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux and Windows keep secrets in the sealed file)", async () => {
+  it.skipIf(!scratchKeychainIsDefault())("stores, reads back and removes credential material (macOS only: it drives the macOS keychain through /usr/bin/security; Linux and Windows keep secrets in the sealed file)", async () => {
     const store = createOsCredentialStore();
     const locator = credentialLocator(`conformance-${process.pid}`, "api_key", 1);
     try {

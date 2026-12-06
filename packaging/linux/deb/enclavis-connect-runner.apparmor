@@ -1,0 +1,11 @@
+# Lets the code runner's guard, and only that root owned file, make a user namespace.
+# Ubuntu 24.04 refuses user namespaces to unconfined programs, so without this profile the guard
+# falls back to its system call filter alone. The deb's postinst places this file in /etc/apparmor.d.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile enclavis-connect-runner "/usr/lib/Enclavis Connect/resources/connectd-runner" flags=(unconfined) {
+  userns,
+
+  include if exists <local/enclavis-connect-runner>
+}

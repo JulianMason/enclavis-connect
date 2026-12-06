@@ -30,7 +30,7 @@ When a tool source refreshes and a tool changes its input, its description or wh
 
 ## Code mode programs run in their own process
 
-Each code mode program now runs in its own child process. That process starts with Node's permission model, no environment and no secret. Node's model refuses reads and writes through the file system module, new processes and workers. On a Mac the system sandbox also keeps the process off the network and the disk, out of your home folder, and away from other processes. Linux and Windows have no such sandbox here, so a program there can still open a network connection.
+Each code mode program now runs in its own child process. That process starts with Node's permission model, no environment and no secret. Node's model refuses reads and writes through the file system module, new processes and workers. On a Mac the system sandbox also keeps the process off the network and the disk, out of your home folder, and away from other processes. On Linux and Windows a small guard, `connectd-runner`, holds the process at the strongest level the system allows. `enclavis-connect status` names that level and says what it keeps the program from. Status starts no process to learn it. `docs/platforms/linux.md` lists the level each Linux package gets.
 
 ## The dashboard on your local network
 

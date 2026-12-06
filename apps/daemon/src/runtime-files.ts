@@ -87,12 +87,18 @@ export const installStableConductor = async (): Promise<boolean> => {
   validateConductorSource();
   const files: (readonly [string, string])[] = [[conductorSourcePath(), installedConductorRuntimePath()], [conductorSourceManifestPath(), installedConductorManifestPath()]];
   // On Linux the code runner's guard (apps/daemon/runner/connectd-runner.rs) ships beside the conductor.
-  const runnerGuard = join(conductorSourceDirectory(), "connectd-runner");
-  if (process.platform === "linux" && existsSync(runnerGuard)) files.push([runnerGuard, join(runtimeDirectory(), "connectd-runner")]);
-  if (files.every(([source, destination]) => existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source))) return false;
+  const runnerGuard = join(conductorSourceDirectory(), "connectd-runner"), installedGuard = join(runtimeDirectory(), "connectd-runner");
+  const guarded = process.platform === "linux" && existsSync(runnerGuard);
+  // A guard root owns came with a system package, the deb, whose AppArmor profile names its path.
+  // A link keeps that path in force; a copy in the person's home would lose it.
+  const linkGuard = guarded && lstatSync(runnerGuard).uid === 0;
+  if (guarded && !linkGuard) files.push([runnerGuard, installedGuard]);
+  const guardLinked = (): boolean => { try { return readlinkSync(installedGuard) === runnerGuard; } catch { return false; } };
+  if ((!linkGuard || guardLinked()) && files.every(([source, destination]) => existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source))) return false;
   for (const [source, destination] of files) {
     await replaceFile(destination, (temporary) => runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle conductor asset copy", stdio: "ignore" }));
   }
+  if (linkGuard && !guardLinked()) await replaceFile(installedGuard, (temporary) => symlinkSync(runnerGuard, temporary));
   return true;
 };
 export const installStableSidecar = async (source: string): Promise<boolean> => {

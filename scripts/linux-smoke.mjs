@@ -200,6 +200,11 @@ try {
   if (!existsSync(socket) || !statSync(socket).isSocket()) fail(`the socket is not at ${socket}`);
   if (!existsSync(join(home, ".local", "share", "enclavis-connect", "connect.sqlite"))) fail("the data is not in the XDG data folder");
   console.log(`status answers; socket ${socket}`);
+  // Status names the code runner's level without starting a runner, as the Docker health check asks it.
+  const codeRunner = JSON.parse((await cli(["status"], owner)).stdout).codeRunner;
+  const runners = readdirSync("/proc").filter((pid) => /^\d+$/.test(pid)).filter((pid) => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").includes("code-runner"); } catch { return false; } });
+  if (codeRunner?.started !== false || codeRunner.containment === "unavailable" || runners.length > 0) fail(`status started a code runner or named no level: ${JSON.stringify(codeRunner)}, runners ${runners.join(" ")}`);
+  console.log(`status names the code runner's level, ${codeRunner.containment}, and started none`);
 
   step("add the stand in model provider and tool server");
   await prepareAndCommit("connections.add", { kind: "add_model", provider: "vllm", endpoint: `http://127.0.0.1:${portOf(provider)}/v1`, label: "stand-in-model", credential: { kind: "api_key", value: standInKey } }, "model connection");
