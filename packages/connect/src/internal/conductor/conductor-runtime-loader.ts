@@ -128,12 +128,15 @@ const deadlineGraceMs = 1_000;
  * for trusted code, not a wall against hostile code, and it does not limit
  * the network at all in Node 24. node:sqlite opens files past it, so the
  * runner starts without that module. The runner also gets no environment
- * and no secret, and on a Mac the system sandbox, as for executable
- * Packages, keeps it off the network, off the disk, out of the person's home
- * folder and from signalling any other process. Linux and Windows have no
- * such sandbox here: there the runner can still open a network connection
- * and signal the daemon, which starts with --disable-sigusr1 so a signal
- * cannot open its inspector.
+ * and no secret. The system then holds it as well. On a Mac the sandbox, as
+ * for executable Packages, keeps it off the network, off the disk, out of the
+ * person's home folder and from signalling any other process. On Linux and
+ * Windows connectd-runner, beside the daemon, holds it at the strongest level
+ * the system allows (apps/daemon/runner/connectd-runner.rs). A level the
+ * system refuses falls to the next, and status says which one holds. With no
+ * level left the runner still runs, and status says it has no sandbox. The
+ * daemon starts with --disable-sigusr1, so even then a signal cannot open
+ * its inspector.
  */
 const realOr = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
 const macSandbox = (): string => [
@@ -147,10 +150,31 @@ const macSandbox = (): string => [
   "(allow signal (target self))",
   "(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))",
 ].join("\n");
-const runners = (source: string) => {
+
+type Containment = "sandbox-exec" | "namespaces" | "seccomp" | "appcontainer" | "low-integrity" | "none";
+const containmentSaid: Record<Containment, string> = {
+  "sandbox-exec": "The macOS sandbox holds the code runner: no network, no home folder, no signal to Connect.",
+  namespaces: "Linux namespaces and a system call filter hold the code runner: no network, no signal to Connect, and it ends with Connect.",
+  seccomp: "A Linux system call filter holds the code runner: no network, no signal to Connect, and it ends with Connect. This system does not allow namespaces, so the runner still sees the other processes.",
+  appcontainer: "A Windows AppContainer and a job object hold the code runner: no network, no access to Connect, and it ends with Connect.",
+  "low-integrity": "A Windows low integrity token and a job object hold the code runner: no access to Connect, and it ends with Connect. This system did not allow an AppContainer, so the network is still open to it.",
+  none: "No system sandbox holds the code runner. Only Node's permission model limits it, so it could reach the network and signal Connect.",
+};
+const helperPath = (): string => join(runtimeDirectory(), process.platform === "win32" ? "connectd-runner.exe" : "connectd-runner");
+/* Strongest first. A Mac has one level and nothing weaker. */
+const containmentLevels = (): readonly Containment[] => {
+  if (process.platform === "darwin") return ["sandbox-exec"];
+  const levels: Containment[] = process.platform === "linux" ? ["namespaces", "seccomp"] : process.platform === "win32" ? ["appcontainer", "low-integrity"] : [];
+  return existsSync(helperPath()) ? [...levels, "none"] : ["none"];
+};
+let containment: { readonly level: Containment; readonly refused: readonly { readonly level: Containment; readonly reason: string }[] } | undefined;
+
+const runners = (source: string, level: Containment) => {
   // The packaged connectd is a single executable that runs its own code; its code-runner mode is the stub above. --jitless comes with it, and is added for a source run.
   const runner = isSea() ? [process.execPath, "code-runner"] : [process.execPath, "-e", runnerStub];
-  const [file, ...args] = process.platform === "darwin" ? ["/usr/bin/sandbox-exec", "-p", macSandbox(), ...runner] : runner;
+  const held = level === "sandbox-exec" ? ["/usr/bin/sandbox-exec", "-p", macSandbox(), ...runner] : runner;
+  // On a Mac connectd-runner, where it ships, adds only that the runner ends with the daemon; launchd already ends it with the service.
+  const [file, ...args] = level === "none" || level === "sandbox-exec" && !existsSync(helperPath()) ? held : [helperPath(), level, String(process.pid), ...held];
   const env: Record<string, string> = { NODE_OPTIONS: `--permission --no-experimental-sqlite --jitless --max-old-space-size=${programHeapMb}` };
   // Windows looks up its own system folder through this name; it is no secret.
   if (process.platform === "win32" && process.env.SystemRoot !== undefined) env.SystemRoot = process.env.SystemRoot;
@@ -164,19 +188,28 @@ const runners = (source: string) => {
   };
   let spare: ChildProcess | undefined;
   let idle: NodeJS.Timeout | undefined;
+  const retireIdle = (): void => {
+    clearTimeout(idle);
+    const retired = spare;
+    idle = setTimeout(() => { if (spare !== retired) return; spare = undefined; retired?.kill("SIGKILL"); }, spareIdleMs).unref();
+  };
   return {
-    /** The first runner: whether the runtime starts at all. */
-    ready: (): Promise<boolean> => {
+    /** The first runner: true when it starts, else connectd-runner's one line on why the system refused this level. */
+    ready: (): Promise<true | string> => {
       spare = start();
       const child = spare;
-      return new Promise((settle) => { child.once("message", () => settle(true)); child.once("error", () => settle(false)); child.once("exit", () => settle(false)); });
+      let said = "";
+      child.stderr?.on("data", (chunk: Buffer) => { said = `${said}${chunk.toString("utf8")}`.slice(0, 400); });
+      return new Promise((settle) => {
+        child.once("message", () => { retireIdle(); settle(true); });
+        child.once("error", () => settle("start_failed"));
+        child.once("close", () => { if (spare === child) spare = undefined; settle(said.split("\n").find((line) => line.startsWith("connectd-runner:"))?.slice(0, 200) ?? "start_failed"); });
+      });
     },
     take: (): ChildProcess => {
       const child = spare ?? start();
-      clearTimeout(idle);
       spare = start();
-      const retired = spare;
-      idle = setTimeout(() => { if (spare !== retired) return; spare = undefined; retired.kill("SIGKILL"); }, spareIdleMs).unref();
+      retireIdle();
       return child;
     },
   };
@@ -232,9 +265,17 @@ const load = async (): Promise<ConductorRuntime> => {
   const text = readFileSync(assetPath);
   if (createHash("sha256").update(text).digest("hex") !== expected.sha256) throw new Unavailable("digest_mismatch");
   // The verified bytes themselves go to each runner, so nothing read later can differ from what was checked.
-  const pool = runners(inChild(text.toString("utf8"), assetPath));
-  if (!await pool.ready()) throw new Unavailable("start_failed");
-  return { runConductor: runIn(pool.take) } as ConductorRuntime;
+  const source = inChild(text.toString("utf8"), assetPath);
+  const refused: { level: Containment; reason: string }[] = [];
+  for (const level of containmentLevels()) {
+    const pool = runners(source, level);
+    const started = await pool.ready();
+    if (started !== true) { refused.push({ level, reason: started }); continue; }
+    containment = { level, refused };
+    console.error(JSON.stringify({ event: "code_runner_containment", level, refused }));
+    return { runConductor: runIn(pool.take) } as ConductorRuntime;
+  }
+  throw new Unavailable("start_failed");
 };
 
 export const loadConductorRuntime = (): Promise<ConductorRuntime> => {
@@ -250,4 +291,11 @@ export const loadConductorRuntime = (): Promise<ConductorRuntime> => {
     throw new Error(CODE_RUNNER_UNAVAILABLE);
   });
   return loading;
+};
+
+let containmentChecked: Promise<unknown> | undefined;
+/** Which system sandbox holds the code runner, in plain words. The first ask starts the runner once to find out. */
+export const codeRunnerContainment = async (): Promise<{ readonly containment: Containment | "unavailable"; readonly said: string }> => {
+  if (containment === undefined) await (containmentChecked ??= loadConductorRuntime().catch(() => undefined));
+  return containment === undefined ? { containment: "unavailable", said: CODE_RUNNER_UNAVAILABLE } : { containment: containment.level, said: containmentSaid[containment.level] };
 };

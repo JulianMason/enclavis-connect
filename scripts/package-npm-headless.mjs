@@ -34,7 +34,7 @@ for (const target of targets) {
   const windows = os === "win32";
   const archive = `enclavis-connect-${version}-${target}.${windows ? "zip" : "tar.gz"}`;
   if (!sums.some(([, file]) => file === archive)) fail(`${archive} is missing: build every platform first, or the launcher names a package that does not exist`);
-  const runtimeFiles = [windows ? "connectd.exe" : "connectd", "conductor-runtime.cjs", "conductor-runtime-manifest.json", "LICENSE", "NODE_RUNTIME_LICENSE", "THIRD_PARTY_NOTICES"];
+  const runtimeFiles = [windows ? "connectd.exe" : "connectd", windows ? "connectd-runner.exe" : "connectd-runner", "conductor-runtime.cjs", "conductor-runtime-manifest.json", "LICENSE", "NODE_RUNTIME_LICENSE", "THIRD_PARTY_NOTICES"];
   const members = runtimeFiles.map((file) => `enclavis-connect-${version}-${target}/${file}`);
   const folder = join(out, `${launcher.name}-${target}`);
   mkdirSync(folder, { recursive: true });
