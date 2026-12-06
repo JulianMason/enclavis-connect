@@ -38,11 +38,11 @@ export const connectEnvironment = {
   telemetryEndpoint: (): string | undefined => read("telemetryEndpoint"),
   telemetryHeaders: (): string | undefined => read("telemetryHeaders"),
   /**
-   * The owner runs Connect with no window, set to "on". Off by default on a Mac and always on for
-   * Linux and Windows, which have no Connect window. Only then may the owner do a window only action
-   * from their own command line with an explicit confirm.
+   * The owner chose to run Connect with no window, set to "on": by hand, or by the Linux service
+   * command, the Docker image or the Windows service, which set it. A Linux desktop install does not.
+   * Only then may the owner do a window only action from their own command line with an explicit confirm.
    */
-  headless: (): boolean => process.platform === "linux" || process.platform === "win32" || read("headless") === "on",
+  headless: (): boolean => read("headless") === "on",
   /** No Mac desktop here: secrets go in a sealed file and nothing asks the Mac keychain or opens a window. */
   noMacDesktop: (): boolean => process.platform !== "darwin" || read("headless") === "on",
 };
