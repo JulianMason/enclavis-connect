@@ -60,7 +60,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
       {preview === null ? loading ? <p className="imports-lead">Looking at your harnesses…</p> : null
         : preview.items.length === 0 ? <p className="imports-lead">Your harnesses have nothing Connect can import yet.</p>
           : <ul className="rows imports">{preview.items.map((item) => {
-            const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.length === 1 ? "1 setting" : `${item.settingNames.length} settings`}` : ""}`;
+            const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.length === 1 ? "1 setting" : `${item.settingNames.length} settings`}` : ""}${item.note ? ` · ${item.note}` : ""}`;
             const agents = item.agents.join(", ");
             return <li key={item.itemId} className={item.status === "new" ? undefined : "shut"}><label>
               <Checkbox checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onCheckedChange={(checked) => toggle(item.itemId, checked === true)} />

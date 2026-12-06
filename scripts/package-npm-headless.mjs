@@ -23,12 +23,11 @@ for (const [digest, file] of sums) if (sha(join(headless, file)) !== digest) fai
 const launcherSource = join(root, "packaging/npm/enclavis-connect-headless");
 const launcher = JSON.parse(readFileSync(join(launcherSource, "package.json"), "utf8"));
 rmSync(out, { recursive: true, force: true });
-const missing = [];
 for (const target of targets) {
   const [os, cpu] = target.split("-");
   const windows = os === "win32";
   const archive = `enclavis-connect-${version}-${target}.${windows ? "zip" : "tar.gz"}`;
-  if (!sums.some(([, file]) => file === archive)) { missing.push(target); continue; }
+  if (!sums.some(([, file]) => file === archive)) fail(`${archive} is missing: build every platform first, or the launcher names a package that does not exist`);
   const runtimeFiles = [windows ? "connectd.exe" : "connectd", "conductor-runtime.cjs", "conductor-runtime-manifest.json", "LICENSE", "NODE_RUNTIME_LICENSE", "THIRD_PARTY_NOTICES"];
   const members = runtimeFiles.map((file) => `enclavis-connect-${version}-${target}/${file}`);
   const folder = join(out, `${launcher.name}-${target}`);
@@ -42,4 +41,3 @@ cpSync(launcherSource, folder, { recursive: true });
 copyFileSync(join(root, "LICENSE"), join(folder, "LICENSE"));
 writeFileSync(join(folder, "package.json"), `${JSON.stringify({ ...launcher, version, optionalDependencies: Object.fromEntries(targets.map((target) => [`${launcher.name}-${target}`, version])) }, null, 2)}\n`);
 console.log(`npm packages laid out in ${out}`);
-if (missing.length) console.log(`No archive for ${missing.join(", ")}: build them before publishing, or the launcher names packages that do not exist.`);

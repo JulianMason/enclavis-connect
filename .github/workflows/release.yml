@@ -139,7 +139,9 @@ jobs:
       # Every value is filled: both DMGs and all four headless tarballs are here, or this step fails.
       # Homebrew has no Windows line, so the zip is not in it.
       - name: Fill the Homebrew cask and formula
-        run: node scripts/fill-homebrew.mjs --download-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.name.outputs.tag }}"
+        env:
+          TAG: ${{ steps.name.outputs.tag }}
+        run: node scripts/fill-homebrew.mjs --download-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
       - name: Collect the files and write SHA256SUMS
         run: |
           mkdir release

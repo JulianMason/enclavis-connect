@@ -7,7 +7,7 @@ import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeStageV1, RoomWakeWorksV1
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { BackgroundClock } from "../../background-clock.js";
 import type { RemoteChannel } from "./remote-channel.js";
-import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
+import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, teammatesNeedChoice, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
 import { commitMessage, decideProposal, finishCheckout, landChange, linkFolder, prepareCheckout, roomWakeProjectId, sweepCheckouts, undoLanding, type RoomWakeChangeV1, type RoomWakeCheckoutV1, type RoomWakeLinkV1, type RoomWakeProposalV1 } from "./room-wake-project.js";
 
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
@@ -272,6 +272,7 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       if (link === undefined) return settle(wake, "refused", `${plan.displayName} is not linked to a folder on this Mac. Link it in Enclavis Connect, then ask again.`);
     }
     const level = resolveLevels(levelsOf(agentKey), worksOf(agentKey, own), object(plan) && (plan.mode === "act" || plan.mode === "propose") ? plan.mode : undefined, accountId, own);
+    if (!own && level.rule === undefined && teammatesNeedChoice(agentKey, levelsOf(agentKey))) return settle(wake, "refused", `The owner has not turned ${name} on for teammates on this Mac.`);
     // Own requests that should wait are worked on in Connect's copy, like a teammate's, so nothing reaches the folder first.
     const mode = level.work === "read" ? "ask" : level.own && level.finish !== "ask" ? "act" : "propose";
     const controller = new AbortController(); running.set(agentKey, controller); runningWakes.set(wakeId, controller);
@@ -382,12 +383,12 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       else if ("allowProposals" in change) {
         // The old switch: off makes every teammate read only, on gives teammates the agent's usual level.
         const work = change.allowProposals ? defaultLevels(change.agentKey, true).teammates.work : "read";
-        state.levels = { ...state.levels, [change.agentKey]: { ...current, teammates: { ...current.teammates, work }, ...(change.allowProposals ? {} : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" }])) }) } };
+        state.levels = { ...state.levels, [change.agentKey]: { ...current, teammates: { ...current.teammates, work }, ...(change.allowProposals ? { teammatesChosen: true } : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" }])) }) } };
       } else {
         const known = (id: string): string | undefined => teammates().find((item) => item.accountId === id)?.name;
         const next = changeLevels(current, worksOf(change.agentKey, change.audience === "own"), nameOf(change.agentKey), change.audience, "remove" in change ? null : { work: change.work, finish: change.finish }, "confirmed" in change && change.confirmed === true, known);
         if (typeof next === "string") return next;
-        state.levels = { ...state.levels, [change.agentKey]: next };
+        state.levels = { ...state.levels, [change.agentKey]: change.audience === "teammates" ? { ...next, teammatesChosen: true } : next };
       }
     } else if ("seen" in change) {
       state.landings = state.landings.map((item) => item.landingId === change.landingId ? { ...item, seen: true } : item);
@@ -486,7 +487,7 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       return { ...(live && reportedDevice !== undefined ? { deviceName: reportedDevice } : {}), links: Object.keys(state.links).flatMap((id) => linkOf(id) ?? []), projects, proposals: state.proposals, teammates: teammates(), landings: state.landings, agents: agents.map((agent) => {
         const levels = levelsOf(agent.agentKey);
         const last = [...state.wakes].reverse().find((wake) => wake.agentKey === agent.agentKey && wake.status !== "skipped");
-        return { agentKey: agent.agentKey, displayName: agent.displayName, enabled: enabled(agent.agentKey), online: live && reportedKeys.has(agent.agentKey), running: running.has(agent.agentKey), folder: join(root, agent.agentKey), allowProposals: allowsProposals(levels), works: worksOf(agent.agentKey, false), ownWorks: worksOf(agent.agentKey, true), teammates: levels.teammates, own: levels.own, rules: Object.values(levels.rules), ...(last === undefined ? {} : { lastWake: { requestedBy: last.requestedBy ?? "", status: last.status as EnclavisRoomWakeV1["status"], startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }), ...(last.message === undefined ? {} : { message: last.message }), ...(last.signedOut === true ? { signedOut: true } : {}) } }) };
+        return { agentKey: agent.agentKey, displayName: agent.displayName, enabled: enabled(agent.agentKey), online: live && reportedKeys.has(agent.agentKey), running: running.has(agent.agentKey), folder: join(root, agent.agentKey), allowProposals: allowsProposals(levels), ...(teammatesNeedChoice(agent.agentKey, levels) ? { teammatesUnset: true as const } : {}), works: worksOf(agent.agentKey, false), ownWorks: worksOf(agent.agentKey, true), teammates: levels.teammates, own: levels.own, rules: Object.values(levels.rules), ...(last === undefined ? {} : { lastWake: { requestedBy: last.requestedBy ?? "", status: last.status as EnclavisRoomWakeV1["status"], startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }), ...(last.message === undefined ? {} : { message: last.message }), ...(last.signedOut === true ? { signedOut: true } : {}) } }) };
       }) };
     },
     change: applyChange,

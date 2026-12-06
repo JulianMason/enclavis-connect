@@ -7,8 +7,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import { launchLeafIsSound, launchEnvironmentFor } from "../internal/agents/agent-adapter.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
-import { claudeConnectSettings } from "../internal/agents/adapters/claude.js";
-import { codexConnectOverrides } from "../internal/agents/adapters/codex.js";
+import { claudeConnectSettings, claudeConnectTools } from "../internal/agents/adapters/claude.js";
+import { codexConnectOverrides, codexConnectTools } from "../internal/agents/adapters/codex.js";
 import type { EnclavisRoomWakeWorkV1 } from "../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "./index.js";
 
@@ -79,26 +79,31 @@ const codexWork: Partial<Record<RoomWakeWorkV1, readonly string[]>> = { read: ["
 // A teammate's request below full access runs without the owner's own config: Claude Code skips its
 // settings files and Codex its config.toml and rules, so their allow rules and writable roots cannot
 // reach past the copy. The sign in stays. The owner's own requests run with all of the owner's config.
+// A run kept to Connect's tool server gets no other server, since another server's tools act outside
+// the read only level. Claude Code has a flag for that. Codex has none, so its run skips the owner's
+// config.toml too, as a teammate's does.
 const codexKeep = ["--ignore-user-config", "--ignore-rules"];
-const keepOut = (agentId: string, work: RoomWakeWorkV1, own: boolean): readonly string[] => own || work === "full" ? [] : agentId === "claude-code" ? ["--restricted"] : codexKeep;
+const keepOut = (agentId: string, work: RoomWakeWorkV1, own: boolean, onlyConnect = false): readonly string[] => work === "full" || (own && !(onlyConnect && agentId === "codex")) ? [] : agentId === "claude-code" ? ["--restricted"] : codexKeep;
 /** The owner's attachment to Connect, read from Connect's own state. The helper fetches the pass, so no value here is a secret. */
-export interface RoomWakeConnectV1 { readonly modelOrigin: string; readonly modelKey: string; readonly helper: readonly string[] }
+export interface RoomWakeConnectV1 { readonly modelOrigin: string; readonly modelKey: string; readonly helper: readonly string[]; readonly toolUrl?: string }
 // Skipping the owner's config also skips an attachment to Connect written there, so Connect passes that attachment itself.
 // A worktree is a git repository, so codex runs there without --skip-git-repo-check.
-export const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat, repo: boolean, work: RoomWakeWorkV1, own = false, connect?: RoomWakeConnectV1): readonly string[] | undefined => {
+export const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat, repo: boolean, work: RoomWakeWorkV1, own = false, connect?: RoomWakeConnectV1, onlyConnect = false): readonly string[] | undefined => {
   const events = format === "events";
-  const attached = keepOut(agentId, work, own).length === 0 ? undefined : connect;
+  const kept = keepOut(agentId, work, own, onlyConnect);
+  const attached = kept.length === 0 ? undefined : connect;
   if (agentId === "claude-code") {
     const settings = { ...(work === "run" ? claudeSandbox : {}), ...(attached === undefined ? {} : claudeConnectSettings(attached.modelOrigin, attached.helper)) };
-    return ["-p", ...keepOut(agentId, work, own), ...claudeWork[work], ...(Object.keys(settings).length === 0 ? [] : ["--settings", JSON.stringify(settings)]), "--output-format", ...(events ? ["stream-json", "--verbose", "--include-partial-messages"] : ["text"]), "--", prompt];
+    return ["-p", ...kept, ...claudeWork[work], ...(onlyConnect ? claudeConnectTools(connect?.toolUrl, connect?.helper ?? []) : []), ...(Object.keys(settings).length === 0 ? [] : ["--settings", JSON.stringify(settings)]), "--output-format", ...(events ? ["stream-json", "--verbose", "--include-partial-messages"] : ["text"]), "--", prompt];
   }
   const codex = codexWork[work];
   const provider = attached === undefined ? [] : codexConnectOverrides(attached.modelOrigin, attached.modelKey, attached.helper);
-  if (agentId === "codex" && codex !== undefined && provider !== undefined) return ["exec", ...(repo ? [] : ["--skip-git-repo-check"]), ...codex, ...keepOut(agentId, work, own), ...provider, "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
+  const tools = onlyConnect && attached?.toolUrl !== undefined ? codexConnectTools(attached.toolUrl, attached.helper) : [];
+  if (agentId === "codex" && codex !== undefined && provider !== undefined && tools !== undefined) return ["exec", ...(repo ? [] : ["--skip-git-repo-check"]), ...codex, ...kept, ...provider, ...tools, "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
   return undefined;
 };
 /** The argv as the log shows it: an override or settings value is named, never written out. */
-const shownFlags = (flags: readonly string[]): readonly string[] => flags.map((flag, index) => flags[index - 1] === "-c" ? `${flag.split("=")[0]}=<set>` : flags[index - 1] === "--settings" ? `<${Object.keys(JSON.parse(flag) as object).join(",")}>` : flag);
+const shownFlags = (flags: readonly string[]): readonly string[] => flags.map((flag, index) => flags[index - 1] === "-c" ? `${flag.split("=")[0]}=<set>` : flags[index - 1] === "--settings" || flags[index - 1] === "--mcp-config" ? `<${Object.keys(JSON.parse(flag) as object).join(",")}>` : flag);
 
 export const roomWakeCertified = (agentId: string): boolean => roomWakeArguments(agentId, "", "text", false, "read") !== undefined;
 
@@ -226,11 +231,11 @@ const signedIn = async (agentId: string, executablePath: string, env: NodeJS.Pro
 const answerOnly = "Connect note: for this request you can read files, but you cannot change, add or delete any file. Answer in words only. If the request asks for a change, say what you would change and say that nothing was changed.";
 
 /** Streams one native headless turn in its own process group. The prompt is one argv element and no shell is involved. */
-export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly own?: boolean; readonly connect?: RoomWakeConnectV1; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly onStage?: (stage: RoomWakeStageV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
+export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly own?: boolean; readonly connect?: RoomWakeConnectV1; readonly onlyConnect?: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly onStage?: (stage: RoomWakeStageV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
   const format = await formatFor(input.agentId, input.executablePath);
   const own = input.own === true;
-  const argv = roomWakeArguments(input.agentId, input.work === "read" ? `${answerOnly}\n\n${input.prompt}` : input.prompt, format, input.repo === true, input.work, own, input.connect);
-  const restricted = keepOut(input.agentId, input.work, own).length > 0;
+  const argv = roomWakeArguments(input.agentId, input.work === "read" ? `${answerOnly}\n\n${input.prompt}` : input.prompt, format, input.repo === true, input.work, own, input.connect, input.onlyConnect === true);
+  const restricted = keepOut(input.agentId, input.work, own, input.onlyConnect === true).length > 0;
   console.error(JSON.stringify({ event: "room_wake_argv", agentId: input.agentId, work: input.work, own, connect: restricted && input.connect !== undefined, flags: argv === undefined ? null : shownFlags(argv.slice(0, -1)) }));
   if (argv === undefined) return { status: "failed", code: null };
   const env = await wakeEnvironment(input.agentId, input.work, own);

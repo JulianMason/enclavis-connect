@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@opencode-ai/codemode@1.18.4':
+    hash: 88ae5794c26f4d7f6cf5c47de8ac7cba62e7731510ccc7f8c15653959ab8d45e
+    path: patches/@opencode-ai__codemode@1.18.4.patch
+
 importers:
 
   .:
@@ -150,7 +155,7 @@ importers:
     dependencies:
       '@opencode-ai/codemode':
         specifier: 1.18.4
-        version: 1.18.4
+        version: 1.18.4(patch_hash=88ae5794c26f4d7f6cf5c47de8ac7cba62e7731510ccc7f8c15653959ab8d45e)
       effect:
         specifier: 4.0.0-beta.101
         version: 4.0.0-beta.101
@@ -4185,7 +4190,7 @@ snapshots:
 
   '@nodable/entities@3.0.0': {}
 
-  '@opencode-ai/codemode@1.18.4':
+  '@opencode-ai/codemode@1.18.4(patch_hash=88ae5794c26f4d7f6cf5c47de8ac7cba62e7731510ccc7f8c15653959ab8d45e)':
     dependencies:
       acorn: 8.15.0
       effect: 4.0.0-beta.101

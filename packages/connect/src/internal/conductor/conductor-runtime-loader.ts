@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { getAsset, isSea } from "node:sea";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { availableParallelism, totalmem } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getHeapStatistics } from "node:v8";
 import { Worker } from "node:worker_threads";
@@ -63,12 +65,14 @@ const errorMessage = (error: unknown): string => error instanceof Error ? error.
 /*
  * Each program runs in its own worker with its own heap, so one that keeps
  * too much memory ends alone and every other run, and the daemon, go on. The
- * worker gets no environment and only Node's own modules; it reaches Connect
+ * worker gets no environment and only the three Node modules the bundled
+ * TypeScript loads as it starts; it reaches Connect
  * only through the host calls, answered here on the daemon's thread.
  */
 const inWorker = (text: string, filename: string): string => `
 const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads");
-const require = (id) => { const found = process.getBuiltinModule(id); if (found === undefined) throw Object.assign(new Error("Cannot find module " + id), { code: "MODULE_NOT_FOUND" }); return found; };
+const builtins = new Set(["fs", "path", "os"]);
+const require = (id) => { const found = builtins.has(id) ? process.getBuiltinModule(id) : undefined; if (found === undefined) throw Object.assign(new Error("Cannot find module " + id), { code: "MODULE_NOT_FOUND" }); return found; };
 const module = { exports: {} };
 (function (exports, require, module, __filename, __dirname) {
 ${text}
@@ -100,6 +104,20 @@ parentPort.postMessage({ ready: true });
  */
 const programHeapMb = Math.max(64, Math.floor(getHeapStatistics().heap_size_limit / 2 / 1024 / 1024));
 const spareIdleMs = 30_000;
+
+/*
+ * Programs run at once up to one per core, and only as many as half the
+ * memory Connect may use could hold at their heap limit; the rest wait their
+ * turn. A program a running program starts through a host call goes at once,
+ * so a parent never waits on a child queued behind it.
+ */
+const programSlots = Math.max(1, Math.min(availableParallelism(), Math.floor(Math.min(totalmem(), process.constrainedMemory() || Infinity) / 2 / (programHeapMb * 1024 * 1024))));
+let runningPrograms = 0;
+const waitingPrograms: (() => void)[] = [];
+const insideProgram = new AsyncLocalStorage<true>();
+const releaseSlot = (): void => { const next = waitingPrograms.shift(); if (next === undefined) runningPrograms -= 1; else next(); };
+/* The interpreter ends a program at its time limit. One stuck in native work, like a runaway regular expression, ends here. */
+const deadlineGraceMs = 1_000;
 const workers = (source: string) => {
   const start = (): Worker => {
     const worker = new Worker(source, { eval: true, env: {}, resourceLimits: { maxOldGenerationSizeMb: programHeapMb } });
@@ -128,32 +146,45 @@ const workers = (source: string) => {
 };
 
 const runIn = (take: () => Worker): ConductorRuntime["runConductor"] => ({ signal, ...request }, host) => new Promise((resolve) => {
-  const worker = take();
+  let worker: Worker | undefined;
   let settled = false;
+  let holding = false;
   const finish = (result: Awaited<ReturnType<ConductorRuntime["runConductor"]>>): void => {
     if (settled) return;
     settled = true;
     signal?.removeEventListener("abort", stop);
-    void worker.terminate();
+    clearTimeout(deadline);
+    if (worker !== undefined) void worker.terminate();
+    if (holding) releaseSlot();
+    else if (waitingPrograms.indexOf(admitted) >= 0) waitingPrograms.splice(waitingPrograms.indexOf(admitted), 1);
     resolve(result);
   };
   const stop = (): void => finish({ status: "failed", message: errorMessage(signal!.reason) });
+  const deadline = request.timeoutMs === undefined ? undefined : setTimeout(() => finish({ status: "failed", message: `Execution timed out after ${request.timeoutMs}ms.` }), request.timeoutMs + deadlineGraceMs);
+  const begin = (): void => {
+    const running = take();
+    worker = running;
+    const answer = (message: Record<string, unknown>): void => {
+      if (settled) return;
+      try { running.postMessage(message); } catch (error) { running.postMessage({ answer: message.answer, error: { name: "Error", message: errorMessage(error) } }); }
+    };
+    running.on("message", (message: { readonly result?: Awaited<ReturnType<ConductorRuntime["runConductor"]>>; readonly call?: number; readonly operation?: keyof typeof host; readonly input?: unknown }) => {
+      if (message.result !== undefined) { finish(message.result); return; }
+      if (message.call === undefined || message.operation === undefined) return;
+      const operation = host[message.operation];
+      if (operation === undefined) { answer({ answer: message.call, error: { name: "Error", message: "That operation is not offered here." } }); return; }
+      insideProgram.run(true, () => operation(message.input)).then((value) => answer({ answer: message.call, value }), (error: unknown) => answer({ answer: message.call, error: { name: error instanceof Error ? error.name : "Error", message: errorMessage(error) } }));
+    });
+    running.once("error", (error: Error & { readonly code?: string }) => finish({ status: "failed", message: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? SHORT_OF_MEMORY_TEXT : RUNNER_STOPPED_TEXT }));
+    running.once("exit", () => finish({ status: "failed", message: RUNNER_STOPPED_TEXT }));
+    running.postMessage({ run: { request, operations: Object.keys(host).filter((operation) => typeof host[operation as keyof typeof host] === "function") } });
+  };
+  const admitted = (): void => { holding = true; begin(); };
   if (signal?.aborted === true) { stop(); return; }
   signal?.addEventListener("abort", stop, { once: true });
-  const answer = (message: Record<string, unknown>): void => {
-    if (settled) return;
-    try { worker.postMessage(message); } catch (error) { worker.postMessage({ answer: message.answer, error: { name: "Error", message: errorMessage(error) } }); }
-  };
-  worker.on("message", (message: { readonly result?: Awaited<ReturnType<ConductorRuntime["runConductor"]>>; readonly call?: number; readonly operation?: keyof typeof host; readonly input?: unknown }) => {
-    if (message.result !== undefined) { finish(message.result); return; }
-    if (message.call === undefined || message.operation === undefined) return;
-    const operation = host[message.operation];
-    if (operation === undefined) { answer({ answer: message.call, error: { name: "Error", message: "That operation is not offered here." } }); return; }
-    operation(message.input).then((value) => answer({ answer: message.call, value }), (error: unknown) => answer({ answer: message.call, error: { name: error instanceof Error ? error.name : "Error", message: errorMessage(error) } }));
-  });
-  worker.once("error", (error: Error & { readonly code?: string }) => finish({ status: "failed", message: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? SHORT_OF_MEMORY_TEXT : RUNNER_STOPPED_TEXT }));
-  worker.once("exit", () => finish({ status: "failed", message: RUNNER_STOPPED_TEXT }));
-  worker.postMessage({ run: { request, operations: Object.keys(host).filter((operation) => typeof host[operation as keyof typeof host] === "function") } });
+  if (insideProgram.getStore() === true) begin();
+  else if (runningPrograms < programSlots) { runningPrograms += 1; admitted(); }
+  else waitingPrograms.push(admitted);
 });
 
 const load = async (): Promise<ConductorRuntime> => {

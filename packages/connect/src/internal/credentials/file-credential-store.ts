@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { join } from "node:path";
 
 import type { CredentialStore } from "./os-credential-store.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { dpapiProtect, dpapiUnprotect } from "../lifecycle/windows-host.js";
 
 /**
@@ -13,6 +14,8 @@ import { dpapiProtect, dpapiUnprotect } from "../lifecycle/windows-host.js";
  * The locator is the sealed value's associated data, so a value moved to another locator does not open.
  * Windows has no owner mode bits: there the key file holds the key sealed with DPAPI for the current
  * user, and the data folder's access list admits only that user (see windows-host.ts).
+ * ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE names a key file kept elsewhere, such as a container secret:
+ * Connect then reads its 32 bytes, checks it as above, and never writes a key into the data folder.
  */
 const fail = (reason: string): never => { throw new Error(`the file credential store ${reason}`); };
 
@@ -27,8 +30,15 @@ const ownerOnly = (path: string): void => {
 export const createFileCredentialStore = (folder: string): CredentialStore => {
   const keyPath = join(folder, "credential-key");
   const sealedPath = join(folder, "credentials.sealed");
+  const namedKeyPath = connectEnvironment.credentialKeyFile();
   let windowsKey: Buffer | undefined;
-  const key = (): Buffer => windows ? (windowsKey ??= dpapiKey()) : fileKey();
+  const key = (): Buffer => namedKeyPath !== undefined ? namedKey(namedKeyPath) : windows ? (windowsKey ??= dpapiKey()) : fileKey();
+  const namedKey = (path: string): Buffer => {
+    if (!existsSync(path)) fail(`found no key file at ${path}, named by ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE`);
+    ownerOnly(path);
+    const bytes = readFileSync(path);
+    return bytes.length === 32 ? bytes : fail(`found a key file of the wrong length at ${path}: it must hold exactly 32 bytes`);
+  };
   const dpapiKey = (): Buffer => {
     const path = join(folder, "credential-key.dpapi");
     mkdirSync(folder, { recursive: true, mode: 0o700 });

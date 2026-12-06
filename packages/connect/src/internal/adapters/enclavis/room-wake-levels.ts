@@ -8,7 +8,7 @@ import type { EnclavisRoomWakeFinishV1, EnclavisRoomWakeLevelsV1, EnclavisRoomWa
 type Work = EnclavisRoomWakeWorkV1;
 type Finish = EnclavisRoomWakeFinishV1;
 type Levels = EnclavisRoomWakeLevelsV1;
-export interface RoomWakeAgentLevelsV1 { readonly teammates: Levels; readonly own: Levels; readonly rules: Readonly<Record<string, EnclavisRoomWakeRuleV1>> }
+export interface RoomWakeAgentLevelsV1 { readonly teammates: Levels; readonly own: Levels; readonly rules: Readonly<Record<string, EnclavisRoomWakeRuleV1>>; readonly teammatesChosen?: true }
 export const roomWakeStateVersion = 2;
 export const workOrder: readonly Work[] = ["read", "edit", "run", "full"];
 const finishes: readonly Finish[] = ["ask", "branch", "merge"];
@@ -20,6 +20,10 @@ export const maxRules = 64;
 
 /** What each agent did before levels existed: Claude Code edited files, Codex edited and ran inside its sandbox. */
 const usual = (agentKey: string): Work => agentKey === "codex" ? "run" : "edit";
+// Codex's read only sandbox still reads the whole disk, not only the work folder, so no teammates
+// level is safe to start from: a teammate's request to Codex waits until the owner chooses one.
+// A named teammate's rule is such a choice. Claude Code's teammate read stays in the work folder.
+export const teammatesNeedChoice = (agentKey: string, levels: RoomWakeAgentLevelsV1): boolean => agentKey === "codex" && levels.teammatesChosen !== true;
 /** With proposals off, teammates only get answers. Own requests keep a branch, as they always did. */
 export const defaultLevels = (agentKey: string, proposals = false): RoomWakeAgentLevelsV1 => ({ teammates: { work: proposals ? usual(agentKey) : "read", finish: "ask" }, own: { work: usual(agentKey), finish: "branch" }, rules: {} });
 
@@ -30,7 +34,7 @@ const levelsOf = (value: unknown, fallback: Levels): Levels => record(value) && 
 export const readLevels = (stored: Record<string, unknown>): Record<string, RoomWakeAgentLevelsV1> => {
   if (stored.version !== roomWakeStateVersion || !record(stored.levels)) {
     const allow = record(stored.allow) ? stored.allow : {};
-    return Object.fromEntries(Object.keys(allow).map((agentKey) => [agentKey, defaultLevels(agentKey, allow[agentKey] === true)]));
+    return Object.fromEntries(Object.keys(allow).map((agentKey) => [agentKey, { ...defaultLevels(agentKey, allow[agentKey] === true), ...(allow[agentKey] === true ? { teammatesChosen: true as const } : {}) }]));
   }
   return Object.fromEntries(Object.entries(stored.levels).map(([agentKey, value]) => {
     const base = defaultLevels(agentKey);
@@ -38,7 +42,7 @@ export const readLevels = (stored: Record<string, unknown>): Record<string, Room
     const rules = record(value.rules) ? Object.fromEntries(Object.entries(value.rules).flatMap(([accountId, rule]) => record(rule) && accountIdPattern.test(accountId) && typeof rule.name === "string" && isWork(rule.work) && isFinish(rule.finish) ? [[accountId, { accountId, name: rule.name, work: rule.work, finish: rule.finish }]] : [])) : {};
     // A stored teammates default never reaches full access; only a named teammate can.
     const teammates = levelsOf(value.teammates, base.teammates);
-    return [agentKey, { teammates: teammates.work === "full" ? { ...teammates, work: "run" } : teammates, own: levelsOf(value.own, base.own), rules }];
+    return [agentKey, { teammates: teammates.work === "full" ? { ...teammates, work: "run" } : teammates, own: levelsOf(value.own, base.own), rules, ...(value.teammatesChosen === true ? { teammatesChosen: true as const } : {}) }];
   }));
 };
 
