@@ -133,6 +133,8 @@ export const plannedTableNames = [
   "reports",
   "report_events",
   "report_settings",
+  "lan_dashboard",
+  "lan_devices",
 ] as const;
 
 export const dataDirectory = (): string =>

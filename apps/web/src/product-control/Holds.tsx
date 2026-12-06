@@ -43,6 +43,10 @@ export interface Holds {
   controlApi(): Promise<{ readonly on: boolean; readonly port?: number }>;
   /** Turns the API port on, replaces its key or turns it off. On and replace answer the new key, once. */
   changeControlApi(op: "on" | "replace" | "off"): Promise<{ readonly key?: string; readonly refused?: string }>;
+  /** The dashboard on the local network: whether it is on, its addresses, the certificate fingerprint and the paired devices. */
+  lan(): Promise<LanStatus>;
+  /** Turns it on or off, shows a new pairing code once, or removes a device. */
+  changeLan(change: { readonly op: "on" | "off" | "pair" } | { readonly op: "remove"; readonly deviceId: string }): Promise<{ readonly code?: string; readonly links?: readonly string[]; readonly refused?: string }>;
   /** The versions Connect keeps from before its updates, newest first, with when each was set aside, and the other service version it can switch to in one step. */
   updates(): Promise<{ readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: { readonly version: string; readonly newer: boolean; readonly refused?: string } | null }>;
   /** Switches the service to that other version; answers the reason when it did not. */
@@ -67,6 +71,7 @@ const HoldContext = createContext<Holds | null>(null);
 export const HoldProvider = HoldContext.Provider;
 export const useHolds = (): Holds | null => useContext(HoldContext);
 
+export type LanStatus = { readonly on: boolean; readonly addresses: readonly string[]; readonly fingerprint?: string; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly lastSeenAt: string }[] };
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 
 /* Each held removal has one toast with its Undo, for as long as its window
@@ -171,6 +176,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     controlApi: async () => transport.action({ schema: "connect.control.v1", actionId: "product.api", operation: "query", input: {} }),
     changeControlApi: async (op) => {
       try { return await transport.action<{ key?: string }>({ schema: "connect.control.v1", actionId: "product.api", operation: "commit", input: { op } }); }
+      catch (error) { return { refused: said(error) }; }
+    },
+    lan: async () => transport.action({ schema: "connect.control.v1", actionId: "product.lan", operation: "query", input: {} }),
+    changeLan: async (change) => {
+      try { return await transport.action<{ code?: string; links?: readonly string[] }>({ schema: "connect.control.v1", actionId: "product.lan", operation: "commit", input: { ...change } }); }
       catch (error) { return { refused: said(error) }; }
     },
     updates: async () => transport.action({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} }),

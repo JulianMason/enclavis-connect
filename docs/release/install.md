@@ -105,6 +105,19 @@ Connect can run with no window: on a Linux server, on Windows, or on a Mac the o
 
 Connect with no window installs from a tarball, npm, Homebrew or Docker. See Other ways to install, below.
 
+## The dashboard on your local network
+
+You can open the Connect dashboard on a phone or another computer on the same network. It is off until you turn it on.
+
+1. In the Connect window, open Settings and turn on Local network. Connect shows its address and the fingerprint of its certificate.
+2. Choose Pair a device. Connect shows a code that works once, for five minutes, and a link that holds it.
+3. On the other device, open the link. Your browser warns that it does not know the certificate. Open the certificate details and compare its fingerprint with the one in the Connect window. Do this before you type the code. If they differ, stop: someone else may be answering.
+4. The device is now paired. Settings lists it with the time Connect last saw it. Choose Remove to shut it out at once.
+
+A paired device can look, answer approvals and take power away: pause, hold, revoke, remove, or stop a running call. It cannot stop or uninstall Connect, read a token or any other secret, or change settings that add power. Those stay on this machine. The device gets `connect_local_only` if it asks. It never gets the window's own powers, such as approvals that need the window. Connect listens only on private addresses, such as `192.168.x.x` or `10.x.x.x`, never on a public one. It always uses TLS with its own certificate. Each wrong code makes that address wait longer before the next try. Turning the switch off closes the port at once.
+
+On a headless Connect, run `enclavis-connect lan on --confirm` and `enclavis-connect lan pair --confirm`. `enclavis-connect lan` shows the address, the fingerprint and the paired devices. `enclavis-connect lan off` and `enclavis-connect lan remove <device>` need no confirm. The design note is `docs/design/lan-dashboard.md`.
+
 ## Linux desktop app
 
 The desktop app runs on Linux on x64 and arm64. It needs a desktop with WebKitGTK, as on Ubuntu 24.04. There are two files for each chip: `Enclavis-Connect-<version>-linux-x64.deb` or `-linux-arm64.deb`, and `Enclavis-Connect-<version>-linux-x64.AppImage` or `-linux-arm64.AppImage`. A `SHA256SUMS` file lists their checksums.

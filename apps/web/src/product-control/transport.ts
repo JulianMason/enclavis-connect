@@ -111,12 +111,13 @@ const request = async <T>(url: string, init: RequestInit, timeoutMs: number, ope
   }
 };
 
-const ticketFromHash = (): string | undefined => {
+/* The window's one time link carries #ticket=, and a pairing link for another device carries #pair=. Either is read once. */
+const fromHash = (name: "ticket" | "pair"): string | undefined => {
   const hash = window.location.hash;
-  if (!hash.startsWith("#ticket=")) return undefined;
-  const ticket = decodeURIComponent(hash.slice("#ticket=".length));
+  if (!hash.startsWith(`#${name}=`)) return undefined;
+  const value = decodeURIComponent(hash.slice(name.length + 2));
   window.history.replaceState(window.history.state, document.title, `${window.location.pathname}${window.location.search}`);
-  return TICKET.test(ticket) ? ticket : undefined;
+  return value;
 };
 
 const persistedSession = (): ControlSession | undefined => {
@@ -157,14 +158,25 @@ let sessionPromise: Promise<ControlSession> | undefined;
 
 const browserTransport = (): ControlTransport => {
   session ??= persistedSession();
+  const open = (ticket?: string) => request<ControlSession>("/v1/ui/session", {
+    method: "POST",
+    headers: { ...ticket === undefined ? {} : { authorization: `Bearer ${ticket}` }, "content-type": "application/json" },
+    body: "{}",
+  }, REQUEST_TIMEOUT_MS, "query");
+  const pair = (code: string) => request("/v1/lan/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) }, REQUEST_TIMEOUT_MS, "query");
   const exchange = async (): Promise<ControlSession> => {
-    const ticket = ticketFromHash();
-    if (!ticket) throw new ControlTransportFailure("missing_ticket", "This page has no signed link from Connect, so it cannot start. Open it again from the Connect app.");
-    return request<ControlSession>("/v1/ui/session", {
-      method: "POST",
-      headers: { authorization: `Bearer ${ticket}`, "content-type": "application/json" },
-      body: "{}",
-    }, REQUEST_TIMEOUT_MS, "query");
+    const ticket = fromHash("ticket");
+    if (ticket !== undefined && TICKET.test(ticket)) return open(ticket);
+    /* Only the dashboard on the local network is served over https. A paired device opens with its own cookie, and a new one pairs first. */
+    if (window.location.protocol !== "https:") throw new ControlTransportFailure("missing_ticket", "This page has no signed link from Connect, so it cannot start. Open it again from the Connect app.");
+    try { return await open(); }
+    catch (error) {
+      if (!(error instanceof ControlTransportFailure && error.code === "pairing_required")) throw error;
+      const typed = fromHash("pair") ?? window.prompt("First check that the certificate fingerprint this browser shows matches the one in the Connect window. If it does not, stop. If it does, type the pairing code from the Connect window.");
+      if (!typed) throw error;
+      await pair(typed);
+      return open();
+    }
   };
   const ensureSession = async (): Promise<ControlSession> => {
     if (session) return session;
