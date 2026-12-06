@@ -84,12 +84,13 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
         const works = row.audience === "own" ? agent.ownWorks : agent.works.filter((work) => row.audience !== "teammates" || work !== "full");
         const shown = works.includes(row.levels.work) ? works : [...works, row.levels.work];
         const reads = row.levels.work === "read";
+        const unset = row.audience === "teammates" && agent.teammatesUnset === true;
         const label = row.named ? `Rule for ${row.who}` : row.who;
         return (
           <div className="acct-level" key={row.audience}>
             <span className="acct-level-who">{label}</span>
-            <Select value={row.levels.work} disabled={!run || working} onValueChange={(work) => pick(row, { ...row.levels, work: work as EnclavisRoomWakeWorkV1 }, `${row.audience}:work`)}>
-              <SelectTrigger ref={(node) => { if (node) triggers.current.set(`${row.audience}:work`, node); }} className={row.levels.work === "full" ? "risky" : undefined} aria-label={`${label}: while it works`}><SelectValue /></SelectTrigger>
+            <Select value={unset ? "" : row.levels.work} disabled={!run || working} onValueChange={(work) => pick(row, { ...row.levels, work: work as EnclavisRoomWakeWorkV1 }, `${row.audience}:work`)}>
+              <SelectTrigger ref={(node) => { if (node) triggers.current.set(`${row.audience}:work`, node); }} className={row.levels.work === "full" ? "risky" : undefined} aria-label={`${label}: while it works`}><SelectValue placeholder="Off" /></SelectTrigger>
               <SelectContent>{shown.map((work) => <SelectItem key={work} value={work}>{WORK[work]}</SelectItem>)}</SelectContent>
             </Select>
             <Select value={reads ? "none" : row.levels.finish} disabled={!run || working || reads} onValueChange={(finish) => pick(row, { ...row.levels, finish: finish as EnclavisRoomWakeFinishV1 }, `${row.audience}:finish`)}>
@@ -102,7 +103,7 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
           </div>
         );
       })}
-      <p className="acct-level-say">{teammatesSay(agent.teammates)}</p>
+      <p className="acct-level-say">{agent.teammatesUnset ? `Teammates get nothing from ${agent.displayName} until you choose a level.` : teammatesSay(agent.teammates)}</p>
       <p className="acct-level-say">Your own requests use your own {agent.displayName} settings. Requests from teammates do not.</p>
       {refused ? <p className="acct-note warn acct-level-say" role="alert">{ICONS.warn}<span>{refused}</span></p> : null}
       {run ? <button type="button" className="pill acct-level-add" onClick={(event) => { opener.current = event.currentTarget; setAdding(true); }}>Add a rule for a teammate</button> : null}
