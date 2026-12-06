@@ -5,6 +5,7 @@ import type { BuiltToolsReadV1, ScheduleChangedV1, ScheduleChangeV1, WebhookProv
 import { CopyName, WarnNote } from "./Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Switch } from "./Switch";
+import { THIS_MAC } from "../data/platform";
 
 type Schedule = BuiltToolsReadV1["schedules"][number];
 export type PublicUnavailable = BuiltToolsReadV1["publicUnavailable"];
@@ -45,7 +46,7 @@ export function PublicWebhook({ schedule, unavailable, setup, onChange }: { sche
   return (
     <>
       <div className="sched-line">
-        <Switch id={id} checked={on} disabled={busy || (!on && unavailable !== undefined)} onCheckedChange={(next) => void (next ? turnOn() : send({ on: false }, "The trigger works only on this Mac"))} />
+        <Switch id={id} checked={on} disabled={busy || (!on && unavailable !== undefined)} onCheckedChange={(next) => void (next ? turnOn() : send({ on: false }, `The trigger works only on ${THIS_MAC}`))} />
         <label className="k-said" htmlFor={id}>Reachable from the internet</label>
       </div>
       {unavailable ? <WarnNote role="status">{unavailable.said}</WarnNote> : null}

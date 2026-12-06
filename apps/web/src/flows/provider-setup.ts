@@ -6,6 +6,7 @@ import type { Thing, World } from "../data/types";
 import { linkIn, marksOf } from "../data/world";
 import { connHand } from "./steps";
 import type { Flow, FlowStep, Values } from "./types";
+import { YOUR_MAC } from "../data/platform";
 
 /* Registering an app of your own with a provider that will not register
    Connect.
@@ -39,7 +40,7 @@ const cannot = (thing: Thing, need: ClientNeed): Flow => ({
     ],
     more: [
       `${need.service} accepts only a confidential client, which proves itself with a secret held on a server.`,
-      "Connect runs on your Mac and has no server, so it has nowhere to keep a secret a provider would trust.",
+      `Connect runs on ${YOUR_MAC} and has no server, so it has nowhere to keep a secret a provider would trust.`,
       "Connect holds no client secret for any provider, here or anywhere else.",
     ],
     moreWord: "Why no secret",

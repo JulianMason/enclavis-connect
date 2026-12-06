@@ -1,5 +1,6 @@
 import type { OAuthClientSetupV1 } from "../../../../packages/connect/src/contracts/types";
 import { Box } from "./ClientCredentials";
+import { KEYCHAIN, THIS_MAC } from "../data/platform";
 
 /**
  * The app the owner registers with a service that will not let Connect register one: from its setup when adding,
@@ -29,7 +30,7 @@ const OPEN = { slack: "Create the Slack app", google: "Open Google Cloud", other
 export const OwnClientStep = ({ own, onOwn, open }: { own: OwnClient; onOwn: (next: OwnClient) => void; open?: (address: string) => void }) => {
   const fields = <>
     <Box id="cer-own-client" label="Client ID"><input id="cer-own-client" value={own.clientId} onChange={(event) => onOwn({ ...own, clientId: event.target.value })} autoComplete="off" spellCheck={false} /></Box>
-    <Box id="cer-own-secret" label={own.setup === undefined ? "New client secret (optional)" : own.setup.guide === "google" ? "Client secret" : "Client secret (optional)"} note={own.setup === undefined ? "Leave it empty to keep the saved secret, or when the app has none. Harnesses never see it." : own.setup.guide === "slack" ? "Leave it empty. Slack signs in from this Mac without it. Add it only if Slack refuses the sign in. Harnesses never see it." : "Saved in your Mac keychain once the sign in works. Connect sends it only to the sign in server. Harnesses never see it."}><input id="cer-own-secret" value={own.clientSecret} onChange={(event) => onOwn({ ...own, clientSecret: event.target.value })} type="password" autoComplete="off" /></Box>
+    <Box id="cer-own-secret" label={own.setup === undefined ? "New client secret (optional)" : own.setup.guide === "google" ? "Client secret" : "Client secret (optional)"} note={own.setup === undefined ? "Leave it empty to keep the saved secret, or when the app has none. Harnesses never see it." : own.setup.guide === "slack" ? `Leave it empty. Slack signs in from ${THIS_MAC} without it. Add it only if Slack refuses the sign in. Harnesses never see it.` : `Saved in ${KEYCHAIN} once the sign in works. Connect sends it only to the sign in server. Harnesses never see it.`}><input id="cer-own-secret" value={own.clientSecret} onChange={(event) => onOwn({ ...own, clientSecret: event.target.value })} type="password" autoComplete="off" /></Box>
   </>;
   if (own.setup === undefined) return <>
     <p className="ask">This sign in uses an app you registered. Change its details here to use another one.</p>

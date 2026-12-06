@@ -103,7 +103,7 @@ jobs:
           name: linux-smoke-logs-${{ matrix.arch }}
           path: ${{ steps.smoke.outputs.logs }}
 
-  # The desktop app: the AppImage and the deb, then the deb installed and launched on a virtual screen.
+  # The desktop app: the AppImage and the deb, then each launched on a virtual screen.
   desktop:
     strategy:
       fail-fast: false
@@ -144,11 +144,36 @@ jobs:
         run: |
           pnpm run package:daemon
           node scripts/package-headless.mjs --target linux-${{ matrix.arch }}
+      # Tauri downloads the AppImage tools only when they are missing from its tools folder, and then
+      # unpinned. Each one is fetched here from packaging/linux/appimage-tools.txt and checked against
+      # its SHA-256 first. LDAI_RUNTIME_FILE gives appimagetool the pinned runtime in place of its own download.
+      - name: Fetch and check the pinned AppImage tools
+        run: |
+          tools="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
+          mkdir -p "$tools"
+          while read -r machine sha name url; do
+            case "$machine" in any|"$(uname -m)") ;; *) continue ;; esac
+            curl -fsSL --retry 3 -o "$tools/$name" "$url"
+            echo "$sha  $tools/$name" | sha256sum -c
+            chmod 0770 "$tools/$name"
+          done < <(grep -v '^#' packaging/linux/appimage-tools.txt)
+          ls -l "$tools"
+          test "$(ls "$tools" | wc -l)" = 6
+          echo "LDAI_RUNTIME_FILE=$tools/type2-runtime" >> "$GITHUB_ENV"
+      # The release names the files Enclavis-Connect-<version>-linux-<arch>, as it names the DMGs.
       - name: Build the AppImage and the deb
         run: |
-          node scripts/build-desktop.mjs
           mkdir -p artifacts/desktop
-          cp apps/desktop/src-tauri/target/release/bundle/deb/*.deb apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage artifacts/desktop/
+          node scripts/build-desktop.mjs 2>&1 | tee artifacts/desktop-build.log
+          test "${PIPESTATUS[0]}" = 0
+          if grep "Downloading http" artifacts/desktop-build.log; then echo "Tauri downloaded a tool that is not pinned."; exit 1; fi
+          version=$(node -p 'require("./packages/connect/package.json").version')
+          cp apps/desktop/src-tauri/target/release/bundle/deb/*.deb "artifacts/desktop/Enclavis-Connect-${version}-linux-${{ matrix.arch }}.deb"
+          cp apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage "artifacts/desktop/Enclavis-Connect-${version}-linux-${{ matrix.arch }}.AppImage"
+          runtime=$(grep -a -o 'type2-runtime/commit/[0-9a-f]*' "$LDAI_RUNTIME_FILE" | head -n 1)
+          test -n "$runtime"
+          test "$(grep -a -o 'type2-runtime/commit/[0-9a-f]*' artifacts/desktop/*.AppImage | head -n 1)" = "$runtime"
+          echo "The AppImage starts with the pinned runtime: $runtime"
           cd artifacts/desktop
           sha256sum *.deb *.AppImage > SHA256SUMS
           cat SHA256SUMS
@@ -161,6 +186,7 @@ jobs:
           test -x /usr/bin/enclavis-connect-desktop
           test -x /usr/bin/connectd
           test -x "/usr/lib/Enclavis Connect/bin/enclavis-connect"
+          test "$(command -v enclavis-connect)" = /usr/bin/enclavis-connect
           test -f "/usr/lib/Enclavis Connect/resources/conductor-runtime.cjs"
       # A user manager for this runner user, so the app can start its systemd user service.
       - name: Start the systemd user manager
@@ -179,9 +205,8 @@ jobs:
           openbox >artifacts/smoke/openbox.log 2>&1 &
           enclavis-connect-desktop >artifacts/smoke/desktop.log 2>&1 &
           app=$!
-          owner="/usr/lib/Enclavis Connect/bin/enclavis-connect"
-          for attempt in $(seq 1 90); do "$owner" status >/dev/null 2>&1 && break; sleep 2; done
-          "$owner" status
+          for attempt in $(seq 1 90); do enclavis-connect status >/dev/null 2>&1 && break; sleep 2; done
+          enclavis-connect status
           systemctl --user is-active enclavis-connect.service
           for attempt in $(seq 1 60); do
             import -window root artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png
@@ -197,7 +222,43 @@ jobs:
           for attempt in $(seq 1 30); do kill -0 "$app" 2>/dev/null || break; sleep 1; done
           if kill -0 "$app" 2>/dev/null; then echo "The window did not quit."; exit 1; fi
           wait "$app"
-          "$owner" status >/dev/null
+          enclavis-connect status >/dev/null
+      # The AppImage on its own: the deb, its service and the service's placed connectd are removed
+      # first, so the AppImage must set them up again. The runner has no FUSE, so the AppImage runs
+      # with --appimage-extract-and-run, the documented form that unpacks it to a temporary folder.
+      - name: Launch smoke of the AppImage
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus" DISPLAY=:99
+          unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/enclavis-connect.service"
+          sidecar=$(sed -n 's/^ExecStart="\(.*\)"$/\1/p' "$unit")
+          test -x "$sidecar"
+          enclavis-connect service uninstall
+          sudo apt-get remove -y "$(dpkg-deb -f artifacts/desktop/*.deb Package)"
+          rm -f "$sidecar"
+          hash -r
+          if command -v enclavis-connect || test -e "$unit" || test -e "$sidecar"; then echo "The deb was not fully removed."; exit 1; fi
+          chmod +x artifacts/desktop/*.AppImage
+          ./artifacts/desktop/*.AppImage --appimage-extract-and-run >artifacts/smoke/appimage.log 2>&1 &
+          app=$!
+          for attempt in $(seq 1 90); do test -x "$sidecar" && "$sidecar" owner status >/dev/null 2>&1 && break; sleep 2; done
+          "$sidecar" owner status
+          systemctl --user is-active enclavis-connect.service
+          shot=artifacts/smoke/connect-desktop-appimage-linux-${{ matrix.arch }}.png
+          for attempt in $(seq 1 60); do
+            import -window root "$shot"
+            tesseract "$shot" - > artifacts/smoke/appimage-screen.txt 2>/dev/null || true
+            grep -q Models artifacts/smoke/appimage-screen.txt && grep -q Connections artifacts/smoke/appimage-screen.txt && grep -q Running artifacts/smoke/appimage-screen.txt && break
+            sleep 2
+          done
+          cat artifacts/smoke/appimage-screen.txt
+          grep -q Models artifacts/smoke/appimage-screen.txt
+          grep -q Connections artifacts/smoke/appimage-screen.txt
+          grep -q Running artifacts/smoke/appimage-screen.txt
+          wmctrl -c "Enclavis Connect"
+          for attempt in $(seq 1 30); do kill -0 "$app" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$app" 2>/dev/null; then echo "The window did not quit."; exit 1; fi
+          wait "$app"
+          "$sidecar" owner status >/dev/null
       - name: Keep the service logs of a failed smoke
         if: ${{ failure() }}
         run: |

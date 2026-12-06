@@ -7,10 +7,11 @@ import { ControlTransportFailure } from "../product-control";
 import { Confirm } from "./AccountSheets";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
+import { THIS_MAC } from "../data/platform";
 
 const MODES: readonly (readonly [MemoryModeV1, string])[] = [["on", "On"], ["learn_only", "Learn only"], ["private", "Private"]];
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
-const RAISE_REFUSED = "Only the Connect app on this Mac can raise the limit. You can lower it here.";
+const RAISE_REFUSED = `Only the Connect app on ${THIS_MAC} can raise the limit. You can lower it here.`;
 
 /** Brain's settings over the page: each agent's mode, the daily spend limit, learning from past work, and Forget everything behind a confirm. */
 export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryReadV1; change: (next: MemoryChangeV1) => Promise<void>; onPast: (() => void) | undefined; onClose: () => void }) {

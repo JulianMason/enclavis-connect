@@ -6,6 +6,7 @@ import type { AccessControl, PackageHarness, Thing } from "../data/types";
 import type { SavedClient } from "./ClientCredentials";
 import type { SignInWaiting } from "./SignInWait";
 import { targetsTitle } from "./skill-readers";
+import { THIS_MAC } from "../data/platform";
 
 export type AuthorityId = "local" | "enclavis";
 export type Decision = "approve" | "deny";
@@ -116,12 +117,12 @@ export const workingLabel = (intent: ProductIntent): string => {
   }
 };
 export const PACKAGE_SAY: Record<Exclude<PackageCommand, "set_targets" | "release_copy">, (label: string) => string> = {
-  install: (label) => `Connect installs ${label} on this Mac. Your harnesses can use it once it is on.`,
+  install: (label) => `Connect installs ${label} on ${THIS_MAC}. Your harnesses can use it once it is on.`,
   update: (label) => `Connect updates ${label} to its newest version.`,
   enable: (label) => `Your harnesses can use ${label} again.`,
   disable: (label) => `Your harnesses stop using ${label}. It stays installed, so you can turn it on again.`,
   recover: (label) => `A change to ${label} stopped part way. Choose whether Connect finishes it or puts it back as it was.`,
-  uninstall: (label) => `Connect removes ${label} from this Mac. Your harnesses can no longer use it.`,
+  uninstall: (label) => `Connect removes ${label} from ${THIS_MAC}. Your harnesses can no longer use it.`,
 };
 /* Turning a Skill on or off, or choosing which harnesses have it, changes who sees it, so the sheet shows who and where before the owner confirms. */
 /* A disable that let go of the edited copies and then stopped is finished by the same disable, or by Recover when the change was left part way. */

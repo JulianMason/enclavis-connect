@@ -7,6 +7,7 @@ import { listOf } from "../data/world";
 import { plain } from "../product-control/plain";
 import { Face } from "./Cluster";
 import type { PackageSourceInputV1 } from "../../../../packages/connect/src/contracts/types";
+import { THIS_MAC } from "../data/platform";
 
 export interface PackageCatalogueItem {
   readonly id: string;
@@ -76,7 +77,7 @@ export function PackageList({ world, onPack, onDeed, onTool, onAdd, onCatalogue,
   const held_up = mine.filter((r) => !r.warn && waitWord(r));
   const fine = mine.filter((r) => !r.warn && !waitWord(r));
   const more = catalogue === undefined
-    ? PACKS.filter((p) => !held.has(p.name) && met(p.name, p.said)).map((item) => ({ id: item.name, name: item.name, description: item.said, status: "ready" as const, sub: `From ${item.who} · version ${item.version} · not on this Mac`, install: undefined }))
+    ? PACKS.filter((p) => !held.has(p.name) && met(p.name, p.said)).map((item) => ({ id: item.name, name: item.name, description: item.said, status: "ready" as const, sub: `From ${item.who} · version ${item.version} · not on ${THIS_MAC}`, install: undefined }))
     : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, sub: fromWhom(item) + (item.status === "ready" ? "Ready to install" : item.status === "setup_required" ? "May ask you to sign in once it is added" : plain(item.reason ?? "unsupported_in_c0")) }));
 
   const shelf = (title: string, list: Thing[]) => (list.length ? (

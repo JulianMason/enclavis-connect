@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { ControlTransport } from "../product-control/types";
 import { Confirm } from "./AccountSheets";
 import { ICONS } from "./icons";
+import { MAC, THIS_MAC } from "../data/platform";
 
 /** What the window knows when a read of the service fails. */
 export interface ServiceFailure { readonly code: string; readonly message: string }
@@ -42,7 +43,7 @@ const UNKNOWN: Said = { what: "This window cannot reach the Connect service, and
 const CHECKING: Said = { what: "Connect is not answering.", todo: "This window checks why.", wait: true };
 
 const browserSaid = (failure: ServiceFailure): Said => failure.code === "unreachable" || failure.code === "timeout"
-  ? { what: "This page lost its link to the Connect service.", todo: "Make sure Connect is open on this Mac. This page asks again on its own.", code: "CONNECT_WEB_LOST", acts: ["retry"] }
+  ? { what: "This page lost its link to the Connect service.", todo: `Make sure Connect is open on ${THIS_MAC}. This page asks again on its own.`, code: "CONNECT_WEB_LOST", acts: ["retry"] }
   : { what: "Connect did not load in this page.", todo: failure.message, code: "CONNECT_WEB_ERROR", acts: ["retry"] };
 
 /* The window cannot reach the service. It says why, what to do, and a short
@@ -84,7 +85,7 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
       else if (which === "reset") { setPreview((await service!.resetPreview()).trimEnd().split("\n").slice(0, -1).join("\n")); return; }
       if (which !== "log") await onRetry();
     } catch {
-      setNote(which === "log" ? "Console could not open the log. Open Console from Applications, then search for Enclavis Connect." : which === "reset" ? "Connect could not read what a reset moves. Try again." : "The service did not start. Open the log to see why.");
+      setNote(which === "log" ? MAC ? "Console could not open the log. Open Console from Applications, then search for Enclavis Connect." : "The log could not be opened. It is connectd.error.log in ~/.local/state/enclavis-connect." : which === "reset" ? "Connect could not read what a reset moves. Try again." : "The service did not start. Open the log to see why.");
     } finally { setBusy(null); }
   };
 

@@ -1,4 +1,5 @@
 import type { Thing } from "./types";
+import { THIS_MAC } from "./platform";
 
 /* What went wrong, held apart from where the connection stands.
  *
@@ -142,7 +143,7 @@ export const FAULTS: Record<FaultKind, Fault> = {
     word: "Point at the command",
     fix: "path",
     lines: [
-      "It runs on this Mac as you, so an upgrade that moves the file is enough to stop it.",
+      `It runs on ${THIS_MAC} as you, so an upgrade that moves the file is enough to stop it.`,
       "Connect will not go looking for a program of the same name elsewhere. Which file runs is yours to say.",
     ],
   },
@@ -158,7 +159,7 @@ export const FAULTS: Record<FaultKind, Fault> = {
   },
 
   daemon: {
-    said: "Connect asked the helper on this Mac to do it and never heard back, so it does not know whether it worked.",
+    said: `Connect asked the helper on ${THIS_MAC} to do it and never heard back, so it does not know whether it worked.`,
     tech: "unix:///Users/owner/.connect/connect.sock · no answer in 30s",
     word: "Check it again",
     fix: "again",

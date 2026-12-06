@@ -1,6 +1,7 @@
 import { UPDATE } from "../data/connect";
 import type { Stage, World } from "../data/types";
 import type { Flow, Snag } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* ==================== updating Connect ====================
 
@@ -37,7 +38,7 @@ const SNAGS: Record<string, Snag> = {
   },
   restart: {
     say: `Connect ${UPDATE.to} is installed, but it did not start`,
-    why: "The new version is on this Mac and will run when you start it. Your harnesses have no models and no connections until then.",
+    why: `The new version is on ${THIS_MAC} and will run when you start it. Your harnesses have no models and no connections until then.`,
     tech: "The new application was written and verified. connectd exited immediately on first start with status 1 and wrote nothing to its log.",
     fix: "Start Connect",
   },

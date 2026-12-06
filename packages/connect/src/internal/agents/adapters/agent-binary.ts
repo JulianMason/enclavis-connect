@@ -7,6 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -80,3 +81,9 @@ export const ask = (binaryPath: string, args: readonly string[], budgetMs: numbe
     child.on("error", () => finish(undefined));
     child.on("close", (code) => finish(code === 0 ? printed : undefined));
   });
+
+/** Removes a canary's own folder. A harness stopped at its time limit can still hold the folder on
+ *  Windows for a moment after the kill, so the removal retries without blocking the daemon, and a
+ *  folder it still cannot remove stays in the temporary folder rather than replacing the report. */
+export const removeCanaryFolder = (folder: string): Promise<void> =>
+  rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);

@@ -11,6 +11,7 @@ import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, revealWorkspa
 import { mayHaveRun, onAnsweredAgain } from "./transport";
 import type { ProductIntent, WorkspaceHarness } from "./Ceremony";
 import type { ControlTransport } from "./types";
+import { FINDER } from "../data/platform";
 
 /** The daemon refuses more panes than this in one workspace. */
 const PANE_BOUND = 16;
@@ -180,7 +181,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
               {missing || editing ? null : <>
                 <button className="pill" type="button" disabled={busy} onClick={() => resume(workspace)}>Open</button>
                 <button className="pill" type="button" disabled={busy} onClick={() => setRenaming({ workspaceId: workspace.workspaceId, name: workspace.name })}>Rename</button>
-                {onDesktop() ? <button className="pill" type="button" aria-label={`Show ${workspace.name} in Finder`} onClick={() => { setMessage(null); revealWorkspaceFolder(workspace.workspaceId).catch((error: unknown) => setMessage(said(error))); }}>Show in Finder</button> : null}
+                {onDesktop() ? <button className="pill" type="button" aria-label={`Show ${workspace.name} in ${FINDER}`} onClick={() => { setMessage(null); revealWorkspaceFolder(workspace.workspaceId).catch((error: unknown) => setMessage(said(error))); }}>Show in {FINDER}</button> : null}
               </>}
               {editing ? null : <button className="pill" type="button" disabled={busy} aria-label={`Remove ${workspace.name} from this list. The folder stays as it is.`} title="Remove from this list. The folder stays as it is." onClick={() => once(() => remove(workspace.workspaceId))}>Remove</button>}
             </span>

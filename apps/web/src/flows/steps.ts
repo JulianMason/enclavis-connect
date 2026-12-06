@@ -1,6 +1,7 @@
 import { say } from "../data/say-more";
 import type { Place } from "../data/places";
 import type { FlowStep, HandStep, Option, PickStep, Said, Values, WaitStep } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /** Anything that can wear a face: a place, a service, a thing on a page. */
 export interface Faced {
@@ -54,9 +55,9 @@ export const connHand = (
   const name = typeof w === "string" ? w : w.name;
   const got = who.got ?? who.want;
   return handStep(name, typeof w === "string" ? null : w, {
-    not: `${ops} actions, only from this Mac, only when a harness asks.`,
+    not: `${ops} actions, only from ${THIS_MAC}, only when a harness asks.`,
     ...(who.want ? { head: `Sign in with ${name} · ${who.want}` } : {}),
-    ...(who.want ? {} : { not: `Choose the account on the ${name} page. Connect uses whichever one comes back. ${ops} actions, only from this Mac, only when a harness asks.` }),
+    ...(who.want ? {} : { not: `Choose the account on the ${name} page. Connect uses whichever one comes back. ${ops} actions, only from ${THIS_MAC}, only when a harness asks.` }),
     /* Which account came back is the provider's answer, not Connect's guess.
        Where the mock can show the provider's own chooser, the line is written
        from what was handed over; the two agree on a good day and are the whole

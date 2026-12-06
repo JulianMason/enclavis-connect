@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { WorkspaceListV1 } from "../../../../packages/connect/src/contracts/workbench-types";
 import { createControlTransport } from "../product-control";
 import type { ControlTransport } from "../product-control";
+import { FINDER } from "../data/platform";
 
 /** Said on the window whenever a saved workspace is opened, renamed or removed. */
 const CHANGED = "connect-workspaces-changed";
@@ -62,5 +63,5 @@ export const revealWorkspaceFolder = async (workspaceId: string): Promise<void> 
   const invoke = hostInvoke();
   if (typeof invoke !== "function") return;
   try { await invoke("connect_reveal_workspace_folder", { workspaceId }); }
-  catch (error) { throw new Error(typeof error === "string" && error.includes(" ") ? error : "Finder could not show that folder. It may have moved."); }
+  catch (error) { throw new Error(typeof error === "string" && error.includes(" ") ? error : `${FINDER} could not show that folder. It may have moved.`); }
 };

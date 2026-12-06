@@ -11,6 +11,7 @@ import { Sheet } from "./Sheet";
 import { Switch } from "./Switch";
 import { openTrust } from "./Trust";
 import type { TrustChangeV1 } from "../../../../packages/connect/src/contracts/trust-types";
+import { THIS_MAC } from "../data/platform";
 
 type Schedule = BuiltToolsReadV1["schedules"][number];
 type Harness = BuiltToolsReadV1["harnesses"][number];
@@ -197,7 +198,7 @@ function Timetable({ initial, schema: toolSchema, actions, harnesses, only, even
         ))}
       </div>}
       {kind === "cron" ? <p className="k-said">{whenWords(initial!)}</p> : null}
-      {kind === "webhook" ? <p className="k-said">A program on this Mac starts a run with a signed call to its own address. The fields it sends join the input below.</p> : null}
+      {kind === "webhook" ? <p className="k-said">A program on {THIS_MAC} starts a run with a signed call to its own address. The fields it sends join the input below.</p> : null}
       {kind === "event" ? (
         <div className="sched-line">
           <span className="k-said">When</span>
@@ -322,7 +323,7 @@ export function ToolSchedules({ tool, schema, actions, live, schedules, left = 0
   return (
     <section className="acct-diff sched-list" aria-label={title}>
       <h4>{title}</h4>
-      {shown.length === 0 && !adding ? <p className="k-said">{only === "webhook" ? (live ? "A program on this Mac can start a run with a signed call to the tool's own address." : "Make the tool live to add a trigger.") : live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
+      {shown.length === 0 && !adding ? <p className="k-said">{only === "webhook" ? (live ? `A program on ${THIS_MAC} can start a run with a signed call to the tool's own address.` : "Make the tool live to add a trigger.") : live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
       {/* More than one schedule may run a tool: the last row offers another in its own buttons. */}
       <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} actions={actions} events={others} {...(publicUnavailable ? { unavailable: publicUnavailable } : {})} {...(publicSetup ? { setup: publicSetup } : {})} onChange={onChange} {...(onTrust ? { onTrust } : {})} {...(live && !adding && at === shown.length - 1 ? { onAdd: { words: only === "webhook" ? "Add another trigger" : "Add another schedule", run: () => setAdding(true) } } : {})} />)}</ul>
       {left > 0 && only !== "webhook" ? <p className="k-said">{`These are the newest. ${plural(left, "older schedule")} ${left === 1 ? "keeps" : "keep"} running as set.`}</p> : null}

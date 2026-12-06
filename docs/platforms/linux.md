@@ -95,9 +95,13 @@ The desktop app is the same Tauri app as on a Mac, built for Linux with `tauri.l
 | Open log, reveal a folder, open a link | `open` | `xdg-open`. The deb depends on `xdg-utils`. |
 | Copy the usage card | Mac clipboard | The GTK clipboard. |
 
-The `enclavis-connect` and `connect` commands are in `/usr/lib/Enclavis Connect/bin`. The deb does not put them on the path. Link them as in the tarball steps, or install the tarball for the command line.
+The `enclavis-connect` and `connect` commands are in `/usr/lib/Enclavis Connect/bin`. The deb also puts a copy of `enclavis-connect` at `/usr/bin/enclavis-connect`, so it is on the path. Link `connect` as in the tarball steps, or install the tarball for the command line.
 
-The desktop job in the Linux workflow builds both bundles, writes `SHA256SUMS`, installs the deb and checks where its files land. Then it starts the app under `xvfb` with a small window manager. It waits until the app has started its service and `enclavis-connect status` answers, reads the window with OCR until the main view shows, saves one screen capture, closes the window and checks that the app quits with code 0. The bundles and the capture are uploaded as artifacts.
+Tauri downloads the AppImage tools it needs, unpinned, unless they are already in its tools folder. The desktop job puts them there first. `packaging/linux/appimage-tools.txt` names each one at a fixed release with its SHA-256: AppRun, linuxdeploy, its gtk, gstreamer and appimage plugins, and the AppImage runtime. The job refuses a file whose SHA-256 does not match. It hands the runtime to appimagetool in `LDAI_RUNTIME_FILE`, so appimagetool does not download its own. The build fails if Tauri still downloads a tool, or if the AppImage does not carry the pinned runtime.
+
+The desktop job in the Linux workflow builds both bundles, names them `Enclavis-Connect-<version>-linux-<arch>.deb` and `.AppImage`, writes `SHA256SUMS`, installs the deb and checks where its files land and that `enclavis-connect` is on the path. Then it starts the app under `xvfb` with a small window manager. It waits until the app has started its service and `enclavis-connect status` answers, reads the window with OCR until the main view shows, saves one screen capture, closes the window and checks that the app quits with code 0.
+
+Then it proves the AppImage alone. It removes the service, the deb and the service's placed `connectd`, and starts the AppImage. The runner has no FUSE, so it uses `--appimage-extract-and-run`, the documented form that unpacks the AppImage to a temporary folder and runs it from there. The same checks follow: the service is placed again and answers, OCR reads the main view, a second screen capture is saved, and the window closes with code 0. The bundles and both captures are uploaded as artifacts.
 
 ## How the Linux workflow proves it
 

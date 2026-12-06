@@ -1,6 +1,7 @@
 import { homeCount } from "../data/world";
 import type { Health, SectionKey, World } from "../data/types";
 import { useHolds } from "../product-control/Holds";
+import { MAC } from "../data/platform";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
 import { Switch } from "./Switch";
@@ -22,8 +23,6 @@ export const LOW_PAGES: readonly { key: string; label: string; icon: string }[] 
   { key: "settings", label: "Settings", icon: "gear" },
 ];
 /** Pages reached from another page, and the sidebar item they belong under. */
-// Search opens with Command K on a Mac and Control K elsewhere, so the hint names the key this computer has.
-const MAC = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 const UNDER: Record<string, string> = { packages: "skills", "add-connection": "connections", "add-provider": "models", account: "settings", diagnostics: "settings", attention: "" };
 
 const stateOf = (health: Health, paused: boolean, offline: boolean): { word: string; dot: string } =>

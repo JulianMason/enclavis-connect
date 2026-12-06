@@ -2,22 +2,23 @@ import { HARNESS_LEFT_TEXT, HARNESS_STOPPED_TEXT, refusalForPerson, STOPPED_TEXT
 import type { CanaryStopV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { listed } from "../data/say";
+import { MAC, THIS_MAC } from "../data/platform";
 
 const SAID: Record<string, string> = {
   invalid_confirmation: "Connect no longer holds this plan, so nothing changed. Plan again.",
   owner_denied: "You turned this down, so nothing changed.",
-  revoke_unconfirmed: "Connect removed this sign in from this Mac, but the provider did not confirm it ended. The provider may still hold the grant, so end it in your account settings there.",
+  revoke_unconfirmed: `Connect removed this sign in from ${THIS_MAC}, but the provider did not confirm it ended. The provider may still hold the grant, so end it in your account settings there.`,
   plan_expired: "This plan ran out before it was confirmed, so nothing changed. Plan again.",
   generation_conflict: "This changed after it was planned, so nothing changed. Plan again.",
   verification_failed: "Connect could not reach it. Check the address and that it is running, then try again.",
   source_refused: "Connect read this source but cannot connect it, so it changed nothing.",
   credential_rejected: "The provider did not accept that key or sign in. Check it, then try again.",
-  apply_failed: "Connect could not finish the change on this Mac. Try again. If it fails again, restart Connect first.",
+  apply_failed: `Connect could not finish the change on ${THIS_MAC}. Try again. If it fails again, restart Connect first.`,
   unknown_action: "This build of Connect does not know how to do that. Update Connect, then try again.",
   hold_ended: "That removal already happened, so there is nothing to undo.",
   removal_refused: "Connect could not remove that, so nothing changed. It may already be gone. Reopen the list to check.",
   unsupported_in_c0: "This version of Connect cannot do that yet. Check for a Connect update, then try again.",
-  local_stdio_transport_not_supported: "It runs as a program on this Mac, so Connect does not add it from this list. To use it, open Connections and add it manually with the command that starts it.",
+  local_stdio_transport_not_supported: `It runs as a program on ${THIS_MAC}, so Connect does not add it from this list. To use it, open Connections and add it manually with the command that starts it.`,
   cli_surface_not_reviewable: "It is a command line tool, so Connect does not add it from this list. To use it, open Connections and add it manually with the command that starts it.",
   preset_address_requires_query_or_fragment: "Its address carries extra settings, so Connect does not add it from this list. To use it, open Connections and add it manually with its address.",
   missing_source_url: "Its maker gives no address Connect can use, so Connect cannot add it.",
@@ -29,8 +30,8 @@ const SAID: Record<string, string> = {
   agent_settings_conflict: "The harness's settings hold something Connect would have to replace, so it changed nothing. Open the file named below, take out that setting or fix the file, then try again.",
   platform_not_supported: "Connect cannot install this harness on this kind of computer. Install it from its maker's site, then attach it here.",
   sign_in_unavailable: "Connect could not set up the sign in, so nothing changed.",
-  already_connected: "This plan already has a sign in on this Mac. To use another account, open the provider in Models and choose Sign in again.",
-  not_authorized: "You are not signed in to Enclavis on this Mac, so Connect cannot change Enclavis. Sign in from Account, then try again.",
+  already_connected: `This plan already has a sign in on ${THIS_MAC}. To use another account, open the provider in Models and choose Sign in again.`,
+  not_authorized: `You are not signed in to Enclavis on ${THIS_MAC}, so Connect cannot change Enclavis. Sign in from Account, then try again.`,
   source_changed: "It changed while you were looking. Start again.",
   model_selection_required: "Turn on a model first. Open Models and turn on at least one, then try again.",
   model_disabled: "This model is turned off in Models, so Connect did not send the call. Turn it on in Models, or have the harness use another model.",
@@ -48,10 +49,10 @@ const SAID: Record<string, string> = {
   opencode_attachment_changed: "OpenCode's attachment changed while Connect was repairing it.",
   herdr_update_failed: "Connect could not finish this Harness Orchestration Pane change.",
   herdr_update_in_progress: "Another Harness Orchestration Pane change is running. Try again when it finishes.",
-  herdr_observed_bytes_changed: "The Harness Orchestration Pane on this Mac changed while you were looking. Start again.",
-  herdr_manifest_unavailable: "Connect could not reach herdr.dev to check the Harness Orchestration Pane release. Check that this Mac is online, then try again.",
+  herdr_observed_bytes_changed: `The Harness Orchestration Pane on ${THIS_MAC} changed while you were looking. Start again.`,
+  herdr_manifest_unavailable: `Connect could not reach herdr.dev to check the Harness Orchestration Pane release. Check that ${THIS_MAC} is online, then try again.`,
   herdr_already_current: "The Harness Orchestration Pane is already up to date and set up.",
-  herdr_platform_asset_unavailable: "There is no Harness Orchestration Pane release for this kind of Mac yet.",
+  herdr_platform_asset_unavailable: MAC ? "There is no Harness Orchestration Pane release for this kind of Mac yet." : "There is no Harness Orchestration Pane release for this computer yet.",
   herdr_update_not_yet_settled: "The Harness Orchestration Pane is still finishing its update. Wait a moment, then refresh.",
   herdr_server_handoff_not_settled: "The Harness Orchestration Pane window is still moving to the new version. Wait a moment, then refresh.",
   invalid_or_expired_update_plan: "This plan ran out or Connect no longer holds it, so nothing changed. Plan again.",
@@ -79,18 +80,18 @@ const SAID: Record<string, string> = {
   mcp_canary_failed: "In a test, the harness did not reach its tools through Connect, so Connect undid the change. Check that the tool answers in Connections, then attach again.",
   packages_unavailable: "Packages are not ready in Connect yet, so this was not imported. Restart Connect, then import it again.",
   import_failed: "Connect could not import it. Try again. If it fails again, restart Connect first.",
-  unsupported_host: "Only the Connect app can do that, not a browser. Open the Connect app on this Mac and do it there.",
+  unsupported_host: `Only the Connect app can do that, not a browser. Open the Connect app on ${THIS_MAC} and do it there.`,
   approval_needs_touch_id: "Nothing changed: press it again, then confirm it is you with Touch ID or your password.",
-  connect_window_required: "Answer this in the Connect app on this Mac. Only you can answer it there.",
+  connect_window_required: `Answer this in the Connect app on ${THIS_MAC}. Only you can answer it there.`,
   control_api_on: "The API port is already on. Refresh to see it.",
   control_api_off: "The API port is off. Turn it on first.",
   control_api_unavailable: "The API port is not ready in Connect yet. Restart Connect, then try again.",
-  local_user_required: "Connect only lets the person using this Mac do this. Open Connect on this Mac, then try again.",
+  local_user_required: `Connect only lets the person using ${THIS_MAC} do this. Open Connect on ${THIS_MAC}, then try again.`,
   catalogue_unavailable: "The list Connect reads from is not answering, so Connect cannot show it now. Try again in a moment.",
   connection_not_found: "Connect could not find that connection. It may have been removed. Refresh, then try again.",
   not_found: "Connect could not find that. It may have been removed. Refresh, then try again.",
-  herdr_unavailable: "The Harness Orchestration Pane is not ready on this Mac. Install or repair it from the Connect app, then try again.",
-  enclavis_unreachable: "Enclavis did not answer, or sent something Connect could not use. Check that this Mac is online, then try again in a moment.",
+  herdr_unavailable: `The Harness Orchestration Pane is not ready on ${THIS_MAC}. Install or repair it from the Connect app, then try again.`,
+  enclavis_unreachable: `Enclavis did not answer, or sent something Connect could not use. Check that ${THIS_MAC} is online, then try again in a moment.`,
   enclavis_signing_out:"Connect is signing you out of Enclavis. Wait a moment, then try again.",
   both_canaries_failed: "In a test, the harness did not reach the model or its tools through Connect, so Connect undid the change. Check them in Models and Connections, then attach again.",
 };
@@ -110,7 +111,7 @@ export const rolledBack = (reason: string | undefined, stop: { readonly model?: 
 };
 
 /** Only the Connect app can do this, never this page. `why` says what and why; this adds the fix. */
-export const inApp = (why: string): string => `${why} Open the Connect app on this Mac and do it there.`;
+export const inApp = (why: string): string => `${why} Open the Connect app on ${THIS_MAC} and do it there.`;
 
 /** A request the service turned down, said plainly even when the code is new. */
 /** macOS did not confirm the owner for a yes: name the control that sent it. */
@@ -145,6 +146,6 @@ export const planRefusal = (reason: string, detail: string | undefined, packageP
 export const refusalSays = (code: string, names: string[] = []): { readonly title: string; readonly body: string } => {
   const them = names.length === 1 ? "it" : "them";
   return code === "hosted_grant_required"
-  ? { title: `${names.length > 0 ? listed(names) : "Your harnesses"} cannot use Enclavis yet`, body: `Your Enclavis models and tools stay off for ${them} until you allow ${them} in Enclavis. Everything else on this Mac and your room answers keep working.` }
-  : { title: "Enclavis turned down a harness from this Mac", body: "Select Try again. If it happens again, ask your Enclavis admin. Everything on this Mac keeps working." };
+  ? { title: `${names.length > 0 ? listed(names) : "Your harnesses"} cannot use Enclavis yet`, body: `Your Enclavis models and tools stay off for ${them} until you allow ${them} in Enclavis. Everything else on ${THIS_MAC} and your room answers keep working.` }
+  : { title: `Enclavis turned down a harness from ${THIS_MAC}`, body: `Select Try again. If it happens again, ask your Enclavis admin. Everything on ${THIS_MAC} keeps working.` };
 };

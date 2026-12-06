@@ -2,6 +2,7 @@ import { boundTo, forNeed, gapField, gapOf } from "./needs";
 import type { Gap } from "./needs";
 import type { Thing, World } from "./types";
 import { findThing, listOf, reworld } from "./world";
+import { THIS_MAC } from "./platform";
 
 /* ==================== what a skill is, on its own axes ====================
 
@@ -132,7 +133,7 @@ export const skillMeta = (t: Pick<Thing, "who" | "on" | "copies" | "fresh" | "ne
   }
   if (t.fresh) return `${from} · a newer revision is out`;
   const reach = (t.needs ?? []).length;
-  return `${from} · ${reach === 0 ? "reaches nothing on this Mac"
+  return `${from} · ${reach === 0 ? `reaches nothing on ${THIS_MAC}`
     : reach === 1 ? "reaches 1 connection" : `reaches ${reach} connections`}`;
 };
 
@@ -189,7 +190,7 @@ export const aSkill = (s: Omit<Thing, "state" | "idle" | "meta"> & { meta?: stri
  *  line rather than leaving the state word to imply it. */
 export const reachLine = (world: World, t: Pick<Thing, "needs" | "uses">, on: boolean): string => {
   const needs = t.needs ?? [];
-  if (!needs.length) return on ? "Nothing on this Mac" : "Nothing until it is enabled";
+  if (!needs.length) return on ? `Nothing on ${THIS_MAC}` : "Nothing until it is enabled";
   /* Each service said as the connection actually answering it, where more than
      one account could. "Google Drive" over a Mac holding two Drive accounts is
      the line telling you which service and never whose. */

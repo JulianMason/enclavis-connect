@@ -1,6 +1,7 @@
 import { factsFor } from "./agents";
 import type { Thing, World } from "./types";
 import { findThing, marksOf, reworld } from "./world";
+import { THIS_MAC } from "./platform";
 
 /* ==================== the two axes an agent lives on ====================
 
@@ -128,7 +129,7 @@ export const paneLine = (t: Pick<Thing, "pane" | "install">): string =>
     ? "Not certified for this harness"
     : (t.install ?? "Installed") === "Not installed"
         ? "Certified after installation"
-        : "Certified for this Mac");
+        : `Certified for ${THIS_MAC}`);
 
 export const canOpenPane = (t: Thing): boolean =>
   agentAttached(t) && !t.drift && t.pane === "certified";

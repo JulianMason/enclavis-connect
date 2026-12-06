@@ -14,6 +14,7 @@ import type { Limit, Thing, World } from "../data/types";
 import { dropFrom, marksOf, reworld } from "../data/world";
 import { enableEnd } from "./enable-skill";
 import type { Flow, FlowStep, Option, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* ==================== looking after a package that is installed ===========
 
@@ -65,11 +66,11 @@ export const packEnableFlow = (world: World, thing: Thing): Flow => {
     land: thing.name,
     steps: [{
       kind: "note",
-      title: off ? `${thing.name} starts working again.` : `${thing.name} stops working, and stays on this Mac.`,
+      title: off ? `${thing.name} starts working again.` : `${thing.name} stops working, and stays on ${THIS_MAC}.`,
       lines: off
         ? [
           `Its skills are written back to ${listed(who) || "the harnesses you choose"}.`,
-          f?.needs.length ? `It reads ${readsWord(world, thing)} again, at the limits you set.` : "It reads nothing outside this Mac.",
+          f?.needs.length ? `It reads ${readsWord(world, thing)} again, at the limits you set.` : `It reads nothing outside ${THIS_MAC}.`,
           "The revision you already approved is the one that comes back. Nothing is downloaded and nothing is approved again.",
         ]
         : [
@@ -181,8 +182,8 @@ export const packAccountsFlow = (world: World, thing: Thing): Flow => {
         kind: "note",
         title: "There is nothing to choose between.",
         lines: one.length
-          ? [`${listed(one)} has one account on this Mac, so that is the one it reads. A question with one answer is a page nobody needs to press through.`]
-          : [`${thing.name} reads nothing on this Mac.`],
+          ? [`${listed(one)} has one account on ${THIS_MAC}, so that is the one it reads. A question with one answer is a page nobody needs to press through.`]
+          : [`${thing.name} reads nothing on ${THIS_MAC}.`],
         cta: "Close",
       }],
     end: (w, v) => {
@@ -353,7 +354,7 @@ export const packRecoverFlow = (world: World, thing: Thing): Flow => {
         lines: [
           `The install stopped at ${left[0]?.what ?? "the first part"}. Nothing after it ran.`,
           `Still to do: ${listed(left.map((p) => p.what))}.`,
-          "Nothing is half written. The parts that landed are on this Mac and the parts that did not are not.",
+          `Nothing is half written. The parts that landed are on ${THIS_MAC} and the parts that did not are not.`,
           "Recovering starts again at the part that stopped. It asks you nothing, because you approved all of this already.",
         ],
         cta: "Recover it",
@@ -482,7 +483,7 @@ export const packTechFlow = (world: World, thing: Thing): Flow => {
       kind: "note",
       title: `Published by ${f?.who ?? "Enclavis"}`,
       lines: [
-        `From ${f?.source ?? "this Mac"}`,
+        `From ${f?.source ?? THIS_MAC}`,
         `Version ${f?.version ?? ""}, pinned at commit ${f?.commit ?? "none"}`,
         `Licence ${f?.licence ?? "not stated"}`,
         f?.helpers.length

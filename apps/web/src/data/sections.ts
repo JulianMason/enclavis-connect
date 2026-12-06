@@ -13,6 +13,7 @@ import type { Link } from "./links";
 import { aKey, atHome, LOCAL_COST, model, turnOf } from "./ways-in";
 import { ASKS_SEED } from "./asks";
 import type { Limit, World } from "./types";
+import { THIS_MAC } from "./platform";
 
 /* The identity a provider hands back, written the way a provider hands it
    back: an address it verified, a name, and where all of that came from. The
@@ -105,7 +106,7 @@ export const SECTIONS: World = {
         meta: "Local · 4 models pulled",
         fields: [
           ["Address", "http://127.0.0.1:11434", "Change"],
-          ["Credential", "Not needed. It runs on this Mac"],
+          ["Credential", `Not needed. It runs on ${THIS_MAC}`],
           ["Models", "4 pulled", "Manage"],
           ["Harness access", "Every attached harness", "Change"],
           ["Added", "4 June 2026"],
@@ -363,7 +364,7 @@ export const SECTIONS: World = {
           ["Tool access", "Every connection", "Change"],
           ["Skills", "Every enabled skill"],
           ["Config", "~/.claude/settings.json"],
-          ["Harness Orchestration Pane", "Certified for this Mac"],
+          ["Harness Orchestration Pane", `Certified for ${THIS_MAC}`],
           ["Last check", "2 minutes ago"],
           ["Update", "Up to date"],
         ],
@@ -375,18 +376,18 @@ export const SECTIONS: World = {
            agent names what it reads from and Connect works out whether that
            name has a way in yet. */
         sources: ["Confluence"],
-        meta: "Attached \u00b7 runs on this Mac",
+        meta: `Attached \u00b7 runs on ${THIS_MAC}`,
         fields: [
           ["Version", "1.8.0"],
           ["Comes from", "Enclavis \u00b7 built into Connect"],
           ["Installed by", "Built into Connect"],
-          ["Runs", "On this Mac"],
+          ["Runs", `On ${THIS_MAC}`],
           ["Model access", "Every connected model", "Change"],
           ["Model", "claude-opus-5", "Change"],
           ["Tool access", "Every connection", "Change"],
           ["Skills", "Every enabled skill"],
           ["Config", "Written and kept by Connect"],
-          ["Harness Orchestration Pane", "Certified for this Mac"],
+          ["Harness Orchestration Pane", `Certified for ${THIS_MAC}`],
           ["Last check", "2 minutes ago"],
           ["Update", "Up to date"],
         ],
@@ -394,18 +395,18 @@ export const SECTIONS: World = {
       anAgent({
         name: "Pi", logo: "pi.svg",
         install: "Installed", attach: "Attached", pane: "certified",
-        meta: "Attached \u00b7 runs on this Mac",
+        meta: `Attached \u00b7 runs on ${THIS_MAC}`,
         fields: [
           ["Version", "1.8.0"],
           ["Comes from", "Enclavis \u00b7 built into Connect"],
           ["Installed by", "Built into Connect"],
-          ["Runs", "On this Mac"],
+          ["Runs", `On ${THIS_MAC}`],
           ["Model access", "Every connected model", "Change"],
           ["Model", "claude-opus-5", "Change"],
           ["Tool access", "Every connection", "Change"],
           ["Skills", "Every enabled skill"],
           ["Config", "Written and kept by Connect"],
-          ["Harness Orchestration Pane", "Certified for this Mac"],
+          ["Harness Orchestration Pane", `Certified for ${THIS_MAC}`],
           ["Last check", "2 minutes ago"],
           ["Update", "Up to date"],
         ],
@@ -426,7 +427,7 @@ export const SECTIONS: World = {
           ["Tool access", "Every connection", "Change"],
           ["Skills", "Every enabled skill"],
           ["Config", "~/.codex/config.toml"],
-          ["Harness Orchestration Pane", "Certified for this Mac"],
+          ["Harness Orchestration Pane", `Certified for ${THIS_MAC}`],
           ["Last check", "2 minutes ago"],
           ["Update", "0.61.0 is ready, published 19 August 2026"],
         ],
@@ -434,7 +435,7 @@ export const SECTIONS: World = {
       anAgent({
         name: "OpenCode", logo: "opencode.svg",
         install: "Installed", attach: "Detached", pane: "certified",
-        meta: "On this Mac \u00b7 not attached",
+        meta: `On ${THIS_MAC} \u00b7 not attached`,
         fields: [
           ["Version", "0.14.2"],
           ["Comes from", "SST \u00b7 github.com/sst/opencode"],
@@ -444,7 +445,7 @@ export const SECTIONS: World = {
           ["Tool access", "Nothing until it is attached"],
           ["Skills", "Every enabled skill"],
           ["Config", "~/.config/opencode/opencode.json"],
-          ["Harness Orchestration Pane", "Certified for this Mac"],
+          ["Harness Orchestration Pane", `Certified for ${THIS_MAC}`],
           ["Last check", "4 minutes ago"],
           ["Update", "Up to date"],
         ],
@@ -463,7 +464,7 @@ export const SECTIONS: World = {
           ["Tool access", "Every connection", "Change"],
           ["Skills", "Every enabled skill"],
           ["Config", "~/.grok/config.json, edited by hand", "Put it back"],
-          ["Harness Orchestration Pane", "Certified for this Mac"],
+          ["Harness Orchestration Pane", `Certified for ${THIS_MAC}`],
           ["Last check", "1 hour ago"],
           ["Update", "Up to date"],
         ],
@@ -474,7 +475,7 @@ export const SECTIONS: World = {
            a word of its own rather than being folded into either. */
         name: "Kimi Code", logo: "kimi.svg", warn: true,
         install: "Unsupported", attach: "Detached", pane: "unavailable", fresh: true,
-        meta: "Found on this Mac \u00b7 too old for Connect to drive",
+        meta: `Found on ${THIS_MAC} \u00b7 too old for Connect to drive`,
         fields: [
           ["Version", "0.4.1, and Connect needs 0.9 or newer"],
           ["Comes from", "Moonshot AI \u00b7 registry.npmjs.org"],

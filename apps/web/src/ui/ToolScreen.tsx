@@ -4,6 +4,7 @@ import { toolWords } from "../../../../packages/connect/src/contracts/operation-
 import { tauriInvoke } from "../product-control/transport";
 import type { BuiltToolControl } from "./BuiltTools";
 import { said } from "./ToolParts";
+import { THIS_MAC } from "../data/platform";
 
 /* The screen wears the window's appearance: in its address when it opens, then by message when the person changes it. */
 const appearance = (): string => document.documentElement.dataset["theme"] || "auto";
@@ -32,7 +33,7 @@ export function ScreenTab({ name, control }: { name: string; control: BuiltToolC
   if (themed === null) return <div className="scroll"><p className="a-none">{refused ?? "Opening its screen."}</p></div>;
   return (
     <div className="scroll">
-      <p className="a-note">{title}'s own screen. It runs on its own address on this Mac, and can only call this tool and read its data.</p>
+      <p className="a-note">{title}'s own screen. It runs on its own address on {THIS_MAC}, and can only call this tool and read its data.</p>
       <section className="acct-diff wraps" aria-label="Screen">
         <iframe ref={frame} key={url} title={`${title} screen`} src={themed} sandbox="allow-scripts allow-forms allow-same-origin" referrerPolicy="no-referrer" />
       </section>

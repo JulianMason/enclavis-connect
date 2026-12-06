@@ -7,12 +7,13 @@ import { useOnce } from "../ui/use-once";
 import { plain } from "./plain";
 import { onAnsweredAgain } from "./transport";
 import type { ControlTransport } from "./types";
+import { KEYCHAIN, MAC, THIS_MAC } from "../data/platform";
 
 const where = (item: AgentImportItemV1): string => {
   if (item.kind === "skill") return "Skill";
   if (item.kind === "plugin") return "Plugin";
   if (item.transport === "http" && item.url) { try { return `Tool server at ${new URL(item.url).host}`; } catch { return "Tool server on the web"; } }
-  return "Tool server that runs on this Mac";
+  return `Tool server that runs on ${THIS_MAC}`;
 };
 
 /** What the owner's agents already use, chosen with one confirm. Agent files stay as they are. */
@@ -55,7 +56,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
     <div className="body-top"><h3>Import from your harnesses</h3></div>
     {message ? <WarnNote>{message}</WarnNote> : null}
     <section className="scroll">
-      <p className="imports-lead">Connect found these in your harnesses’ settings. Choose what to bring in. Your harnesses’ own files are not changed, and any keys move into your Mac’s keychain.</p>
+      <p className="imports-lead">Connect found these in your harnesses’ settings. Choose what to bring in. Your harnesses’ own files are not changed, and any keys move into {MAC ? "your Mac’s keychain" : KEYCHAIN}.</p>
       {preview === null ? loading ? <p className="imports-lead">Looking at your harnesses…</p> : null
         : preview.items.length === 0 ? <p className="imports-lead">Your harnesses have nothing Connect can import yet.</p>
           : <ul className="rows imports">{preview.items.map((item) => {

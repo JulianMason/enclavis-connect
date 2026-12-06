@@ -7,6 +7,7 @@ import type { AccessControl } from "../data/types";
 import type { ProductIntent } from "../product-control";
 import { inApp } from "../product-control/plain";
 import { catalogueAddress } from "../data/catalogue-address";
+import { THIS_MAC } from "../data/platform";
 
 /* A registry row carries the door Connect knows for it on `known`, so the row
    and the service it stands for are read as one. No protocol means Connect
@@ -56,7 +57,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const command = requestedCommand === "attach" && !control.attached && control.modelCapable && (world.models.rows ?? []).some((model) => model.modelControl?.enabled === true) && (!control.toolsCapable || world.connections.marks.length === 0)
       ? "attach_model"
       : requestedCommand;
-    return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: `Install ${thing.name} on this Mac first. Then Connect can attach it.` } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name, ...(command === "repair" && control.repair ? { repairWhy: `${control.repair.cause} ${control.repair.fix}` } : {}) };
+    return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: `Install ${thing.name} on ${THIS_MAC} first. Then Connect can attach it.` } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name, ...(command === "repair" && control.repair ? { repairWhy: `${control.repair.cause} ${control.repair.fix}` } : {}) };
   };
   /* An attach pressed on a row runs in place; the sheet opens only when it has something to ask. */
   const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update" | "new_pass", inPlace?: true) => {
@@ -72,13 +73,13 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const refusals = attached.flatMap((thing) => thing.agentControl?.paneRefusal ? [`${thing.name} cannot open in the Harness Orchestration Pane. ${thing.agentControl.paneRefusal.cause} ${thing.agentControl.paneRefusal.fix}`.trim()] : []);
     const why = attached.length === 0 ? "Attach a harness first. Then it can open in the Harness Orchestration Pane." : refusals.length ? refusals.join(" ") : selected ? `${selected.name} cannot open in the Harness Orchestration Pane yet. Check for a Connect update, then try again.` : "None of your attached harnesses can open in the Harness Orchestration Pane. Attach a harness that can, then try again.";
     /* One harness to choose from is already chosen. */
-    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open the Harness Orchestration Pane, because it opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates, ...(candidates.length === 1 ? { agentId: candidates[0]!.agentId } : {}) } : { kind: "workbench_open", unavailableReason: why });
+    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp(`This page cannot open the Harness Orchestration Pane, because it opens in its own window on ${THIS_MAC}.`) } : candidates.length ? { kind: "workbench_open", candidates, ...(candidates.length === 1 ? { agentId: candidates[0]!.agentId } : {}) } : { kind: "workbench_open", unavailableReason: why });
   };
   /* A workspace lists every harness Connect knows, so a saved one can name a
      harness that was detached since and offer to attach it again. */
   const openWorkspace = (view: "new" | "all" | "resume", workspaceId?: string) => {
     if (!onProductIntent) return;
-    if (!desktop) { onProductIntent({ kind: "workspace", view, harnesses: [], unavailableReason: inApp("This page cannot open a workspace, because the Harness Orchestration Pane opens in its own window on this Mac.") }); return; }
+    if (!desktop) { onProductIntent({ kind: "workspace", view, harnesses: [], unavailableReason: inApp(`This page cannot open a workspace, because the Harness Orchestration Pane opens in its own window on ${THIS_MAC}.`) }); return; }
     const harnesses = (world.agents.rows ?? world.agents.marks).flatMap((thing) => {
       const control = thing.agentControl;
       if (!control) return [];

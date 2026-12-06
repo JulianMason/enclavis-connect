@@ -5,6 +5,7 @@ import { boundTo } from "./needs";
 import { listed } from "./say";
 import type { Field, Limit, Thing, World } from "./types";
 import { marksOf } from "./world";
+import { THIS_MAC } from "./platform";
 
 /* ==================== what an installation is made of =====================
 
@@ -57,7 +58,7 @@ export interface PackPlan {
 
 /** The exact account line for one service, or the honest absence of one. */
 export const usesLine = (world: World, service: string, bound?: string): string => {
-  if (!bound) return `${service}, which has no way in on this Mac yet`;
+  if (!bound) return `${service}, which has no way in on ${THIS_MAC} yet`;
   const t = marksOf(world, "connections").find((c) => c.name === bound);
   return `${service} · ${t ? accountOf(t) : bound}`;
 };
@@ -215,7 +216,7 @@ export const packFields = (
     ["Skills", listed(f.skills)],
     ...(f.needs.length
       ? [["Reads", readsLine(world, f, plan.uses), "Change accounts"] as Field]
-      : [["Reads", "Nothing on this Mac. It brings writing only"] as Field]),
+      : [["Reads", `Nothing on ${THIS_MAC}. It brings writing only`] as Field]),
     ["Harnesses", gaveLine(plan.gave), "Change harnesses"],
     /* What it always stops for. Empty is two different answers, and the page
        used to give only one of them: a package that reads is a package that

@@ -3,6 +3,7 @@ import type { EnclavisRoomWakeAgentV1, EnclavisRoomWakeSnapshotV1 } from "../../
 import { agentFace } from "../data/agents";
 import { Face } from "./Cluster";
 import { ICONS } from "./icons";
+import { FINDER, THIS_MAC } from "../data/platform";
 
 export type RoomWakeLink = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposal = EnclavisRoomWakeSnapshotV1["proposals"][number];
@@ -25,7 +26,7 @@ export const lastPart = (path: string): string => path.replace(/\/+$/, "").split
 export const AgentFace = ({ name }: { name?: string }) => <Face item={{ icon: "agents", ...(name ? agentFace(name) : {}) }} />;
 
 const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: string } =>
-  !agent.enabled ? { word: "Turned off on this Mac", tone: " off" }
+  !agent.enabled ? { word: `Turned off on ${THIS_MAC}`, tone: " off" }
     : agent.running ? { word: "Answering now", tone: "" }
       : agent.online ? { word: "Online", tone: "" } : { word: "Offline", tone: " idle" };
 
@@ -91,12 +92,12 @@ export function FolderRows({ links, hidden, desktop, onReveal, onChange, onRemov
               <Face item={{ icon: "packages" }} />
               <span className="row-say">
                 <h4>{shut ? HIDDEN_PROJECT : link.name}</h4>
-                {shut ? <p>Linked on this Mac before. Its folder is not shown.</p> : <p title={link.folder}>{lastPart(link.folder)} on this Mac</p>}
+                {shut ? <p>Linked on {THIS_MAC} before. Its folder is not shown.</p> : <p title={link.folder}>{lastPart(link.folder)} on {THIS_MAC}</p>}
               </span>
             </span>
             {shut ? null : (
               <span className="row-end">
-                {desktop ? <button type="button" className="pill" onClick={() => onReveal(link)}>Show in Finder</button> : null}
+                {desktop ? <button type="button" className="pill" onClick={() => onReveal(link)}>Show in {FINDER}</button> : null}
                 {onChange ? <button type="button" className="pill" onClick={(event) => onChange(link, event.currentTarget)}>Change</button> : null}
                 {onRemove ? <button type="button" className="pill" onClick={(event) => onRemove(link, event.currentTarget)}>Remove</button> : null}
               </span>

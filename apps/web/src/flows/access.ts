@@ -4,6 +4,7 @@ import { listed } from "../data/say";
 import type { Limit, Thing, World } from "../data/types";
 import { marksOf } from "../data/world";
 import type { Flow, FlowStep, Option, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* Two doors onto one answer.
  *
@@ -124,8 +125,8 @@ const reviewLines = (world: World, thing: Thing, agentSide: boolean) => (v: Valu
       ? `Left as it is: ${listed(still.map(word))}.`
       : "Nothing is left untouched.",
     agentSide
-      ? `No pass is copied into ${thing.name}. It reaches each account through Connect, and the credential stays on this Mac.`
-      : `No pass is copied into any harness. They reach ${titleOf(thing)} through Connect, and the credential stays on this Mac.`,
+      ? `No pass is copied into ${thing.name}. It reaches each account through Connect, and the credential stays on ${THIS_MAC}.`
+      : `No pass is copied into any harness. They reach ${titleOf(thing)} through Connect, and the credential stays on ${THIS_MAC}.`,
   ];
 };
 

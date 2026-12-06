@@ -10,6 +10,7 @@ import type { ProductIntent } from "../product-control/Ceremony";
 import { harnessChange, keptSay, settleEdit } from "../product-control/skill-readers";
 import { Face } from "./Cluster";
 import { Switch } from "./Switch";
+import { THIS_MAC } from "../data/platform";
 
 /* ==================== every skill, and what it is doing ====================
 
@@ -248,7 +249,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
         {mine.length ? (
           <section className="shelf">
             <div className="shelf-top">
-              <h4>On this Mac<span className="count num">{mine.length}</span></h4>
+              <h4>On {THIS_MAC}<span className="count num">{mine.length}</span></h4>
             </div>
             <ul className="rows wide open">{groups.map(card)}</ul>
           </section>
@@ -266,7 +267,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
                     <div className="row-say">
                       <h4>{s.name}</h4>
                       <p>{s.said}</p>
-                      <p className="row-sub">From {s.who} · not on this Mac</p>
+                      <p className="row-sub">From {s.who} · not on {THIS_MAC}</p>
                     </div>
                   </button>
                   <div className="row-end">

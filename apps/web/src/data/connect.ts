@@ -1,4 +1,5 @@
 import type { Attend, Health, Stage } from "./types";
+import { THIS_MAC, THIS_MAC_UP } from "./platform";
 
 /* ==================== Connect, as a thing that can be unwell ====================
 
@@ -64,7 +65,7 @@ export const TROUBLE: Record<string, Trouble> = {
   "daemon-stopped": {
     id: "daemon-stopped",
     title: "Connect stopped on its own",
-    works: "Everything on this Mac is still here. Harnesses you opened yourself keep running without it.",
+    works: `Everything on ${THIS_MAC} is still here. Harnesses you opened yourself keep running without it.`,
     lost: "Those harnesses have no models and no connections until Connect is back.",
     safe: "Nothing was deleted. The last thing it wrote finished before it went.",
     act: "Start Connect",
@@ -84,7 +85,7 @@ export const TROUBLE: Record<string, Trouble> = {
   "store-denied": {
     id: "store-denied",
     title: "Connect cannot reach your saved credentials",
-    works: "Connect is running, and anything that needs no key still works, including the models on this Mac.",
+    works: `Connect is running, and anything that needs no key still works, including the models on ${THIS_MAC}.`,
     lost: "Every provider and connection that needs a key is unavailable.",
     safe: "Your keys are safe and were not read. Connect asked once and did not ask again.",
     act: "Ask again",
@@ -113,8 +114,8 @@ export const TROUBLE: Record<string, Trouble> = {
   },
   offline: {
     id: "offline",
-    title: "This Mac is offline",
-    works: "Connect is running, and every model on this Mac answers as usual.",
+    title: `${THIS_MAC_UP} is offline`,
+    works: `Connect is running, and every model on ${THIS_MAC} answers as usual.`,
     lost: "Providers and connections on the internet cannot be reached.",
     safe: "Nothing is wrong and nothing is lost. This is not a fault in Connect.",
     act: "Check again",
@@ -287,7 +288,7 @@ export const selfOf = (stage: Stage, limited: boolean): Self => {
     ]
     : [
       ["Local service", stopped ? "connectd, stopped" : `connectd, running as pid ${t?.id === "part-unhealthy" ? "5109" : "4821"}`],
-      ["Listening on", t?.id === "port-taken" ? "127.0.0.1:8787, refused, in use by pid 6612" : "127.0.0.1:8787, this Mac only"],
+      ["Listening on", t?.id === "port-taken" ? "127.0.0.1:8787, refused, in use by pid 6612" : `127.0.0.1:8787, ${THIS_MAC} only`],
       ["Started", stopped ? "Not running. Last started today at 09:04" : t?.id === "part-unhealthy" ? "Today at 14:06, after a restart" : "Today at 09:04"],
       ["Version", `Connect ${VERSION} (build ${BUILD})`],
       ["Records", "~/Library/Application Support/Enclavis/Connect/connect.db"],

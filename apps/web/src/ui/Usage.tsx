@@ -12,6 +12,7 @@ import { Bars, Meter, Read, Ridge, Windows } from "./charts";
 import { Ways } from "./Ways";
 import { SpotPanel } from "./SpotPanel";
 import { CallList } from "./CallList";
+import { THIS_MAC, THIS_MAC_UP } from "../data/platform";
 
 /* The usage page read down one column. Each lens is a way to read the page,
    so it lives on the page, beside the reading it replaces. */
@@ -147,9 +148,9 @@ export function Usage({
     : stopped
       ? "Connect is stopped. These are the last figures it recorded, and nothing is being added to them."
       : offline
-        ? "This Mac is offline. Models on this Mac still run and are still counted. Nothing can be checked with a provider until it is back."
+        ? `${THIS_MAC_UP} is offline. Models on ${THIS_MAC} still run and are still counted. Nothing can be checked with a provider until it is back.`
         : mood === "local"
-          ? "Everything on this Mac ran on this Mac. There is nothing to pay and no provider to ask."
+          ? `Everything on ${THIS_MAC} ran on ${THIS_MAC}. There is nothing to pay and no provider to ask.`
           : null;
 
   /* A machine that has not done anything yet is not a broken page. */
@@ -181,7 +182,7 @@ export function Usage({
             value={paidAny ? money(now.paid) : "Nothing"}
             under={paidAny
               ? `${money(now.list - now.paid)} came off your plans`
-              : "it all ran on this Mac"}
+              : `it all ran on ${THIS_MAC}`}
           />
           <Read
             label="Tokens today" value={tokens(now.tokens)}

@@ -1,6 +1,7 @@
 // Lays out the npm packages for the headless command from the tarballs in artifacts/headless: one
 // package per platform holding connectd, and the enclavis-connect-headless launcher, which names
 // every platform package as an optional dependency. npm installs only the one whose os and cpu match.
+// Windows takes its files from the zip, with connectd.exe in place of connectd.
 // No package has an install script. Usage: node scripts/package-npm-headless.mjs, after
 // package-headless.mjs. It packs and publishes nothing; check with npm pack --dry-run in each folder.
 import { createHash } from "node:crypto";
@@ -14,8 +15,7 @@ const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("he
 const headless = join(root, "artifacts/headless");
 const out = join(root, "artifacts/npm");
 const version = JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8")).version;
-// Windows ships as a zip, not an npm package: the launcher runs connectd, and the zip holds connectd.exe.
-const targets = Object.keys(JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).headless_node).filter((key) => key !== "note" && !key.startsWith("win32"));
+const targets = Object.keys(JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).headless_node).filter((key) => key !== "note");
 if (!existsSync(join(headless, "SHA256SUMS"))) fail("artifacts/headless/SHA256SUMS is missing: run package-headless.mjs first");
 const sums = readFileSync(join(headless, "SHA256SUMS"), "utf8").trim().split("\n").map((line) => line.split(/\s+/));
 for (const [digest, file] of sums) if (sha(join(headless, file)) !== digest) fail(`${file} does not match SHA256SUMS`);
@@ -23,15 +23,18 @@ for (const [digest, file] of sums) if (sha(join(headless, file)) !== digest) fai
 const launcherSource = join(root, "packaging/npm/enclavis-connect-headless");
 const launcher = JSON.parse(readFileSync(join(launcherSource, "package.json"), "utf8"));
 rmSync(out, { recursive: true, force: true });
-const runtimeFiles = ["connectd", "conductor-runtime.cjs", "conductor-runtime-manifest.json", "LICENSE", "NODE_RUNTIME_LICENSE", "THIRD_PARTY_NOTICES"];
 const missing = [];
 for (const target of targets) {
-  const tarball = `enclavis-connect-${version}-${target}.tar.gz`;
-  if (!sums.some(([, file]) => file === tarball)) { missing.push(target); continue; }
   const [os, cpu] = target.split("-");
+  const windows = os === "win32";
+  const archive = `enclavis-connect-${version}-${target}.${windows ? "zip" : "tar.gz"}`;
+  if (!sums.some(([, file]) => file === archive)) { missing.push(target); continue; }
+  const runtimeFiles = [windows ? "connectd.exe" : "connectd", "conductor-runtime.cjs", "conductor-runtime-manifest.json", "LICENSE", "NODE_RUNTIME_LICENSE", "THIRD_PARTY_NOTICES"];
+  const members = runtimeFiles.map((file) => `enclavis-connect-${version}-${target}/${file}`);
   const folder = join(out, `${launcher.name}-${target}`);
   mkdirSync(folder, { recursive: true });
-  execFileSync("tar", ["-xzf", join(headless, tarball), "-C", folder, "--strip-components", "1", ...runtimeFiles.map((file) => `enclavis-connect-${version}-${target}/${file}`)]);
+  if (windows) execFileSync("unzip", ["-q", "-j", join(headless, archive), ...members, "-d", folder]);
+  else execFileSync("tar", ["-xzf", join(headless, archive), "-C", folder, "--strip-components", "1", ...members]);
   writeFileSync(join(folder, "package.json"), `${JSON.stringify({ name: `${launcher.name}-${target}`, version, description: `The Enclavis Connect daemon for ${os} ${cpu}, run by ${launcher.name}`, license: launcher.license, repository: launcher.repository, os: [os], cpu: [cpu], files: runtimeFiles }, null, 2)}\n`);
 }
 const folder = join(out, launcher.name);
@@ -39,4 +42,4 @@ cpSync(launcherSource, folder, { recursive: true });
 copyFileSync(join(root, "LICENSE"), join(folder, "LICENSE"));
 writeFileSync(join(folder, "package.json"), `${JSON.stringify({ ...launcher, version, optionalDependencies: Object.fromEntries(targets.map((target) => [`${launcher.name}-${target}`, version])) }, null, 2)}\n`);
 console.log(`npm packages laid out in ${out}`);
-if (missing.length) console.log(`No tarball for ${missing.join(", ")}: build them before publishing, or the launcher names packages that do not exist.`);
+if (missing.length) console.log(`No archive for ${missing.join(", ")}: build them before publishing, or the launcher names packages that do not exist.`);

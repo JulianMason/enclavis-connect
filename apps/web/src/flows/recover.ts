@@ -1,6 +1,7 @@
 import { TROUBLE } from "../data/connect";
 import type { World } from "../data/types";
 import type { Flow } from "./types";
+import { FINDER, THIS_MAC, YOUR_MAC, YOUR_MAC_UP } from "../data/platform";
 
 /* ==================== putting Connect back ====================
 
@@ -24,7 +25,7 @@ const port: Flow = {
     {
       kind: "note", title: "Connect will listen somewhere else.",
       lines: [
-        "Connect will use 127.0.0.1:8788 instead, still on this Mac only",
+        `Connect will use 127.0.0.1:8788 instead, still on ${THIS_MAC} only`,
         "Your harnesses are given the new address the next time Connect drives them",
         "Nothing else changes, and whatever is holding 8787 is left alone",
       ],
@@ -50,13 +51,13 @@ const store: Flow = {
     {
       kind: "note", title: "macOS will ask you to allow it.",
       lines: [
-        "Your Mac shows its own request, and you answer it there",
+        `${YOUR_MAC_UP} shows its own request, and you answer it there`,
         "Connect asks once. If you refuse, it stops asking",
         "No key has been read, and none is read until you allow it",
       ],
       cta: "Ask macOS",
     },
-    { kind: "wait", title: "Asking", working: "Waiting for your Mac", done: "Connect can reach your keys again.", cta: "Close" },
+    { kind: "wait", title: "Asking", working: `Waiting for ${YOUR_MAC}`, done: "Connect can reach your keys again.", cta: "Close" },
   ],
   end: done,
 };
@@ -101,7 +102,7 @@ const look: Flow = {
     {
       kind: "note", title: "Connect has not written to them and will not.",
       lines: [
-        "The file is on this Mac and Connect opened it read only",
+        `The file is on ${THIS_MAC} and Connect opened it read only`,
         "Nothing has been deleted, rewritten or reset",
         "Connect will not repair what it cannot read, because a guess would overwrite the truth",
       ],
@@ -112,7 +113,7 @@ const look: Flow = {
         "Export diagnostics from this page to send the shape of the failure without sending the records",
       ],
     },
-    { kind: "wait", title: "Opening", working: "Opening the folder", done: "The folder is open in Finder.", cta: "Close" },
+    { kind: "wait", title: "Opening", working: "Opening the folder", done: `The folder is open in ${FINDER}.`, cta: "Close" },
   ],
   end: done,
 };
@@ -121,7 +122,7 @@ const look: Flow = {
 const network: Flow = {
   title: "Check again",
   steps: [
-    { kind: "wait", title: "Checking", working: "Reaching for the providers you have added", done: "Still no route. The models on this Mac are answering normally.", cta: "Close" },
+    { kind: "wait", title: "Checking", working: "Reaching for the providers you have added", done: `Still no route. The models on ${THIS_MAC} are answering normally.`, cta: "Close" },
   ],
   end: done,
 };

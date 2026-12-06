@@ -4,6 +4,7 @@ import { faultOf } from "./faults";
 import type { ClientHeld, ClientNeed } from "./registration";
 import type { FaultKind } from "./faults";
 import type { Area, Field, Limit, Thing } from "./types";
+import { THIS_MAC } from "./platform";
 
 /* What a connection is, once it exists.
  *
@@ -250,7 +251,7 @@ export const underOf = (thing: Thing): string => {
   if (link.label) return link.label;
   if (link.signed) return link.place ? `${link.signed.mail} · ${link.place}` : link.signed.mail;
   if (link.place) return link.place;
-  return link.by === "own" ? "Runs on this Mac, as you" : "No account";
+  return link.by === "own" ? `Runs on ${THIS_MAC}, as you` : "No account";
 };
 
 /** Who the provider said this is. underOf prefers the words somebody typed
@@ -424,7 +425,7 @@ export const metaOf = (thing: Thing): string => {
 };
 
 const doorLine = (link: Link): string => {
-  if (link.by === "own") return "Runs on this Mac";
+  if (link.by === "own") return `Runs on ${THIS_MAC}`;
   if (link.by === "sign") return link.signed ? "Signed in" : "Not signed in yet";
   return link.checked ? "Key in place" : "No key yet";
 };
@@ -443,7 +444,7 @@ export const linkFields = (thing: Thing, agents: string): Field[] => {
   if (signed) {
     out.push(["Account", signed.name ? `${signed.name} · ${signed.mail}` : signed.mail, "Sign in again"]);
   } else if (link.by === "own") {
-    out.push(["Runs as", "You, on this Mac"]);
+    out.push(["Runs as", `You, on ${THIS_MAC}`]);
   }
   if (link.place) out.push(["Workspace", link.place]);
   out.push(["How it connects", doorLine(link)]);

@@ -12,8 +12,11 @@ export const launch = (mode) => {
     console.error(`Enclavis Connect has no build for ${process.platform} ${process.arch}, or npm skipped optional packages. Install again without --omit=optional.`);
     process.exit(1);
   }
-  const child = spawn(join(folder, "connectd"), [...(mode === undefined ? [] : [mode]), ...process.argv.slice(2)], { stdio: "inherit" });
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
-  child.on("error", (error) => { console.error(`Could not start ${join(folder, "connectd")}: ${error.message}`); process.exit(1); });
+  const program = join(folder, process.platform === "win32" ? "connectd.exe" : "connectd");
+  const child = spawn(program, [...(mode === undefined ? [] : [mode]), ...process.argv.slice(2)], { stdio: "inherit" });
+  // On Windows the child shares this console and gets Ctrl+C itself, and kill would end it at once,
+  // so the launcher only waits for it to exit.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { if (process.platform !== "win32") child.kill(signal); });
+  child.on("error", (error) => { console.error(`Could not start ${program}: ${error.message}`); process.exit(1); });
   child.on("exit", (code, signal) => process.exit(signal === null ? code ?? 1 : 128 + constants.signals[signal]));
 };

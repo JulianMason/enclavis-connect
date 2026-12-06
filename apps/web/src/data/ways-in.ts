@@ -1,4 +1,5 @@
 import type { Field, Key, Thing, Turn } from "./types";
+import { THIS_MAC } from "./platform";
 
 /* A place can hold more than one key, and three facts are told about the set:
    which one is home, which one is doing the work, and what Connect does when
@@ -125,7 +126,7 @@ export const model = (
   ] as Field[],
 });
 
-export const LOCAL_COST = "None. It runs on this Mac";
+export const LOCAL_COST = `None. It runs on ${THIS_MAC}`;
 
 /** A row offers the whole family, "Claude Pro or Max". Once you are in, you are
  *  in one of them, so the line under the name says the first and shortest. */

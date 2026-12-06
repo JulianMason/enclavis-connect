@@ -3,6 +3,7 @@ import { RANGES, since, type UsageMood } from "../data/usage";
 import type { Plan } from "../data/plans";
 import type { World } from "../data/types";
 import type { Flow } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* ---------------- the two buttons on the usage page ---------------- */
 
@@ -63,7 +64,7 @@ export const planFlow = (plan: Plan): Flow => ({
       lines: [
         "Connect cannot change a plan. Only the provider can",
         `This opens ${plan.from} in your browser, signed in as ${plan.seat || "you"}`,
-        "Nothing on this Mac changes",
+        `Nothing on ${THIS_MAC} changes`,
       ],
       cta: "Open it",
     },

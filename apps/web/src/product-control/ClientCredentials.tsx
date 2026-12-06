@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { hostOfAddress } from "../data/catalogue-address";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
+import { KEYCHAIN } from "../data/platform";
 
 /** A machine to machine sign in as the person types it. The secret is kept only until the change is saved. */
 export type ClientDraft = { readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret: string; readonly scope: string; readonly audience: string; readonly send: "basic" | "body" };
@@ -33,7 +34,7 @@ export const ClientCredentialsFields = ({ draft, onDraft, replacing }: { draft: 
   return <>
     <Box id="cer-token" label="Token address"><input id="cer-token" value={draft.tokenEndpoint} onChange={(event) => set("tokenEndpoint")(event.target.value)} placeholder="https://auth.example.com/oauth/token" autoComplete="url" spellCheck={false} /></Box>
     <Box id="cer-client" label="Client ID"><input id="cer-client" value={draft.clientId} onChange={(event) => set("clientId")(event.target.value)} autoComplete="off" spellCheck={false} /></Box>
-    <Box id="cer-client-secret" label="Client secret" note={`${replacing ? "Leave the secret empty to keep the saved one. " : ""}${host ? `Saved in your Mac keychain and sent only to ${host}. Harnesses never see it.` : "Saved in your Mac keychain. Harnesses never see it."}`}><input id="cer-client-secret" value={draft.clientSecret} onChange={(event) => set("clientSecret")(event.target.value)} type="password" autoComplete="off" /></Box>
+    <Box id="cer-client-secret" label="Client secret" note={`${replacing ? "Leave the secret empty to keep the saved one. " : ""}${host ? `Saved in ${KEYCHAIN} and sent only to ${host}. Harnesses never see it.` : `Saved in ${KEYCHAIN}. Harnesses never see it.`}`}><input id="cer-client-secret" value={draft.clientSecret} onChange={(event) => set("clientSecret")(event.target.value)} type="password" autoComplete="off" /></Box>
     <Box id="cer-scope" label="Scope (optional)"><input id="cer-scope" value={draft.scope} onChange={(event) => set("scope")(event.target.value)} placeholder="read write" autoComplete="off" spellCheck={false} /></Box>
     <Box id="cer-audience" label="Audience (optional)"><input id="cer-audience" value={draft.audience} onChange={(event) => set("audience")(event.target.value)} autoComplete="off" spellCheck={false} /></Box>
     <Box id="cer-send" label="How to send the secret" note="Most token addresses take it in the header. If yours refuses it, try the form body.">

@@ -13,6 +13,7 @@ import { CopyName } from "./Note";
 import { Switch } from "./Switch";
 import { APPEARANCES, useAppearance } from "./theme";
 import { useTouchId } from "./touchId";
+import { KEYCHAIN, MAC, THIS_MAC, YOUR_MAC } from "../data/platform";
 
 const word = (choice: string): string => choice.charAt(0).toUpperCase() + choice.slice(1);
 const SERVICE: Record<Health, string> = {
@@ -56,7 +57,7 @@ function Telemetry() {
   if (!holds || now === undefined) return null;
   const save = async (setting: { endpoint: string; headers?: string } | null) => { setSaid(await holds.setTelemetry(setting)); await read(); };
   const test = async () => { setSaid((await holds.testTelemetry()).message); };
-  const line = said ?? (now.source === "setting" ? `Connect sends a trace for each call, and its log lines, to ${now.endpoint}.${now.headersSaved ? " Your headers are in your Mac keychain." : ""}`
+  const line = said ?? (now.source === "setting" ? `Connect sends a trace for each call, and its log lines, to ${now.endpoint}.${now.headersSaved ? ` Your headers are in ${KEYCHAIN}.` : ""}`
     : now.source === "environment" ? `Connect sends to ${now.endpoint}, set by OTEL_EXPORTER_OTLP_ENDPOINT. An address here replaces it.`
     : "Connect can send a trace for each call, and its log lines, to your own collector. Activity shows the timing of each call.");
   const typed = address.trim();
@@ -90,10 +91,10 @@ function ControlApi() {
   };
   const address = port?.port === undefined ? undefined : `http://127.0.0.1:${port.port}`;
   const line = refused ?? (key !== undefined ? "Copy the key now. Connect cannot show it again."
-    : port?.on && address ? <>Scripts can also call <code>{address}</code> with the key as a bearer. Nothing beyond this Mac can reach it.</>
-    : "A script that cannot open the socket can call a port on this Mac instead, with a key.");
+    : port?.on && address ? <>Scripts can also call <code>{address}</code> with the key as a bearer. Nothing beyond {THIS_MAC} can reach it.</>
+    : `A script that cannot open the socket can call a port on ${THIS_MAC} instead, with a key.`);
   return (
-    <div className="set wrap" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small><FolderPath path={socket} className="acct-mono" /></small><small>Scripts on this Mac call Connect at this socket. Only your Mac user can open it.</small></span>
+    <div className="set wrap" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small><FolderPath path={socket} className="acct-mono" /></small><small>Scripts on {THIS_MAC} call Connect at this socket. Only {YOUR_MAC} user can open it.</small></span>
       <CopyName name={socket} label="Copy address" className="btn" />
       <CopyName name={`curl --unix-socket ${quoted} http://connect/v1/control/openapi.json`} label="Copy document command" className="btn" />
       {port === undefined ? null : (
@@ -103,7 +104,7 @@ function ControlApi() {
           <Switch aria-label="API port" checked={port.on} onCheckedChange={(on) => { if (on) void change("on"); else setAsking("off"); }} />
         </span>
       )}
-      {asking === "off" ? <Confirm title="Turn off the API port?" say="Scripts that use the key stop at once, and Connect removes the key from your keychain." act="Turn off" onConfirm={() => change("off")} onClose={() => setAsking(undefined)} /> : null}
+      {asking === "off" ? <Confirm title="Turn off the API port?" say={`Scripts that use the key stop at once, and Connect removes the key from ${MAC ? "your keychain" : "its sealed file"}.`} act="Turn off" onConfirm={() => change("off")} onClose={() => setAsking(undefined)} /> : null}
       {asking === "replace" ? <Confirm title="Replace the key?" say="Scripts that use the current key stop at once. Connect shows the new key once." act="Replace key" onConfirm={() => change("replace")} onClose={() => setAsking(undefined)} /> : null}
     </div>
   );
@@ -120,9 +121,9 @@ function CommandLine({ off }: { off?: string }) {
   const change = async (op: "link" | "shell" | "remove") => { setRefused(await holds.changeCommandLine(op)); setRead(await holds.commandLine()); };
   const linked = read.state === "linked";
   const shell = linked && !read.onPath;
-  const line = refused !== undefined ? shell ? <>{refused} <code>{read.line}</code></> : refused : (!linked ? off ?? "Lets you run connect and enclavis-connect in Terminal."
-    : read.added ? `Connect added one line to ${read.profile} so your shell looks in ~/.local/bin. Open a new Terminal window to use connect.`
-    : read.onPath ? "connect and enclavis-connect work in a new Terminal window."
+  const line = refused !== undefined ? shell ? <>{refused} <code>{read.line}</code></> : refused : (!linked ? off ?? (MAC ? "Lets you run connect and enclavis-connect in Terminal." : "Lets you run connect and enclavis-connect in a terminal.")
+    : read.added ? `Connect added one line to ${read.profile} so your shell looks in ~/.local/bin. Open a new ${MAC ? "Terminal" : "terminal"} window to use connect.`
+    : read.onPath ? `connect and enclavis-connect work in a new ${MAC ? "Terminal" : "terminal"} window.`
     : read.canAdd ? `Your shell does not look in ~/.local/bin yet. Connect can add one line to ${read.profile}.`
     : <>Your shell does not look in ~/.local/bin. Add this line to {read.profile}: <code>{read.line}</code></>);
   return (
@@ -226,7 +227,7 @@ export function Settings({ actions, health, onAction }: {
           <CommandLine off={off} />
           <ControlApi />
           <Updates off={update?.off} hostOff={restart?.off} check={button(update, "Check for updates")} />
-          {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
+          {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
       </section>
       <section>

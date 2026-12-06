@@ -22,10 +22,10 @@ fn whole(folder: &str) -> Option<PathBuf> {
 
 /// Shows a folder in Finder. Only a folder the daemon named and that is on this Mac now.
 fn reveal(folder: Option<PathBuf>) -> Result<(), String> {
-    let folder = folder.ok_or_else(|| "That folder is no longer on this Mac.".to_string())?;
+    let folder = folder.ok_or_else(|| super::FOLDER_GONE.to_string())?;
     super::opener(&["-R"]).arg(&folder)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn().map(|_| ()).map_err(|_| "Finder could not be opened.".to_string())
+        .spawn().map(|_| ()).map_err(|_| super::NO_FINDER.to_string())
 }
 
 /// Shows the folder a harness reads Skills from in Finder. The folder comes from the daemon, never from the page.

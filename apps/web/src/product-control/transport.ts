@@ -1,5 +1,6 @@
 import { confirmAgain, refused } from "./plain";
 import type { ControlSession, ControlTransport, ProductControlEnvelope, ProductControlError, ProductControlOperation, ProductStatus } from "./types";
+import { MAC, THIS_MAC } from "../data/platform";
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -35,7 +36,7 @@ class ControlTransportFailure extends Error {
 const noAnswerWords = (operation: ProductControlOperation, sent: boolean): string =>
   !CHANGES.includes(operation) ? "Connect is not answering. Try again in a moment."
     : sent ? "Connect did not answer, so it is not known if the change ran. When Connect answers again, this window shows what is true now."
-      : "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again.";
+      : `Connect is not answering, so nothing was changed. Check that Connect is open on ${THIS_MAC}, then try again.`;
 
 export const mayHaveRun = (error: unknown): boolean => error instanceof ControlTransportFailure && error.mayHaveRun;
 
@@ -189,7 +190,7 @@ const browserTransport = (): ControlTransport => {
     kind: "browser",
     status,
     action: call,
-    prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", "Only the Connect app can import a Skill folder. Open the Connect app on this Mac and import it there."); },
+    prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", `Only the Connect app can import a Skill folder. Open the Connect app on ${THIS_MAC} and import it there.`); },
     exportUsage: async (name, body, mediaType) => browserDownload(name, new Blob([body], { type: mediaType })),
     openAuthorization: async (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
@@ -302,7 +303,7 @@ const tauriTransport = (): ControlTransport => {
       },
       openLog: async () => {
         try { await invoke("connect_open_log"); }
-        catch (error) { throw new Error(typeof error === "string" && error.length > 0 ? error : "Console could not open the log."); }
+        catch (error) { throw new Error(typeof error === "string" && error.length > 0 ? error : MAC ? "Console could not open the log." : "The log could not be opened."); }
       },
       relaunch: async () => { await invoke("connect_relaunch"); },
       quit: async () => { await invoke("connect_quit"); },

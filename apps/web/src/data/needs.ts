@@ -1,6 +1,7 @@
 import { serviceOf } from "./links";
 import type { SectionKey, Thing, World } from "./types";
 import { marksOf, reworld } from "./world";
+import { THIS_MAC } from "./platform";
 
 /* What a package or an agent is still waiting on.
  *
@@ -66,7 +67,7 @@ export const missingOf = (
  *  package's row cannot word the same gap two ways. */
 export const gapField = (world: World, gap: Gap): [string, string, string] =>
   gap.kind === "none"
-    ? ["Waiting on", `${gap.service}, which has no way in on this Mac yet`, `Connect ${gap.service}`]
+    ? ["Waiting on", `${gap.service}, which has no way in on ${THIS_MAC} yet`, `Connect ${gap.service}`]
     : ["Waiting on", `${gap.service}, and you have ${forNeed(world, gap.service).length} accounts on it. Say which one this should read.`, `Choose ${gap.service}`];
 
 /** The line, and the button beside it. The button is the ordinary connection

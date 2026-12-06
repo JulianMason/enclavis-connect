@@ -235,6 +235,12 @@ fn log_dir() -> Result<PathBuf, String> {
     data_dir()
 }
 
+/// Folder and log errors in the words of each system: Finder and Console on a Mac, plain words elsewhere.
+pub(crate) const FOLDER_GONE: &str = if cfg!(target_os = "macos") { "That folder is no longer on this Mac." } else { "That folder is no longer on this computer." };
+pub(crate) const NO_FINDER: &str = if cfg!(target_os = "macos") { "Finder could not be opened." } else { "The file manager could not be opened." };
+pub(crate) const NO_LOG_YET: &str = if cfg!(target_os = "macos") { "Connect has not written a log on this Mac yet." } else { "Connect has not written a log on this computer yet." };
+pub(crate) const NO_LOG_VIEWER: &str = if cfg!(target_os = "macos") { "Console could not open the log." } else { "The log could not be opened." };
+
 /// The system's own opener: `open` with its flags on a Mac, xdg-open elsewhere.
 pub(crate) fn opener(mac_flags: &[&str]) -> std::process::Command {
     #[cfg(target_os = "macos")]

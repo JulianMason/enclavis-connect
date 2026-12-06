@@ -1,6 +1,6 @@
 {
   "bundle": {
     "targets": ["appimage", "deb"],
-    "linux": { "deb": { "depends": ["xdg-utils"] } }
+    "linux": { "deb": { "depends": ["xdg-utils"], "files": { "/usr/bin/enclavis-connect": "resources/bin/enclavis-connect" } } }
   }
 }

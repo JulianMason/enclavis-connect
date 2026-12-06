@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentRepairNeedV1 } from "../../../contracts/types.js";
 import { requireUsableKeychain } from "../../credentials/keychain-state.js";
 import { itemPresent } from "../../credentials/os-credential-store.js";
 import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
-import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
+import { ask, atLeast, onPath, probeEnvironment, provedWindow, removeCanaryFolder, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { holdsTomlFragment, stripTomlFragment, tomlFragmentConflict, tomlFragmentLines, tomlMarkedTables, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
@@ -372,7 +372,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     try {
       writeFileSync(join(codexHome, "config.toml"), readFileSync(request.installation.configPath), { mode: 0o600 });
     } catch {
-      rmSync(workDir, { recursive: true, force: true });
+      await removeCanaryFolder(workDir);
       return { ran: false, stop: "setup_failed", detail: "the harness configuration could not be staged for the canary" };
     }
     try {
@@ -409,7 +409,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       const printed = first.turnedDown === true && request.budgetMs - took >= took ? await exec([], request.budgetMs - took) : first;
       return { ran: printed.ran, detail: printed.detail, ...(printed.stop === undefined ? {} : { stop: printed.stop }) };
     } finally {
-      rmSync(workDir, { recursive: true, force: true });
+      await removeCanaryFolder(workDir);
     }
   };
 

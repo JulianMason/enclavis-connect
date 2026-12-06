@@ -8,6 +8,7 @@ import { Face } from "./Cluster";
 import { Bars, Calls, Meter, Read } from "./charts";
 import { ICONS } from "./icons";
 import { Ways } from "./Ways";
+import { THIS_MAC } from "../data/platform";
 
 /* A plan is not a column of the call log. It is the arrangement behind one,
    so it answers what you pay and what is left rather than what did the work. */
@@ -27,7 +28,7 @@ function PlanSpot({ plan, mood, onOut, onPlan }: {
       </div>
       <p className="thing-line under">
         <span className="thing-meta">
-          {plan.local ? "On this Mac" : `${plan.from} · ${seatOf(plan)}`}
+          {plan.local ? `On ${THIS_MAC}` : `${plan.from} · ${seatOf(plan)}`}
           {" · "}{plan.renews ? "Subscription" : plan.local ? "No plan to hold" : "Pay as you go"}
         </span>
       </p>
@@ -35,7 +36,7 @@ function PlanSpot({ plan, mood, onOut, onPlan }: {
         <div className="reads">
           <Read
             label="You pay" value={plan.local ? "Nothing" : money(plan.fee ?? sums.paid)}
-            under={plan.local ? "it runs on this Mac" : plan.renews ? `a month · renews ${plan.left}` : "for what you used, 30 days"}
+            under={plan.local ? `it runs on ${THIS_MAC}` : plan.renews ? `a month · renews ${plan.left}` : "for what you used, 30 days"}
           />
           <Read
             label="It did" value={plan.local ? tokens(sums.tokens) : money(sums.list)}
@@ -62,7 +63,7 @@ function PlanSpot({ plan, mood, onOut, onPlan }: {
         <dl className="fields">
           {plan.local ? (
             <>
-              <div><dt>Where it runs</dt><dd>On this Mac. Nothing leaves it</dd><span></span></div>
+              <div><dt>Where it runs</dt><dd>On {THIS_MAC}. Nothing leaves it</dd><span></span></div>
               <div><dt>Rate limit</dt><dd>{plan.tier}</dd><span></span></div>
             </>
           ) : (
@@ -164,7 +165,7 @@ export function SpotPanel({ spot, range, mood, onOut, onSpot, onSettings, onPlan
           <Read
             label="Cost"
             value={sums.paid > 0.005 ? money(sums.paid) : sums.list > 0.005 ? "On a plan" : "Free"}
-            under={sums.list > 0.005 ? `${money(sums.list)} of work` : "it ran on this Mac"}
+            under={sums.list > 0.005 ? `${money(sums.list)} of work` : `it ran on ${THIS_MAC}`}
           />
           <Read
             label="First token" value={secs(middle(list, (c) => c.ttft))}

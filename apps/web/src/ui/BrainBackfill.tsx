@@ -9,11 +9,12 @@ import { Checkbox } from "./Checkbox";
 import { ICONS } from "./icons";
 import { Menu, MenuCheckboxItem, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./Menu";
 import { Sheet } from "./Sheet";
+import { THIS_MAC } from "../data/platform";
 
 type When = "all" | "month" | "quarter" | "custom";
 const WHENS: readonly (readonly [When, string])[] = [["all", "All time"], ["month", "Last month"], ["quarter", "Last 3 months"], ["custom", "Custom"]];
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
-const START_REFUSED = "Only the Connect app on this Mac can start learning from past work.";
+const START_REFUSED = `Only the Connect app on ${THIS_MAC} can start learning from past work.`;
 
 /** Money said for a person: under a cent is said as such, and no price is no guess. */
 export const roughCost = (cents: number | null): string =>
@@ -139,9 +140,9 @@ export function BrainBackfill({ control, modelName, limitCents, onStarted, onClo
       <div className="panel acct-sheet brain-sheet brain-past">
         <div className="body-top"><h3>Learn from past work</h3></div>
         <div className="scroll">
-          {scanning ? <p className="line" role="status">Looking at past work on this Mac. Nothing leaves it yet.</p>
+          {scanning ? <p className="line" role="status">Looking at past work on {THIS_MAC}. Nothing leaves it yet.</p>
             : busy ? <p className="line" role="status">Brain is learning from past work now. Stop it on the Brain page to choose again.</p>
-              : past.groups.length === 0 ? <p className="line" role="status">Brain found no past work on this Mac{marked ? ` it may read. ${count(marked, "session was", "sessions were")} marked private.` : "."}</p>
+              : past.groups.length === 0 ? <p className="line" role="status">Brain found no past work on {THIS_MAC}{marked ? ` it may read. ${count(marked, "session was", "sessions were")} marked private.` : "."}</p>
                 : <>
                   <p className="line">Choose the projects Brain should learn from. Nothing is sent until you start.</p>
                   <div className="hunt">

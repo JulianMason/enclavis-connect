@@ -46,9 +46,9 @@ The jobs:
 
 - `darwin-arm64` on `macos-15`: the arm64 DMG, the CLI and SDK npm tarballs, and the darwin-arm64 headless tarball, which it starts and stops once.
 - `darwin-x64` on `macos-15-intel`: the Intel DMG and the darwin-x64 headless tarball, which it starts and stops once.
-- `linux` calls `linux.yml` itself, so the Linux tarballs come from the same build, test suite and systemd smoke as every Linux push. It makes the linux-x64 and linux-arm64 headless tarballs, each with its own `SHA256SUMS`.
+- `linux` calls `linux.yml` itself, so the Linux tarballs come from the same build, test suite and systemd smoke as every Linux push. It makes the linux-x64 and linux-arm64 headless tarballs and the x64 and arm64 desktop deb and AppImage, each set with its own `SHA256SUMS`.
 - `windows` calls `windows.yml` itself: the Windows test suite, then the win32-x64 zip and its live smoke. It makes the zip with its own `SHA256SUMS`.
-- `assemble` on Ubuntu: it checks each Linux tarball and the Windows zip against their own `SHA256SUMS`, lays out and runs `npm pack` on the headless npm packages, fills the Homebrew cask and formula, writes one `SHA256SUMS` for every file, checks it, uploads all of it as the `connect-release` workflow artifact, and attaches it to the draft.
+- `assemble` on Ubuntu: it checks each Linux tarball, each Linux deb and AppImage and the Windows zip against their own `SHA256SUMS`, lays out and runs `npm pack` on the headless npm packages, fills the Homebrew cask and formula, writes one `SHA256SUMS` for every file, checks it, uploads all of it as the `connect-release` workflow artifact, and attaches it to the draft.
 
 `package:headless` downloads the official Node archive for each target and `SHASUMS256.txt` from nodejs.org. It refuses the archive unless its SHA-256 matches both that file and the pin in `sources/runtime-pins.json`.
 
@@ -58,7 +58,7 @@ The Homebrew cask and formula are filled with both DMGs and all four headless ta
 
 ### Windows
 
-The win32-x64 zip joins the release beside the tarballs and is listed in `SHA256SUMS`. Two things stay out on purpose. Homebrew has no Windows line. The headless npm packages cover the four tarball systems only, because the npm launcher runs `connectd` and the zip holds `connectd.exe`.
+The win32-x64 zip joins the release beside the tarballs and is listed in `SHA256SUMS`. The headless npm packages include `enclavis-connect-headless-win32-x64`, with `connectd.exe` taken from the zip, so `npm install -g enclavis-connect-headless` works on Windows too. Homebrew has no Windows line.
 
 ## What is not signed
 

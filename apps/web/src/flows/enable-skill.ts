@@ -5,6 +5,7 @@ import type { SkillMood, Thing, World } from "../data/types";
 import { addTo, findThing, marksOf } from "../data/world";
 import { importSteps } from "./import-skill";
 import type { Flow, FlowStep, Option, Values } from "./types";
+import { THIS_MAC } from "../data/platform";
 
 /* ==================== turning a skill on ====================
 
@@ -44,7 +45,7 @@ export const reviewStep = (world: World, f: SkillFacts): FlowStep => ({
     /* Not lowercased. Folding the line to fit the sentence turned GitHub into
        github and Google Drive into google drive, which are not the names of
        those services and are not what the connection rows call them. */
-    f.needs.length ? `Expects ${reachLine(world, { needs: f.needs }, true)}` : "Expects nothing on this Mac",
+    f.needs.length ? `Expects ${reachLine(world, { needs: f.needs }, true)}` : `Expects nothing on ${THIS_MAC}`,
     `${f.files.length} ${f.files.length === 1 ? "file" : "files"}${f.helpers.length
       ? `, ${f.helpers.length} of which can run` : ", none of which can run"}`,
     "It adds no model, no connection and no permission of its own",
@@ -98,7 +99,7 @@ const enableSnag = (mood: SkillMood | undefined, v: Values) => {
   const who = (Array.isArray(v.who) ? v.who[0] : null) ?? "the first harness";
   return {
     say: `Connect could not write it to ${who}`,
-    why: `${who} has no copy of the skill on disk. Nothing else on this Mac changed.`,
+    why: `${who} has no copy of the skill on disk. Nothing else on ${THIS_MAC} changed.`,
     tech: `EACCES writing ~/.${String(who).toLowerCase().replace(/\s+/g, "")}/skills/`,
     fix: "Choose harnesses again",
     on: "Turn it on anyway",
@@ -153,7 +154,7 @@ export const enableEnd = (world: World, v: Values): { world: World; land?: strin
       fields: [
         ["What it does", f?.said ?? "Written in the folder it came from"],
         ["Comes from", f?.who === "Imported" || !f
-          ? `Imported from ${f?.source ?? "a folder on this Mac"}`
+          ? `Imported from ${f?.source ?? `a folder on ${THIS_MAC}`}`
           : `${f.who} · ${f.source}`, "Technical details"],
         ["Reaches", reachLine(world, { needs: f?.needs }, true)],
         ["Harness access", "Nobody yet", "Change"],
@@ -199,7 +200,7 @@ export const enableSkillFlow = (world: World, mood?: SkillMood, limited?: boolea
           } as SkillFacts)),
           ...SKILLS.filter((s) => !heldNames.has(s.name)).map(faceFor),
           {
-            name: "Import from a folder on this Mac", icon: "skills",
+            name: `Import from a folder on ${THIS_MAC}`, icon: "skills",
             note: "A folder with the steps written in it", other: true,
           },
         ],
