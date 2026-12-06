@@ -88,6 +88,9 @@ today. No port opens on the Mac.
    check the provider's signature with the secret in the keychain, then insert
    into `webhook_calls` exactly as `receiveWebhook` does today. The existing
    replay guard, queue cap, scope, approval and hold rules apply unchanged.
+   A signed time is read against the time Enclavis received the call, which
+   must itself fall within the week Enclavis holds calls, so a held call still
+   passes. Replay keys are kept 8 days to outlast that hold.
    The local door keeps its 64 KiB body cap; a forwarded call may carry 1 MiB,
    and a run the schedule runner starts may carry 1 MiB of input, the cap of the
    stored request it resumes from. A harness's own tool call keeps 64 KiB.

@@ -80,14 +80,15 @@ export const isLiveWebhook = (database: DatabaseSync, scheduleId: string): boole
 /**
  * The one way a call joins a trigger's queue, from this Mac's door or from
  * Enclavis: 202 when it waits to run, 200 when its key was seen (a replay),
- * 429 when a hundred already wait. Run calls are kept a day for the replay guard,
- * which outlasts every signed time check. GitHub and Google sign no time, so
+ * 429 when a hundred already wait. Run calls are kept 8 days for the replay guard,
+ * which outlasts every signed time check, read against when Enclavis received a
+ * call it held for up to a week. GitHub and Google sign no time, so
  * their keys stay while the trigger lives; a run call keeps only its key.
  */
 export const admitWebhookCall = (database: DatabaseSync, scheduleId: string, key: string, input: Record<string, unknown>, now: number): 202 | 200 | 429 => {
   const at = new Date(now).toISOString();
   // ponytail: untimed keys grow by one small row per call; prune them by count if a trigger ever holds millions.
-  database.prepare("DELETE FROM webhook_calls WHERE run_id IS NOT NULL AND received_at < ? AND delivery_id NOT LIKE 'github:%' AND delivery_id NOT LIKE 'google:%'").run(new Date(now - 86_400_000).toISOString());
+  database.prepare("DELETE FROM webhook_calls WHERE run_id IS NOT NULL AND received_at < ? AND delivery_id NOT LIKE 'github:%' AND delivery_id NOT LIKE 'google:%'").run(new Date(now - 8 * 86_400_000).toISOString());
   const waiting = (database.prepare("SELECT COUNT(*) AS waiting FROM webhook_calls WHERE schedule_id = ? AND run_id IS NULL").get(scheduleId) as { waiting: number }).waiting;
   if (waiting >= 100) return 429;
   const added = database.prepare("INSERT INTO webhook_calls (schedule_id, delivery_id, input_json, received_at, run_id) VALUES (?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING").run(scheduleId, key, JSON.stringify(input), at).changes === 1;
