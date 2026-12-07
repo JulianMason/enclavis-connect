@@ -131,7 +131,7 @@ function LanDashboard({ off }: { off?: string }) {
     : lan.on ? <>Open <code>{lan.addresses.join(" or ")}</code> on the other device. Check that the browser shows this fingerprint: <code>{lan.fingerprint}</code></>
     : off ?? "The browser warns the first time. Check the fingerprint here.");
   return (
-    <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Devices on your network can look, approve and remove. Nothing more.</small></span>
+    <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Devices on your network can look, approve and remove. Secrets and new access stay on {THIS_MAC}.</small></span>
       <span className="changed quiet"><span className="grow">{line}</span>
         {pairing ? <>{pairing.link ? <CopyName name={pairing.link} label="Copy link" className="btn" /> : null}<button type="button" className="btn" onClick={() => setPairing(undefined)}>Done</button></> : null}
         {lan.on && !pairing ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change({ op: "pair" }); }}>Pair a device</button> : null}

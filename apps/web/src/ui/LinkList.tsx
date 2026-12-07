@@ -54,17 +54,28 @@ const runsOf = <G extends { head: string | null; rows: Thing[] }>(groups: G[]): 
     return out;
   }, []);
 
-/** Every connection, grouped where a grouping helps and in one inset card where
- *  it does not. */
+/** Every connection, grouped where a grouping helps. Rows with no heading sit
+ *  flat, or in one inset card when a headed group beside them is inset. */
 export const LinkList = ({ list, onOpen, forGroup }: {
   list: Thing[];
   onOpen: (name: string) => void;
   /** What can be done from an identity heading. Given by the page, because
    *  what a heading can do is a question about flows and not about a list. */
   forGroup?: (head: string, rows: Thing[]) => Deed[];
-}) => (
+}) => {
+  const groups = groupLinks(list);
+  if (!groups.some((g) => g.head)) {
+    return (
+      <ul className="rows links">
+        {groups.flatMap((g) => g.rows).map((row) => (
+          <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
+        ))}
+      </ul>
+    );
+  }
+  return (
   <ul className="rows links">
-    {runsOf(groupLinks(list)).map((g) => (
+    {runsOf(groups).map((g) => (
       <li key={g.head ?? g.rows[0]?.name} className="link-group">
         {g.head ? (
           <>
@@ -91,7 +102,8 @@ export const LinkList = ({ list, onOpen, forGroup }: {
       </li>
     ))}
   </ul>
-);
+  );
+};
 
 /** What you already have, above the catalogue of what you could add. Models
  *  and Connections both open with it, so the two pages read the same way. */

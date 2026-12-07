@@ -141,7 +141,7 @@
 .sched .k { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-12); }
 .sched .k-name { font-size: var(--text-body); }
 .sched .k-said, .sched-list > .k-said, .sched-run .k-said { display: block; margin: var(--space-4) 0 var(--space-8); font-size: var(--text-label); color: var(--ink2); }
-.sched-list > .note-acts, .tool-part > .note-acts { flex-wrap: wrap; }
+.sched-list > .note-acts, .tool-part > .note-acts { flex-wrap: wrap; gap: var(--gap-inline); }
 .sched .note-acts, .sched-form .note-acts { flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-8); }
 .sched-runs { margin: var(--space-8) 0 0; padding: 0; list-style: none; }
 .sched .note-acts > .a-more, .sched-list .note-acts > .a-more { margin: 0; }
