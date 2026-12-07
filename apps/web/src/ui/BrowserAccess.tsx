@@ -17,6 +17,8 @@ type AccessV1 = {
   readonly leftMs?: number;
   readonly asked?: "waiting" | "approved" | "declined";
   readonly asks?: readonly { readonly askId: string; readonly asker?: "tab" | "program"; readonly lines: readonly string[]; readonly expiresAt: string }[];
+  /** A program ask the window approved whose plan changed before it ran. */
+  readonly changed?: string;
 };
 
 const COMMAND = "enclavis-connect link";
@@ -26,7 +28,7 @@ const pause = (ms: number) => new Promise((done) => window.setTimeout(done, ms))
 /** What the ask will do, in Connect's own words from the plan it names, one line each, then Decline and the one ink Approve on one equal track. Only who asks differs. */
 const asking = (who: string, lines: readonly string[], answer: (op: "approve" | "decline") => void) => (
   <>
-    {lines.length === 1 ? `${who} on ${THIS_MAC} asks to ${lines[0]}.` : `${who} on ${THIS_MAC} asks to:`}
+    {lines.length === 1 ? `${who} on ${THIS_MAC} asks to ${lines[0]!.charAt(0).toLowerCase()}${lines[0]!.slice(1)}.` : `${who} on ${THIS_MAC} asks to:`}
     {lines.length === 1 ? null : lines.map((line) => <span className="toast-line" key={line}>{line}</span>)}
     <span className="ask-acts">
       <button type="button" data-button className="pill toast-act" onClick={() => answer("decline")}>Decline</button>
@@ -84,15 +86,20 @@ export function BrowserAccess({ on }: { on: boolean }) {
     if (!inWindow) return;
     // Each ask stays until this window answers it or it leaves Connect's list, which says why.
     const shown = new Map<string, number>();
+    // A program ask this window approved, until Connect says whether its plan changed before it ran.
+    const approved = new Set<string>();
     let stopped = false;
     const answer = (askId: string, program: boolean, op: "approve" | "decline") => {
       shown.delete(askId);
+      if (program && op === "approve") approved.add(askId);
       toast.dismiss(askId);
       void change(transport, { op, askId }).catch(() => toast(program ? "That ask has ended. The program can ask again." : "That ask has ended. The tab can ask again."));
     };
     void (async () => {
       while (!stopped) {
-        const asks = await read(transport).then((value) => value.asks ?? [], () => undefined);
+        const value = await read(transport).catch(() => undefined);
+        const asks = value === undefined ? undefined : value.asks ?? [];
+        if (value?.changed !== undefined && approved.delete(value.changed)) toast("Something changed after the ask. Connect changed nothing.");
         for (const [askId, expiresAt] of asks === undefined ? [] : shown) {
           if (asks!.some((ask) => ask.askId === askId)) continue;
           shown.delete(askId);

@@ -4,7 +4,7 @@
  * as Set up on Home finds it; the program sends nothing but whether keys found in the environment
  * may be used. On Approve Connect finds the plan again, and commits only when it is the same plan:
  * each commit's own plan must name only changes the person approved, and an import only the items
- * they saw. Every change that went through is a line in Activity.
+ * they saw. Every change that went through is a line in Activity, and an attach names only the Skills it added.
  */
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -25,7 +25,6 @@ type Named = ProgramPlan & {
 };
 
 const object = (value: unknown): Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
-const up = (line: string): string => `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
 const KIND_LABEL: Readonly<Record<SetUpLineV1["kind"], string>> = { model: BROWSER_SETUP["connections.add"]!, harness: BROWSER_SETUP["agents.attach"]!, server: BROWSER_SETUP["agents.import"]!, skill: BROWSER_SETUP["agents.import"]!, plugin: BROWSER_SETUP["agents.import"]! };
 
@@ -73,6 +72,9 @@ export const createSetupAsk = (database: DatabaseSync, as: (window: boolean) => 
     if (typeof now === "string" || now.digest !== approved.digest) return "changed";
     const commit = as(true);
     const prepared = new Map<string, readonly string[]>();
+    const commands = new Map<string, unknown>();
+    // What each attach that went through did, by harness: the attach and only the Skills it really added.
+    const attached = new Map<string, readonly string[]>();
     const left = { status: "rejected", reason: "owner_denied", detail: "This change was not in what you approved, so Connect left it. Run the command again." };
     const guarded: ControlAsk = async (actionId, operation, input) => {
       if (operation === "commit" && actionId === "agents.import" && !(Array.isArray(input.itemIds) && input.itemIds.every((itemId) => approved.ids.includes(String(itemId))))) throw new Error(left.detail);
@@ -80,16 +82,21 @@ export const createSetupAsk = (database: DatabaseSync, as: (window: boolean) => 
       if (operation === "commit" && actionId !== "agents.import" && (named.length === 0 || !named.every((line) => approved.allowed.has(line)))) return left;
       const value = await commit(actionId, operation, input);
       const plan = object(value);
-      if (operation === "prepare" && plan.status === "ready" && typeof plan.planId === "string") prepared.set(plan.planId, planWords(database, plan));
+      if (operation === "prepare" && plan.status === "ready" && typeof plan.planId === "string") { prepared.set(plan.planId, planWords(database, plan)); commands.set(plan.planId, plan.command); }
+      const command = object(commands.get(String(input.planId)));
+      if (operation === "commit" && plan.schema === "AgentResultV1" && plan.status === "applied" && typeof command.agentId === "string") {
+        const added = (Array.isArray(plan.skillsAdded) ? plan.skillsAdded : []).filter((skill) => object(skill).status === "added");
+        attached.set(command.agentId, planWords(database, { schema: "AgentPlanV1", command, skillsToAdd: added }));
+      }
       return value;
     };
     const result = await runSetUp(guarded, now.found, new Set(approved.ids));
     const at = new Date().toISOString();
     const note = `Asked by a program on ${HERE}, approved by you in the app`;
     for (const line of result.lines.filter((one) => one.state === "done" && approved.words.has(one.id))) {
-      for (const words of approved.words.get(line.id)!) {
+      for (const words of line.kind === "harness" ? attached.get(line.agentId!) ?? [] : approved.words.get(line.id)!) {
         database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('program', 'browser_change', ?, 'person', ?, ?)")
-          .run(JSON.stringify(KIND_LABEL[line.kind]), `${up(words).slice(0, 200)}. ${note}`, at);
+          .run(JSON.stringify(KIND_LABEL[line.kind]), `${words.slice(0, 200)}. ${note}`, at);
       }
       console.log(`Setup change: ${line.kind}, asked by a program on ${HERE}, approved in the app`);
     }
