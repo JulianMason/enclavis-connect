@@ -253,9 +253,12 @@ jobs:
             import -window root artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png
             tesseract artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png - > artifacts/smoke/screen.txt 2>/dev/null || true
             grep -q Models artifacts/smoke/screen.txt && grep -q Connections artifacts/smoke/screen.txt && grep -q Running artifacts/smoke/screen.txt && break
+            # A new machine opens on the welcome page. Keep its picture, then skip it.
+            if grep -q "Skip for now" artifacts/smoke/screen.txt; then cp artifacts/smoke/connect-desktop-linux-${{ matrix.arch }}.png artifacts/smoke/connect-desktop-welcome-linux-${{ matrix.arch }}.png; /usr/bin/python3 scripts/press-window-control.py "Skip for now" || true; fi
             sleep 2
           done
           cat artifacts/smoke/screen.txt
+          test -e artifacts/smoke/connect-desktop-welcome-linux-${{ matrix.arch }}.png || { echo "The welcome page did not open on a new machine."; exit 1; }
           grep -q Models artifacts/smoke/screen.txt
           grep -q Connections artifacts/smoke/screen.txt
           grep -q Running artifacts/smoke/screen.txt
@@ -351,6 +354,7 @@ jobs:
             import -window root "$shot"
             tesseract "$shot" - > artifacts/smoke/appimage-screen.txt 2>/dev/null || true
             grep -q Models artifacts/smoke/appimage-screen.txt && grep -q Connections artifacts/smoke/appimage-screen.txt && grep -q Running artifacts/smoke/appimage-screen.txt && break
+            if grep -q "Skip for now" artifacts/smoke/appimage-screen.txt; then /usr/bin/python3 scripts/press-window-control.py "Skip for now" || true; fi
             sleep 2
           done
           cat artifacts/smoke/appimage-screen.txt
