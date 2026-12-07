@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -14,7 +14,7 @@ import type { AgentAdapter, AgentInstallationV1 } from "./agent-adapter.js";
 import { onPath } from "./adapters/agent-binary.js";
 import { findModels, keyOf, type FoundModel } from "./found-models.js";
 import { readOwnedFile } from "./adapters/owned-file.js";
-import { keptByConnect } from "./package-projection.js";
+import { keptByConnect, treeDigest } from "./package-projection.js";
 import { tomlTables } from "./adapters/toml-fragment.js";
 
 /**
@@ -39,6 +39,8 @@ interface Found {
   readonly model?: FoundModel;
   /** Every place it was found is one project's own settings, not the person's. */
   project: boolean;
+  /** What it is without its settings or file contents, as Connect matches it to what it already holds. */
+  readonly key: string;
 }
 
 const ownNames = new Set(["enclavis-connect", "Enclavis Connect"]);
@@ -47,6 +49,12 @@ const entries = (value: unknown): Array<[string, unknown]> => Object.entries(rec
 const texts = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 const textMap = (value: unknown): Record<string, string> => Object.fromEntries(entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 const idOf = (identity: readonly unknown[]): string => createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 32);
+/* Setting values go into an item's id only through a key this process alone holds, so an id never helps guess one. */
+const SEAL = randomBytes(32);
+const sealed = (value: unknown): string => createHmac("sha256", SEAL).update(JSON.stringify(value)).digest("hex");
+/* An item's id also holds `pin`, what it runs with: a server's settings or a folder's files. A change
+   between the list and the import is then a different item, which the import does not take. */
+const pinnedId = (identity: readonly unknown[], pin: unknown): string => idOf(pin === undefined ? identity : [...identity, pin]);
 const readJson = (path: string): unknown => { const text = readOwnedFile(path); if (text === undefined) return undefined; try { return JSON5.parse(text) as unknown; } catch { return undefined; } };
 const readYaml = (path: string): unknown => { const text = readOwnedFile(path); if (text === undefined) return undefined; try { return load(text); } catch { return undefined; } };
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
@@ -94,7 +102,7 @@ const skillRootsOf = ({ agentId, configPath }: AgentInstallationV1): readonly st
       : agentId === "pi" ? [join(homedir(), ".agents", "skills")]
         : agentId === "kilo-code" ? [join(homedir(), ".kilo", "skills")] : [];
 
-const serverFrom = (name: string, value: unknown): Omit<Found, "item" | "project"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> & { readonly identity: readonly unknown[] } } | undefined => {
+const serverFrom = (name: string, value: unknown): Omit<Found, "item" | "project" | "key"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> & { readonly identity: readonly unknown[] } } | undefined => {
   const entry = record(value);
   if (entry === undefined || ownNames.has(name) || entry.enabled === false || entry.disabled === true) return undefined;
   const env = { ...textMap(entry.env), ...textMap(entry.environment) };
@@ -131,12 +139,12 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
     const notCovered: Array<{ agent: string; reason: string }> = [];
     const packageSnapshot = packages === undefined ? undefined : await packages.snapshot();
     const live = packageSnapshot?.packages.filter((item) => item.lifecycleState !== "uninstalled") ?? [];
-    const add = (identity: readonly unknown[], agent: string, make: () => Omit<Found, "item" | "project"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> }, project = false): string => {
-      const itemId = idOf(identity);
+    const add = (identity: readonly unknown[], pin: unknown, agent: string, make: () => Omit<Found, "item" | "project" | "key"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> }, project = false): string => {
+      const itemId = pinnedId(identity, pin);
       const held = found.get(itemId);
       if (held !== undefined) { held.item.agents.add(agent); held.project &&= project; return itemId; }
       const made = make();
-      found.set(itemId, { ...made, project, item: { ...made.item, itemId, agents: new Set([agent]) } });
+      found.set(itemId, { ...made, project, key: idOf(identity), item: { ...made.item, itemId, agents: new Set([agent]) } });
       return itemId;
     };
     for (const adapter of adapters) {
@@ -148,7 +156,8 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         const server = serverFrom(name, value);
         if (server === undefined) continue;
         const { identity, ...item } = server.item;
-        const itemId = add(identity, agent, () => ({ ...server, item }), project);
+        const settings = Object.entries(server.env).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+        const itemId = add(identity, settings.length === 0 ? undefined : sealed(settings), agent, () => ({ ...server, item }), project);
         for (const setting of item.settingNames) found.get(itemId)!.item.settingNames.add(setting);
       }
       for (const skillRoot of skillRootsOf(installation)) {
@@ -156,20 +165,20 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         const skills = existsSync(skillRoot) ? readdirSync(skillRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !keptByConnect(join(skillRoot, entry.name)) && existsSync(join(skillRoot, entry.name, "SKILL.md"))) : [];
         for (const skill of skills) {
           const root = join(skillRoot, skill.name);
-          add(["skill", root], agent, () => ({ env: {}, root, item: { kind: "skill", label: skill.name.slice(0, 128), settingNames: new Set() } }));
+          add(["skill", root], treeDigest(root), agent, () => ({ env: {}, root, item: { kind: "skill", label: skill.name.slice(0, 128), settingNames: new Set() } }));
         }
       }
       if (installation.agentId === "claude-code") {
         const plugins = entries(record(readJson(join(dirname(installation.configPath), "plugins", "installed_plugins.json")))?.plugins);
         for (const [name, installs] of plugins) {
           const root = Array.isArray(installs) ? record(installs[0])?.installPath : undefined;
-          if (typeof root === "string" && isAbsolute(root) && existsSync(root)) add(["plugin", root], agent, () => ({ env: {}, root, item: { kind: "plugin", label: name.split("@")[0]!.slice(0, 128), settingNames: new Set() } }));
+          if (typeof root === "string" && isAbsolute(root) && existsSync(root)) add(["plugin", root], treeDigest(root), agent, () => ({ env: {}, root, item: { kind: "plugin", label: name.split("@")[0]!.slice(0, 128), settingNames: new Set() } }));
         }
       }
     }
     for (const model of await findModels()) {
       const itemId = idOf(["model", model.provider]);
-      found.set(itemId, { env: {}, model, project: false, item: { itemId, kind: "model", label: model.label, url: model.endpoint, agents: new Set(), settingNames: new Set(model.keyName === undefined ? [] : [model.keyName]), ...(model.models.length ? { models: model.models } : {}), ...(model.keyName === undefined ? {} : { askFirst: true as const }) } });
+      found.set(itemId, { env: {}, model, project: false, key: itemId, item: { itemId, kind: "model", label: model.label, url: model.endpoint, agents: new Set(), settingNames: new Set(model.keyName === undefined ? [] : [model.keyName]), ...(model.models.length ? { models: model.models } : {}), ...(model.keyName === undefined ? {} : { askFirst: true as const }) } });
     }
     const snapshot = await connections.snapshot({ authorityId: "local" });
     const imported = new Set<string>();
@@ -185,7 +194,7 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
   };
   const shown = (found: Found, imported: ReadonlySet<string>): AgentImportItemV1 => {
     const { agents, settingNames, ...item } = found.item;
-    const status = item.reason !== undefined ? "unsupported" : imported.has(item.itemId) ? "imported" : "new";
+    const status = item.reason !== undefined ? "unsupported" : imported.has(found.key) ? "imported" : "new";
     // A source with no key is a server on this computer: whatever answers at its address gets the prompts.
     const heldBack = status !== "new" ? undefined : found.project ? FROM_PROJECT
       : found.model !== undefined && found.model.keyName === undefined ? `Whatever answers at ${hostOf(found.model.endpoint)} on ${HERE} gets your prompts, so you choose it yourself.` : undefined;
@@ -230,6 +239,8 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
           const locator = `file://${candidate.root!}`;
           const plan = await packages.prepare({ kind: "install", source: item.kind === "skill" ? { kind: "local_directory", rootPath: candidate.root!, locator } : { kind: "claude_plugin_directory", rootPath: candidate.root!, locator }, label: item.label, license: "unknown", desiredState: "enabled" }, undefined);
           if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
+          // The plan copied the folder as it is now, so a folder that changed since the list is left.
+          if (pinnedId([item.kind, candidate.root!], treeDigest(candidate.root!)) !== itemId) { result.failed.push({ label: item.label, reason: "Its files changed after Connect listed it. Open Import again to see it as it is now." }); continue; }
           const applied = await packages.apply(plan.planId, confirm(plan));
           if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: applied.status === "rejected" ? applied.reason : "apply_failed" });
         } catch (error) {

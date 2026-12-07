@@ -413,6 +413,8 @@ export const keptByConnect = (root: string): boolean => {
   try { const marker = markerIntent(root); return marker !== undefined && markedElsewhere(root, marker) === undefined; } catch { return false; }
 };
 
+/** The digest of a folder's files, paths and executable bits, or nothing when Connect cannot read the folder. */
+export const treeDigest = (root: string): string | undefined => { try { return digestFiles(readTree(root)); } catch { return undefined; } };
 /**
  * Whether a folder Connect did not write holds exactly these files already. The harness reads that Skill
  * as its own there, so Connect writes no copy over it. Other content in the folder keeps the refusal.
