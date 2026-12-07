@@ -6,10 +6,10 @@
  * for all of them, so they are written once here rather than once per agent.
  */
 import { spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 
 /**
  * What a binary gets to see when Connect only wants its version.
@@ -46,14 +46,31 @@ export const atLeast = (version: readonly number[], floor: readonly number[]): b
   return true;
 };
 
+/** Newest first, so the Node a person uses today wins over an old one. */
+const nvmBins = (home: string): string[] => {
+  const root = join(home, ".nvm", "versions", "node");
+  try { return readdirSync(root).sort((left, right) => right.localeCompare(left, undefined, { numeric: true })).map((version) => join(root, version, "bin")); } catch { return []; }
+};
+
+/** Where version managers and package managers put a person's command line tools. */
+const homeBins = (home: string): string[] => [
+  join(home, ".local", "bin"), join(home, ".cargo", "bin"), join(home, ".bun", "bin"), join(home, ".npm-global", "bin"),
+  join(home, ".volta", "bin"), join(home, "Library", "pnpm"), join(home, ".local", "share", "pnpm"), ...nvmBins(home),
+  join(home, ".asdf", "shims"), join(home, ".local", "share", "mise", "shims"),
+];
+
+/** A HOME that is not the account's own, as a scratch or test service runs under. */
+const disposableHome = (): boolean => { try { return homedir() !== userInfo().homedir; } catch { return false; } };
+
 /** The first runnable file of this name on a search path. */
 export const onPath = (name: string, searchPath: string, isolated = process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH !== undefined): string | undefined => {
   // Production launchd does not read the owner's shell profile, so it searches
   // ordinary user and package-manager bins after its configured PATH. A test
-  // service must not escape its disposable PATH and discover user agents.
+  // service must not escape its disposable PATH and discover user agents: it
+  // reads the home folders only when its home is a disposable one.
   const folders = isolated
-    ? searchPath.split(delimiter)
-    : [...searchPath.split(delimiter), join(homedir(), ".local", "bin"), join(homedir(), ".cargo", "bin"), join(homedir(), ".bun", "bin"), join(homedir(), ".npm-global", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+    ? [...searchPath.split(delimiter), ...(disposableHome() ? homeBins(homedir()) : [])]
+    : [...searchPath.split(delimiter), ...(process.env.PNPM_HOME ? [process.env.PNPM_HOME] : []), ...homeBins(homedir()), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
   for (const folder of new Set(folders)) {
     if (folder.length === 0) continue;
     // ponytail: on Windows only the program itself (name.exe) is run. An npm .cmd shim needs a shell, which Connect never starts.
@@ -73,7 +90,9 @@ export const ask = (binaryPath: string, args: readonly string[], budgetMs: numbe
     let printed = "";
     let done = false;
     const finish = (value: string | undefined): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
-    const child = spawn(binaryPath, [...args], { stdio: ["ignore", "pipe", "pipe"], ...(environment === undefined ? {} : { env: environment }) });
+    // A tool from nvm or volta starts with `#!/usr/bin/env node`, so its own folder goes first on PATH.
+    const env = environment === undefined ? undefined : { ...environment, PATH: [dirname(binaryPath), environment.PATH].filter(Boolean).join(delimiter) };
+    const child = spawn(binaryPath, [...args], { stdio: ["ignore", "pipe", "pipe"], ...(env === undefined ? {} : { env }) });
     const clock = setTimeout(() => { child.kill("SIGKILL"); finish(undefined); }, budgetMs);
     clock.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });

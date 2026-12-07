@@ -11,6 +11,11 @@ import { WorkspaceMarks } from "../product-control/Workspaces";
 import { FolderPath } from "./FolderPath";
 import { useHolds } from "../product-control/Holds";
 import { Recent, type RecentRead } from "./Recent";
+import { FirstRun, setUpWants } from "./FirstRun";
+import { CopyName } from "./Note";
+import type { Option } from "../flows/types";
+import { findNow, setUpNow, useSetUp } from "../product-control/setup-run";
+import { useEffect } from "react";
 
 /** The four sets you own, in the order the sidebar lists them. */
 const CIRCLES: readonly { key: SectionKey; label: string }[] = [
@@ -22,8 +27,10 @@ const CIRCLES: readonly { key: SectionKey; label: string }[] = [
 
 /* Home is the same shape on the first launch and the thousandth: the four sets,
    what wants you, and what ran last. A broken Connect says so in one line. */
+const SAMPLE = "Say hello and name the model you run on.";
+
 export function Home({
-  world, stage, wants, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace, recent, unused,
+  world, stage, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace, recent, unused, onPlace, onRefresh,
 }: {
   world: World;
   stage: Stage;
@@ -39,12 +46,24 @@ export function Home({
   recent?: RecentRead;
   /** Nothing but the attach check has used Connect yet. */
   unused?: boolean;
+  /** Production only: opens the sign in for one plan. Its presence turns on the first run card. */
+  onPlace?: (option: Option) => void;
+  onRefresh?: () => unknown;
 }) {
   const saved = useWorkspaces(onWorkspace !== undefined)?.workspaces ?? [];
   const holds = useHolds();
   const paused = holds?.paused === true;
   const thingOf = (agentId: string) => (world.agents.rows ?? world.agents.marks).find((thing) => thing.agentControl?.agentId === agentId);
   const down = stage.health === "Stopped";
+  const agents = world.agents.rows ?? world.agents.marks;
+  const hasModel = homeCount(world, "models") > 0;
+  const harness = agents.find((thing) => thing.agentControl?.attached && thing.pane === "certified");
+  const setUp = useSetUp();
+  /* Until a harness is attached, Home is the one press set up and what it left for you. */
+  useEffect(() => { if (onPlace && !harness && !down && setUp.phase === "idle") void findNow(); }, [onPlace, harness, down, setUp.phase]);
+  const fresh = onPlace !== undefined && !down && (setUp.phase === "running" || !harness && (!hasModel || setUp.lines.some((line) => line.state === "todo")));
+  const wants = [...(onPlace ? setUpWants(setUp, hasModel, (agentId) => agents.some((thing) => thing.agentControl?.agentId === agentId && thing.agentControl.attached)) : []), ...theirs.filter((want) => !fresh || (want.id !== "first-model" && want.id !== "first-harness"))];
+  const attend = (item: Attend) => { if (item.id.startsWith("setup:") && !item.to) void setUpNow(onRefresh, item.id.slice("setup:".length)); else onAttend(item); };
   const hurt = stage.health === "Needs attention";
   const say = stage.health === "Recovering"
     ? "Connect stopped unexpectedly. Nothing was lost."
@@ -53,17 +72,20 @@ export function Home({
       : paused && !down ? "Paused. Harnesses cannot use Connect." : null;
   /* The pane is offered once: Needs you installs it, Work opens it. */
   const ready = marksOf(world, "agents").some(canOpenPane) && !wants.some((want) => want.id === "workbench-update" && want.act === "Install");
-  const found = (world.agents.rows ?? world.agents.marks).filter((thing) => thing.agentControl?.installed && !thing.agentControl.attached).length;
+  const found = agents.filter((thing) => thing.pane === "certified" && thing.agentControl?.installed && !thing.agentControl.attached).length;
   const nudge = nudgeOf(world);
   const bare = SECTION_KEYS.every((key) => world[key].marks.length === 0);
-  const advise = nudge && !wants.length && !down && !bare;
-  const first = !nudge && ready && unused && !wants.length && !down;
+  const advise = nudge && !wants.length && !down && !bare && !fresh;
+  /* A model and an attached harness are all a first prompt needs. */
+  const first = hasModel && harness && unused && !down && !fresh;
   const flagged = (key: SectionKey) => wants.some((want) => want.to?.open === key);
   return (
     <div className="panel home-page" key="home">
       <div className="body-top"><h3 tabIndex={-1}>Home</h3></div>
       {say ? <p className="banner">{ICONS.warn}<span>{say}</span></p> : null}
-      <section className="circles" aria-label="Summary">
+      {fresh && onPlace ? (
+        <FirstRun hasModel={hasModel} onPlace={onPlace} onKey={() => onList("add-provider")} onFind={() => onList("agents")} onRefresh={onRefresh} />
+      ) : <section className="circles" aria-label="Summary">
         {CIRCLES.map(({ key, label }) => {
           /* Only real logos stand in the circle, each once; with none, the section's one icon does. */
           const marks = homeMarks(world, key).filter((thing, at, all) => (thing.logo ?? thing.mark) !== undefined && all.findIndex((other) => (other.logo ?? other.mark) === (thing.logo ?? thing.mark)) === at).slice(0, 3);
@@ -90,14 +112,14 @@ export function Home({
             </div>
           );
         })}
-      </section>
+      </section>}
       {down ? (
         <div className="acts"><button type="button" className="btn main" onClick={onStart}>{ICONS.power}<span>Start Connect</span></button></div>
       ) : null}
       {wants.length ? (
         <section>
           <h2>Needs you</h2>
-          <Attention list={wants} onGo={onAttend} onAll={() => onList("attention")} still={still} />
+          <Attention list={wants} onGo={attend} onAll={() => onList("attention")} still={still} />
         </section>
       ) : null}
       {advise && nudge ? (
@@ -106,8 +128,8 @@ export function Home({
         </p>
       ) : null}
       {first ? (
-        <p className="banner quiet"><span>Everything is in. Send your first prompt.</span>
-          <button type="button" className="btn sm" onClick={onBench}>Open the pane</button>
+        <p className="banner quiet"><span>Start a new {harness.name} session, then send: {SAMPLE}</span>
+          <CopyName name={SAMPLE} label="Copy" className="btn sm" />
         </p>
       ) : null}
       {stage.update ? (
@@ -115,7 +137,7 @@ export function Home({
           <button type="button" className="btn sm" onClick={onUpdate}>Read what changed</button>
         </p>
       ) : null}
-      {!down && ready ? (
+      {!down && ready && !fresh ? (
         <section>
           <h2>Work</h2>
           <div className="list">

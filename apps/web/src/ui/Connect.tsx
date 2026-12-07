@@ -63,6 +63,7 @@ import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 import { onLan } from "../product-control/transport";
 import { packageCommand, packageMend } from "../product-control/package-truth";
+import { attachAll, installHarness } from "../product-control/setup-run";
 import type { ConnectProps } from "./connect-props";
 import { MAC, THIS_MAC } from "../data/platform";
 /** The page header names fixed pages; section pages take their section label. */
@@ -265,6 +266,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     const ask = askById(world, item.id);
     if (ask) { start(approveFlow(world, ask)); return; }
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }
+    if (item.to?.open === "models") { openList("add-provider"); return; }
     if (item.to) go({ open: item.to.open, detail: item.to.detail ?? null, spot: null });
   };
   useNotices(wants, (item) => { if (item) onAttend(item); else openList("attention"); });
@@ -286,10 +288,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     void Promise.resolve(built).then((flow) => setFlow({ step: 0, ...flow, value: { ...flow.seed } }));
   };
   const getAgent = (o: Option) => {
-    if (readOnly) {
-      onProductIntent?.({ kind: "agent_action", command: "attach", agentId: "", label: o.name, unavailableReason: `Install ${o.name} on ${THIS_MAC} first. Then Connect can attach it.` });
-      return;
-    }
+    if (readOnly) { void installHarness(o.name, findThing(world, "agents", o.name), onRefresh); return; }
    
     const built = attachAgentFlow(world, stage.agent, !!stage.limited);
     const first = built.steps[0] as PickStep;
@@ -515,6 +514,8 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             onWorkspace={readOnly && desktop && onProductIntent ? openWorkspace : undefined}
             recent={onToolCalls}
             unused={usageSnapshot?.status === "empty"}
+            onPlace={readOnly ? addPlace : undefined}
+            onRefresh={onRefresh}
           />
         ) : settings ? (
           <Settings actions={actions} health={stage.health} onAction={runAction} />
@@ -675,7 +676,9 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
                 onAgent={(name) => openThing("agents", name)}
                 onGet={getAgent}
                 onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
+                onAttachAll={readOnly ? (things) => void attachAll(things, onRefresh) : undefined}
                 onDeed={(row) => {
+                  if (readOnly && row.agentControl && !row.agentControl.installed) { void installHarness(row.name, row, onRefresh); return; }
                   if (readOnly) { if (agentWord(row.state) === "Open") openWorkbench(row); else agentControl?.(row, undefined, true); return; }
                   const deed = agentDeed(
                     row, stage.agent, (t) => installAgentFlow(world, t, stage.agent),

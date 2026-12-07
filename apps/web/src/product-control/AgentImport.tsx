@@ -12,6 +12,7 @@ import { KEYCHAIN, MAC, THIS_MAC } from "../data/platform";
 const where = (item: AgentImportItemV1): string => {
   if (item.kind === "skill") return "Skill";
   if (item.kind === "plugin") return "Plugin";
+  if (item.kind === "model") return item.askFirst ? `Key found: ${item.settingNames.join(", ")}` : `Models on ${THIS_MAC}${item.models?.length ? `: ${item.models.join(", ")}` : ""}`;
   if (item.transport === "http" && item.url) { try { return `Tool server at ${new URL(item.url).host}`; } catch { return "Tool server on the web"; } }
   return `Tool server that runs on ${THIS_MAC}`;
 };
@@ -30,7 +31,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
     try {
       const value = await transport.action<AgentImportPreviewV1>({ schema: "connect.control.v1", actionId: "agents.import_preview", operation: "query", input: {} });
       setPreview(value);
-      setChosen(new Set(value.items.filter((item) => item.status === "new").map((item) => item.itemId)));
+      setChosen(new Set(value.items.filter((item) => item.status === "new" && !item.askFirst).map((item) => item.itemId)));
     } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not read your harnesses' settings. Close this and open Import again. If it happens again, restart Connect."); }
     finally { setLoading(false); }
   };
@@ -60,7 +61,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
       {preview === null ? loading ? <p className="imports-lead">Looking at your harnesses…</p> : null
         : preview.items.length === 0 ? <p className="imports-lead">Your harnesses have nothing Connect can import yet.</p>
           : <ul className="rows imports">{preview.items.map((item) => {
-            const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.length === 1 ? "1 setting" : `${item.settingNames.length} settings`}` : ""}${item.note ? ` · ${item.note}` : ""}`;
+            const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.kind !== "model" && item.settingNames.length ? ` · Uses ${item.settingNames.length === 1 ? "1 setting" : `${item.settingNames.length} settings`}` : ""}${item.note ? ` · ${item.note}` : ""}`;
             const agents = item.agents.join(", ");
             return <li key={item.itemId} className={item.status === "new" ? undefined : "shut"}><label>
               <Checkbox checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onCheckedChange={(checked) => toggle(item.itemId, checked === true)} />

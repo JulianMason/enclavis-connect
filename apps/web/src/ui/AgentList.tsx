@@ -19,6 +19,8 @@ interface AgentListProps {
   onDeed: (thing: Thing) => void;
   /** Production brings in what the owner's agents already use. */
   onImport?: () => void;
+  /** Production attaches every certified harness found here in one press. */
+  onAttachAll?: (things: Thing[]) => void;
 }
 
 /** Everything in the catalogue that is not already on the page. */
@@ -55,7 +57,7 @@ const DEED_CLASS: Record<string, string> = {
    what is set up stands at the top, everything else stands under it, and both
    halves are two columns so the answer is on the screen rather than three
    scrolls down it. */
-export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentListProps) {
+export function AgentList({ world, onAgent, onGet, onDeed, onImport, onAttachAll }: AgentListProps) {
   const [text, setText] = useState("");
   const stock = useMemo(() => agentStock(world), [world]);
   const rows = listOf(world, "agents");
@@ -71,6 +73,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
   /* The ones Connect drives come first, apart from the ones that are only installed. */
   const driven = mine.filter((r) => agentAttached(r) || r.agentControl?.needsDetach === true);
   const idle = mine.filter((r) => !driven.includes(r));
+  const ready = idle.filter((r) => r.pane === "certified" && r.agentControl?.installed && !r.agentControl.attached);
   const more: Array<Thing | Option> = [
     ...rows.filter((r) => !onThisMac(r) && met(r.name, saidOf(r.name, r.meta))),
     ...stock.filter((o) => met(o.name, String(o.said ?? ""))),
@@ -145,6 +148,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
           <section key={title} className="shelf">
             <div className="shelf-top">
               <h4>{title}<span className="count num">{list.length}</span></h4>
+              {list === idle && onAttachAll && ready.length > 1 ? <button type="button" className="btn sm" onClick={() => onAttachAll(ready)}>Attach all</button> : null}
             </div>
             <ul className="rows wide open">{list.map(held)}</ul>
           </section>
