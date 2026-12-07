@@ -26,7 +26,7 @@
   width: min(760px, 100%); max-height: 90vh; overflow: hidden;
   display: flex; flex-direction: column;
   padding: var(--pad-sheet);
-  border-radius: 20px; border: 1px solid var(--line);
+  border-radius: var(--radius-lg); border: 1px solid var(--line);
   /* Glass, dense enough to read on: the raised surface at most of its
      strength, the blurred page through the rest, and a lit top edge so a
      dark sheet stands off the dark scrim. */
@@ -53,7 +53,7 @@
    top corners of the paper itself. */
 .sheet-shut, .sheet-back {
   position: absolute; top: var(--space-16);
-  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+  width: var(--h-control-sm); height: var(--h-control-sm); padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center;
   background: none; color: var(--ink3); cursor: pointer;
   transition: color 0.18s var(--ease), background 0.18s var(--ease);
@@ -78,7 +78,7 @@
 /* What the owner's agents already use, one fixed track per fact: tick, name
    with how it runs under it, the agents that use it, and where it stands.
    Every row is the same height, so the edges line up down the list. */
-.imports-lead { margin: 0 0 var(--space-12); font-size: 13px; color: var(--ink2); }
+.imports-lead { margin: 0 0 var(--space-12); font-size: var(--text-body); color: var(--ink2); }
 .rows.imports { margin-bottom: var(--space-16); }
 .rows.imports li { display: block; padding: 0; }
 .imports label {
@@ -87,7 +87,7 @@
 }
 .imports .what { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .imports h4, .imports .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.imports .note { font-size: 11.5px; color: var(--ink3); }
+.imports .note { font-size: var(--text-label); color: var(--ink3); }
 .imports li.shut label { cursor: default; }
 .imports li.shut .what, .imports li.shut .used-by { opacity: 0.6; }
 
@@ -101,32 +101,32 @@
 .ws-mark .ava { width: 18px; height: 18px; cursor: inherit; }
 .ws-mark .ava .logo, .ws-mark .ava .icon { width: 14px; height: 14px; }
 .ws-mark .ava .mark { width: 15px; height: 15px; }
-.ws-times { font-size: 10.5px; color: var(--ink3); }
+.ws-times { font-size: var(--text-meta); color: var(--ink3); }
 
 /* The workspace sheet. A new workspace is a folder, a name and the harnesses
    with how many panes each; the full list is one row per workspace. */
-.ws .ws-label { margin: 0 0 var(--space-4); font-size: 11.5px; color: var(--ink3); }
+.ws .ws-label { margin: 0 0 var(--space-4); font-size: var(--text-label); color: var(--ink3); }
 .ws-folder {
   display: flex; align-items: center; gap: var(--space-12); height: 42px; padding: 0 var(--space-4) 0 var(--space-16);
-  border-radius: 11px; border: 1px solid var(--line); background: var(--chip);
+  border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--chip);
 }
-.ws-folder > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
-.ws-folder .ws-where { font-size: 13.5px; color: var(--ink); }
+.ws-folder > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-body); }
+.ws-folder .ws-where { font-size: var(--text-body); color: var(--ink); }
 .ws-none { color: var(--ink3); }
 .rows.ws-pick { flex: none; margin-bottom: var(--space-12); }
 .rows.ws-pick li { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0; }
-.ws-pick label { display: flex; align-items: center; gap: var(--space-12); cursor: pointer; font-size: 13.5px; }
+.ws-pick label { display: flex; align-items: center; gap: var(--space-12); cursor: pointer; font-size: var(--text-body); }
 .access-pick label { display: flex; align-items: center; gap: var(--space-12); cursor: pointer; }
 .ws-step { display: inline-flex; align-items: center; gap: var(--space-4); }
 .ws-step button {
-  display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  display: grid; place-items: center; width: var(--h-control-sm); height: var(--h-control-sm); padding: 0;
   border-radius: 50%; border: 1px solid var(--line); background: none; color: var(--ink2); cursor: pointer;
 }
 .ws-step button:hover:not(:disabled) { color: var(--ink); border-color: var(--ink3); }
 .ws-step button:disabled { opacity: 0.35; cursor: default; }
 .ws-step button .icon { width: 14px; height: 14px; }
-.ws-step .num { min-width: 22px; text-align: center; font-size: 13px; }
-.ws-refused { margin: 0 0 var(--space-16); font-size: 12.5px; color: var(--ink2); }
+.ws-step .num { min-width: 22px; text-align: center; font-size: var(--text-body); }
+.ws-refused { margin: 0 0 var(--space-16); font-size: var(--text-body); color: var(--ink2); }
 .ws-refused summary { padding: var(--space-4) 0; color: var(--ink3); cursor: pointer; }
 .ws-refused .lines.quiet { margin-top: var(--space-2); }
 .rows.ws-list, .rows.ws-panes { flex: none; margin-bottom: var(--space-16); }
@@ -135,17 +135,17 @@
 .rows.ws-panes li { grid-template-columns: 26px minmax(0, 1fr) 96px auto; }
 .ws-what { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .ws-what h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-what .ws-where, .ws-what .ws-gone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink3); }
+.ws-what .ws-where, .ws-what .ws-gone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-label); color: var(--ink3); }
 .ws-what .ws-gone, .ws-pane.failed .ws-state, .ws-pane.skipped .ws-state, .ws-pane.waiting .ws-state { color: var(--warn); }
-.ws-why { font-size: 11.5px; color: var(--ink3); white-space: normal; }
-.ws-state { font-size: 11.5px; color: var(--ink3); }
+.ws-why { font-size: var(--text-label); color: var(--ink3); white-space: normal; }
+.ws-state { font-size: var(--text-label); color: var(--ink3); }
 .ws-pane.starting .ws-state { display: inline-flex; align-items: center; gap: var(--space-8); }
 .ws-acts { display: flex; justify-content: flex-end; gap: var(--space-8); }
 .ws-rename { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .ws-rename input {
-  flex: 1; min-width: 0; height: 34px; padding: 0 var(--space-12);
-  border-radius: 9px; border: 1px solid var(--line); background: var(--chip);
-  color: var(--ink); font: inherit; font-size: 13px;
+  flex: 1; min-width: 0; height: var(--h-control); padding: 0 var(--space-12);
+  border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--chip);
+  color: var(--ink); font: inherit; font-size: var(--text-body);
 }
 .ws-rename input:focus { border-color: var(--accent); }
 
@@ -162,7 +162,7 @@
 .cmd {
   position: fixed; z-index: 71; top: 11vh; left: 50%; translate: -50% 0;
   width: min(580px, calc(100vw - 48px)); overflow: hidden;
-  border-radius: 18px; border: 1px solid var(--line);
+  border-radius: var(--radius-lg); border: 1px solid var(--line);
   background: var(--paper);
   backdrop-filter: blur(28px) saturate(1.5);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 9%, transparent), var(--win-shadow);
@@ -177,33 +177,33 @@
 .cmd-field { position: relative; display: flex; align-items: center; }
 .cmd-field > .icon { position: absolute; left: calc(var(--space-8) + var(--pad-control-x)); width: 18px; height: 18px; color: var(--ink2); pointer-events: none; }
 .cmd-input {
-  width: 100%; height: 52px; padding: 0 var(--space-24) 0 var(--space-48); border: 0; border-bottom: 1px solid var(--line);
-  background: var(--tile); color: var(--ink); font: inherit; font-size: 15px; outline: none;
+  width: 100%; height: 52px; padding: 0 var(--space-24) 0 var(--space-48); border: 0; border-bottom: 1px solid var(--line); /* layout-ok: the palette search is the dialog's header bar */
+  background: var(--tile); color: var(--ink); font: inherit; font-size: var(--text-title); outline: none;
 }
 .cmd-input::placeholder { color: var(--ink3); }
 .cmd-list { max-height: min(470px, 62vh); overflow-y: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-8) var(--space-8); }
-.cmd-group [cmdk-group-heading] { margin: var(--space-8) var(--space-8) var(--space-4); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink2); }
+.cmd-group [cmdk-group-heading] { margin: var(--space-8) var(--space-8) var(--space-4); font-size: var(--text-meta); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink2); }
 .cmd-item {
-  display: flex; align-items: center; gap: var(--space-12); min-height: 42px; padding: var(--space-4) var(--space-12); margin-top: var(--space-2);
-  border-radius: 10px; background: var(--tile); color: var(--ink); cursor: pointer;
+  display: flex; align-items: center; gap: var(--space-12); min-height: var(--h-row); padding: var(--space-4) var(--space-12); margin-top: var(--space-2);
+  border-radius: var(--radius-md); background: var(--tile); color: var(--ink); cursor: pointer;
 }
 .cmd-item[data-selected="true"] {
   background: color-mix(in srgb, var(--accent) 14%, var(--glass));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 .cmd-item[aria-disabled="true"] { color: var(--ink2); }
-.cmd-ava { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: var(--chip); color: var(--ink); }
+.cmd-ava { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--chip); color: var(--ink); }
 .cmd-ava .icon { width: 15px; height: 15px; }
 .cmd-what { flex: 1; min-width: 0; }
-.cmd-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
-.cmd-say { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink2); }
-.cmd-key, .cmd-foot kbd { font: 11px -apple-system, sans-serif; color: var(--ink2); padding: var(--space-2) var(--space-8); border-radius: 5px; border: 1px solid var(--line); }
+.cmd-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-body); font-weight: 500; }
+.cmd-say { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-label); color: var(--ink2); }
+.cmd-key, .cmd-foot kbd { font: var(--text-meta) -apple-system, sans-serif; color: var(--ink2); padding: var(--space-2) var(--space-8); border-radius: var(--radius-sm); border: 1px solid var(--line); }
 .cmd-key { visibility: hidden; }
 .cmd-item[data-selected="true"] .cmd-key { visibility: visible; }
-.cmd-foot { display: flex; gap: var(--space-16); padding: var(--space-8) var(--space-16); border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink2); }
+.cmd-foot { display: flex; gap: var(--space-16); padding: var(--space-8) var(--space-16); border-top: 1px solid var(--line); font-size: var(--text-label); color: var(--ink2); }
 .cmd-foot kbd { margin-right: var(--space-4); padding: 0 var(--space-4); }
 /* The row a search landed on, marked for a moment. */
-[data-found] { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; animation: found 2.4s var(--ease) both; }
+[data-found] { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-md); animation: found 2.4s var(--ease) both; }
 @keyframes found {
   0%, 55% { outline-color: var(--accent); background-color: color-mix(in srgb, var(--accent) 10%, transparent); }
   100% { outline-color: transparent; }
@@ -211,7 +211,7 @@
 @media (prefers-reduced-motion: reduce) {
   [data-found] { animation: none; background-color: color-mix(in srgb, var(--accent) 10%, transparent); }
 }
-.cmd-empty { padding: var(--space-24) var(--space-16); font-size: 13px; color: var(--ink2); text-align: center; }
+.cmd-empty { padding: var(--space-24) var(--space-16); font-size: var(--text-body); color: var(--ink2); text-align: center; }
 
 /* ---------------- undo toasts ---------------- */
 
@@ -219,15 +219,15 @@
    doubled class outranks the toaster's own sheet, which it adds after ours. */
 .toaster.toaster[data-sonner-toaster] { --normal-text: var(--ink); --normal-border: var(--line); --width: 320px; font-family: inherit; }
 .toaster [data-sonner-toast][data-styled="true"].toast {
-  gap: var(--space-12); padding: var(--space-12) var(--space-12) var(--space-12) var(--space-16); border-radius: 14px; border: 1px solid var(--line);
+  gap: var(--space-12); padding: var(--space-12) var(--space-12) var(--space-12) var(--space-16); border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--paper);
   backdrop-filter: blur(28px) saturate(1.5);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ink) 9%, transparent), var(--win-shadow);
-  color: var(--ink); font-size: 13px;
+  color: var(--ink); font-size: var(--text-body);
 }
 .toaster [data-sonner-toast][data-styled="true"] .toast-title { font-weight: 500; color: var(--ink); }
 .toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act {
-  height: auto; margin-left: auto; padding: var(--space-4) var(--space-12); border-radius: 13px; border: 1px solid var(--line);
-  background: none; color: var(--ink); font-size: 12px; font-weight: 500;
+  height: auto; margin-left: auto; padding: var(--space-4) var(--space-12); border-radius: var(--radius-full); border: 1px solid var(--line);
+  background: none; color: var(--ink); font-size: var(--text-label); font-weight: 500;
 }
 .toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act:hover { color: var(--accent); border-color: var(--accent); }

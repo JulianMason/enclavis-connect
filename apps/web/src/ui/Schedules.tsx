@@ -198,7 +198,7 @@ function Timetable({ initial, schema: toolSchema, actions, harnesses, only, even
         ))}
       </div>}
       {kind === "cron" ? <p className="k-said">{whenWords(initial!)}</p> : null}
-      {kind === "webhook" ? <p className="k-said">A program on {THIS_MAC} starts a run with a signed call to its own address. The fields it sends join the input below.</p> : null}
+      {kind === "webhook" ? <p className="k-said">Programs on {THIS_MAC} start a run with a signed call. Its fields join the input below.</p> : null}
       {kind === "event" ? (
         <div className="sched-line">
           <span className="k-said">When</span>
@@ -252,7 +252,7 @@ function Timetable({ initial, schema: toolSchema, actions, harnesses, only, even
 function WebhookKey({ changed, onClose }: { changed: ScheduleChangedV1; onClose: () => void }) {
   return (
     <div className="sched-form" role="status">
-      <p className="k-said">Send a POST with a JSON body to this address, signed with this secret the Standard Webhooks way. The secret shows only now.</p>
+      <p className="k-said">POST a JSON body here, signed with this secret the Standard Webhooks way. It shows only now.</p>
       <div className="sched-line"><span className="k-name">Address</span><CopyName name={changed.address!} label="Copy address" /></div>
       <div className="sched-line"><span className="k-name">Signing secret</span><CopyName name={changed.secret!} label="Copy secret" /></div>
       <div className="note-acts"><button type="button" className="pill" onClick={onClose}>Done</button></div>
@@ -302,7 +302,7 @@ export function Row({ schedule, schema, actions, events, unavailable, setup, onC
           {schedule.when.kind === "webhook" && schedule.status !== "declined" ? pill("New secret", "new_secret") : null}
           {schedule.status !== "proposed" ? pill("Remove", "remove") : null}
           {onAdd ? <button type="button" className="pill" disabled={busy} onClick={onAdd.run}>{onAdd.words}</button> : null}
-          {schedule.runs.length > 0 ? <button type="button" className="a-more" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
+          {schedule.runs.length > 0 ? <button type="button" className="pill" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
         </div>
       )}
       {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}
@@ -322,8 +322,7 @@ export function ToolSchedules({ tool, schema, actions, live, schedules, left = 0
   const title = only === "webhook" ? "Triggers" : "Schedule";
   return (
     <section className="acct-diff sched-list" aria-label={title}>
-      <h4>{title}</h4>
-      {shown.length === 0 && !adding ? <p className="k-said">{only === "webhook" ? (live ? `A program on ${THIS_MAC} can start a run with a signed call to the tool's own address.` : "Make the tool live to add a trigger.") : live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
+      {shown.length === 0 && !adding ? <p className="k-said">{only === "webhook" ? (live ? `Programs on ${THIS_MAC} start a run with a signed call.` : "Make the tool live to add a trigger.") : live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
       {/* More than one schedule may run a tool: the last row offers another in its own buttons. */}
       <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} actions={actions} events={others} {...(publicUnavailable ? { unavailable: publicUnavailable } : {})} {...(publicSetup ? { setup: publicSetup } : {})} onChange={onChange} {...(onTrust ? { onTrust } : {})} {...(live && !adding && at === shown.length - 1 ? { onAdd: { words: only === "webhook" ? "Add another trigger" : "Add another schedule", run: () => setAdding(true) } } : {})} />)}</ul>
       {left > 0 && only !== "webhook" ? <p className="k-said">{`These are the newest. ${plural(left, "older schedule")} ${left === 1 ? "keeps" : "keep"} running as set.`}</p> : null}
@@ -342,7 +341,7 @@ function ToolEvents({ tool, events }: { tool: string; events: ToolEventsV1 }) {
     <>
       <section className="acct-diff sched-list" aria-label="Events it sends">
         <h4>Events it sends</h4>
-        {events.sent.length === 0 ? <p className="k-said">None yet. A run sends one with catalogue.emit, and other tools and harnesses can listen.</p>
+        {events.sent.length === 0 ? <p className="k-said">None yet. A run sends one with catalogue.emit.</p>
           : <ul className="sched-runs">{events.sent.map((item) => <li key={item.name} className="sched-run"><span className="sched-said">{item.name.slice(tool.length + 1).split(/[._]/).join(" ")}</span><span className="k-said">{plural(item.count, "time")}, last {moment(item.lastAt)}</span></li>)}</ul>}
       </section>
       <section className="acct-diff sched-list" aria-label="Who listens">

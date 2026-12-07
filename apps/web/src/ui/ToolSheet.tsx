@@ -155,7 +155,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
       {form === "rename" ? <Rename name={title}
         onSave={async (words) => { try { const to = slugOf(words); await control.rename(version.name, to); toast(`${title} is now ${toolWords(to)}`); onRenamed(to); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
-      {form === "copy" ? <Rename name={`${title} copy`} hint={`A copy of version ${version.version}, for ${version.proposerLabel}. It waits for you to make it live. Schedules and Always allow stay with ${title}.`}
+      {form === "copy" ? <Rename name={`${title} copy`} hint={`Version ${version.version}, for ${version.proposerLabel}. It waits to go live. Schedules and Always allow stay with ${title}.`}
         onSave={async (words) => { try { const added = await control.add({ name: version.name, version: version.version, to: slugOf(words) }); toast(`Made ${toolWords(added.name)}. It waits for you to make it live.`); onRenamed(added.name); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
       {form === "share" && live ? (
@@ -200,8 +200,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
             : shown === null || typeof shown === "string" ? <p className="k-said">{shown ?? "Reading the program."}</p> : shown.texts["main.js"] === undefined ? <p className="k-said">The program is too big to show here.</p> : <Code lines={plain(shown.texts["main.js"])} />}
         </section>
       ) : null}
-      <section className="acct-diff sched-list" aria-label="More">
-        <h4>More</h4>
+      {part("Manage", (
         <div className="note-acts">
           {version.status === "proposed" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("decline")}>Decline</button> : null}
           {against && !running ? <button type="button" className="pill" onClick={() => setRunning(true)}>Run version {against.version}</button> : null}
@@ -210,9 +209,9 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           <button type="button" className="pill" onClick={() => void copy()}>Copy to share</button>
           {live ? <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("share")}>Share to community</button> : null}
           {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
-          <button type="button" className="a-more" onClick={() => { onClose(); openTrust(); }}>Edit permissions</button>
+          <button type="button" className="pill" onClick={() => { onClose(); openTrust(); }}>Edit permissions</button>
         </div>
-      </section>
+      ))}
       {part("Schedules", schedules("timed"))}
       {part("Triggers", schedules("webhook"))}
       {part("Runs", <RunsTab name={version.name} calls={calls} />)}

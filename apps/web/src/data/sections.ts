@@ -21,7 +21,7 @@ import { THIS_MAC } from "./platform";
    matters most: a connection whose avatar never arrived is a connection that
    works. */
 const signedAs = (mail: string, house: string, name: string,
-  from = "the provider's own profile call"): NonNullable<Link["signed"]> =>
+  from = "the provider's profile"): NonNullable<Link["signed"]> =>
   ({ mail, house, name, from });
 
 const WORK = signedAs("jay@enclavis.ai", "Google", "Jay Bason");

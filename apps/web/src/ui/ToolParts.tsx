@@ -126,7 +126,7 @@ export function Trial({ version, schema: toolSchema, actions, control }: { versi
   return (
     <section className="acct-diff sched-list" aria-label="Try it">
       <h4>Try it</h4>
-      <p className="k-said">Run this version once before you decide. It runs as {version.proposerLabel}, asks as any call does, and stays waiting for review.</p>
+      <p className="k-said">Run it once before you decide. It runs as {version.proposerLabel}, asks as any call does and stays in review.</p>
       {open ? (
         <div className="sched-form">
           {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}

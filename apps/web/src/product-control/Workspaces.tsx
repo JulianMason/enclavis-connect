@@ -128,7 +128,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
     <div className="body-top"><h3>{title}</h3></div>
     {message ? <WarnNote>{message}</WarnNote> : null}
     {view.kind === "opening" ? <section className="scroll" aria-busy="true">
-        <p className="ask">Starting each harness in its own pane, side by side in one window. Each can take up to half a minute.</p>
+        <p className="ask">Starting each harness in its own pane. Each can take half a minute.</p>
         {view.starting.length ? <ul className="rows ws-panes">{view.starting.map((harness) => {
           const known = harnessOf(harness.agentId);
           return <li key={harness.agentId} className="ws-pane starting">

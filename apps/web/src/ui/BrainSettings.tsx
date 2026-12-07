@@ -64,7 +64,7 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
             <h2>Daily spend</h2>
             <div className="list">
               <div className="set wrap">
-                <span>Brain may spend per day<small>Past this, Brain stops learning until tomorrow. Agents still get what it knows.</small></span>
+                <span>Brain may spend per day<small>Past this, Brain stops learning until tomorrow.</small></span>
                 <div className="sched-line">
                   <span className="brain-dollar">$</span>
                   <input className="sched-num" type="number" min={0.01} max={1000} step={0.01} inputMode="decimal" aria-label="Dollars per day" value={dollars} onChange={(event) => { setDollars(event.target.value); setRefused(undefined); }} />
@@ -78,7 +78,7 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
             <h2>Past work</h2>
             <div className="list">
               <div className="set">
-                <span>Learn from past work<small>{onPast ? "Brain reads sessions from before it was on. You choose which, and see the cost first." : "Brain is learning from past work now."}</small></span>
+                <span>Learn from past work<small>{onPast ? "Pick sessions from before Brain was on. You see the cost first." : "Brain is learning from past work now."}</small></span>
                 <button type="button" className="btn sm" disabled={!onPast} onClick={onPast}>Choose</button>
               </div>
             </div>

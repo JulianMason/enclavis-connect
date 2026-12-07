@@ -239,7 +239,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
       {scope === undefined ? null : sections.map(([title, rows]) => (
         <section key={title}><h2>{title}</h2><div className="list">{rows.map(row)}</div></section>
       ))}
-      <p className="line trust-foot">Only this window can turn a protection off, and each change shows in Activity.</p>
+      <p className="line trust-foot">Only this window can turn a protection off. Activity logs each change.</p>
       {loosen ? <Confirm title={loosen.title} say="Harnesses get more room once you confirm. You can change it back here." act={loosen.act} onConfirm={() => { loosen.run(); setLoosen(undefined); }} onClose={() => setLoosen(undefined)} /> : null}
     </div>
   );

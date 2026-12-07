@@ -74,7 +74,7 @@ export function Community({ harnesses, control, onDone, onClose }: { harnesses: 
           </Select>
         )}
       </div>
-      <p className="k-said">Connect checks the package against its fingerprint, then checks the tool as it checks any proposal. It cannot reach any address until you connect what it needs, and it waits for you to make it live.</p>
+      <p className="k-said">Connect checks its fingerprint and the tool. It reaches no address until you connect what it needs and make it live.</p>
       <div className="note-acts">
         <button type="submit" className="cta" disabled={busy || agentId === ""}>{busy ? "Working" : `Install ${toolWords(picked.pkg.name)}`}</button>
         <button type="button" className="pill" disabled={busy} onClick={() => setPicked(null)}>Cancel</button>
@@ -128,7 +128,7 @@ export function Community({ harnesses, control, onDone, onClose }: { harnesses: 
               ))}</ul></div>
             )}
           {next !== null ? <button type="button" className="a-more" onClick={() => void page(next)}>Show more</button> : null}
-          <p className="a-note after">People share these tools through Enclavis. Enclavis does not check what each one does, so read it before you make it live. To share one of yours, open it and choose Share to community.</p>
+          <p className="a-note after">Enclavis does not check what these tools do. Read each one before you make it live.</p>
         </div>
       </div>
     </Sheet>

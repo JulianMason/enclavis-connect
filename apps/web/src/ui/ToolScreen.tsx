@@ -41,7 +41,7 @@ export function ScreenTab({ name, control }: { name: string; control: BuiltToolC
         <button type="button" className="pill" onClick={() => void open()}>Open in window</button>
         <button type="button" className="pill" onClick={() => void load()}>Reload</button>
       </div>
-      <p className="a-note after">It shows the live version's files in ui. It updates when the tool's data changes.</p>
+      <p className="a-note after">Shows the live version's ui files and updates with its data.</p>
     </div>
   );
 }

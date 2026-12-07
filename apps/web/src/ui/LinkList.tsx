@@ -45,20 +45,40 @@ export const ThingRow = ({ row, on }: { row: Thing; on: () => void }) => {
   );
 };
 
-/** Every connection, grouped where a grouping helps and flat where it does
- *  not. */
+/** Rows with no heading next to each other share one inset card, like a group. */
+const runsOf = <G extends { head: string | null; rows: Thing[] }>(groups: G[]): G[] =>
+  groups.reduce<G[]>((out, g) => {
+    const last = out[out.length - 1];
+    if (!g.head && last && !last.head) last.rows = [...last.rows, ...g.rows];
+    else out.push({ ...g });
+    return out;
+  }, []);
+
+/** Every connection, grouped where a grouping helps. Rows with no heading sit
+ *  flat, or in one inset card when a headed group beside them is inset. */
 export const LinkList = ({ list, onOpen, forGroup }: {
   list: Thing[];
   onOpen: (name: string) => void;
   /** What can be done from an identity heading. Given by the page, because
    *  what a heading can do is a question about flows and not about a list. */
   forGroup?: (head: string, rows: Thing[]) => Deed[];
-}) => (
+}) => {
+  const groups = groupLinks(list);
+  if (!groups.some((g) => g.head)) {
+    return (
+      <ul className="rows links">
+        {groups.flatMap((g) => g.rows).map((row) => (
+          <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
+        ))}
+      </ul>
+    );
+  }
+  return (
   <ul className="rows links">
-    {groupLinks(list).map((g) => (
-      g.head
-        ? (
-          <li key={g.head} className="link-group">
+    {runsOf(groups).map((g) => (
+      <li key={g.head ?? g.rows[0]?.name} className="link-group">
+        {g.head ? (
+          <>
             {/* The identity the provider verified, not a name Connect made up.
                 It is a heading and not a row: there is nothing to open here,
                 because an identity is not a thing you can revoke. The
@@ -72,19 +92,18 @@ export const LinkList = ({ list, onOpen, forGroup }: {
                 verified address. Ordinary, unverifiable, and worth saying once
                 rather than on every row. */}
             {oddOf(g.rows) ? <p className="link-odd">{oddOf(g.rows)}</p> : null}
-            <ul className="rows kids">
-              {g.rows.map((row) => (
-                <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
-              ))}
-            </ul>
-          </li>
-        )
-        : g.rows.map((row) => (
-          <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
-        ))
+          </>
+        ) : null}
+        <ul className="rows kids">
+          {g.rows.map((row) => (
+            <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
+          ))}
+        </ul>
+      </li>
     ))}
   </ul>
-);
+  );
+};
 
 /** What you already have, above the catalogue of what you could add. Models
  *  and Connections both open with it, so the two pages read the same way. */

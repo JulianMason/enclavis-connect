@@ -33,8 +33,8 @@ const DEED_CLASS: Record<string, string> = {
   "Update available": " now",
 };
 
-/** Who wrote a skill, when its package says so. */
-const writerOf = (row: Thing): string | undefined => row.who && row.who !== "From package" ? row.who : undefined;
+/** Who wrote a skill, when its package says so. The projection already says "From" before the name. */
+const writerOf = (row: Thing): string | undefined => row.who && row.who !== "From package" ? row.who.replace(/^From /, "") : undefined;
 
 /** Where a skill came from: who wrote it, and the package that brought it. */
 const sourceOf = (row: Thing): string => {
@@ -42,7 +42,7 @@ const sourceOf = (row: Thing): string => {
   const by = writerOf(row);
   if (pack && by && by !== pack) return `From ${by}, in ${pack}`;
   if (pack) return `From ${pack}`;
-  return `From ${row.who ?? "Enclavis"}`;
+  return `From ${writerOf(row) ?? "Enclavis"}`;
 };
 
 export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, onImport, importLead, available }: {
@@ -93,7 +93,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
     const marks = on ? goesTo(world, members) : [];
     /* A package a change left part way cannot promise that no harness has it; its trouble line says who might. */
     if (!on && members[0]?.packageControl?.trouble) return <p className="row-sub">{from}</p>;
-    if (!on) return <p className="row-sub">{from} · {members.length > 1 ? "No harness gets them while they are off" : "No harness gets it while it is off"}</p>;
+    if (!on) return <p className="row-sub">{from} · {members.length > 1 ? "No harness gets them" : "No harness gets it"}</p>;
     if (!marks.length) return <p className="row-sub">{from} · Goes to no harness yet</p>;
     const names = `Goes to ${marks.map((agent) => agent.name).join(", ")}`;
     return (

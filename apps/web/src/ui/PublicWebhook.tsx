@@ -92,7 +92,7 @@ export function PublicWebhook({ schedule, unavailable, setup, onChange }: { sche
                   ) : null}
                   <div className="note-acts"><button type="button" className="pill" disabled={busy || !connection || ((provider === "github" || provider === "slack") && !target.trim())} onClick={() => void setUp()}>{busy ? "Working" : hook ? `Set up at ${PROVIDERS[provider]} again` : `Set up at ${PROVIDERS[provider]}`}</button></div>
                 </>
-              ) : <p className="k-said">Add a connection to {PROVIDERS[provider]} on the Connections page to set it up from here.</p>}
+              ) : <p className="k-said">Add a {PROVIDERS[provider]} connection first, on Connections.</p>}
             </>
           )}
         </>
@@ -100,7 +100,7 @@ export function PublicWebhook({ schedule, unavailable, setup, onChange }: { sche
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
       {shown ? (
         <div className="sched-form" role="status">
-          <p className="k-said">Type this secret in at {PROVIDERS[shown.provider]} as the webhook secret for the public address. The secret shows only now.</p>
+          <p className="k-said">Enter this at {PROVIDERS[shown.provider]} as the webhook secret. It shows only now.</p>
           <div className="sched-line"><span className="k-name">Signing secret</span><CopyName name={shown.secret} label="Copy secret" /></div>
           <div className="note-acts"><button type="button" className="pill" onClick={() => setShown(null)}>Done</button></div>
         </div>

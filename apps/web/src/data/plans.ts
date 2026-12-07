@@ -16,9 +16,7 @@ export const SAID_WORD: Record<Said, string> = {
 };
 
 export const SAID_NOTE =
-  "Provider-reported is what the provider itself stated. Measured by Connect is "
-  + `what went through ${THIS_MAC}. An estimate is worked out from those. Connect `
-  + "never states an exact figure for what is left.";
+  `Provider-reported comes from the provider. Measured is what went through ${THIS_MAC}. An estimate is worked out from both. No figure for what is left is exact.`;
 
 export interface Limit {
   label: string;
