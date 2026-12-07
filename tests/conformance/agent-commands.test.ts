@@ -140,7 +140,8 @@ describe("the browser transport of the agent command boundary", () => {
     // Attaching gives a harness power, so its yes takes the Connect window; the page is not the window.
     const refused = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } }, 5_000);
     expect(refused.status).toBe(403);
-    expect(JSON.parse(refused.body)).toStrictEqual({ error: "connect_window_required" });
+    // It also says which proof the page can bring: where the window runs, an ask the window answers.
+    expect(JSON.parse(refused.body)).toStrictEqual({ error: "connect_window_required", proof: "ask" });
     const prepared = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "detach", agentId: "claude-code" } }, 5_000);
     expect(prepared.status).toBe(200);
     expect(JSON.parse(prepared.body)).toStrictEqual(plan);

@@ -16,19 +16,23 @@ const SAYS_WHY = /^(room_wake_refused|built_tool_changed|schedule_changed|event_
 const NOT_SENT = /\(os error (2|61)\)$|^invalid Product Control envelope$|^unsupported connectd command path$|^Connect could not reach its window\.$/;
 const CHANGES: readonly ProductControlOperation[] = ["commit", "resume"];
 const ANSWERED = "connect-answered-again";
+const PROOF = "connect-browser-proof";
 
 class ControlTransportFailure extends Error {
   readonly code: string;
   readonly status?: number;
   /** A change went to Connect and got no answer, so it may have run. */
   readonly mayHaveRun: boolean;
+  /** For a setup change a browser tab was refused: what would let it, a fresh link or Approve in the app. */
+  readonly proof?: "link" | "ask";
 
-  constructor(code: string, message: string, status?: number, mayHaveRun = false) {
+  constructor(code: string, message: string, status?: number, mayHaveRun = false, proof?: "link" | "ask") {
     super(message);
     this.name = "ControlTransportFailure";
     this.code = code;
     this.status = status;
     this.mayHaveRun = mayHaveRun;
+    this.proof = proof;
   }
 }
 
@@ -46,6 +50,21 @@ export const onAnsweredAgain = (then: () => unknown): (() => void) => {
   window.addEventListener(ANSWERED, heard);
   return () => window.removeEventListener(ANSWERED, heard);
 };
+
+/** A setup change this tab was refused, and how to answer: settle(true) once the app approved it, so the change is sent again. */
+export type BrowserProofAsk = { readonly proof: "link" | "ask"; readonly settle: (approved: boolean) => void };
+
+/** Hears each setup change this tab is refused. A listener that takes the ask calls preventDefault and later settle. */
+export const onBrowserProof = (heard: (event: CustomEvent<BrowserProofAsk>) => void): (() => void) => {
+  const listener = (event: Event) => heard(event as CustomEvent<BrowserProofAsk>);
+  window.addEventListener(PROOF, listener);
+  return () => window.removeEventListener(PROOF, listener);
+};
+
+/** Says the refusal to the page and waits for its answer. With no one to take it, the answer is no. */
+const askForProof = (proof: "link" | "ask"): Promise<boolean> => new Promise((settle) => {
+  if (window.dispatchEvent(new CustomEvent<BrowserProofAsk>(PROOF, { cancelable: true, detail: { proof, settle } }))) settle(false);
+});
 
 /* One wait for the whole window: it reads the status on a beat until Connect answers, then tells every screen to read again. */
 let asking: Promise<void> | undefined;
@@ -89,10 +108,11 @@ const readJson = async <T>(response: Response): Promise<T> => {
   if (!response.ok) {
     const error = value as Partial<ProductControlError>;
     const code = typeof error.error === "string" ? error.error : "control_request_failed";
-    const message = (value as { readonly message?: unknown }).message;
+    const said = value as { readonly message?: unknown; readonly proof?: unknown };
+    const proof = code === "connect_window_required" && (said.proof === "link" || said.proof === "ask") ? said.proof : undefined;
     throw new ControlTransportFailure(code, code === "invalid_or_expired_session" || code === "invalid_or_expired_ticket"
       ? "Your Connect session has expired. Reload Connect from its signed link."
-      : SAYS_WHY.test(`${code}: `) && typeof message === "string" ? message : refused(code), response.status);
+      : SAYS_WHY.test(`${code}: `) && typeof said.message === "string" ? said.message : refused(proof === undefined ? code : `${code}_${proof}`), response.status, false, proof);
   }
   return value as T;
 };
@@ -185,7 +205,7 @@ const browserTransport = (): ControlTransport => {
     sessionPromise ??= exchange().then((value) => { session = value; persistSession(value); return value; }).finally(() => { sessionPromise = undefined; });
     return sessionPromise;
   };
-  const call = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
+  const call = async <T>(envelope: ProductControlEnvelope, again = false): Promise<T> => {
     const active = await ensureSession();
     try {
       return await request<T>("/v1/ui/action", {
@@ -197,6 +217,8 @@ const browserTransport = (): ControlTransport => {
       if (error instanceof ControlTransportFailure && error.code === "invalid_or_expired_session") { session = undefined; clearSession(); }
       if (error instanceof ControlTransportFailure && error.code === "connect_local_only" && envelope.operation === "query") throw new ControlTransportFailure(error.code, ON_HOST_ONLY, error.status);
       if (mayHaveRun(error)) askUntilAnswered(status);
+      /* A setup change this tab was refused: the page offers the link or Approve in the app, and an Approve sends the same change once more. */
+      if (error instanceof ControlTransportFailure && error.proof !== undefined && !again && await askForProof(error.proof)) return call<T>(envelope, true);
       throw error;
     }
   };

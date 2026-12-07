@@ -226,8 +226,17 @@
   color: var(--ink); font-size: var(--text-body);
 }
 .toaster [data-sonner-toast][data-styled="true"] .toast-title { font-weight: 500; color: var(--ink); }
-.toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act {
+.toaster.toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act {
   height: auto; margin-left: auto; padding: var(--space-4) var(--space-12); border-radius: var(--radius-full); border: 1px solid var(--line);
   background: none; color: var(--ink); font-size: var(--text-label); font-weight: 500;
 }
 .toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act:hover { color: var(--accent); border-color: var(--accent); }
+/* The window's ask: Connect's words, one per line, then Decline and the one ink Approve on one row.
+   Both share one track, so the wider word sets the width of each. */
+.toaster [data-sonner-toast][data-styled="true"] [data-content]:has(.ask-acts) { flex: 1; }
+.ask-acts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--space-8); width: max-content; margin: var(--space-12) 0 0 auto; }
+.toaster.toaster [data-sonner-toast][data-styled="true"] .ask-acts > [data-button].toast-act { margin: 0; }
+.toaster.toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act.ink,
+.toaster.toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act.ink:hover { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.toaster.toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act.ink:hover { opacity: 0.86; }
+.toast-line { display: block; margin-top: var(--space-4); font-weight: 400; }

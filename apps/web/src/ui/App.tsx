@@ -28,6 +28,7 @@ import { useInertGoo } from "./goo";
 import { Scenarios } from "./Scenarios";
 import { Unavailable, type ServiceFailure } from "./Unavailable";
 import { useResolvedTheme } from "./theme";
+import { BrowserAccess } from "./BrowserAccess";
 import { Toaster } from "./Sonner";
 import { toast } from "sonner";
 import { Confirm } from "./AccountSheets";
@@ -461,6 +462,7 @@ export function App() {
 
       {SCENARIOS ? <Scenarios stage={key || FIRST.key} setStage={setKey} /> : null}
       <Toaster />
+      <BrowserAccess on={!SCENARIOS} />
     </div>
     </HoldProvider> : null}
   </>);

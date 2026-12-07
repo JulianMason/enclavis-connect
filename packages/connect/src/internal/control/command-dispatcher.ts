@@ -19,6 +19,7 @@ import type { Workspaces } from "../host/herdr-workspaces.js";
 import { handleWorkspaces } from "./workspace-commands.js";
 import { handleReach, type Reach } from "./reach-commands.js";
 import { handleGovernance } from "./governance-commands.js";
+import { handleBrowserAccess } from "./browser-access.js";
 import { handleReports } from "./report-commands.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
@@ -163,6 +164,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
     if (path.startsWith("/projects/")) return internal ? handleProjects(path, raw, database) : undefined;
+    if (path.startsWith("/governance/browser-access")) return internal ? handleBrowserAccess(path, raw, session) : undefined;
     if (path.startsWith("/governance/")) return internal ? handleGovernance(path, raw, database) : undefined;
     if (path.startsWith("/reports/")) return internal ? handleReports(path, raw) : undefined;
     if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;

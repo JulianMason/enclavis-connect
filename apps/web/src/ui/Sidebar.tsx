@@ -2,6 +2,7 @@ import { homeCount } from "../data/world";
 import type { Health, SectionKey, World } from "../data/types";
 import { useHolds } from "../product-control/Holds";
 import { MAC } from "../data/platform";
+import { BrowserAccessLine } from "./BrowserAccess";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
 import { Switch } from "./Switch";
@@ -65,6 +66,7 @@ export function Sidebar({ world, open, health, offline, still, onGo, onFind, onS
       </div>
       {PAGES.map((page) => item(page.key, page.label, page.icon, page.count ? homeCount(world, page.count) : undefined))}
       <div className="side-gap" />
+      <BrowserAccessLine />
       <button type="button" className="side-find" onClick={onFind} aria-label={MAC ? "Search, Command K" : "Search, Control K"} aria-keyshortcuts={MAC ? "Meta+K" : "Control+K"}>
         {ICONS.find}<span>Search</span><kbd>{MAC ? "⌘K" : "Ctrl K"}</kbd>
       </button>

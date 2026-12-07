@@ -23,7 +23,13 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
   if (query.failed === true || query.waiting === true) return [];
   const wanted = query.tool?.trim().toLowerCase() ?? "";
   const connections = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
-  return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key)).flatMap((change): ToolCallLogEntryV1[] => {
+  return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key) || change.key === "browser_change").flatMap((change): ToolCallLogEntryV1[] => {
+    // A setup change a browser tab made by link or by Approve in the window (browser-access.ts).
+    if (change.key === "browser_change") {
+      const label = JSON.parse(change.value) as string;
+      if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !"browser".includes(wanted)) return [];
+      return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "browser_change", label }, account: { connectionId: "browser", label: "Browser" }, outcome: "succeeded", trust: { said: `${change.note ?? "From the browser"}.` } }];
+    }
     const key = change.key as TrustKey;
     const label = TRUST[key].label;
     if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !"permissions trust".includes(wanted)) return [];
