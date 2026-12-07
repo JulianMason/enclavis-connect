@@ -115,6 +115,14 @@ const signWithStableIdentity = () => {
   } finally { rmSync(home, { recursive: true, force: true }); }
   run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
 };
+/** macOS indexes files written to a fresh volume and holds it busy for a moment, so detach waits for that. */
+const detachWhenFree = (volume) => {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (spawnSync("hdiutil", ["detach", volume], { stdio: "ignore" }).status === 0) return;
+    spawnSync("sleep", ["2"]);
+  }
+  run("hdiutil", ["detach", "-force", volume]);
+};
 /** The DMG holds the app and a link to Applications, so a person can drag one onto the other. */
 const rebuildDmg = () => {
   const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-dmg-"));
@@ -124,14 +132,26 @@ const rebuildDmg = () => {
   try {
     run("ditto", [app, join(folder, "Enclavis Connect.app")]);
     symlinkSync("/Applications", join(folder, "Applications"));
+    // Tauri's DMG holds the window layout and its background picture from tauri.conf.json, so this DMG keeps both.
+    // They go in after create, because hdiutil create -srcfolder drops .DS_Store from a UDRW image.
+    const tauriVolume = join(staging, "tauri");
+    const layout = join(staging, "layout");
+    mkdirSync(tauriVolume);
+    mkdirSync(layout);
+    run("hdiutil", ["attach", "-nobrowse", "-noautoopen", "-readonly", "-mountpoint", tauriVolume, dmg]);
+    try { for (const name of [".background", ".DS_Store"]) if (existsSync(join(tauriVolume, name))) run("ditto", [join(tauriVolume, name), join(layout, name)]); }
+    finally { run("hdiutil", ["detach", tauriVolume]); }
     // The volume wears the app icon: the icon file at its root, and the custom icon flag set on the mounted volume, since -srcfolder does not carry it.
     copyFileSync(join(root, "apps/desktop/src-tauri/icons/icon.icns"), join(folder, ".VolumeIcon.icns"));
     rmSync(dmg, { force: true });
     run("hdiutil", ["create", "-volname", "Enclavis Connect", "-srcfolder", folder, "-format", "UDRW", writable]);
     mkdirSync(mount);
     run("hdiutil", ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, writable]);
-    try { run("xattr", ["-wx", "com.apple.FinderInfo", "0000000000000000040000000000000000000000000000000000000000000000", mount]); }
-    finally { run("hdiutil", ["detach", mount]); }
+    try {
+      for (const name of readdirSync(layout)) run("ditto", [join(layout, name), join(mount, name)]);
+      run("xattr", ["-wx", "com.apple.FinderInfo", "0000000000000000040000000000000000000000000000000000000000000000", mount]);
+    }
+    finally { detachWhenFree(mount); }
     run("hdiutil", ["convert", writable, "-format", "UDZO", "-o", dmg]);
   } finally { rmSync(staging, { recursive: true, force: true }); }
 };

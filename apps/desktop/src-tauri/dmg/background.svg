@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="420" viewBox="0 0 660 420" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif">
+  <!-- The DMG window background. Finder draws the app icon at (180, 160) and Applications at (480, 160).
+       background.png is this file drawn at 660 by 420: tauri.conf.json bundle.macOS.dmg names it. -->
+  <rect width="660" height="420" fill="#f2f2ef"/>
+  <text x="330" y="58" text-anchor="middle" font-size="17" font-weight="600" fill="#101110">Drag Enclavis Connect to Applications</text>
+  <path d="M266 160H390M378 148L392 160L378 172" fill="none" stroke="#14713f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="40" y1="270" x2="620" y2="270" stroke="#101110" stroke-opacity="0.1"/>
+  <text x="40" y="304" font-size="13" font-weight="600" fill="#101110">Then open it the first time</text>
+  <g font-size="12" fill="#4b504b">
+    <g transform="translate(40 324)">
+      <circle cx="11" cy="11" r="11" fill="#101110" fill-opacity="0.06"/>
+      <text x="11" y="15" text-anchor="middle" font-weight="600" fill="#101110">1</text>
+      <text x="30" y="15">Open Enclavis Connect</text>
+      <text x="30" y="31">from Applications.</text>
+      <text x="30" y="47">Click <tspan font-weight="600" fill="#101110">Done</tspan>.</text>
+    </g>
+    <g transform="translate(240 324)">
+      <circle cx="11" cy="11" r="11" fill="#101110" fill-opacity="0.06"/>
+      <text x="11" y="15" text-anchor="middle" font-weight="600" fill="#101110">2</text>
+      <text x="30" y="15">Open System Settings,</text>
+      <text x="30" y="31">then <tspan font-weight="600" fill="#101110">Privacy &amp; Security</tspan>.</text>
+    </g>
+    <g transform="translate(440 324)">
+      <circle cx="11" cy="11" r="11" fill="#101110" fill-opacity="0.06"/>
+      <text x="11" y="15" text-anchor="middle" font-weight="600" fill="#101110">3</text>
+      <text x="30" y="15">Click <tspan font-weight="600" fill="#101110">Open Anyway</tspan>,</text>
+      <text x="30" y="31">then <tspan font-weight="600" fill="#101110">Open Anyway</tspan> again</text>
+      <text x="30" y="47">and enter your password.</text>
+    </g>
+  </g>
+</svg>

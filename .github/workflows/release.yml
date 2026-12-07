@@ -21,6 +21,9 @@ jobs:
   # release-* artifact, so a new platform job only has to follow that shape.
   darwin-arm64:
     runs-on: macos-15
+    # Tauri skips the Finder layout of the DMG (background and icon places) when CI is set. This keeps it.
+    env:
+      TAURI_BUNDLER_DMG_IGNORE_CI: "true"
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
@@ -44,6 +47,9 @@ jobs:
 
   darwin-x64:
     runs-on: macos-15-intel
+    # Tauri skips the Finder layout of the DMG (background and icon places) when CI is set. This keeps it.
+    env:
+      TAURI_BUNDLER_DMG_IGNORE_CI: "true"
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
