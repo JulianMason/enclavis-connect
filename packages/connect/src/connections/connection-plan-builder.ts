@@ -16,7 +16,8 @@ import { fetchesUnpinned, isStdioEnvironment, parseStdioSource, pinStdio, stdioS
 import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
 import { checkedConnectionRules, connectionRulesView } from "../internal/upstream/model-connection-rules.js";
 import type { FoundSignIn } from "../internal/credentials/oauth-discovery.js";
-import { harnessReference, harnessSignIn, harnessSignInRefused } from "../internal/credentials/harness-sign-ins.js";
+import { harnessReference, harnessSignIn, harnessSignInExpired, harnessSignInRefused } from "../internal/credentials/harness-sign-ins.js";
+import { borrowedSentence } from "../contracts/harness-sign-in-policy.js";
 
 /** Where a secret goes: the macOS keychain, or the sealed file Connect keeps when it has no Mac window. */
 const secretStore = (): string => connectEnvironment.noMacDesktop() ? "the sealed credential file in Connect's data folder" : "the macOS credential store";
@@ -226,6 +227,7 @@ export const buildConnectionPlan = async ({ database, protocolRegistry, state, c
     const found = harnessSignIn(command.credential.source);
     const plan = Object.values(OAUTH_SUBSCRIPTIONS).find((candidate) => candidate.modelEndpoint === found?.endpoint);
     if (found === undefined || plan === undefined) return { reason: "invalid_command", cause: "No harness on this Mac holds that sign in now.", fix: "Sign in properly instead." };
+    if (harnessSignInExpired(found.source)) return { reason: "invalid_command", cause: borrowedSentence(found.harness, "expired") };
     const label = (command.label ?? found.plan).trim();
     if (command.provider.trim() !== found.provider || normalizedAddress(command.endpoint.trim()) !== found.endpoint || label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
     if (holdsSubscription(database, state, found.profile)) return { reason: "already_connected" };

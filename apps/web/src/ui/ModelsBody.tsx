@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { foundSignInLine } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
+
 import { CUSTOM, MODEL_AISLES, PROVIDERS } from "../data/places";
 import { commas } from "../data/say";
 import type { World } from "../data/types";
@@ -14,11 +16,6 @@ import { Browse } from "./Browse";
 import type { Deed } from "./Deeds";
 import { ConnectedShelf } from "./LinkList";
 import { ModelList, type ModelSwitch } from "./ModelList";
-
-/* One line under a found sign in: what macOS or the provider will say, else whose plan it is. */
-const foundLine = (item: FoundSignIn): string => item.warning !== undefined ? item.warning
-  : item.keychain ? "macOS may ask once to let Connect read it."
-  : `Your ${item.plan}${item.planLabel ? ` ${item.planLabel[0]!.toUpperCase()}${item.planLabel.slice(1)}` : ""} plan.`;
 
 /** Plan sign ins a harness here already holds, each one press from being a model source. */
 const FoundShelf = () => {
@@ -40,7 +37,7 @@ const FoundShelf = () => {
           <li key={item.source}>
             <div className="row-face">
               <Face item={PROVIDERS.find((p) => p.signIn === item.profile || p.name === item.provider) ?? { icon: "models" }} />
-              <div className="row-say"><h4>Use the sign in from {item.harness}</h4><p>{foundLine(item)}</p></div>
+              <div className="row-say"><h4>Use the sign in from {item.harness}</h4><p>{foundSignInLine(item)}</p></div>
             </div>
             <div className="row-end">
               <button type="button" className="get" aria-busy={busy === item.source} disabled={busy !== undefined} onClick={() => void use(item)}>{busy === item.source ? "Using…" : "Use"}</button>

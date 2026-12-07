@@ -4,6 +4,8 @@
    a step that needs the Connect window or Touch ID comes back as needs_person, never as done. */
 import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "./agent-imports.js";
 import type { AgentSummaryV1 } from "./agent-types.js";
+import { foundSignInLine } from "./harness-sign-in-policy.js";
+import type { HarnessSignInV1 } from "./types.js";
 
 export type ControlAsk = (actionId: string, operation: "query" | "prepare" | "commit", input: Record<string, unknown>) => Promise<unknown>;
 export type SetUpStateV1 = "todo" | "working" | "done" | "skipped" | "needs_person" | "failed";
@@ -17,6 +19,8 @@ export interface SetUpLineV1 {
   /** Found but left out unless the person picks it. Keys from the environment start here. */
   readonly off?: true;
   readonly agentId?: string;
+  /** A plan sign in a harness here holds, which this line adds as a model source. Never the token. */
+  readonly signIn?: HarnessSignInV1;
   readonly state: SetUpStateV1;
   readonly said?: string;
   readonly reason?: string;
@@ -43,6 +47,7 @@ const WORDS: Readonly<Record<string, readonly [string, SetUpNeedV1]>> = {
   conflict: ["Connect is still checking this harness. Try again in a moment.", "fix"],
   connect_window_required: ["This needs your yes in the Connect window.", "window"],
   approval_needs_touch_id: ["This needs your yes with Touch ID in the Connect window.", "window"],
+  already_connected: ["This plan already has a sign in in Connect.", "fix"],
 };
 /* An import names its refusal by code; a sentence from the core passes as it is. */
 const importSaid = (line: SetUpLineV1, reason: string): string => reason === "conflict" && line.kind === "skill" ? "Attach a harness that can use skills first."
@@ -50,7 +55,7 @@ const importSaid = (line: SetUpLineV1, reason: string): string => reason === "co
     : reason === "conflict" ? "Something else is changing this. Wait a moment."
       : /^[a-z_]+$/.test(reason) ? "Connect could not add this by itself. Open it in Connect to see why." : reason;
 const refusal = (value: Record<string, unknown> | undefined, reason: string): AgentChangeV1 => {
-  const own = text(value?.cause) && text(value?.fix) ? `${String(value!.cause)} ${String(value!.fix)}` : text(value?.detail);
+  const own = text(value?.cause) ? [value!.cause, value!.fix].filter(text).join(" ") : text(value?.detail);
   return { state: "needs_person", reason, said: own ?? WORDS[reason]?.[0] ?? "Connect could not do this by itself. Open it in Connect to see why.", need: WORDS[reason]?.[1] ?? "fix" };
 };
 /* A refusal that only the person can answer is not a failure; one with no answer is. */
@@ -61,13 +66,13 @@ const thrown = (error: unknown): AgentChangeV1 => {
   return { state: "failed", reason: "unanswered", said: error instanceof Error && error.message ? error.message : "Connect did not answer. Start Connect, then try again." };
 };
 
-/** One harness change, prepared and approved the way the window approves it. A plan that ran out is made once more. */
-export const changeAgent = async (ask: ControlAsk, kind: "attach" | "attach_model" | "acquire", agentId: string): Promise<AgentChangeV1> => {
+/** One change, prepared and approved the way the window approves it. A plan that ran out is made once more. */
+const planned = async (ask: ControlAsk, actionId: string, input: Record<string, unknown>): Promise<AgentChangeV1> => {
   try {
     for (let attempt = 0; ; attempt += 1) {
-      const plan = object(await ask("agents.attach", "prepare", { kind, agentId }));
+      const plan = object(await ask(actionId, "prepare", input));
       if (plan?.status !== "ready" || !text(plan.planId) || !text(plan.planDigest)) return refusal(plan, text(plan?.reason) ?? "invalid_plan");
-      const result = object(await ask("agents.attach", "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }));
+      const result = object(await ask(actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }));
       const status = text(result?.status) ?? "";
       if (DONE.includes(status)) return { state: "done" };
       if (status === "vendor_acquisition_pending") return { state: "pending", url: text(result?.vendorJourneyUrl), said: text(result?.detection) ?? "Finish the install in your browser, then come back to Connect." };
@@ -78,6 +83,10 @@ export const changeAgent = async (ask: ControlAsk, kind: "attach" | "attach_mode
     }
   } catch (error) { return thrown(error); }
 };
+export const changeAgent = (ask: ControlAsk, kind: "attach" | "attach_model" | "acquire", agentId: string): Promise<AgentChangeV1> => planned(ask, "agents.attach", { kind, agentId });
+/** Adds a plan sign in a harness holds as a model source, the way Use on the Models page does. Connect keeps where it is, never the token. */
+export const addFoundSignIn = (ask: ControlAsk, item: HarnessSignInV1): Promise<AgentChangeV1> =>
+  planned(ask, "connections.add", { kind: "add_model", authorityId: "local", provider: item.provider, endpoint: item.endpoint, credential: { kind: "harness_sign_in", source: item.source } });
 
 /* Model and tools when the harness takes both; model only when it has no tools yet to take. */
 const attachHarness = async (ask: ControlAsk, agent: Pick<AgentSummaryV1, "agentId" | "modelCapable" | "toolsCapable">): Promise<AgentChangeV1> => {
@@ -97,27 +106,30 @@ const itemLine = (item: AgentImportItemV1, useEnvKeys: boolean): SetUpLineV1 => 
 export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { readonly useEnvKeys?: boolean } = {}): Promise<SetUpResultV1> => {
   const product = object(object(await ask("product.status", "query", {}))?.product);
   const agents = (object(product?.agentAccess)?.agents ?? []) as readonly AgentSummaryV1[];
-  const models = (object(product?.connections)?.models ?? []) as readonly unknown[];
+  const models = (object(product?.connections)?.models ?? []) as readonly { readonly provider?: unknown }[];
+  /* One source per provider: one already in Connect wins, then a harness's sign in, then a key from the environment. */
+  const signIns = ((object(product?.connections)?.harnessSignIns ?? []) as readonly HarnessSignInV1[]).filter((item) => !models.some((model) => model.provider === item.provider))
+    .map((item): SetUpLineV1 => ({ id: `sign-in:${item.source}`, kind: "model", label: `Use the sign in from ${item.harness}`, note: foundSignInLine(item), signIn: item, state: "todo", ...(item.ticked ? {} : { off: true as const }) }));
   const preview = await ask("agents.import_preview", "query", {}) as AgentImportPreviewV1;
   const harnesses = agents.filter((agent) => agent.installed && !agent.detecting && agent.supported !== false && agent.certified === true && agent.attachmentKind !== "external_mcp_client" && agent.attachmentKind !== "enclavis_chat" && !agent.needsDetach)
     .map((agent): SetUpLineV1 => ({ id: `harness:${agent.agentId}`, kind: "harness", label: agent.displayName, agentId: agent.agentId, ...(agent.attached ? { state: "skipped", said: "Already attached." } : { state: "todo" }) }));
-  const items = (preview.items ?? []).map((item) => itemLine(item, useEnvKeys));
+  const items = (preview.items ?? []).filter((item) => !(item.kind === "model" && item.status === "new" && signIns.some((line) => line.signIn!.provider === item.label))).map((item) => itemLine(item, useEnvKeys));
   const order = ["model", "harness", "server", "skill", "plugin"];
-  const lines = [...harnesses, ...items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  const lines = [...signIns, ...harnesses, ...items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off), changed: 0 };
 };
 
 /** What Set up takes when the person picks nothing by hand: every new line that is not held back. */
 export const picksOf = (found: SetUpResultV1): Set<string> => new Set(found.lines.filter((line) => line.state === "todo" && !line.off).map((line) => line.id));
 
-/** Sets up every picked line: models and tool servers, then every harness at once with its test, then skills, which need an attached harness. */
+/** Sets up every picked line: found sign ins, then models and tool servers, then every harness at once with its test, then skills, which need an attached harness. */
 export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: ReadonlySet<string> = picksOf(found), onLine: (line: SetUpLineV1) => void = () => {}): Promise<SetUpResultV1> => {
   const lines = new Map(found.lines.map((line) => [line.id, line]));
   const put = (line: SetUpLineV1) => { lines.set(line.id, line); onLine(line); };
   const settle = (line: SetUpLineV1, change: AgentChangeV1) => put({ ...line, state: change.state === "pending" ? "needs_person" : change.state, ...(change.said ? { said: change.said } : {}), ...(change.reason ? { reason: change.reason } : {}), ...(change.state === "pending" ? { need: "fix" as const } : change.need ? { need: change.need } : {}) });
   const todo = (kinds: readonly string[]) => [...lines.values()].filter((line) => line.state !== "done" && line.state !== "skipped" && picked.has(line.id) && kinds.includes(line.kind));
   const bring = async (kinds: readonly string[]) => {
-    const batch = todo(kinds);
+    const batch = todo(kinds).filter((line) => line.signIn === undefined);
     for (let at = 0; at < batch.length; at += 256) {
       const part = batch.slice(at, at + 256);
       part.forEach((line) => put({ ...line, state: "working" }));
@@ -131,6 +143,12 @@ export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: Re
       } catch (error) { part.forEach((line) => settle(line, thrown(error))); }
     }
   };
+  /* One at a time, as Use does, since each add plans against the connections the last one changed. */
+  for (const line of todo(["model"]).filter((one) => one.signIn !== undefined)) {
+    put({ ...line, state: "working" });
+    const change = await addFoundSignIn(ask, line.signIn!);
+    settle(line, change.state === "done" ? { state: "done", said: "Added." } : change);
+  }
   await bring(["model", "server"]);
   /* The models just added change what each harness can take, so the harness facts are read again here. */
   const status = todo(["harness"]).length ? object(object(await ask("product.status", "query", {}).catch(() => undefined))?.product) : undefined;

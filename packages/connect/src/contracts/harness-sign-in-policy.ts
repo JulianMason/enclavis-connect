@@ -1,4 +1,4 @@
-import type { HarnessSignInProblemV1 } from "./types.js";
+import type { HarnessSignInProblemV1, HarnessSignInV1 } from "./types.js";
 
 /**
  * Whether Connect offers to reuse a provider's plan sign in that a harness holds, keyed by the
@@ -17,3 +17,8 @@ export const borrowedSentence = (harness: string, problem?: HarnessSignInProblem
   : problem === "signed_out" ? `${harness} is no longer signed in. Sign in properly to keep using it.`
   : problem === "keychain_denied" ? `macOS did not let Connect read the sign in from ${harness}. Sign in properly instead.`
   : `This uses the sign in from ${harness}, so it stops when ${harness} signs out.`;
+
+/** One line under a found sign in: the provider's warning, that macOS may ask, else whose plan it is. */
+export const foundSignInLine = (item: HarnessSignInV1): string => item.warning !== undefined ? item.warning
+  : item.keychain ? "macOS may ask once to let Connect read it."
+  : `Your ${item.plan}${item.planLabel ? ` ${item.planLabel[0]!.toUpperCase()}${item.planLabel.slice(1)}` : ""} plan.`;

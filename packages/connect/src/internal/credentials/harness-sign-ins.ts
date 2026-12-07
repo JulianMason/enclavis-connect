@@ -113,6 +113,11 @@ export const findHarnessSignIns = (): readonly HarnessSignInV1[] => {
   return memo.list;
 };
 export const harnessSignIn = (key: string): HarnessSignInV1 | undefined => Object.hasOwn(SOURCES, key) ? found(key, SOURCES[key]!) : undefined;
+/** A sign in a harness keeps in a file that has run out. Reads the file only, never the Keychain. */
+export const harnessSignInExpired = (key: string): boolean => {
+  const token = Object.hasOwn(SOURCES, key) ? fromFiles(SOURCES[key]!) : undefined;
+  return token?.expiresAt !== undefined && token.expiresAt <= Date.now();
+};
 
 /** What Connect stores for a borrowed sign in: where to read it, not the token. */
 export const harnessReference = (key: string): string => JSON.stringify({ harnessSignIn: key });
