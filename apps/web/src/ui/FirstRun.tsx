@@ -31,7 +31,7 @@ export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentI
   return [{
     id: `setup:${line.id}`, title: line.state === "failed" ? `${line.label} did not set up` : `${line.label} needs you`, body: line.said ?? "Connect could not do this by itself.",
     level: line.state === "failed" ? "Blocked" : "Waiting",
-    ...(again ? { act: "Try again" } : { act: "Open Harnesses", to: { open: "agents" } }),
+    ...(again ? { act: "Try again" } : line.signIn ? { act: "Open Models", to: { open: "models" } } : { act: "Open Harnesses", to: { open: "agents" } }),
     ...face,
   }];
 });
