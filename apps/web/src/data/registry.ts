@@ -83,24 +83,42 @@ const doorOf = (door: ServiceRow[6]): Pick<Row, "kind" | "address" | "reaches"> 
   return kind && address ? { kind, address, ...(door?.[2] ? { reaches: door[2] } : {}) } : undefined;
 };
 
+/* A row whose address reaches another row by name is that service again under a
+   second name: Makenotion is Notion. It folds into the row it reaches, which
+   takes its address where it has none and still answers a search for its name. */
+const NAMED = new Set(SERVICES.map(([name]) => name));
+const reachesAnother = ([name, , , , , , door]: ServiceRow): boolean => door?.[2] !== undefined && door[2] !== name && NAMED.has(door[2]);
+const FOLDED = new Map<string, ServiceRow[]>();
+for (const row of SERVICES.filter(reachesAnother)) FOLDED.set(row[6]![2]!, [...(FOLDED.get(row[6]![2]!) ?? []), row]);
+
 const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row => {
   const known = KNOWN.get(name);
   const logo = known ? known.logo ?? undefined : undefined;
   const shelf = AISLES[aisle] ?? "Everything else";
-  const opens = doorOf(door);
+  const folded = FOLDED.get(name) ?? [];
+  const borrowed = folded[0]?.[6];
+  const opens = doorOf(door ?? (borrowed && [borrowed[0], borrowed[1]]));
   return {
     name, mark: mark || undefined, logo, dom, counts, known, hint, aisle: shelf,
     said: hint || plainLine(counts, opens?.kind, dom),
-    also: `${dom} ${hint} ${(known && known.also) || ""}`,
+    also: `${dom} ${hint} ${(known && known.also) || ""} ${folded.map(([other, at]) => `${other} ${at}`).join(" ")}`,
     note: shelf,
     ...(known?.preset ? {} : opens),
   };
 };
 
+/* The services most people come for stand first on their shelf and in the
+   list, in this order. */
+const COMMON = ["Gmail", "Google Calendar", "GitHub", "Slack", "Notion", "Google Drive", "Linear"];
+const commonFirst = (rows: Row[]): Row[] => [
+  ...COMMON.flatMap((name) => rows.filter((row) => row.name === name)),
+  ...rows.filter((row) => !COMMON.includes(row.name)),
+];
+
 /* The whole registry, plus the handful Connect knows by name that the registry
    files under a parent: Confluence is Atlassian to a spec and its own thing to
    a person looking for it. */
-export const REGISTRY: Row[] = SERVICES.map(placeRow);
+export const REGISTRY: Row[] = SERVICES.filter((row) => !reachesAnother(row)).map(placeRow);
 const countsFor = (kind: string): number[] => {
   const said = SPEAKS.map((s) => (kind.startsWith(s.kind) ? 1 : 0));
   return said.some(Boolean) ? said : [1, 0, 0, 0];
@@ -117,7 +135,7 @@ const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name ===
     row.note = row.aisle;
     return row;
   });
-export const EVERYTHING: Row[] = [...REGISTRY, ...OFF_LIST];
+export const EVERYTHING: Row[] = commonFirst([...REGISTRY, ...OFF_LIST]);
 
 /** The catalogue row a connection to `address` stands for: the row that
  *  opens that very address, or else the row whose domain the address lives
@@ -138,7 +156,8 @@ export const rowAt = (address: string): Row | undefined => {
    over the list actually offered, never over the registry, so the number on a
    shelf is the number of rows behind it. A shelf nobody stands on is not
    offered at all. */
-export const standsIn = (list: Row[]): Array<{ name: string; held: number }> => AISLES
+const FIRST_SHELVES = ["Email and calendar", "Developer tools", "Support and messaging", "Files and documents", "Projects and tasks"];
+export const standsIn = (list: Row[]): Array<{ name: string; held: number }> => [...FIRST_SHELVES, ...AISLES.filter((name) => !FIRST_SHELVES.includes(name))]
   .map((name) => ({ name, held: list.filter((s) => s.aisle === name).length }))
   .filter((a) => a.held);
 
