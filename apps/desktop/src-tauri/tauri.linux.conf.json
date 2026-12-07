@@ -1,7 +1,6 @@
 {
   "bundle": {
     "targets": ["appimage", "deb"],
-    "resources": { "resources/connectd-runner": "resources/connectd-runner" },
     "linux": {
       "deb": {
         "depends": ["xdg-utils"],
