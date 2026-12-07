@@ -4,7 +4,7 @@
  * A setting saved in the Connect window wins over each variable that has one. None of
  * them turns off an approval rule or the public address check. Only the headless setting
  * changes the window guard, and only for the owner's own command line with an explicit
- * confirm. Only the OTLP headers carry a secret. Documented in docs/release/install.md.
+ * confirm or a tab opened from its one time link (browser-access.ts). Only the OTLP headers carry a secret. Documented in docs/release/install.md.
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";

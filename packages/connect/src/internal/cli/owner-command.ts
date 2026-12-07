@@ -97,7 +97,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     try {
       const { origin, ticket } = await requestBrowserTicket();
       process.stdout.write(`${origin}/#ticket=${ticket}\n`);
-      console.error("This link opens Connect once, within 5 minutes. Run link again for a new one.");
+      console.error("This link opens Connect once, within 5 minutes. Run link again for a new one. Where Connect runs with no window, the tab it opens can add and attach for 15 minutes.");
     } catch (error) {
       console.error(error instanceof Error ? error.message : "Connect link failed");
       process.exitCode = 1;

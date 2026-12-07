@@ -61,6 +61,10 @@
 }
 .side-find:hover { color: var(--ink); }
 .side-find kbd { margin-left: auto; font: var(--text-meta) -apple-system, sans-serif; color: var(--ink2); padding: var(--space-2) var(--space-8); border-radius: var(--radius-sm); border: 1px solid var(--line); }
+/* A tab opened by link: how long it can still add and attach, said quietly above Search. */
+.side-access { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-inline); padding: 0 var(--space-12) var(--space-12); color: var(--ink2); }
+.side-access small { font-size: var(--text-label); line-height: 1.4; }
+.side-access code { white-space: nowrap; color: var(--ink); }
 .side-foot { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-8); padding: var(--space-12) var(--space-12) 0; border-top: 1px solid var(--line); }
 .side-lab { flex: 1; font-size: var(--text-body); }
 .side-lab small, .side-why { display: block; font-size: var(--text-label); color: var(--ink2); }

@@ -83,6 +83,8 @@ const SAID: Record<string, string> = {
   unsupported_host: `Only the Connect app can do that, not a browser. Open the Connect app on ${THIS_MAC} and do it there.`,
   approval_needs_touch_id: "Nothing changed: press it again, then confirm it is you with Touch ID or your password.",
   connect_window_required: `Answer this in the Connect app on ${THIS_MAC}. Only you can answer it there.`,
+  connect_window_required_link: "Nothing changed. This tab can only look now.",
+  connect_window_required_ask: `Nothing changed. Only you can allow this, in the Connect app on ${THIS_MAC}.`,
   control_api_on: "The API port is already on. Refresh to see it.",
   control_api_off: "The API port is off. Turn it on first.",
   control_api_unavailable: "The API port is not ready in Connect yet. Restart Connect, then try again.",

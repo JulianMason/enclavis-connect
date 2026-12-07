@@ -226,7 +226,7 @@
   color: var(--ink); font-size: var(--text-body);
 }
 .toaster [data-sonner-toast][data-styled="true"] .toast-title { font-weight: 500; color: var(--ink); }
-.toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act {
+.toaster.toaster [data-sonner-toast][data-styled="true"] [data-button].toast-act {
   height: auto; margin-left: auto; padding: var(--space-4) var(--space-12); border-radius: var(--radius-full); border: 1px solid var(--line);
   background: none; color: var(--ink); font-size: var(--text-label); font-weight: 500;
 }

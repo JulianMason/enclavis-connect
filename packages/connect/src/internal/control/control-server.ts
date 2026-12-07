@@ -28,6 +28,7 @@ import type { AgentImports } from "../agents/agent-imports.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import { peerIsConnectWindow } from "./window-peer.js";
+import { watchWindow } from "./browser-access.js";
 import { sendLoopback } from "../upstream/http-request.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
@@ -239,6 +240,7 @@ export const startControlServer = async ({
   // holder at a time: a second asker is refused while the first stays. The
   // seat goes only to the Connect app's own signed code (window-peer.ts).
   let windowSeat: Buffer | undefined;
+  watchWindow(() => windowSeat !== undefined);
   const holdsSeat = (req: IncomingMessage): boolean => {
     const asked = req.headers["x-connect-window"];
     if (windowSeat === undefined || typeof asked !== "string") return false;

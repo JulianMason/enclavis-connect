@@ -22,6 +22,9 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
   "feedback.change": { operation: "commit", path: "/governance/feedback-change", valid: (input) => keys(input, ["feedbackId"], []) && (input.feedbackId === undefined || typeof input.feedbackId === "number" && Number.isSafeInteger(input.feedbackId) && input.feedbackId > 0) },
   "agent_approvals.read": { operation: "query", path: "/governance/agent-approvals", valid: (input) => keys(input, []) },
   "agent_approvals.change": { operation: "commit", path: "/governance/agent-approvals-change", valid: (input) => keys(input, ["toolkitId", "on"]) && text(input.toolkitId, 128) && typeof input.on === "boolean" },
+  /* Setup from a browser tab: the tab reads its own right and asks; the window answers (browser-access.ts). */
+  "browser_access.read": { operation: "query", path: "/governance/browser-access", valid: (input) => keys(input, []) },
+  "browser_access.change": { operation: "commit", path: "/governance/browser-access-change", valid: (input) => input.op === "ask" ? keys(input, ["op"]) : (input.op === "approve" || input.op === "decline") && keys(input, ["op", "askId"]) && text(input.askId, 64) },
 };
 export const GOVERNANCE_ACTIONS = Object.keys(routes);
 export const governanceOperation = (actionId: string): "query" | "commit" => routes[actionId]!.operation;

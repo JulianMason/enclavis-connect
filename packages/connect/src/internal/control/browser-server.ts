@@ -23,7 +23,8 @@ import type { Toolkits } from "../../toolkits/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
-import { createSurfaceSessionAuthority, type SurfaceSessionAuthority } from "./surface-session-authority.js";
+import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessionAuthority } from "./surface-session-authority.js";
+import { browserProof, linkRedeemed, recordBrowserChange, refusedSetup, sessionEnded } from "./browser-access.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
@@ -243,6 +244,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
         receipt.redeemed_at = new Date().toISOString();
         receipt.session_issued = true;
         sessions.set(session, { expiresAt: Date.now() + sessionTtlMs, ...surface });
+        linkRedeemed(surface.surfaceSessionId);
         send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs, ...surface })); return;
       }
       // A session works only through the door it was made at, and a removed device loses its session at once.
@@ -255,8 +257,13 @@ export const startBrowserServer = async (projection: ProductProjection, database
           if (lanOrigin !== undefined && !lanAllows(raw)) { send(response, 403, JSON.stringify({ error: "connect_local_only" })); return; }
           const session = sessions.get(token!);
           if (session === undefined) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
-          const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation, identity: session.surfaceSessionId }));
-          if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; }
+          // A setup change this tab proved by its link or by Approve in the window sits in the window's seat for that one change (browser-access.ts).
+          const proof = lanOrigin === undefined ? browserProof(session.surfaceSessionId, raw) : undefined;
+          const caller: SurfaceCallerV1 = proof === undefined ? { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation, identity: session.surfaceSessionId } : { kind: "local-control", window: true };
+          const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", caller));
+          if (outcome !== undefined && proof !== undefined) recordBrowserChange(database.database, raw, proof, outcome);
+          const said = outcome === undefined || proof !== undefined || lanOrigin !== undefined ? outcome : refusedSetup(session.surfaceSessionId, raw, outcome);
+          if (said !== undefined) { send(response, said.status, said.body); return; }
         }
         send(response, 410, JSON.stringify({ error: "control_required" })); return;
       }
@@ -307,7 +314,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     return { schema: "McpAppOpenV1", artifactId: reference.artifactId, sha256: reference.sha256, declaredArtifactIds: reference.declaredArtifactIds, bridgeToken, url: `${origin}/v1/apps/${bridgeToken}` };
   };
   if (credentials !== undefined) await startLanDashboard(database.database, credentials, handle);
-  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) { sessions.delete(key); presentation.close(value.surfaceSessionId); } for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
+  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) { sessions.delete(key); presentation.close(value.surfaceSessionId); sessionEnded(value.surfaceSessionId); } for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
   expiry.unref();
   return {
     origin,
@@ -336,6 +343,6 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // The window polls, so there is nearly always a connection open. Waiting for
     // it to close by itself would keep the daemon serving after the owner asked
     // it to stop.
-    close: () => stopLanDashboard().then(() => new Promise<void>((resolve, reject) => { clearInterval(expiry); for (const value of sessions.values()) presentation.close(value.surfaceSessionId); sessions.clear(); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); })),
+    close: () => stopLanDashboard().then(() => new Promise<void>((resolve, reject) => { clearInterval(expiry); for (const value of sessions.values()) { presentation.close(value.surfaceSessionId); sessionEnded(value.surfaceSessionId); } sessions.clear(); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); })),
   };
 };
