@@ -4,6 +4,16 @@ Enclavis Connect links the AI agents and tools on your Mac to Enclavis. One loca
 
 New to the repo? Read `docs/PLAN.md` first.
 
+## The easiest install
+
+On a Mac or on Linux, paste this line in Terminal. It downloads Connect, checks it against the release checksums, installs it and opens it. On a Mac it needs no Privacy & Security step.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/scripts/install.sh | sh
+```
+
+To use a browser instead, use the download page in `docs/site/download/`. See `docs/platforms/macos.md`.
+
 ## Install
 
 Connect runs on Apple Silicon Macs with macOS 14 or later. You download it from the Enclavis website as a DMG. Enclavis signs it with its own certificate. Apple does not notarize it, so you allow it once in System Settings the first time. The npm package is not published yet.
