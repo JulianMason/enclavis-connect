@@ -16,17 +16,17 @@ type AccessV1 = {
   readonly app?: boolean;
   readonly leftMs?: number;
   readonly asked?: "waiting" | "approved" | "declined";
-  readonly asks?: readonly { readonly askId: string; readonly lines: readonly string[]; readonly expiresAt: string }[];
+  readonly asks?: readonly { readonly askId: string; readonly asker?: "tab" | "program"; readonly lines: readonly string[]; readonly expiresAt: string }[];
 };
 
 const COMMAND = "enclavis-connect link";
 const read = (transport: Transport) => transport.action<AccessV1>({ schema: "connect.control.v1", actionId: "browser_access.read", operation: "query", input: {} });
 const change = (transport: Transport, input: Record<string, string>) => transport.action<AccessV1>({ schema: "connect.control.v1", actionId: "browser_access.change", operation: "commit", input });
 const pause = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
-/** What the ask will do, in Connect's own words from the plan the tab was refused, one line each, then Decline and the one ink Approve on one equal track. */
-const asking = (lines: readonly string[], answer: (op: "approve" | "decline") => void) => (
+/** What the ask will do, in Connect's own words from the plan it names, one line each, then Decline and the one ink Approve on one equal track. Only who asks differs. */
+const asking = (who: string, lines: readonly string[], answer: (op: "approve" | "decline") => void) => (
   <>
-    {lines.length === 1 ? `A browser tab on ${THIS_MAC} asks to ${lines[0]}.` : `A browser tab on ${THIS_MAC} asks to:`}
+    {lines.length === 1 ? `${who} on ${THIS_MAC} asks to ${lines[0]}.` : `${who} on ${THIS_MAC} asks to:`}
     {lines.length === 1 ? null : lines.map((line) => <span className="toast-line" key={line}>{line}</span>)}
     <span className="ask-acts">
       <button type="button" data-button className="pill toast-act" onClick={() => answer("decline")}>Decline</button>
@@ -85,10 +85,10 @@ export function BrowserAccess({ on }: { on: boolean }) {
     // Each ask stays until this window answers it or it leaves Connect's list, which says why.
     const shown = new Map<string, number>();
     let stopped = false;
-    const answer = (askId: string, op: "approve" | "decline") => {
+    const answer = (askId: string, program: boolean, op: "approve" | "decline") => {
       shown.delete(askId);
       toast.dismiss(askId);
-      void change(transport, { op, askId }).catch(() => toast("That ask has ended. The tab can ask again."));
+      void change(transport, { op, askId }).catch(() => toast(program ? "That ask has ended. The program can ask again." : "That ask has ended. The tab can ask again."));
     };
     void (async () => {
       while (!stopped) {
@@ -102,7 +102,8 @@ export function BrowserAccess({ on }: { on: boolean }) {
         for (const ask of asks ?? []) {
           if (shown.has(ask.askId) || ask.lines.length === 0) continue;
           shown.set(ask.askId, Date.parse(ask.expiresAt));
-          toast(asking(ask.lines, (op) => answer(ask.askId, op)), { id: ask.askId, duration: Infinity });
+          const program = ask.asker === "program";
+          toast(asking(program ? "A program" : "A browser tab", ask.lines, (op) => answer(ask.askId, program, op)), { id: ask.askId, duration: Infinity });
         }
         await pause(2000);
       }

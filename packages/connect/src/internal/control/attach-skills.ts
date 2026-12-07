@@ -263,5 +263,5 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     return answer;
   };
 
-  return { plan, approve };
+  return { plan, approve, skillsFor };
 };

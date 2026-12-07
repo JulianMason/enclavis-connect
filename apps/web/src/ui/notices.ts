@@ -21,7 +21,8 @@ export function useNotices<T extends Item>(items: readonly T[], onOpen: (item: T
     const take = () => {
       void tauriInvoke()?.("connect_take_notification").then((value) => {
         const taken = value as Taken | null;
-        if (!taken) return;
+        // A setup ask's prompt is already on screen in the window, so its notice only brings the window forward.
+        if (!taken || taken.id.startsWith("ask-")) return;
         const item = latest.current.items.find((each) => each.id === taken.id);
         if (item || latest.current.items.length > 0) latest.current.onOpen(item);
         else {

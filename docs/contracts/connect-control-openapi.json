@@ -2551,6 +2551,21 @@
                   {
                     "type": "object",
                     "required": [
+                      "kind",
+                      "source"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "harness_sign_in"
+                      },
+                      "source": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
                       "kind"
                     ],
                     "properties": {
@@ -2876,6 +2891,21 @@
                     "properties": {
                       "kind": {
                         "const": "none"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "source"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "const": "harness_sign_in"
+                      },
+                      "source": {
+                        "type": "string"
                       }
                     }
                   },
@@ -4237,6 +4267,21 @@
                 "properties": {
                   "kind": {
                     "const": "none"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "source"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "harness_sign_in"
+                  },
+                  "source": {
+                    "type": "string"
                   }
                 }
               },
@@ -10563,8 +10608,17 @@
           },
           "input": {
             "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "askId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "From a program: where its set up ask stands. A settled answer is read once."
+              }
+            },
             "title": "GovernanceActionV1",
-            "description": "An empty object is a complete input.",
             "examples": [
               {}
             ]
@@ -10604,7 +10658,11 @@
                 "properties": {
                   "op": {
                     "const": "ask",
-                    "description": "From a browser tab: ask the window to allow the setup change it was just refused."
+                    "description": "From a browser tab: ask the window to allow the setup change it was just refused. From a program: ask the window to approve the whole set up plan Connect finds."
+                  },
+                  "useEnvKeys": {
+                    "type": "boolean",
+                    "description": "From a program: also use keys found in the environment."
                   }
                 }
               },

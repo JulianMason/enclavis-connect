@@ -17,4 +17,4 @@ curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/s
 "/Applications/Enclavis Connect.app/Contents/Resources/bin/enclavis-connect" setup --json
 ```
 
-Run `setup --dry-run --json` first to see what it would change. Tell the person each `needsPerson` item.
+Run `setup --dry-run --json` first to see what it would change. On a Mac with the Connect app open, `setup --json` waits: tell the person "Press Approve in Connect", and it returns when they answer. Tell the person each `needsPerson` item.
