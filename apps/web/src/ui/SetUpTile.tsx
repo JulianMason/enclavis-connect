@@ -36,17 +36,19 @@ const about = (line: SetUpLineV1): string | undefined => {
 
 const TICK = <span className="check-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.4 L10.2 16.6 L18 8" /></svg></span>;
 
-function Tile({ face, name, sub, mark, pressed, disabled, onClick }: {
+function Tile({ face, name, sub, detail, mark, pressed, disabled, onClick }: {
   face: Parameters<typeof Face>[0]["item"];
   name: string;
   sub?: string;
+  /** The whole line when the sub line is a short form of it. */
+  detail?: string;
   mark: ReactNode;
   pressed?: boolean;
   disabled?: boolean;
   onClick: () => void;
 }) {
   return (
-    <button type="button" className="tile" aria-pressed={pressed} disabled={disabled} title={sub ? `${name}. ${sub}` : name} onClick={onClick}>
+    <button type="button" className="tile" aria-pressed={pressed} disabled={disabled} title={detail ?? sub ? `${name}. ${detail ?? sub}` : name} onClick={onClick}>
       <Face item={face} />
       <span className="tile-mark">{mark}</span>
       <b>{name}</b>
@@ -64,7 +66,7 @@ export function FoundTile({ line, on, running, onFlip }: { line: SetUpLineV1; on
       : line.state === "skipped" && !kept ? null
         : <span className="check" data-state={on || kept ? "checked" : "unchecked"} aria-hidden="true">{on || kept ? TICK : null}</span>;
   const name = line.signIn ? `${line.signIn.harness} sign in` : line.label;
-  return <Tile face={faceOf(line)} name={name} sub={said ?? about(line)} mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
+  return <Tile face={faceOf(line)} name={name} sub={said ?? about(line)} detail={said === undefined ? line.detail : undefined} mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
 }
 
 /** A popular choice on an empty Mac: it opens the add flow Connect already has for it. */

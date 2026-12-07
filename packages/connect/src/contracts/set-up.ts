@@ -2,7 +2,7 @@
    The Home card and `enclavis-connect setup` both run these two functions, so they cannot drift.
    Every step goes through the same guarded control actions a person's own press uses:
    a step that needs the Connect window or Touch ID comes back as needs_person, never as done. */
-import { commandLine, hostOf, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "./agent-imports.js";
+import { commandLine, hostOf, shortCommandLine, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "./agent-imports.js";
 import type { AgentSummaryV1 } from "./agent-types.js";
 import { borrowedSentence, foundSignInLine } from "./harness-sign-in-policy.js";
 import type { HarnessSignInV1 } from "./types.js";
@@ -16,6 +16,8 @@ export interface SetUpLineV1 {
   readonly kind: "model" | "harness" | "server" | "skill" | "plugin";
   readonly label: string;
   readonly note?: string;
+  /** The whole of what a short note cuts, such as the full command a tool server runs. */
+  readonly detail?: string;
   /** Found but left out unless the person picks it. Keys from the environment start here. */
   readonly off?: true;
   /** Why this line is off until the person picks it: it runs code or gets prompts from a source only they can judge. */
@@ -106,10 +108,11 @@ const attachHarness = async (ask: ControlAsk, agent: Pick<AgentSummaryV1, "agent
 
 const itemLine = (item: AgentImportItemV1, useEnvKeys: boolean): SetUpLineV1 => {
   const note = item.askFirst ? `Key found: ${item.settingNames.join(", ")}`
-    : item.transport === "stdio" ? `Runs ${commandLine(item)}${item.note === undefined ? "" : `. ${item.note}`}`
-      : item.kind === "model" && item.heldBack !== undefined ? `At ${hostOf(item.url)}${item.models?.length ? `, ${item.models.join(", ")}` : ""}`
+    : item.transport === "stdio" ? `Runs ${shortCommandLine(item)}`
+      : item.kind === "model" && item.heldBack !== undefined ? `At ${hostOf(item.url)}`
         : item.models?.length ? item.models.join(", ") : item.agents.length ? `From ${item.agents.join(", ")}` : undefined;
-  const base = { id: item.itemId, kind: item.kind, label: item.label, ...(note === undefined ? {} : { note }) };
+  const detail = item.transport === "stdio" ? `Runs ${commandLine(item)}${item.note === undefined ? "" : `. ${item.note}`}` : undefined;
+  const base = { id: item.itemId, kind: item.kind, label: item.label, ...(note === undefined ? {} : { note }), ...(detail === undefined ? {} : { detail }) };
   if (item.status === "imported") return { ...base, state: "skipped", said: "Already in Connect." };
   if (item.status === "unsupported") return { ...base, state: "skipped", said: item.reason ?? "Connect cannot take this one." };
   return { ...base, state: "todo", ...(item.askFirst && !useEnvKeys || item.heldBack !== undefined ? { off: true as const } : {}), ...(item.heldBack === undefined ? {} : { heldBack: item.heldBack }) };
