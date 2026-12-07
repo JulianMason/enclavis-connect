@@ -86,6 +86,7 @@ A heading is a plain name of one to three words. A heading never repeats the one
 2. An action cluster lines up with the content edge above it, within 1px.
 3. A list is a grid. Column edges line up within 1px from row to row.
 4. Sibling spacing comes from `gap` on the parent. Do not put margins on children for it.
+   The one exception is `--act-gap` in an `.act-col` row (see Button widths).
 5. A negative margin is only for a child that bleeds to its container edge. Write it from the
    role it cancels: `margin: 0 calc(-1 * var(--pad-card))`.
 6. To pull a line closer to the one before it, set the gap on the line before it:
@@ -93,6 +94,56 @@ A heading is a plain name of one to three words. A heading never repeats the one
 7. 1px is for borders and optical nudges only.
 8. Combine tokens with `calc()` when a value is a sum, for example an offset that clears a
    control: `calc(var(--h-control-sm) + var(--space-4))`.
+
+## Button widths
+
+Buttons that belong together paint one width. The widest label sets it, and no label is cut.
+
+1. **Column.** Buttons stacked in one column paint the same width, and their edges line up
+   within 1px.
+2. **Action row.** Buttons side by side in one row paint the same width. The filled and outlined
+   looks stay as they are.
+3. **Page.** One kind of button keeps one width down a page or sheet.
+
+A button never sets its own width. The layout gives it one:
+
+- `.act-row` holds the buttons of one action row. It is a grid of equal columns, only as wide
+  as its content, so every column takes the widest button. Buttons stretch to their column.
+  `.note-acts`, `.set-up-acts` and `.note-fix` follow the same rule. A row of four or more
+  buttons runs in lines of three, so a sheet never overflows.
+- `.act-col` lines up the buttons of many rows. Put it on the list, and on each container
+  between that list and its rows. It makes one grid with the tracks `mark`, `lead`, `ctl` and
+  `act`, and each nested `.act-col` takes those tracks as a subgrid. A row with an `.act-row`
+  child becomes a subgrid row too. Its children read in this order: an optional mark (an icon
+  or a bullet), the lead text, an optional control (an input or a state), the `.act-row`, and
+  then anything that runs on its own line under the row. A control needs a mark before it.
+  The `act` track is as wide as the widest `.act-row`, so a button in any row of the column
+  has the width of the widest one. A row with one button puts it at the end of the track.
+  A form line under the row (`.changed`) that ends in an `.act-row` joins the tracks too: its
+  fields fill `lead` and `ctl`, and with two fields the first takes a line of its own.
+- A page list of rows that open something (`.rows` with `li.go`) joins an `.act-col` the same
+  way. The row face spans every track, a `.state` sits in `ctl` and the `.get` deed sits in
+  `act`.
+- `--act-gap` sets the space between the tracks of an `.act-col` row. It is `--gap-stack` by
+  default. A tight line, such as a copy field, sets it to `--space-8`. This is the one exception
+  to rule 4: an `.act-col` has no column gap, so an empty track adds no space, and each item
+  before the `.act-row` carries `--act-gap` as its end margin.
+
+A new screen uses these classes and adds no width of its own:
+
+```tsx
+<div className="act-row">
+  <button type="button" className="cta">Approve</button>
+  <button type="button" className="pill">Deny</button>
+</div>
+
+<ul className="list act-col">
+  <li>{icon}<span>Lead text</span><span className="act-row"><button className="btn">Open</button></span></li>
+</ul>
+```
+
+Icon only round buttons, inline text links, menus and toasts with one action are outside these
+rules.
 
 ## Exceptions
 
@@ -118,6 +169,10 @@ and every `.tsx` file in `apps/web/src`.
 - It fails on a raw `height` or `min-height` when the rule styles a button, input, select,
   textarea or tab, or one of the button classes (`.btn`, `.pill`, `.chip`, `.cta`, `.add`, `.get`,
   `.dot`, `.step`, `.tab`, `.sel`, `.seg`).
+- It fails on a raw length in `width`, `min-width`, `inline-size` or `min-inline-size` when the
+  rule styles a button or one of the button classes (`.btn`, `.pill`, `.chip`, `.cta`, `.add`,
+  `.get`, `.a-more`, `.see-all`, `.field-act`, `.danger`). Line the buttons up with `.act-row` or
+  `.act-col` instead.
 - In TSX it fails on an inline `style` that sets padding, margin or gap with a number.
 - Each failure prints `file:line` and the declaration.
 - It runs a self test with known bad and known good input, one bad case per rule, before every
