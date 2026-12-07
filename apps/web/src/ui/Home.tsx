@@ -15,7 +15,7 @@ import { FirstRun, setUpWants } from "./FirstRun";
 import { CopyName } from "./Note";
 import type { Option } from "../flows/types";
 import { findNow, setUpNow, useSetUp } from "../product-control/setup-run";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** The four sets you own, in the order the sidebar lists them. */
 const CIRCLES: readonly { key: SectionKey; label: string }[] = [
@@ -28,9 +28,11 @@ const CIRCLES: readonly { key: SectionKey; label: string }[] = [
 /* Home is the same shape on the first launch and the thousandth: the four sets,
    what wants you, and what ran last. A broken Connect says so in one line. */
 const SAMPLE = "Say hello and name the model you run on.";
+/* Set when the person skips or finishes the first run, so it does not take the window again. */
+const LEFT = "connect.setup.left";
 
 export function Home({
-  world, stage, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace, recent, unused, onPlace, onRefresh,
+  world, stage, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace, recent, unused, onPlace, onRefresh, onHarness,
 }: {
   world: World;
   stage: Stage;
@@ -49,6 +51,8 @@ export function Home({
   /** Production only: opens the sign in for one plan. Its presence turns on the first run card. */
   onPlace?: (option: Option) => void;
   onRefresh?: () => unknown;
+  /** Opens one harness's page. */
+  onHarness?: (name: string) => void;
 }) {
   const saved = useWorkspaces(onWorkspace !== undefined)?.workspaces ?? [];
   const holds = useHolds();
@@ -62,8 +66,17 @@ export function Home({
   /* Until a harness is attached, Home is the one press set up and what it left for you. */
   useEffect(() => { if (onPlace && !harness && !down && setUp.phase === "idle") void findNow(); }, [onPlace, harness, down, setUp.phase]);
   const fresh = onPlace !== undefined && !down && (setUp.phase === "running" || !harness && (!hasModel || setUp.lines.some((line) => line.state === "todo")));
-  const wants = [...(onPlace ? setUpWants(setUp, hasModel, (agentId) => agents.some((thing) => thing.agentControl?.agentId === agentId && thing.agentControl.attached)) : []), ...theirs.filter((want) => !fresh || (want.id !== "first-model" && want.id !== "first-harness"))];
+  const fixes = onPlace ? setUpWants(setUp, hasModel, (agentId) => agents.some((thing) => thing.agentControl?.agentId === agentId && thing.agentControl.attached)) : [];
+  const wants = [...fixes, ...theirs.filter((want) => !fresh || (want.id !== "first-model" && want.id !== "first-harness"))];
   const attend = (item: Attend) => { if (item.id.startsWith("setup:") && !item.to) void setUpNow(onRefresh, item.id.slice("setup:".length)); else onAttend(item); };
+  /* Until it is skipped or done, the first run is the whole window. A run in progress holds it,
+     so its ticks settle in place before Home comes back. */
+  const [left, setLeft] = useState(() => { try { return localStorage.getItem(LEFT) === "1"; } catch { return false; } });
+  const [held, setHeld] = useState(false);
+  const leave = () => { setHeld(false); setLeft(true); try { localStorage.setItem(LEFT, "1"); } catch { /* it opens again next launch */ } };
+  const back = () => { setLeft(false); try { localStorage.removeItem(LEFT); } catch { /* nothing kept */ } void findNow(); };
+  const clean = held && setUp.phase === "settled" && !setUp.error && !setUp.lines.some((line) => line.state === "failed" || line.state === "needs_person");
+  useEffect(() => { if (!clean) return; const done = setTimeout(leave, 1200); return () => clearTimeout(done); }, [clean]);
   const hurt = stage.health === "Needs attention";
   const say = stage.health === "Recovering"
     ? "Connect stopped unexpectedly. Nothing was lost."
@@ -79,13 +92,25 @@ export function Home({
   /* A model and an attached harness are all a first prompt needs. */
   const first = hasModel && harness && unused && !down && !fresh;
   const flagged = (key: SectionKey) => wants.some((want) => want.to?.open === key);
+  const welcome = onPlace !== undefined && !down && !left && (fresh || held);
+  /* The page that held the focus is gone when Home comes back, so the heading takes it. */
+  const top = useRef<HTMLHeadingElement>(null);
+  const was = useRef(welcome);
+  useEffect(() => { if (was.current && !welcome && document.activeElement === document.body) top.current?.focus(); was.current = welcome; }, [welcome]);
+  if (welcome) {
+    return <FirstRun hasModel={hasModel} still={still} fixes={fixes} onPlace={onPlace} onKey={() => onList("add-provider")} onHarness={onHarness ?? (() => onList("agents"))}
+      onFix={attend} onSetUp={() => { setHeld(true); void setUpNow(onRefresh); }} onLeave={leave} />;
+  }
   return (
     <div className="panel home-page" key="home">
-      <div className="body-top"><h3 tabIndex={-1}>Home</h3></div>
+      <div className="body-top"><h3 ref={top} tabIndex={-1}>Home</h3></div>
       {say ? <p className="banner">{ICONS.warn}<span>{say}</span></p> : null}
-      {fresh && onPlace ? (
-        <FirstRun hasModel={hasModel} onPlace={onPlace} onKey={() => onList("add-provider")} onFind={() => onList("agents")} onRefresh={onRefresh} />
-      ) : <section className="circles" aria-label="Summary">
+      {fresh ? (
+        <p className="banner quiet">{ICONS.enclavis}<span>Finish setting up Connect.</span>
+          <button type="button" className="btn sm" onClick={back}>Set up</button>
+        </p>
+      ) : null}
+      <section className="circles" aria-label="Summary">
         {CIRCLES.map(({ key, label }) => {
           /* Only real logos stand in the circle, each once; with none, the section's one icon does. */
           const marks = homeMarks(world, key).filter((thing, at, all) => (thing.logo ?? thing.mark) !== undefined && all.findIndex((other) => (other.logo ?? other.mark) === (thing.logo ?? thing.mark)) === at).slice(0, 3);
@@ -112,7 +137,7 @@ export function Home({
             </div>
           );
         })}
-      </section>}
+      </section>
       {down ? (
         <div className="acts"><button type="button" className="btn main" onClick={onStart}>{ICONS.power}<span>Start Connect</span></button></div>
       ) : null}
