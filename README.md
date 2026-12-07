@@ -10,7 +10,10 @@ Connect runs on Apple Silicon Macs with macOS 14 or later. You download it from 
 
 1. Download the DMG. Check its SHA-256 with `shasum -a 256` against the checksum on the download page.
 2. Open the DMG and drag Enclavis Connect to Applications.
-3. Open it from Applications. When macOS stops it, open System Settings, then Privacy & Security, and click **Open Anyway**.
+3. Double-click it in Applications. When your Mac warns you, click **Done**.
+4. Choose Apple menu > **System Settings**, then click **Privacy & Security**.
+5. Scroll down to **Security**, click **Open Anyway**, enter your login password and click **OK**.
+6. When the warning comes back, click **Open**.
 
 See `docs/release/install.md` for the full steps.
 
