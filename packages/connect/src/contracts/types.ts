@@ -259,8 +259,10 @@ export interface HarnessSignInV1 {
   readonly planLabel?: string;
   readonly profile: OAuthSubscriptionProfile;
   readonly endpoint: string;
-  /** False when the provider's terms forbid a third party using this sign in: offer it, not ticked. */
+  /** False when the provider policy offers it only after its warning. */
   readonly ticked: boolean;
+  /** The provider policy's warning sentence, when it has one. */
+  readonly warning?: string;
   /** Kept in the macOS Keychain, so macOS may ask once when Connect first reads it. */
   readonly keychain: boolean;
 }

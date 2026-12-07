@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 
+import { HARNESS_SIGN_IN_POLICY } from "../../contracts/harness-sign-in-policy.js";
 import { OAUTH_SUBSCRIPTIONS } from "../../contracts/oauth-subscriptions.js";
 import type { ConnectionSnapshotV1, HarnessSignInProblemV1, HarnessSignInV1 } from "../../contracts/types.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
@@ -22,8 +23,6 @@ type Json = Record<string, unknown>;
 interface Source {
   readonly harness: string;
   readonly plan: keyof typeof OAUTH_SUBSCRIPTIONS;
-  /** Offered ticked, unless the provider's terms plainly forbid a third party using this sign in. */
-  readonly ticked: boolean;
   readonly files: () => readonly string[];
   readonly token: (json: Json) => Token | undefined;
   /** The Keychain item the harness keeps instead of a file, and the token-free file that says it is signed in. */
@@ -44,7 +43,7 @@ const piToken = (entry: unknown): Token | undefined => {
 /* Where each harness keeps its sign in, as its own source or docs say (read 2026-12-07). */
 const SOURCES: Readonly<Record<string, Source>> = {
   codex: {
-    harness: "Codex", plan: "codex_subscription", ticked: true,
+    harness: "Codex", plan: "codex_subscription",
     files: () => [join(home("CODEX_HOME", ".codex"), "auth.json")],
     token: (json) => {
       const tokens = object(json.tokens);
@@ -55,7 +54,7 @@ const SOURCES: Readonly<Record<string, Source>> = {
     },
   },
   claude: {
-    harness: "Claude Code", plan: "claude_subscription", ticked: false,
+    harness: "Claude Code", plan: "claude_subscription",
     files: () => [join(home("CLAUDE_CONFIG_DIR", ".claude"), ".credentials.json")],
     token: (json) => {
       const oauth = object(json.claudeAiOauth);
@@ -71,10 +70,10 @@ const SOURCES: Readonly<Record<string, Source>> = {
       };
     },
   },
-  pi_codex: { harness: "Pi", plan: "codex_subscription", ticked: true, files: () => [join(home("PI_CODING_AGENT_DIR", ".pi", "agent"), "auth.json")], token: (json) => piToken(json["openai-codex"]) },
-  pi_claude: { harness: "Pi", plan: "claude_subscription", ticked: false, files: () => [join(home("PI_CODING_AGENT_DIR", ".pi", "agent"), "auth.json")], token: (json) => piToken(json.anthropic) },
+  pi_codex: { harness: "Pi", plan: "codex_subscription", files: () => [join(home("PI_CODING_AGENT_DIR", ".pi", "agent"), "auth.json")], token: (json) => piToken(json["openai-codex"]) },
+  pi_claude: { harness: "Pi", plan: "claude_subscription", files: () => [join(home("PI_CODING_AGENT_DIR", ".pi", "agent"), "auth.json")], token: (json) => piToken(json.anthropic) },
   kimi: {
-    harness: "Kimi CLI", plan: "kimi_code", ticked: true,
+    harness: "Kimi CLI", plan: "kimi_code",
     files: () => [join(home("KIMI_SHARE_DIR", ".kimi"), "credentials", "kimi-code.json"), join(home("KIMI_CODE_HOME", ".kimi-code"), "credentials", "kimi-code.json")],
     token: (json) => {
       const accessToken = text(json.access_token);
@@ -89,12 +88,21 @@ const fromFiles = (source: Source): Token | undefined => source.files().map(read
 /* A Keychain item is read only on a Mac desktop, where the person is there to answer macOS. */
 const keychainOf = (source: Source) => process.platform === "darwin" && !connectEnvironment.noMacDesktop() ? source.keychain?.() : undefined;
 
+const policyOf = (source: Source) => HARNESS_SIGN_IN_POLICY[OAUTH_SUBSCRIPTIONS[source.plan].provider];
+/** Why Connect does not offer a harness's sign in, when the provider policy says not to. */
+export const harnessSignInRefused = (key: string): string | undefined => {
+  const policy = Object.hasOwn(SOURCES, key) ? policyOf(SOURCES[key]!) : undefined;
+  return policy?.offered ? undefined : policy?.warning ?? "Connect does not offer that sign in.";
+};
+
 const found = (key: string, source: Source): HarnessSignInV1 | undefined => {
   const plan = OAUTH_SUBSCRIPTIONS[source.plan];
+  const policy = policyOf(source);
+  if (!policy?.offered) return undefined;
   const token = fromFiles(source);
   const keychain = token === undefined ? keychainOf(source) : undefined;
   if (token === undefined && (keychain === undefined || object(readJson(keychain.signedIn)?.oauthAccount) === undefined)) return undefined;
-  return { source: key, harness: source.harness, provider: plan.provider, plan: plan.product, profile: plan.profile, endpoint: plan.modelEndpoint, ticked: source.ticked, keychain: token === undefined, ...(token?.planLabel === undefined ? {} : { planLabel: token.planLabel }) };
+  return { source: key, harness: source.harness, provider: plan.provider, plan: plan.product, profile: plan.profile, endpoint: plan.modelEndpoint, ticked: policy.ticked, ...(policy.warning === undefined ? {} : { warning: policy.warning }), keychain: token === undefined, ...(token?.planLabel === undefined ? {} : { planLabel: token.planLabel }) };
 };
 
 // ponytail: a 10 second memo, since the status poll asks often and ~/.claude.json can be large.

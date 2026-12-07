@@ -1,6 +1,8 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { borrowedSentence } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
+
 import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
 import { packageCommand, packageMend } from "../product-control/package-truth";
 import { agentAttached, detachNeed, onThisMac, ownedByConnect } from "../data/agent-state";
@@ -17,7 +19,7 @@ import { dropLinkFlow } from "../flows/link-group";
 import { enableNamedFlow } from "../flows/enable-skill";
 import { disableSkillFlow, skillDeed, uninstallSkillFlow } from "../flows/skill-manage";
 import type { Flow } from "../flows/types";
-import type { AccessControl, AgentMood, Borrowed, Key, Rule, SectionKey, SkillMood, Spot, Thing, Turn, World } from "../data/types";
+import type { AccessControl, AgentMood, Key, Rule, SectionKey, SkillMood, Spot, Thing, Turn, World } from "../data/types";
 import { hurtOf, techOf } from "../data/faults";
 import { toneOf, titleOf, whyOf, wordOf } from "../data/links";
 import type { Scope } from "../data/links";
@@ -178,13 +180,6 @@ const Rotation = ({ thing, onTurn }: { thing: Thing; onTurn: (turn: Turn) => voi
     </div>
   );
 };
-
-/* A model on a sign in borrowed from a harness: one line on what that means, or on why it stopped. */
-const borrowedNote = ({ harness, problem }: Borrowed): string =>
-  problem === "expired" ? `The sign in from ${harness} ran out. Sign in properly to keep using it.`
-  : problem === "signed_out" ? `${harness} is no longer signed in. Sign in properly to keep using it.`
-  : problem === "keychain_denied" ? `macOS did not let Connect read the sign in from ${harness}. Sign in properly instead.`
-  : `This uses the sign in from ${harness}, so it stops when ${harness} signs out.`;
 
 /* One thing, opened: what it is, every field it carries, its history over a
    window you pick, and the way to be rid of it. Three of the fields are doors
@@ -364,7 +359,7 @@ export function ThingPanel({
         <h1 className="thing-head"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h1>
         {state}
         <span className="grow" />
-        <span className="head-acts">{first}{out}{drop}</span>
+        <span className={`head-acts${section.key === "models" ? " even" : ""}`}>{first}{out}{drop}</span>
       </>, head) : null) : (
         <div className="body-top">
           <h3 className="thing"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h3>
@@ -382,7 +377,7 @@ export function ThingPanel({
       {section.key === "connections" && (thing.fix ?? whyOf(thing)) ? (
         <p className="thing-why">{thing.fix ?? whyOf(thing)}</p>
       ) : null}
-      {section.key === "models" && thing.control?.borrowed ? <p className="thing-why">{borrowedNote(thing.control.borrowed)}</p> : null}
+      {section.key === "models" && thing.control?.borrowed ? <p className="thing-why">{borrowedSentence(thing.control.borrowed.harness, thing.control.borrowed.problem)}</p> : null}
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>
       ) : null}

@@ -16,7 +16,7 @@ import { fetchesUnpinned, isStdioEnvironment, parseStdioSource, pinStdio, stdioS
 import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
 import { checkedConnectionRules, connectionRulesView } from "../internal/upstream/model-connection-rules.js";
 import type { FoundSignIn } from "../internal/credentials/oauth-discovery.js";
-import { harnessReference, harnessSignIn } from "../internal/credentials/harness-sign-ins.js";
+import { harnessReference, harnessSignIn, harnessSignInRefused } from "../internal/credentials/harness-sign-ins.js";
 
 /** Where a secret goes: the macOS keychain, or the sealed file Connect keeps when it has no Mac window. */
 const secretStore = (): string => connectEnvironment.noMacDesktop() ? "the sealed credential file in Connect's data folder" : "the macOS credential store";
@@ -221,6 +221,8 @@ export const buildConnectionPlan = async ({ database, protocolRegistry, state, c
   // Owner preparation resolves a detected sign in first, so one reaching here was never resolved.
   if (command.credential.kind === "detect") return { reason: "invalid_command" };
   if (command.kind === "add_model" && command.credential.kind === "harness_sign_in") {
+    const refused = harnessSignInRefused(command.credential.source);
+    if (refused !== undefined) return { reason: "invalid_command", cause: refused };
     const found = harnessSignIn(command.credential.source);
     const plan = Object.values(OAUTH_SUBSCRIPTIONS).find((candidate) => candidate.modelEndpoint === found?.endpoint);
     if (found === undefined || plan === undefined) return { reason: "invalid_command", cause: "No harness on this Mac holds that sign in now.", fix: "Sign in properly instead." };

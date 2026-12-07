@@ -11,6 +11,8 @@ import { listToolConnections } from "../internal/persistence/tool-connection-sto
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import type { ConnectionRecheckV1 } from "../contracts/types.js";
 import { checkKeychain } from "../internal/credentials/keychain-state.js";
+import { borrowedSentence } from "../contracts/harness-sign-in-policy.js";
+import type { BorrowingCredentialStore } from "../internal/credentials/harness-sign-ins.js";
 
 type ModelCheckParts = { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly oauth?: OAuthOperations; readonly probe: UpstreamProbe; readonly now: () => Date };
 
@@ -63,9 +65,17 @@ export const recheckConnection = (parts: ModelCheckParts & ToolCheckParts, conne
   }
   projectionChanged(parts.database);
   const lastChecked = connectionChecks(parts.database).get(connectionId)?.at;
-  const notChecked = outcome === "not_checked" ? await whyNotChecked((model ?? tool)!.label, on) : {};
+  const notChecked = outcome === "not_checked" ? await borrowedNotChecked(parts.credentials, model, on) ?? await whyNotChecked((model ?? tool)!.label, on) : {};
   return { schema: "ConnectionRecheckV1", connectionId, outcome, ...(lastChecked === undefined ? {} : { lastChecked }), ...notChecked };
 });
+
+/* A borrowed sign in is not in the keychain, so it says what the panel says, never a keychain line. */
+const borrowedNotChecked = async (credentials: CredentialStore, model: ModelConnectionRow | undefined, on: boolean): Promise<Pick<ConnectionRecheckV1, "reason" | "cause"> | undefined> => {
+  if (!on || model?.credentialLocator === undefined || !("borrowed" in credentials)) return undefined;
+  const borrowed = await (credentials as BorrowingCredentialStore).borrowed({ kind: "oauth_grant", account: model.credentialLocator }).catch(() => undefined);
+  if (borrowed === undefined) return undefined;
+  return { reason: "credential_unreadable", cause: borrowed.problem === undefined ? `Connect could not read the sign in from ${borrowed.harness} just now. Check again.` : borrowedSentence(borrowed.harness, borrowed.problem) };
+};
 
 const whyNotChecked = async (label: string, on: boolean): Promise<Pick<ConnectionRecheckV1, "reason" | "cause" | "fix">> => {
   if (!on) return { reason: "connection_off", cause: `${label} is off or not set up yet, so Connect did not ask it.`, fix: `Turn ${label} on in Connections. Then check again.` };

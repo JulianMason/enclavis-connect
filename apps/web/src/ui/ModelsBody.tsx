@@ -16,7 +16,7 @@ import { ConnectedShelf } from "./LinkList";
 import { ModelList, type ModelSwitch } from "./ModelList";
 
 /* One line under a found sign in: what macOS or the provider will say, else whose plan it is. */
-const foundLine = (item: FoundSignIn): string => !item.ticked ? `${item.plan === "Claude" ? "Anthropic's" : "The provider's"} terms do not allow apps like Connect to use it.`
+const foundLine = (item: FoundSignIn): string => item.warning !== undefined ? item.warning
   : item.keychain ? "macOS may ask once to let Connect read it."
   : `Your ${item.plan}${item.planLabel ? ` ${item.planLabel[0]!.toUpperCase()}${item.planLabel.slice(1)}` : ""} plan.`;
 
@@ -35,7 +35,7 @@ const FoundShelf = () => {
   return (
     <section className="shelf">
       <div className="shelf-top"><h4>Found on {THIS_MAC}</h4></div>
-      <ul className="rows links">
+      <ul className="rows links found">
         {list.map((item) => (
           <li key={item.source}>
             <div className="row-face">
