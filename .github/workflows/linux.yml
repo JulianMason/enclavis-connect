@@ -289,7 +289,8 @@ jobs:
                       if node.get_name() == name and node.get_action_iface() is not None and node.get_action_iface().get_n_actions() > 0: return node
                   except Exception: pass
 
-          # The Settings page first, then its API port switch, each pressed as a screen reader presses it.
+          # A new machine opens on the welcome page, so skip it. Then the Settings page, then its API
+          # port switch, each pressed as a screen reader presses it.
           until = time.time() + 60
           while time.time() < until:
               found = control("API port")
@@ -298,7 +299,9 @@ jobs:
                   print("API port:", found.get_role_name(), [action.get_action_name(index) for index in range(action.get_n_actions())])
                   sys.exit(0 if action.do_action(0) else 1)
               settings = control("Settings")
+              skip = control("Skip for now")
               if settings is not None: settings.get_action_iface().do_action(0)
+              elif skip is not None: skip.get_action_iface().do_action(0)
               time.sleep(2)
           with open(sys.argv[1], "w") as out:
               for node, depth in walk(Atspi.get_desktop(0)):
