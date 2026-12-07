@@ -39,8 +39,8 @@ function HarnessPort() {
   const line = refused ?? (port.next !== undefined && port.next !== port.now ? `Restart Connect to use port ${port.next}. Then repair each harness.` : port.now === undefined ? "Connect picks a free port when it starts." : `Harnesses reach Connect at port ${port.now}.`);
   return (
     <div className="set" data-find="set-port">{ICONS.agents}<span id="set-port">Harness port<small>{line}</small></span>
-      <span className="act-row"><input className="sched-num" type="number" min={1024} max={65535} aria-labelledby="set-port" value={typed} onChange={(event) => setTyped(event.target.value)} />
-        <button type="button" className="btn" disabled={!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535 || wanted === (port.next ?? port.now)} onClick={() => void save()}>Save</button></span>
+      <input className="sched-num" type="number" min={1024} max={65535} aria-labelledby="set-port" value={typed} onChange={(event) => setTyped(event.target.value)} />
+      <span className="act-row"><button type="button" className="btn" disabled={!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535 || wanted === (port.next ?? port.now)} onClick={() => void save()}>Save</button></span>
     </div>
   );
 }

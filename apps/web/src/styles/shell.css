@@ -95,9 +95,9 @@
 }
 .page-body > .panel > .body-top:not(:has(> :not(h3))) { margin-bottom: 0; }
 .page-body > .panel section + section, .page-body > .panel > section + .banner, .page-body > .panel > .banner + section { margin-top: var(--space-24); }
-.page-body > .panel h2 { font-size: var(--text-body); font-weight: 600; color: var(--ink2); margin: 0 0 var(--space-8) var(--space-2); display: flex; align-items: center; gap: var(--space-8); min-height: 30px; }
+.page-body > .panel h2 { font-size: var(--text-body); font-weight: 600; color: var(--ink2); margin: 0 0 var(--space-8); display: flex; align-items: center; gap: var(--space-8); min-height: 30px; }
 .page-body > .panel h2 .grow { flex: 1; }
-.page-body > .panel > .line { font-size: var(--text-label); color: var(--ink2); margin: 0 0 var(--space-8) var(--space-2); }
+.page-body > .panel > .line { font-size: var(--text-label); color: var(--ink2); margin: 0 0 var(--space-8); }
 
 /* ---------------- the control shapes ----------------
    Filled: the one main action. Outlined: every other action. Red outline:
@@ -156,12 +156,12 @@
 .page-body .seg button[aria-checked="true"] { background: var(--glass-on); border-color: var(--ink); color: var(--ink); }
 .page-body > .panel.trust > .tabs { flex-wrap: wrap; gap: var(--gap-inline); margin: 0 0 var(--space-24); }
 .page-body > .panel.trust > .banner { margin: 0 0 var(--space-24); }
-.page-body > .panel.trust .preset-says { margin: var(--space-8) 0 0 var(--space-2); font-size: var(--text-label); color: var(--ink2); }
-.page-body > .panel section > .line { font-size: var(--text-label); color: var(--ink2); margin: 0 0 var(--space-8) var(--space-2); max-width: 64ch; }
+.page-body > .panel.trust .preset-says { margin: var(--space-8) 0 0; font-size: var(--text-label); color: var(--ink2); }
+.page-body > .panel section > .line { font-size: var(--text-label); color: var(--ink2); margin: 0 0 var(--space-8); max-width: 64ch; }
 .page-body > .panel section > .line + .list { margin-top: var(--space-2); }
 .page-body > .panel section > .made { display: flex; flex-direction: column; gap: var(--gap-stack); padding: var(--pad-card); margin: 0 0 var(--space-12); border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--glass); }
 .page-body > .panel section > .made > .field { margin-bottom: 0; }
-.page-body > .panel.trust > .trust-foot { margin: var(--space-24) 0 0 var(--space-2); }
+.page-body > .panel.trust > .trust-foot { margin: var(--space-24) 0 0; }
 
 .banner {
   display: flex; align-items: center; gap: var(--space-12); margin: 0 0 var(--space-16); padding: var(--space-12) var(--space-16); border-radius: var(--radius-md); font-size: var(--text-body);
@@ -173,8 +173,14 @@
 .banner.quiet > .icon { color: var(--ink2); }
 
 /* ---------------- Home ---------------- */
-.home-page .circles { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-16); justify-items: center; padding: var(--space-4) 0 var(--space-4); }
+/* Four equal seats, each as wide as the widest button under a circle, so every button paints
+   that one width; the row of seats stands centred in the page. */
+.home-page .circles {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--space-16);
+  inline-size: fit-content; max-inline-size: 100%; margin-inline: auto; padding: var(--space-4) 0 var(--space-4);
+}
 .circle-seat { display: grid; justify-items: center; gap: var(--space-12); }
+.circle-seat > .btn { justify-self: stretch; }
 .circle {
   position: relative; display: grid; place-items: center; align-content: center; gap: var(--space-2); width: 118px; height: 118px; border-radius: 50%;
   background: var(--glass); border: 1px solid var(--line); color: var(--ink);

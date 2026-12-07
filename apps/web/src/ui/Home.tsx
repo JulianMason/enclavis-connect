@@ -102,12 +102,12 @@ export function Home({
       onFix={attend} onSetUp={() => { setHeld(true); void setUpNow(onRefresh); }} onLeave={leave} />;
   }
   return (
-    <div className="panel home-page" key="home">
+    <div className="panel home-page act-col" key="home">
       <div className="body-top"><h3 ref={top} tabIndex={-1}>Home</h3></div>
       {say ? <p className="banner">{ICONS.warn}<span>{say}</span></p> : null}
       {fresh ? (
         <p className="banner quiet">{ICONS.enclavis}<span>Finish setting up Connect.</span>
-          <button type="button" className="btn sm" onClick={back}>Set up</button>
+          <span className="act-row"><button type="button" className="btn sm" onClick={back}>Set up</button></span>
         </p>
       ) : null}
       <section className="circles" aria-label="Summary">
@@ -145,24 +145,24 @@ export function Home({
         <section>
           <h2>Send your first prompt</h2>
           <p className="banner quiet"><span>Start a new {harness.name} session, then send: {SAMPLE}</span>
-            <CopyName name={SAMPLE} label="Copy" className="btn sm" />
+            <span className="act-row"><CopyName name={SAMPLE} label="Copy" className="btn sm" /></span>
           </p>
         </section>
       ) : null}
       {wants.length ? (
-        <section>
+        <section className="act-col">
           <h2>Needs you</h2>
           <Attention list={wants} onGo={attend} onAll={() => onList("attention")} still={still} />
         </section>
       ) : null}
       {advise && nudge ? (
         <p className="banner quiet"><span>{nudge.say}</span>
-          <button type="button" className="btn sm" onClick={() => onAct(nudge.to as SectionKey)}>{nudge.act}</button>
+          <span className="act-row"><button type="button" className="btn sm" onClick={() => onAct(nudge.to as SectionKey)}>{nudge.act}</button></span>
         </p>
       ) : null}
       {stage.update ? (
         <p className="banner quiet">{ICONS.fresh}<span>{stage.update}</span>
-          <button type="button" className="btn sm" onClick={onUpdate}>Read what changed</button>
+          <span className="act-row"><button type="button" className="btn sm" onClick={onUpdate}>Read what changed</button></span>
         </p>
       ) : null}
       {!down && ready && !fresh ? (

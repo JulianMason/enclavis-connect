@@ -137,6 +137,8 @@
   display: grid; grid-template-columns: [mark] auto [lead] minmax(0, 1fr) [ctl] auto [act] max-content;
   column-gap: 0; align-content: start;
 }
+/* A column whose rows end in a switch has one more track past the actions for it. */
+.act-col:has(.row-end > .switch):not(.act-col .act-col) { grid-template-columns: [mark] auto [lead] minmax(0, 1fr) [ctl] auto [act] max-content [end] auto; }
 .act-col > * { grid-column: 1 / -1; }
 .act-col .act-col { grid-template-columns: subgrid; }
 /* Grid items do not collapse margins. Two shelves each carry the gap between
@@ -149,6 +151,8 @@
 :where(.act-col > *) > :first-child + :not(:has(+ .act-row)):has(~ .act-row) { grid-column: lead; }
 :where(.act-col > *) > :first-child + * ~ :has(~ .act-row) { grid-column: ctl; }
 :where(.act-col > *) > .act-row ~ * { grid-column: 1 / -1; }
+/* A field before a row's actions ends where every field in the column ends, at the action track. */
+:where(.act-col > *) > input:has(~ .act-row) { justify-self: end; }
 /* Every action cell in a column has as many equal slots as the fullest row,
    filled from the end, so a lone button lines up under the last of a pair. */
 .act-col:has(:is(.act-col > *) > .act-row > :nth-child(2)) { --act-slots: 2; }
@@ -173,10 +177,17 @@
 :is(.act-col > * > .act-row, .act-col > * > .changed > .act-row:last-child:not(:has(> :nth-child(3)))) > :nth-last-child(3) { grid-column: -4; }
 /* A page list of rows that open something joins an .act-col too: the row face
    spans every track, the state sits in the ctl track and the deed in the act
-   track over it, so deeds line up across every list in the column. */
+   track over it, so deeds line up across every list in the column. A switch
+   at the end of a row sits in the end track past the deeds. */
 .page-body .rows.act-col.act-col { display: grid; grid-template-columns: subgrid; column-gap: 0; }
 .page-body .rows.act-col > li.go:has(> button.row-face) { grid-template-columns: subgrid; }
 .page-body .rows.act-col > li.go:not(:has(> .row-end > .state)) > button.row-face > :last-child:not(:only-child) { grid-column: lead / act; }
-.page-body .rows.act-col > li.go > .row-end { grid-column: ctl / -1; display: grid; grid-template-columns: subgrid; align-items: center; block-size: auto; }
-.page-body .rows.act-col > li.go > .row-end > .state { grid-column: ctl; }
-.page-body .rows.act-col > li.go > .row-end > .get { grid-column: act; justify-self: stretch; justify-content: center; inline-size: auto; }
+.page-body .rows.act-col > li:is(.go, .kin) > .row-end { grid-column: ctl / -1; display: grid; grid-template-columns: subgrid; align-items: center; block-size: auto; }
+.page-body .rows.act-col > li:is(.go, .kin) > .row-end > .switch { grid-column: end; }
+.page-body .rows.act-col > li:is(.go, .kin) > .row-end > .state { grid-column: ctl; }
+.page-body .rows.act-col > li:is(.go, .kin) > .row-end > .get { grid-column: act; justify-self: stretch; justify-content: center; inline-size: auto; }
+/* A package card that lists several skills is a row of the column too: its words end at the
+   control track and its own end takes the same tracks as a single skill's. */
+.page-body .rows.act-col > li.kin { display: grid; grid-template-columns: subgrid; align-items: start; }
+.page-body .rows.act-col > li.kin > .row-face { grid-column: 1 / ctl; }
+.page-body .rows.act-col > li.kin > :not(.row-face, .row-end) { grid-column: 1 / -1; }
