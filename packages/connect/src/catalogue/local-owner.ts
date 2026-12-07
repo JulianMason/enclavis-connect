@@ -27,7 +27,7 @@ import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } fr
 import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
-import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, answeredApproval, waitingProgramOf } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -53,7 +53,7 @@ import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
 import { DEVICE_READS_ONLY, deviceReadsOnly } from "../internal/persistence/paired-device-store.js";
 import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
-import { validateApprovalResume } from "../contracts/validation.js";
+import { createApprovalResume, validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy, withInputVerdict } from "../toolkits/policy.js";
 import { inputRulesFor, judgeInput, type InputVerdictV1 } from "../internal/toolkits/input-rules.js";
@@ -528,6 +528,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           const resumed = record as unknown as ResourceAddressV1;
           const current = policyIn(frozenProject(frozen.policy_context), frozen.attachment_id, resumed, sourcePolicyFor(resumed, currentPolicies), requiredCapabilityFor(resumed, currentCapabilities), judgeInput(inputRulesFor(database, resumed.connectionId, resumed.operationKey), frozenInput)).action;
           if (previous !== undefined && isMoreRestrictive(current, previous)) return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
+        }
+        // A program's own tool call is answered through the program, which runs it again with its lineage.
+        const program = waitingProgramOf(database, request.invocationId, request.continuationId);
+        if (program !== undefined) {
+          const outcome = await owner.resume({ ...request, invocationId: program.invocationId, continuationId: program.continuationId, completion: createApprovalResume({ ...program, decision: request.completion.decision }) });
+          return answeredApproval(database, request.invocationId) ?? outcome;
         }
         if (request.completion.decision === "approve" && parentIsConductor) {
           const child = pendingConductorChildInvocation(database, request.invocationId);

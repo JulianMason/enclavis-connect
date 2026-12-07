@@ -653,6 +653,13 @@ export const pendingConductorChildInvocation = (db: DatabaseSync, parentInvocati
   const rows = db.prepare(`SELECT ${columns} FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal`).all(parentInvocationId) as unknown as InvocationRow[];
   return rows.length === 1 ? rows[0] : undefined;
 };
+/** The program paused on this waiting tool call of its own: the two are one paused operation, so the program takes the answer. */
+export const waitingProgramOf = (db: DatabaseSync, invocationId: string, continuationId: string): InvocationContinuationV1 | undefined => {
+  const child = row(db, invocationId);
+  if (child?.lifecycle_state !== "approval_pending" || child.continuation_id !== continuationId || child.parent_invocation_id === null) return undefined;
+  const parent = row(db, child.parent_invocation_id);
+  return parent === undefined ? undefined : continuation(parent);
+};
 export const frozenInvocation = (db: DatabaseSync, invocationId: string): (Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "policy_context"> & { readonly request_inline: string | null }) | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : { ...value, request_inline: storedRequest(db, invocationId) }; };
 /** How a waiting approval ended; nothing while it still waits or its approved call still runs. */
 export const answeredApproval = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => {
