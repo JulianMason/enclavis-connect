@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackageProjectionTargetV1, PackageResultV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackageResultV1 } from "../contracts/types.js";
 import type { PackageInstallationRowV1, PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, forgetRefusedInstall, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, movePackageInstallation, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, restorePackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
-import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldAgents, heldFor, keptTargets, packageNotes, resolveSource, settledCopies, targetChoice } from "./package-plan.js";
+import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldAgents, heldFor, keptTargets, packageNotes, resolveSource, settledCopies, targetChoice, writtenTargets } from "./package-plan.js";
 import type { PackageOwnerContext, PackagePlanRecord } from "./local-owner.js";
 
 /** A failed apply always says what stopped it and what to do next. */
@@ -224,7 +224,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
           const targets = await options.agentAccess.packageProjectionTargets!(manifest, contribution.contributionId);
           const selected = keptTargets(targets, kept);
-          return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
+          return writtenTargets(selected, contribution.contributionId);
         }));
         const currentTargets = canonicalProjectionTargets(targetSets.flat());
         if (digest(canonicalJson(currentTargets) ?? "") !== digest(canonicalJson(plan.projectionTargets) ?? "")) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
@@ -408,7 +408,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...notes, ...copies, ...released };
       };
       // With no copy in place, turning the Package on or off or taking it out changes no folder, so only its state changes.
-      if (preparedProjections.length === 0 && (lifecycleCommand?.kind === "enable" || lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall")) return await finish();
+      // An install that each harness holds already in the folder it reads writes no copy either.
+      if (preparedProjections.length === 0 && (lifecycleCommand === undefined || lifecycleCommand.kind === "enable" || lifecycleCommand.kind === "disable" || lifecycleCommand.kind === "uninstall")) return await finish();
       // A change of harnesses may only take copies out, as a detach that takes the last copy does.
       const onlyRemoves = preparedProjections.length === 0;
       if (onlyRemoves && chosen === undefined) throw new Error("Package projection has no prepared target");

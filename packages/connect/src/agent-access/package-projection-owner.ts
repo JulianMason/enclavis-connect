@@ -7,6 +7,7 @@ import { findLiveAttachment } from "../internal/persistence/attachment-store.js"
 import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
 import {
   createNativeSkillsPackageProjectionEffect,
+  holdsInPlace,
   canonicalProjectionTarget,
   canonicalTargetPath,
   isSealedPackageAuthorization,
@@ -89,13 +90,14 @@ const refusalDetail = (error: unknown, agentId: string): string => error instanc
  * Return every already-attached, version-certified native Skills consumer.
  * The Package owner still prepares and applies each target separately; this
  * method only lets one immutable Package revision fan out without teaching
- * Packages about binaries, paths, or adapter formats.
+ * Packages about binaries, paths, or adapter formats. A folder that holds
+ * this Skill already as the harness's own is marked in place: no copy goes there.
  */
-const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[]; readonly folder: string; readonly alsoSeenBy?: readonly PackageSkillReaderV1[] }[]> => {
+const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[]; readonly folder: string; readonly alsoSeenBy?: readonly PackageSkillReaderV1[]; readonly inPlace?: true }[]> => {
   await initialDiscovery;
   const contribution = manifest.contributions.find((entry) => entry.contributionId === contributionId);
   const extensionRequested = contribution?.kind === "engine_extension";
-  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; folder: string; root: string }>();
+  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; folder: string; root: string; inPlace?: true }>();
   // Every installed harness that reads Skills, attached or not, with the other roots it reads.
   const readers: { readonly agentId: string; readonly displayName: string; readonly roots: readonly string[] }[] = [];
   for (const candidate of nativeSkillsLeaves) {
@@ -118,7 +120,7 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
       const canonicalTargetId = canonical.canonicalTargetId;
       const existing = targets.get(canonicalTargetId);
       if (existing !== undefined) existing.consumerAttachmentGenerations.push({ attachmentId: candidate.agentId, generation: live.generation });
-      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }], folder: shownPath(canonicalTargetPath(canonical)), root: realRoot(leaf.discoveryRoot) });
+      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }], folder: shownPath(canonicalTargetPath(canonical)), root: realRoot(leaf.discoveryRoot), ...contribution !== undefined && "files" in contribution && holdsInPlace(targetRoot, contribution.files) ? { inPlace: true as const } : {} });
     } catch { continue; }
   }
   return [...targets.values()].map(({ root, ...target }) => {

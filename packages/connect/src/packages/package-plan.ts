@@ -38,7 +38,7 @@ export const packageNotes = (plan: Pick<ReadyPackagePlanV1, "command" | "project
   const alsoSeen = new Set(targets.flatMap((target) => target.alsoSeenBy ?? []).filter((reader) => !written.has(reader.agentId)).map((reader) => reader.displayName));
   const edited = plan.command.kind === "disable";
   return [
-    ...plan.projectionTargets?.length === 0 ? [plan.command.kind === "set_targets" ? `Connect keeps no copy of this Package for any harness ${done ? "now" : "after this"}. It stays on. Choose its harnesses to give it a copy.` : `Connect manages no copy of this Package, so turning it on ${done ? "wrote" : "writes"} none. Choose its harnesses to give it a copy.`] : [],
+    ...plan.projectionTargets?.length === 0 ? [plan.command.kind === "install" ? `Each harness has this Skill already in the folder it reads, so Connect ${done ? "wrote" : "writes"} no copy.` : plan.command.kind === "set_targets" ? `Connect keeps no copy of this Package for any harness ${done ? "now" : "after this"}. It stays on. Choose its harnesses to give it a copy.` : `Connect manages no copy of this Package, so turning it on ${done ? "wrote" : "writes"} none. Choose its harnesses to give it a copy.`] : [],
     ...[...alsoSeen].map((name) => done ? `${name} also sees this Skill, because it reads the folder Connect wrote it to.` : `${name} will also see this Skill, because it reads the folder Connect writes it to.`),
     ...(plan.removedTargets ?? []).flatMap((target) => (target.alsoSeenBy ?? []).map((reader) => done ? `${reader.displayName} read the copy in ${target.folder}, so it no longer sees this Skill. Choose ${reader.displayName} on the Package to give it its own copy.` : `${reader.displayName} reads the copy in ${target.folder}, so it stops seeing this Skill too. Choose ${reader.displayName} as well to give it its own copy.`)),
     ...(plan.moves ?? []).map((move) => done ? `Connect took the copy out of ${move.from} and wrote it to ${move.to}, the folder that harness reads now.` : `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`),
@@ -50,6 +50,9 @@ export const packageNotes = (plan: Pick<ReadyPackagePlanV1, "command" | "project
 export const chosenAgents = (command: PackageCommandV1): readonly string[] | undefined => command.kind === "retarget" ? [command.targetAttachmentId] : command.kind === "set_targets" ? command.agentIds : undefined;
 export const keptTargets = <Target extends { readonly attachmentId: string; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string }[] }>(targets: readonly Target[], chosen: readonly string[] | undefined): readonly Target[] =>
   chosen === undefined ? targets : targets.filter((target) => chosen.includes(target.attachmentId) || target.consumerAttachmentGenerations.some((consumer) => chosen.includes(consumer.attachmentId)));
+/** The folders a change writes for one contribution: the kept targets, less each folder that holds the Skill already as its harness's own. */
+export const writtenTargets = (targets: readonly (Omit<PackageProjectionTargetV1, "contributionId"> & { readonly inPlace?: true })[], contributionId: string): readonly PackageProjectionTargetV1[] =>
+  targets.filter((target) => target.inPlace !== true).map(({ inPlace: _inPlace, ...target }) => ({ contributionId, ...target }));
 /** Every harness the copies are held for: the one each was written for and every one that shares its folder. */
 export const heldAgents = (intents: readonly PackageProjectionIntentV1[]): readonly string[] => [...new Set(intents.flatMap((intent) => [intent.targetId, ...intent.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId)]))].sort();
 /**
@@ -191,7 +194,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
           offered = [...offered, ...targets.map((target) => ({ contributionId: contribution.contributionId, ...target }))];
           const selected = keptTargets(targets, kept);
           if (selected.length === 0) { unmetChoice = chosenAgents(command)?.[0]; throw new Error("Package projection has no eligible target"); }
-          return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
+          return writtenTargets(selected, contribution.contributionId);
         }));
         projectionTargets = canonicalProjectionTargets(targetSets.flat());
       } catch {

@@ -37,7 +37,7 @@ export interface AgentAccess {
    * same sealed prepare/apply seam; adapter selection remains AgentAccess's
    * responsibility.
    */
-  packageProjectionTargets?(manifest: import("../contracts/types.js").PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]>;
+  packageProjectionTargets?(manifest: import("../contracts/types.js").PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[]; readonly inPlace?: true }[]>;
   /** Why a harness the owner chose gets no copy of a Package, in the owner's words and naming the harness. */
   packageTargetRefusal?(agentId: string): Promise<string>;
   /** The name the owner knows a harness by, for words that name it. */

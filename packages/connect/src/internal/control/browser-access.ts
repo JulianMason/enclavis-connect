@@ -70,6 +70,8 @@ const refused = new Map<string, Setup>();
 const asks = new Map<string, Ask>();
 /* ponytail: one program ask at a time, so the prompt the person reads is never swapped under their click. */
 let program: ProgramAsk | undefined;
+/** The program ask the window approved whose plan changed before it ran, so the window can say Connect changed nothing. */
+let changedAsk: string | undefined;
 let naming = false;
 let windowOpen = (): boolean => false;
 /** The control server says whether the window holds its seat, so a tab knows whether an ask can be answered now. */
@@ -180,6 +182,7 @@ const runApproved = (setup: ProgramSetup | undefined, ask: ProgramAsk): void => 
   ask.outcome = "running";
   void (setup === undefined ? Promise.resolve("changed" as const) : setup.run(ask.plan)).then((result) => result, (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })).then((result) => {
     ask.outcome = result === "changed" ? "changed" : "done";
+    if (result === "changed") changedAsk = ask.askId;
     ask.result = result === "changed" ? undefined : result;
     // The program has five minutes from the end of the run to read the answer.
     ask.at = Date.now();
@@ -192,7 +195,7 @@ export const handleBrowserAccess = async (path: string, raw: string, session: st
   const tab = session?.startsWith("browser:") === true ? session.slice("browser:".length) : undefined;
   const now = Date.now();
   if (path === "/governance/browser-access") {
-    if (window === true) return json(200, { schema: "BrowserAccessV1", asks: waitingAsks(now).map((ask) => ({ askId: ask.askId, asker: ask.asker, lines: ask.lines, at: new Date(ask.at).toISOString(), expiresAt: new Date(ask.at + askMs).toISOString() })) });
+    if (window === true) return json(200, { schema: "BrowserAccessV1", asks: waitingAsks(now).map((ask) => ({ askId: ask.askId, asker: ask.asker, lines: ask.lines, at: new Date(ask.at).toISOString(), expiresAt: new Date(ask.at + askMs).toISOString() })), ...changedAsk === undefined ? {} : { changed: changedAsk } });
     if (tab === undefined) return input.askId === undefined ? json(403, { error: "connect_window_required" }) : programAnswer(input.askId, now);
     const until = linkProves() ? linked.get(tab) ?? 0 : 0;
     const ask = asks.get(tab);

@@ -409,6 +409,16 @@ const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): read
 const safePath = portableRelativePath;
 const readTree = (root: string): readonly BoundedTreeFileV1[] => readBoundedTree(root, ownershipMarkerName);
 /**
+ * Whether a folder Connect did not write holds exactly these files already. The harness reads that Skill
+ * as its own there, so Connect writes no copy over it. Other content in the folder keeps the refusal.
+ */
+export const holdsInPlace = (root: string, files: readonly { readonly path: string; readonly sha256: string; readonly executable: boolean }[]): boolean => {
+  try {
+    const found = readTree(root);
+    return found.length === files.length && found.every((file) => file.path !== ownershipMarkerName && files.some((expected) => expected.path === file.path && expected.sha256 === digest(file.bytes) && expected.executable === file.executable));
+  } catch { return false; }
+};
+/**
  * Stage and backup folders named from the durable receipt and target. The
  * receipt is stored before the first rename, so after a crash reconciliation
  * can find both without a new record.
