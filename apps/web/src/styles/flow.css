@@ -65,6 +65,12 @@
 .lines { list-style: none; margin: 0 0 var(--space-24); padding: 0; }
 .lines li { padding: var(--space-12) 0; border-bottom: 1px solid var(--line); font-size: var(--text-body); color: var(--ink2); }
 .lines li:last-child { border-bottom: 0; }
+/* A guide's numbered steps: the number, what to do, and the one button that opens the page for it. */
+.lines.steps { counter-reset: step; }
+.lines.steps li { counter-increment: step; display: flex; align-items: center; gap: var(--gap-stack); }
+.lines.steps li::before { content: counter(step); flex: none; width: var(--space-16); color: var(--ink3); font-variant-numeric: tabular-nums; }
+.lines.steps li > span { flex: 1; }
+.lines.steps li > .pill { flex: none; }
 /* A list under its own label, such as "What changes:", starts right below it. */
 .ask:has(+ .lines) { margin-bottom: var(--gap-inline); }
 .ask + .lines li:first-child { padding-top: 0; }
@@ -207,6 +213,9 @@
 
 .copy-line { display: flex; gap: var(--space-8); align-items: center; }
 .copy-line input { flex: 1; min-width: 0; font: var(--text-label) ui-monospace, SFMono-Regular, Menlo, monospace; }
+.key-line { display: flex; gap: var(--gap-inline); align-items: center; }
+.key-line input { flex: 1; min-width: 0; }
+.key-line .pill { flex: none; min-height: var(--h-control); }
 
 /* Between the press and the answer the button turns, so a commit that takes
    seconds reads as work. Without motion, the verb on the button says it. */

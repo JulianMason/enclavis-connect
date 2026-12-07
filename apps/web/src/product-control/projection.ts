@@ -104,7 +104,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
       ["Started", diagnostics.startedAt],
       ["Version", diagnostics.version],
       ["Records", diagnostics.database.path],
-      ["Credential store", credentials === "Ready" ? MAC ? "Keychain found and unlocked" : "Sealed file ready" : keychain ? `${keychain.todo} Code ${keychain.code}` : "Not checked yet"],
+      ["Credential store", credentials === "Ready" ? MAC ? "Keychain found and unlocked" : "Sealed file ready" : keychain ? keychain.todo : "Not checked yet"],
       ["Build", identity === undefined ? "Not checked" : identity.commit],
       ["Harness Orchestration Pane", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
     ],
@@ -517,7 +517,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
   else if (product.daemon.status === "degraded") add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
-  if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, detail: keychain.code, ...(keychain.blocks ? { act: "Try again", controlAction: "check_keychain" as const } : { act: "Open", to: { open: "diagnostics" } }) });
+  if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, ...(keychain.blocks ? { act: "Try again", controlAction: "check_keychain" as const } : { act: "Open", to: { open: "diagnostics" } }) });
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", troubleSaid(product.connections), "Degraded", "connections");
   // A tool list held back by a connection is said by the connections card, and a stuck one by the restart card.
   const catalogueSaidElsewhere = product.catalogue.status === "degraded" && (product.catalogue.degradation === "source_unavailable" || product.catalogue.degradation === "stale_projection" && stuck(product, staleForMs));

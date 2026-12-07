@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ConnectionSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import { WarnNote } from "../ui/Note";
+import { CopyName, WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
 import { plain } from "./plain";
 import { mayHaveRun } from "./transport";
 import type { ControlTransport } from "./types";
 
 /** A plan sign in that went to the browser. The plan stays here so Connect can finish it. */
-export type SignInWaiting = { readonly actionId: "connections.add" | "connections.add_tool_source" | "connections.reauthorize"; readonly planId: string; readonly planDigest: string; readonly label: string; readonly connectionId?: string };
+export type SignInWaiting = { readonly actionId: "connections.add" | "connections.add_tool_source" | "connections.reauthorize"; readonly planId: string; readonly planDigest: string; readonly label: string; readonly connectionId?: string; /** The sign in page, when the browser did not open it. */ readonly missed?: string };
 type Decision = "approve" | "deny";
 type Stage = { readonly at: "waiting" | "finishing" | "connected" | "ended" } | { readonly at: "failed"; readonly message: string; readonly replan: boolean; /** Sent and not answered, so sending it again reads the answer Connect kept. */ readonly resend?: Decision };
 type Answer = { readonly status?: unknown; readonly reason?: unknown; readonly detail?: unknown; readonly authorizationUrl?: unknown };
@@ -22,6 +22,7 @@ const REPLAN = ["plan_expired", "generation_conflict", "invalid_confirmation"];
 export function SignInWait({ title, waiting, connections, transport, refresh, onDone, onPlanAgain, onBack }: { title: string; waiting: SignInWaiting; connections: ConnectionSnapshotV1 | undefined; transport: ControlTransport; refresh: () => Promise<void>; onDone: () => void; onPlanAgain: () => unknown; onBack?: () => void }) {
   const [stage, setStage] = useState<Stage>({ at: "waiting" });
   const { working: busy, once } = useOnce();
+  const [missed, setMissed] = useState(waiting.missed);
   const adding = waiting.actionId === "connections.add";
   const entry = adding ? connections?.pendingAuthorizations?.find((item) => item.planId === waiting.planId) : undefined;
   const seen = useRef(false);
@@ -45,7 +46,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
   const reopen = async () => {
     try {
       const answer = await commit("approve");
-      if (answer.status === "authorization_pending" && typeof answer.authorizationUrl === "string") await transport.openAuthorization(answer.authorizationUrl);
+      if (answer.status === "authorization_pending" && typeof answer.authorizationUrl === "string") setMissed(await transport.openAuthorization(answer.authorizationUrl).catch(() => false) ? undefined : answer.authorizationUrl);
       else await answered(answer);
     } catch (error) { failed(error); }
   };
@@ -94,9 +95,9 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     </>;
     return <>
       {working(entry?.state === "authorized" ? `You signed in. Connect is finishing ${label}.` : "Waiting for you to sign in.")}
-      <p className="ask">Sign in on the page that opened in your browser. You can close this.</p>
+      {missed ? <WarnNote role="alert" fix={<CopyName name={missed} label="Copy link" className="pill" />}>Your browser did not open.</WarnNote> : <p className="ask">Sign in on the page that opened in your browser. You can close this.</p>}
       <div className="note-acts">
-        {button("Open the sign in page again", reopen, "cta")}
+        {button(missed ? "Open again" : "Open the sign in page again", reopen, "cta")}
         {button("Cancel sign in", cancel)}
       </div>
     </>;

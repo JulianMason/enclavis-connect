@@ -44,15 +44,15 @@ Always open Connect from your Applications folder. If you open it from the disk 
 
 ## 4. Open it the first time
 
-1. Open your Applications folder and double-click Enclavis Connect.
-2. Your Mac says it cannot check the app for malicious software. Click **Done**. Do not move it to the Bin.
-3. Open System Settings and click **Privacy & Security**.
-4. Scroll down to **Security**. You see a line that says Enclavis Connect was blocked. Click **Open Anyway**.
-5. Your Mac asks again. Click **Open Anyway**, then enter your login password or use Touch ID.
+1. Double-click Enclavis Connect in Applications. When your Mac warns you, click **Done**.
+2. Choose Apple menu > **System Settings**, then click **Privacy & Security**.
+3. Scroll down to **Security** and click **Open Anyway**.
+4. Enter your login password, then click **OK**.
+5. When the warning comes back, click **Open**.
 
 Connect opens. Your Mac remembers your choice, so you do this only once.
 
-If you do not see **Open Anyway**, double-click Enclavis Connect in Applications again, then go back to Privacy & Security.
+**Open Anyway** shows for about an hour after step 1. If you do not see it, do step 1 again.
 
 On macOS 14 you can also Control-click the app in Applications, choose **Open**, then click **Open** again. macOS 15 and later removed this shortcut, so use System Settings.
 

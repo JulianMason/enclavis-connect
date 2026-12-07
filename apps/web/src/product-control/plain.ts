@@ -12,6 +12,10 @@ const SAID: Record<string, string> = {
   generation_conflict: "This changed after it was planned, so nothing changed. Plan again.",
   verification_failed: "Connect could not reach it. Check the address and that it is running, then try again.",
   source_refused: "Connect read this source but cannot connect it, so it changed nothing.",
+  provider_denied: "The sign in was turned down in your browser, so nothing changed. Try again.",
+  exchange_failed: "The provider did not finish the sign in, so nothing changed. Try again.",
+  expired: "The sign in ran out before it was done. Try again.",
+  invalid_callback: "Your browser sent back a sign in Connect could not use. Try again.",
   credential_rejected: "The provider did not accept that key or sign in. Check it, then try again.",
   apply_failed: `Connect could not finish the change on ${THIS_MAC}. Try again. If it fails again, restart Connect first.`,
   unknown_action: "This build of Connect does not know how to do that. Update Connect, then try again.",
@@ -133,7 +137,8 @@ export const refused = (code: string): string => SAID[code] ?? "Connect could no
 /** A reason code from the service, said as a person would say it. */
 export const plain = (reason: string | undefined | null): string => {
   if (!reason) return "Connect did not say what went wrong. Try again. If it happens again, open Diagnostics.";
-  return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
+  /* A code Connect has no words for is never shown as it is. */
+  return SAID[reason] ?? (/^[a-z0-9_.:-]+$/i.test(reason) ? "Connect could not do that and did not say why. Try again. If it happens again, open Diagnostics." : reason);
 };
 
 /** A failed tool call in the person's words, the same on every surface that shows one: a harness that took its call back says so,

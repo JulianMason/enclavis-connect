@@ -1,6 +1,6 @@
 import type { OAuthClientSetupV1 } from "../../../../packages/connect/src/contracts/types";
 import { Box } from "./ClientCredentials";
-import { KEYCHAIN, THIS_MAC } from "../data/platform";
+import { KEYCHAIN } from "../data/platform";
 
 /**
  * The app the owner registers with a service that will not let Connect register one: from its setup when adding,
@@ -20,17 +20,31 @@ export const ownClientCredential = (own: OwnClient | null) => own && own.clientI
 /** Signing in again keeps the saved secret for the same client ID. A Slack app has none, so the provider says whether one was needed. */
 export const ownClientChange = (own: OwnClient | null) => !own ? {} : own.clientId.trim() ? { clientId: own.clientId.trim(), ...(own.clientSecret ? { clientSecret: own.clientSecret } : {}) } : undefined;
 
-const STEPS = {
-  slack: ["Press Create the Slack app. Then press Create on the Slack page.", "Install the app to your workspace when Slack asks.", "Open Basic Information. Copy the Client ID into the box below."],
-  google: ["Open Google Cloud and pick a project.", "Turn on the API for this service in APIs and Services.", "Set up the consent screen. Add your own Google account as a test user.", "Create an OAuth client ID. Choose Desktop app as the type.", "Copy the Client ID and Client Secret into the boxes below."],
-  other: ["Register an app there. Give it the callback below.", "Copy its Client ID and Client Secret into the boxes below."],
-} as const;
-const OPEN = { slack: "Create the Slack app", google: "Open Google Cloud", other: "" } as const;
+/* Each Google API by the name its own console uses, and the id its enable page takes. */
+const GOOGLE_APIS: Readonly<Record<string, readonly [string, string]>> = {
+  gmail: ["Gmail API", "gmail.googleapis.com"], calendar: ["Google Calendar API", "calendar-json.googleapis.com"], drive: ["Google Drive API", "drive.googleapis.com"],
+  sheets: ["Google Sheets API", "sheets.googleapis.com"], docs: ["Google Docs API", "docs.googleapis.com"], slides: ["Google Slides API", "slides.googleapis.com"],
+  forms: ["Google Forms API", "forms.googleapis.com"], tasks: ["Google Tasks API", "tasks.googleapis.com"], people: ["People API", "people.googleapis.com"],
+};
+type Step = readonly [say: string, button?: string, address?: string];
+/* One numbered step per page, each with the one button that opens that exact page. */
+const stepsFor = (guide: OAuthClientSetupV1["guide"], createAddress: string | undefined, source: string | undefined): readonly Step[] => {
+  if (guide === "slack") return [["Create the app. Slack fills in its access and callback.", "Create the Slack app", createAddress], ["Install the app to your workspace when Slack asks."], ["Open Basic Information. Copy the Client ID below."]];
+  if (guide === "other") return [["Register an app there. Give it the callback below."], ["Copy its Client ID and Client Secret below."]];
+  const api = GOOGLE_APIS[/\/apis\/(\w+)\//.exec(source ?? "")?.[1] ?? ""];
+  return [
+    ["Create a project in Google Cloud.", "Create project", "https://console.cloud.google.com/projectcreate"],
+    api ? [`Turn on the ${api[0]} in that project.`, "Turn on the API", `https://console.cloud.google.com/apis/enableflow;apiid=${api[1]}`] : ["Turn on the API for this service in that project.", "Find the API", "https://console.cloud.google.com/apis/library/browse?filter=category:gsuite"],
+    ["Set up the consent screen. Under Audience, add your Google account as a test user.", "Open consent screen", "https://console.developers.google.com/auth/branding"],
+    ["Create a client. Choose Desktop app as its type.", "Create client", createAddress],
+    ["Copy the Client ID and Client secret below."],
+  ];
+};
 
-export const OwnClientStep = ({ own, onOwn, open }: { own: OwnClient; onOwn: (next: OwnClient) => void; open?: (address: string) => void }) => {
+export const OwnClientStep = ({ own, onOwn, open, source }: { own: OwnClient; onOwn: (next: OwnClient) => void; open?: (address: string) => void; /** The address being added, which names the Google API to turn on. */ source?: string }) => {
   const fields = <>
     <Box id="cer-own-client" label="Client ID"><input id="cer-own-client" value={own.clientId} onChange={(event) => onOwn({ ...own, clientId: event.target.value })} autoComplete="off" spellCheck={false} /></Box>
-    <Box id="cer-own-secret" label={own.setup === undefined ? "New client secret (optional)" : own.setup.guide === "google" ? "Client secret" : "Client secret (optional)"} note={own.setup === undefined ? "Leave it empty to keep the saved secret, or when the app has none. Harnesses never see it." : own.setup.guide === "slack" ? `Leave it empty. Slack signs in from ${THIS_MAC} without it. Add it only if Slack refuses the sign in. Harnesses never see it.` : `Saved in ${KEYCHAIN} once the sign in works. Connect sends it only to the sign in server. Harnesses never see it.`}><input id="cer-own-secret" value={own.clientSecret} onChange={(event) => onOwn({ ...own, clientSecret: event.target.value })} type="password" autoComplete="off" /></Box>
+    <Box id="cer-own-secret" label={own.setup === undefined ? "New client secret (optional)" : own.setup.guide === "google" ? "Client secret" : "Client secret (optional)"} note={own.setup === undefined ? "Leave it empty to keep the saved secret." : own.setup.guide === "slack" ? "Leave it empty unless Slack refuses the sign in." : `Saved in ${KEYCHAIN}. Harnesses never see it.`}><input id="cer-own-secret" value={own.clientSecret} onChange={(event) => onOwn({ ...own, clientSecret: event.target.value })} type="password" autoComplete="off" /></Box>
   </>;
   if (own.setup === undefined) return <>
     <p className="ask">This sign in uses an app you registered. Change its details here to use another one.</p>
@@ -39,9 +53,8 @@ export const OwnClientStep = ({ own, onOwn, open }: { own: OwnClient; onOwn: (ne
   const { guide, host, callback, createAddress } = own.setup;
   return <>
     <p className="ask">{guide === "slack" ? "Slack sets up the app for you. It already has the right access and this callback." : guide === "google" ? "Google needs an OAuth client from your own Google Cloud project." : `${host} needs an app you register there.`}</p>
-    <ul className="lines">{STEPS[guide].map((step) => <li key={step}>{step}</li>)}</ul>
-    {createAddress && OPEN[guide] ? <div className="field"><div className="note-acts"><button className="pill" type="button" onClick={() => open?.(createAddress)}>{OPEN[guide]}</button></div></div> : null}
-    <Box id="cer-callback" label="Callback" note={guide === "google" ? "A Desktop app client takes this callback with no extra step." : guide === "slack" ? "The app from the link already has it." : undefined}><span className="copy-line"><input id="cer-callback" readOnly value={callback} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(callback)}>Copy</button></span></Box>
+    <ol className="lines steps">{stepsFor(guide, createAddress, source).map(([say, button, address]) => <li key={say}><span>{say}</span>{button && address && open ? <button className="pill" type="button" onClick={() => open(address)}>{button}</button> : null}</li>)}</ol>
+    <Box id="cer-callback" label="Callback"><span className="copy-line"><input id="cer-callback" readOnly value={callback} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(callback)}>Copy</button></span></Box>
     {fields}
   </>;
 };

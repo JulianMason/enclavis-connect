@@ -23,7 +23,7 @@ const under = (host: string, domain: string): boolean => host === domain || host
 export const clientSetupFor = (addresses: readonly (string | undefined)[], host: string, callback: string, scopes: readonly string[]): OAuthClientSetupV1 => {
   const hosts = addresses.map(hostOf).filter((value): value is string => value !== undefined);
   if (hosts.some((value) => under(value, "slack.com"))) return { guide: "slack", host, callback, createAddress: slackAppAddress(callback, scopes) };
-  if (hosts.some((value) => under(value, "google.com") || under(value, "googleapis.com"))) return { guide: "google", host, callback, createAddress: "https://console.cloud.google.com/apis/credentials/oauthclient" };
+  if (hosts.some((value) => under(value, "google.com") || under(value, "googleapis.com"))) return { guide: "google", host, callback, createAddress: "https://console.developers.google.com/auth/clients" };
   return { guide: "other", host, callback };
 };
 

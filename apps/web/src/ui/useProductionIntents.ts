@@ -7,6 +7,7 @@ import type { AccessControl } from "../data/types";
 import type { ProductIntent } from "../product-control";
 import { inApp } from "../product-control/plain";
 import { catalogueAddress } from "../data/catalogue-address";
+import { KEY_PAGES } from "../data/key-pages";
 import { THIS_MAC } from "../data/platform";
 
 /* A registry row carries the door Connect knows for it on `known`, so the row
@@ -31,6 +32,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
       ...(place.address ? { endpoint: place.address } : {}),
       ...(place.wire ? { wireProfile: place.wire } : {}),
       ...(place.address && !place.local && !place.noKey ? { needsKey: true as const } : {}),
+      ...(KEY_PAGES[option.name] ? { keyUrl: KEY_PAGES[option.name] } : {}),
       ...(place.signIn && place.plan ? { signIn: { profile: place.signIn, plan: place.plan } } : {}),
       ...(place.serviceAccount ? { serviceAccount: true as const } : {}),
       ...(place.unavailable ? { unavailableReason: `${place.unavailable} Choose another provider to add.` } : {}),
@@ -41,7 +43,9 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const { kind, address, protocol } = toolDoorOf(option);
     const { dom: domain, reaches } = option as Option & Pick<Row, "dom" | "reaches">;
     /* A listed service with its address connects as Add is pressed; its sheet opens only if Connect then needs a key, a sign in or a choice. */
-    if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, inPlace: true as const, ...(domain ? { domain } : {}) } : {}), label: reaches ?? option.name };
+    /* A service known to need a key opens its sheet at the key, since a try without one only fails. */
+    const keyUrl = KEY_PAGES[option.name];
+    if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, ...(keyUrl ? {} : { inPlace: true as const }), ...(domain ? { domain } : {}) } : {}), label: reaches ?? option.name, ...(keyUrl ? { keyUrl } : {}) };
     /* With no address on record the row is added by hand, its name already filled in. */
     if (kind !== "Command line") return { kind: "add_tool_source", label: option.name };
     return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your harnesses first, then bring it in with Import from harnesses." };

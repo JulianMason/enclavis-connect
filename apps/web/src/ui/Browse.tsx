@@ -61,8 +61,18 @@ export function Browse({ options, shelves, seat, start, tail, page: size, wide, 
   const address = /^https?:\/\/\S+$/i.test(text.trim()) ? text.trim() : undefined;
   const door = tail?.find((o) => o.manual === true);
   const aisle = picked.size ? options.filter((o) => picked.has(String(o.aisle))) : options;
+  /* The row named what you typed comes first, then names that start with it,
+     then names with a word that starts with it, then any other match. */
+  const rank = (o: Option): number => {
+    const name = o.name.toLowerCase();
+    if (name === hunt) return 0;
+    if (name.startsWith(hunt)) return 1;
+    if (name.split(/\s+/).some((word) => word.startsWith(hunt))) return 2;
+    return name.includes(hunt) ? 3 : 4;
+  };
   const met = hunt
     ? aisle.filter((o) => `${o.name} ${o.also || ""}`.toLowerCase().includes(hunt))
+      .map((o) => [rank(o), o] as const).sort(([a], [b]) => a - b).map(([, o]) => o)
     : aisle;
 
   /* Nothing typed and no shelf ticked means you are not hunting a name, you

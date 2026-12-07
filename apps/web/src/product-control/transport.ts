@@ -291,6 +291,7 @@ const tauriTransport = (): ControlTransport => {
       try { await invoke("connect_open_authorization", { url }); return true; }
       catch { throw new ControlTransportFailure("browser_open_failed", "Connect could not open your browser. Check that a default browser is set in System Settings, then try again."); }
     },
+    openApp: async (name) => invoke("connect_open_app", { name }).then(() => true, () => false),
     shareUsage: async (share) => {
       try {
         if (share.action === "open") await invoke("connect_open_share", { url: share.url });

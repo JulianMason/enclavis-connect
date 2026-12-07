@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { ICONS } from "./icons";
 
-/** A warning in a sheet or panel. It always carries the warn mark, so colour is never the only sign of trouble. */
-export function WarnNote({ role, children }: { role?: "alert" | "status"; children: ReactNode }) {
-  return <p className="acct-note warn" role={role}>{ICONS["warn"]}<span>{children}</span></p>;
+/** A warning in a sheet or panel. It always carries the warn mark, so colour is never the only sign of trouble.
+ *  A warning with a fix carries the button that does it. */
+export function WarnNote({ role, children, fix }: { role?: "alert" | "status"; children: ReactNode; fix?: ReactNode }) {
+  return <p className="acct-note warn" role={role}>{ICONS["warn"]}<span>{children}</span>{fix ? <span className="note-fix">{fix}</span> : null}</p>;
 }
 
 /** An exact name the owner may need in their own tools, offered to copy rather than read. */
