@@ -24,7 +24,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessionAuthority } from "./surface-session-authority.js";
-import { browserProof, linkRedeemed, recordBrowserChange, refusedSetup, sessionEnded } from "./browser-access.js";
+import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, sessionEnded } from "./browser-access.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
@@ -262,6 +262,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
           const caller: SurfaceCallerV1 = proof === undefined ? { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation, identity: session.surfaceSessionId } : { kind: "local-control", window: true };
           const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", caller));
           if (outcome !== undefined && proof !== undefined) recordBrowserChange(database.database, raw, proof, outcome);
+          if (outcome !== undefined && lanOrigin === undefined) notePlan(database.database, session.surfaceSessionId, raw, outcome);
           const said = outcome === undefined || proof !== undefined || lanOrigin !== undefined ? outcome : refusedSetup(session.surfaceSessionId, raw, outcome);
           if (said !== undefined) { send(response, said.status, said.body); return; }
         }
