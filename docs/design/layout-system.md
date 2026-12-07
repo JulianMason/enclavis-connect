@@ -1,7 +1,8 @@
 # Layout system
 
-The web UI in `apps/web` takes every padding, margin, gap and offset from one token file:
-`apps/web/src/styles/tokens.css`. Agents and people pick a token. They do not pick a number.
+The web UI in `apps/web` takes every padding, margin, gap, offset, radius, font size and control
+height from one token file: `apps/web/src/styles/tokens.css`. Agents and people pick a token. They
+do not pick a number.
 
 ## Scale
 
@@ -34,9 +35,49 @@ Use a role when one fits. Use the scale when no role fits.
 | `--gap-inline` | 8 | Between sibling controls; icon to label |
 | `--gap-tight` | 4 | Inside a chip; label to its meta |
 | `--pad-control-x` | 12 | Side padding of buttons, tabs and inputs |
-| `--h-control-sm` | 28px | Small button height |
-| `--h-control` | 32px | Button and input height |
 | `--h-row` | 44px | Minimum height of a row that opens something |
+
+## Control heights
+
+| Token | Value | Use |
+|---|---|---|
+| `--h-control-sm` | 28px | Chips, row actions, tabs |
+| `--h-control` | 32px | Buttons, inputs, selects |
+| `--h-control-lg` | 40px | The lead action of a sheet or dialog, and the pills in its action row |
+
+No other control height exists. An input and the buttons beside it share one height. An icon
+only button is at least 28 by 28. One action row uses one height and one shape.
+
+## Radii
+
+| Token | Value | Use |
+|---|---|---|
+| `--radius-sm` | 8px | Controls inside rows, menu items, keys |
+| `--radius-md` | 12px | Cards, lists, inputs, menus, toasts |
+| `--radius-lg` | 16px | Sheets, dialogs, large cards |
+| `--radius-full` | 999px | Pills, switches, round buttons, bars |
+
+`50%` is for circles. An inner radius is never larger than its outer one. A row inside a list
+card takes `calc(var(--radius-md) - 1px)` so its corner sits inside the 1px border.
+
+## Type
+
+| Token | Value | Use |
+|---|---|---|
+| `--text-meta` | 11px | Group labels, counts, small print |
+| `--text-label` | 12px | Helper lines, chips, small buttons |
+| `--text-body` | 13px | Rows, inputs, buttons, body text |
+| `--text-title` | 15px | Page titles, card titles |
+| `--text-lead` | 19px | The lead line of a sheet |
+| `--text-display` | 26px | Big numbers, screen titles |
+
+Family, weights, colours and letter spacing are not tokens. One style per heading level:
+
+- Page title: `--text-title`, weight 600.
+- Section heading: `--text-meta`, upper case, the `.a-head` style.
+- Group label: `--text-body`, weight 500, second ink.
+
+A heading is a plain name of one to three words. A heading never repeats the one above it.
 
 ## Rules
 
@@ -55,8 +96,8 @@ Use a role when one fits. Use the scale when no role fits.
 
 ## Exceptions
 
-Some values are geometry, not spacing: the travel of a switch thumb, a dot on a chart line, a
-tree line, a screen reader only box. Keep the number and put a reason on the same line:
+Some values are geometry, not layout: the travel of a switch thumb, a dot on a chart line, a
+tree line, a screen reader only box, a drawn tick or swatch, the brand lockup. Keep the number and put a reason on the same line:
 
 ```css
 .knob { left: 2px; } /* layout-ok: thumb travel inside the switch track */
@@ -72,9 +113,15 @@ and every `.tsx` file in `apps/web/src`.
 
 - In CSS it fails on a raw `px`, `rem` or `em` length in `padding*`, `margin*`, `gap`,
   `row-gap`, `column-gap`, `inset*`, `top`, `right`, `bottom` or `left`. Zero is allowed.
+- It fails on a raw length in `border-radius` and its corner forms, except `- 1px` inside a
+  `calc()`, and in `font-size` or the `font` shorthand.
+- It fails on a raw `height` or `min-height` when the rule styles a button, input, select,
+  textarea or tab, or one of the button classes (`.btn`, `.pill`, `.chip`, `.cta`, `.add`, `.get`,
+  `.dot`, `.step`, `.tab`, `.sel`, `.seg`).
 - In TSX it fails on an inline `style` that sets padding, margin or gap with a number.
 - Each failure prints `file:line` and the declaration.
-- It runs a self test with known bad and known good input before every check.
+- It runs a self test with known bad and known good input, one bad case per rule, before every
+  check.
 
 Run it alone or as part of the repo guard:
 

@@ -4,6 +4,6 @@ Every Enclavis prompt must first use `.agents/skills/om/SKILL.md`. Every approve
 
 ## UI rules
 
-Web UI spacing uses the tokens in `apps/web/src/styles/tokens.css`; see `docs/design/layout-system.md`.
-Write no raw padding, margin, gap or offset lengths in CSS or inline styles.
-Run `pnpm run guard` before you commit; `scripts/spacing-guard.mjs` fails on raw spacing.
+Web UI spacing, control heights, radii and type sizes use the tokens in `apps/web/src/styles/tokens.css`; see `docs/design/layout-system.md`.
+Write no raw padding, margin, gap, offset, radius or font size lengths in CSS or inline styles, and no raw height on a button, input or tab.
+Run `pnpm run guard` before you commit; `scripts/spacing-guard.mjs` fails on any of them.

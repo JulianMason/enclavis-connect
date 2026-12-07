@@ -302,7 +302,7 @@ export function Row({ schedule, schema, actions, events, unavailable, setup, onC
           {schedule.when.kind === "webhook" && schedule.status !== "declined" ? pill("New secret", "new_secret") : null}
           {schedule.status !== "proposed" ? pill("Remove", "remove") : null}
           {onAdd ? <button type="button" className="pill" disabled={busy} onClick={onAdd.run}>{onAdd.words}</button> : null}
-          {schedule.runs.length > 0 ? <button type="button" className="a-more" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
+          {schedule.runs.length > 0 ? <button type="button" className="pill" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
         </div>
       )}
       {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}

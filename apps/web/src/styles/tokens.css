@@ -1,5 +1,5 @@
-/* Spacing and layout tokens. Every padding, margin, gap and offset in the
-   other style files uses these. The rules are in docs/design/layout-system.md
+/* Layout tokens. Every padding, margin, gap, offset, radius, font size and
+   control height in the other style files uses these. The rules are in docs/design/layout-system.md
    and scripts/spacing-guard.mjs enforces them. */
 
 :root {
@@ -26,7 +26,22 @@
   --pad-control-x: var(--space-12); /* side padding of buttons, tabs and inputs */
 
   /* Heights. A row that opens something is at least --h-row. */
-  --h-control-sm: 28px;
-  --h-control: 32px;
+  --h-control-sm: 28px;  /* chips, row actions, tabs */
+  --h-control: 32px;     /* buttons, inputs, selects */
+  --h-control-lg: 40px;  /* the lead action of a sheet or dialog and its action row */
   --h-row: 44px;
+
+  /* Radii. 50% stays for circles. An inner radius is never larger than its outer. */
+  --radius-sm: 8px;      /* controls inside rows, menu items */
+  --radius-md: 12px;     /* cards, lists, inputs, menus */
+  --radius-lg: 16px;     /* sheets, dialogs, large cards */
+  --radius-full: 999px;  /* pills, switches, round buttons */
+
+  /* Type. Six sizes by role, nothing between. */
+  --text-meta: 11px;     /* group labels, counts, small print */
+  --text-label: 12px;    /* helper lines, chips, small buttons */
+  --text-body: 13px;     /* rows, inputs, buttons */
+  --text-title: 15px;    /* page titles, card titles */
+  --text-lead: 19px;     /* a sheet's lead line */
+  --text-display: 26px;  /* big numbers and screen titles */
 }

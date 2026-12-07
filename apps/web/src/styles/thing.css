@@ -23,10 +23,10 @@
    state line so the page reads as one column and not as a header with a button
    loose beside it. */
 .thing-do { display: flex; align-items: center; gap: var(--space-16); padding-left: var(--space-48); margin: 0 0 var(--space-24); }
-.thing-do .quiet { font-size: 12.5px; color: var(--ink3); }
+.thing-do .quiet { font-size: var(--text-body); color: var(--ink3); }
 .thing-do .quiet:hover { color: var(--ink); }
-.thing-pane-note { margin: 0 0 var(--space-24); padding-left: var(--space-48); font-size: 12px; color: var(--ink3); max-width: 60ch; }
-.thing-meta { font-size: 11.5px; color: var(--ink3); }
+.thing-pane-note { margin: 0 0 var(--space-24); padding-left: var(--space-48); font-size: var(--text-label); color: var(--ink3); max-width: 60ch; }
+.thing-meta { font-size: var(--text-label); color: var(--ink3); }
 
 /* The fields take the room they need and no more, so the way out stays
    under the last one instead of falling to the floor. */
@@ -36,11 +36,11 @@
   align-items: baseline; gap: var(--space-16);
   padding: var(--space-12) 0; border-bottom: 1px solid var(--line);
 }
-.fields dt { font-size: 11.5px; color: var(--ink3); }
-.fields dd { margin: 0; font-size: 13.5px; letter-spacing: -0.005em; }
+.fields dt { font-size: var(--text-label); color: var(--ink3); }
+.fields dd { margin: 0; font-size: var(--text-body); letter-spacing: -0.005em; }
 .fields dd.said-value { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fields dd.bad { color: var(--bad); }
-.field-act { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+.field-act { font-size: var(--text-label); color: var(--ink3); white-space: nowrap; }
 .field-act:hover { color: var(--accent); }
 .field-act:disabled { opacity: 0.38; cursor: default; }
 .field-act:disabled:hover { color: var(--ink3); }
@@ -76,9 +76,9 @@
   font: inherit; color: inherit; text-align: left; cursor: pointer;
 }
 .keys .k-face:disabled, .keys .sign-in .k-face { cursor: default; }
-.keys .k-said { font-size: 13px; color: var(--ink2); }
-.keys .k-tail { font-size: 11.5px; color: var(--ink3); }
-.keys .k-word { margin-left: auto; font-size: 11.5px; color: var(--ink3); }
+.keys .k-said { font-size: var(--text-body); color: var(--ink2); }
+.keys .k-tail { font-size: var(--text-label); color: var(--ink3); }
+.keys .k-word { margin-left: auto; font-size: var(--text-label); color: var(--ink3); }
 .keys .k-face:not(:disabled):hover .k-said { color: var(--accent); }
 /* A sign in row stays one line at any width the window allows. The name, the
    badge and the state keep their size, and the tail gives way with an ellipsis;
@@ -93,8 +93,8 @@
    limit moves the work, which is why the badge is drawn beside the state word
    rather than instead of it. */
 .keys .k-home {
-  font-size: 11px; letter-spacing: 0.04em; color: var(--ink3);
-  padding: var(--space-2) var(--space-8); border: 1px solid var(--line); border-radius: 999px;
+  font-size: var(--text-meta); letter-spacing: 0.04em; color: var(--ink3);
+  padding: var(--space-2) var(--space-8); border: 1px solid var(--line); border-radius: var(--radius-full);
 }
 /* A key sitting out a limit cannot be handed the work, so it says so and
    stands back until the limit lifts. It can still be made the default: where
@@ -113,20 +113,20 @@
 .keys .k-drop:hover { color: var(--warn); }
 
 .keys .k-acts { display: flex; gap: var(--space-8); padding: var(--space-12) 0 0; }
-.keys .k-note { margin: var(--space-8) 0 0; max-width: 52ch; font-size: 11px; color: var(--ink3); }
+.keys .k-note { margin: var(--space-8) 0 0; max-width: 52ch; font-size: var(--text-meta); color: var(--ink3); }
 
 /* The rule, as three answers that say what they do. Each is a row rather than
    a radio and a label, because the sentence under the name is half the answer
    and a radio would leave it hanging outside the control. */
 .keys .k-turn .k {
   display: block; padding: var(--space-8) var(--space-12); margin-left: calc(-1 * var(--space-12)); cursor: pointer;
-  border-radius: 8px; border: 1px solid transparent;
+  border-radius: var(--radius-sm); border: 1px solid transparent;
 }
 .keys .k-turn .k:hover .k-said { color: var(--accent); }
 .keys .k-turn .k.on { border-color: var(--line); background: var(--chip); cursor: default; }
 .keys .k-turn .k.on .k-said { color: var(--ink); }
-.keys .k-turn .k-said { display: block; font-size: 13px; color: var(--ink2); }
-.keys .k-turn .k-note { margin: var(--space-4) 0 0; font-size: 11px; }
+.keys .k-turn .k-said { display: block; font-size: var(--text-body); color: var(--ink2); }
+.keys .k-turn .k-note { margin: var(--space-4) 0 0; font-size: var(--text-meta); }
 .keys .k-turn .k.on .k-note { color: var(--ink2); }
 
 /* ---------------- what a connection may do ---------------- */
@@ -134,7 +134,7 @@
 /* The actions open under the line that counts them, in the same step out of
    the three columns the keys take, because they are the same kind of door. */
 .acts .hunt { margin: var(--space-2) 0 var(--space-2); }
-.acts .hunt input { max-width: 340px; height: 34px; font-size: 13px; }
+.acts .hunt input { max-width: 340px; height: var(--h-control); font-size: var(--text-body); }
 .areas { list-style: none; margin: 0; padding: 0; }
 .areas > li { display: block; }
 /* An area is a row you turn and a rule you set, so the arrow and the word sit
@@ -151,10 +151,10 @@
   width: 100%; padding: var(--space-8) 0; cursor: pointer;
   background: none; border: 0; color: inherit; text-align: left; font: inherit;
 }
-.area-top h4 { margin: 0; font-size: 13px; font-weight: 400; }
+.area-top h4 { margin: 0; font-size: var(--text-body); font-weight: 400; }
 .area-turn:hover .twist { color: var(--ink); }
-.area-turn:focus-visible { border-radius: 6px; }
-.a-of { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+.area-turn:focus-visible { border-radius: var(--radius-sm); }
+.a-of { font-size: var(--text-label); color: var(--ink3); white-space: nowrap; }
 
 /* The rule is a word you can turn. It says the whole of its state rather than
    pointing at it, so one click walking it on is a thing you can watch happen.
@@ -162,8 +162,8 @@
    warning ink when it is shut. */
 .rule {
   min-width: 98px; padding: var(--space-4) var(--space-8);
-  border-radius: 12px; border: 1px solid transparent; background: none;
-  font: inherit; font-size: 11px; color: var(--ink3); text-align: right;
+  border-radius: var(--radius-full); border: 1px solid transparent; background: none;
+  font: inherit; font-size: var(--text-meta); color: var(--ink3); text-align: right;
   cursor: pointer; white-space: nowrap;
   transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
 }
@@ -187,14 +187,14 @@
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
   padding: var(--space-4) 0;
 }
-.act-name { font-size: 12.5px; color: var(--ink2); }
+.act-name { font-size: var(--text-body); color: var(--ink2); }
 /* The service's own floor, under the act it holds down. Quiet, because it is
    not a fault: it is the reason one of the three rules is not on offer. */
-.act-held { display: block; font-size: 11px; font-style: normal; color: var(--ink3); margin-top: var(--space-2); }
+.act-held { display: block; font-size: var(--text-meta); font-style: normal; color: var(--ink3); margin-top: var(--space-2); }
 .acts .a-none { padding: var(--space-8) 0 var(--space-4); }
 
 /* The one action that takes something away sits apart and stays quiet. */
-.danger { align-self: flex-start; margin-top: var(--space-16); font-size: 11.5px; color: var(--ink3); }
+.danger { align-self: flex-start; margin-top: var(--space-16); font-size: var(--text-label); color: var(--ink3); }
 .danger:hover { color: var(--warn); }
 /* Detaching and uninstalling stand together, because they are two answers to
    one question and reading them apart would make the second look like a
@@ -223,12 +223,12 @@
 
 /* A connection says what its state means, once, on its own page. The word
    alone told people what to call it and not what it meant. */
-.thing-why { margin: 0 0 var(--space-16); padding-left: var(--space-48); max-width: 56ch; font-size: 12px; color: var(--ink3); }
-.thing-hurt { margin: var(--space-16) 0 var(--space-8); max-width: 56ch; font-size: 12.5px; color: var(--ink2); }
+.thing-why { margin: 0 0 var(--space-16); padding-left: var(--space-48); max-width: 56ch; font-size: var(--text-label); color: var(--ink3); }
+.thing-hurt { margin: var(--space-16) 0 var(--space-8); max-width: 56ch; font-size: var(--text-body); color: var(--ink2); }
 .thing-tech {
   margin: var(--space-8) 0 0; padding: var(--space-12) var(--space-12); max-width: 56ch;
-  border: 1px solid var(--line); border-radius: 8px; background: var(--chip);
-  font-size: 11px; line-height: 1.6; color: var(--ink3); word-break: break-all;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--chip);
+  font-size: var(--text-meta); line-height: 1.6; color: var(--ink3); word-break: break-all;
 }
 .fields + .a-more, .thing-hurt + .a-more { display: block; margin: 0; }
 
@@ -236,7 +236,7 @@
    one that writes is what somebody scanning this list came to find. */
 .keys .k.out .k-word { color: var(--warn); }
 /* A model's own switch, with the sentence that says what it does. */
-.thing-do.mdl-own { flex-wrap: wrap; gap: var(--space-12); font-size: 13px; color: var(--ink2); }
+.thing-do.mdl-own { flex-wrap: wrap; gap: var(--space-12); font-size: var(--text-body); color: var(--ink2); }
 .thing-do.mdl-own > p { flex-basis: 100%; margin: 0; }
 /* An open rename form is its own block with room after it; the switch under it lines up with the rows below. */
 .thing-rename { margin: 0 0 var(--space-32); }
@@ -245,14 +245,14 @@
 .thing-terminal { display: grid; justify-items: start; gap: var(--space-8); }
 .thing-terminal p { margin: 0; }
 .thing-terminal .thing-terminal-bad { color: var(--bad); }
-.fields dd .check-said { display: block; margin-top: var(--space-4); font-size: 12px; color: var(--ink3); max-width: 52ch; }
+.fields dd .check-said { display: block; margin-top: var(--space-4); font-size: var(--text-label); color: var(--ink3); max-width: 52ch; }
 .fields dd .check-said.bad, .keys .check-said.bad { color: var(--bad); }
-.keys .check-said { display: block; padding: 0 0 var(--space-8); font-size: 12px; color: var(--ink3); max-width: 52ch; }
+.keys .check-said { display: block; padding: 0 0 var(--space-8); font-size: var(--text-label); color: var(--ink3); max-width: 52ch; }
 
 /* Which tools a harness may use: one row per connection, and the tools of a chosen few under it. */
 .set .scope-pick { width: 150px; flex: none; }
 .set .scope-tools { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 var(--space-4) var(--space-16); }
-.set .scope-tools li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-height: 36px; font-size: 13px; }
+.set .scope-tools li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-height: 36px; font-size: var(--text-body); }
 .set .scope-tools li + li { border-top: 1px solid var(--line); }
 
 /* On a page the name, state and buttons sit in the window's header, so the lines under it start at the edge. */

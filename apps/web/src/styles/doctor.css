@@ -12,12 +12,12 @@
    top of the page, above the parts, because it is what the page is about. */
 .fault {
   margin: 0 0 var(--space-24); padding: var(--space-16) var(--space-24) var(--space-16);
-  border: 1px solid var(--line); border-radius: 16px;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
   background: var(--glass);
 }
 .fault h4 {
   display: flex; align-items: center; gap: var(--space-12);
-  margin: 0 0 var(--space-16); font-size: 14px; font-weight: 500; color: var(--ink);
+  margin: 0 0 var(--space-16); font-size: var(--text-title); font-weight: 500; color: var(--ink);
 }
 .fault h4 .icon { width: 16px; height: 16px; flex: none; color: var(--ink2); }
 .fault.degraded h4 .icon { color: var(--warn); }
@@ -27,8 +27,8 @@
    reads wide, so the eye can run down the answers alone. */
 .fault-say { margin: 0; display: grid; gap: var(--space-12); }
 .fault-say > div { display: grid; grid-template-columns: 132px 1fr; gap: var(--space-16); align-items: baseline; }
-.fault-say dt { font-size: 11.5px; color: var(--ink3); }
-.fault-say dd { margin: 0; max-width: 62ch; font-size: 12.5px; line-height: 1.5; color: var(--ink2); }
+.fault-say dt { font-size: var(--text-label); color: var(--ink3); }
+.fault-say dd { margin: 0; max-width: 62ch; font-size: var(--text-body); line-height: 1.5; color: var(--ink2); }
 
 /* One recommended action, and the engineering folded away beside it. The
    action is the only filled control on the page, because there is only ever
@@ -36,9 +36,9 @@
 .fault-acts { display: flex; align-items: center; gap: var(--space-16); margin: var(--space-16) 0 0; }
 .fault-acts .a-more { margin: 0; }
 .fault-tech {
-  margin: var(--space-16) 0 0; padding: var(--space-12) var(--space-16); border-radius: 12px;
+  margin: var(--space-16) 0 0; padding: var(--space-12) var(--space-16); border-radius: var(--radius-md);
   background: var(--chip); max-width: 66ch;
-  font-size: 11.5px; line-height: 1.6; color: var(--ink2);
+  font-size: var(--text-label); line-height: 1.6; color: var(--ink2);
 }
 
 /* What Connect is made of, and how each part is doing. The state leads the
@@ -50,17 +50,17 @@
   align-items: baseline; padding: var(--space-12) 0; border-bottom: 1px solid var(--line);
 }
 .parts li:last-child { border-bottom: 0; }
-.part-name { font-size: 12.5px; color: var(--ink); }
-.part-note { font-size: 11.5px; color: var(--ink3); }
+.part-name { font-size: var(--text-body); color: var(--ink); }
+.part-note { font-size: var(--text-label); color: var(--ink3); }
 
 /* Version and build, on one quiet line under the parts. */
-.doc-line { display: flex; align-items: baseline; gap: var(--space-16); margin: 0 0 var(--space-16); }
-.own-note { margin: var(--space-16) 0 0; max-width: 64ch; font-size: 12px; line-height: 1.5; color: var(--ink3); }
+.doc-line { display: flex; align-items: baseline; gap: var(--space-16); margin: 0 0 var(--space-16); font-size: var(--text-body); }
+.own-note { margin: var(--space-16) 0 0; max-width: 64ch; font-size: var(--text-label); line-height: 1.5; color: var(--ink3); }
 
 /* The support identifier is meant to be copied into a message, so it is
    copyable rather than something to transcribe by eye. */
 .doc-id { display: flex; align-items: center; gap: var(--space-16); margin: var(--space-16) 0 0; }
-.doc-id .num { font-size: 12.5px; letter-spacing: 0.04em; color: var(--ink); }
+.doc-id .num { font-size: var(--text-body); letter-spacing: 0.04em; color: var(--ink); }
 .doc-id .a-more { margin: 0; }
 
 @media (max-width: 640px) {

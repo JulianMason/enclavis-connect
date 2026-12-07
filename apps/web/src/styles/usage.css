@@ -32,7 +32,7 @@
 .hunt.days input { flex: none; width: 11.5em; font-variant-numeric: tabular-nums; }
 .hunt.days input::-webkit-calendar-picker-indicator { opacity: 0.5; cursor: pointer; transition: opacity 0.2s var(--ease); }
 .hunt.days input::-webkit-calendar-picker-indicator:hover { opacity: 0.9; }
-.hunt.days .days-to { color: var(--ink3); font-size: 12.5px; }
+.hunt.days .days-to { color: var(--ink3); font-size: var(--text-body); }
 .hunt.days .add { margin-left: var(--space-4); }
 /* Grouping is the same segmented control as the chart ranges: the chosen
    segment is raised on its own surface, so it reads as chosen in either theme.
@@ -41,7 +41,7 @@
 
 /* A quiet label is enough to part one kind of number from another. */
 .a-head {
-  margin: var(--space-32) 0 var(--space-16); font-size: 11px; letter-spacing: 0.11em;
+  margin: var(--space-32) 0 var(--space-16); font-size: var(--text-meta); letter-spacing: 0.11em;
   text-transform: uppercase; color: var(--ink3);
 }
 .scroll > .a-head:first-child { margin-top: 0; }
@@ -49,42 +49,42 @@
 /* A lens says what it is and how far back, on one line under its own title. */
 .a-head:has(+ .a-head.under) { margin-bottom: var(--gap-inline); }
 .a-head.under { margin: 0 0 var(--space-16); padding-left: var(--space-48); }
-.a-sub { margin: var(--space-24) 0 var(--space-8); font-size: 11.5px; color: var(--ink3); }
+.a-sub { margin: var(--space-24) 0 var(--space-8); font-size: var(--text-label); color: var(--ink3); }
 
 /* Two or three ways to read one list. The way you are reading is the label of
    the chart; the others stand beside it, quiet, waiting to be asked. */
 .a-tabs { display: flex; gap: var(--space-16); margin: var(--space-24) 0 var(--space-8); }
 .a-tabs button {
   padding: 0; border: 0; background: none; cursor: pointer;
-  font-size: 11.5px; color: var(--ink3); transition: color 0.18s var(--ease);
+  font-size: var(--text-label); color: var(--ink3); transition: color 0.18s var(--ease);
 }
 .a-tabs button:hover { color: var(--ink2); }
 .a-tabs button[aria-pressed="true"] { color: var(--ink); }
 
 /* When a chart is measured in something other than work, it says so once.
    What the chart leaves in or out is said at the other end of the same line. */
-.a-note { margin: 0 0 var(--space-8); font-size: 11.5px; color: var(--ink3); }
+.a-note { margin: 0 0 var(--space-8); font-size: var(--text-label); color: var(--ink3); }
 .a-note.row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-16); }
 .a-note button {
   flex: none; padding: 0; border: 0; background: none; cursor: pointer;
-  font-size: 11.5px; color: var(--ink3); transition: color 0.18s var(--ease);
+  font-size: var(--text-label); color: var(--ink3); transition: color 0.18s var(--ease);
 }
 .a-note button:hover { color: var(--ink); }
 .a-note .pages { display: flex; gap: var(--space-16); }
 .rows.activity + .a-note.row, .rows.activity + .a-note.after, .acct-diff + .a-note.after { margin-top: var(--space-12); }
-.seg.small button { font-size: 11.5px; padding: var(--space-4) var(--space-12); }
+.seg.small button { font-size: var(--text-label); padding: var(--space-4) var(--space-12); }
 
 /* Four readings across, each one a number with its own footnote. */
 .reads { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-16); margin-bottom: var(--space-16); }
 .read { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.read .k { font-size: 11.5px; color: var(--ink3); }
-.read .v { font-size: 25px; font-weight: 300; letter-spacing: -0.032em; }
+.read .k { font-size: var(--text-label); color: var(--ink3); }
+.read .v { font-size: var(--text-display); font-weight: 300; letter-spacing: -0.032em; }
 /* A name where a number usually stands: smaller, and allowed to run long. */
 .read .v.as-name {
-  font-size: 17px; letter-spacing: -0.012em;
+  font-size: var(--text-lead); letter-spacing: -0.012em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.read .s { font-size: 11.5px; color: var(--ink3); }
+.read .s { font-size: var(--text-label); color: var(--ink3); }
 
 /* A limit is a line that fills. The bar is the only place on the page where
    colour means hurry. */
@@ -92,12 +92,12 @@
 .meters li { padding: var(--space-12) 0; border-bottom: 1px solid var(--line); }
 .meters li:last-child { border-bottom: 0; }
 .m-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); margin-bottom: var(--space-8); }
-.m-name { display: flex; align-items: center; gap: var(--space-8); font-size: 12.5px; }
+.m-name { display: flex; align-items: center; gap: var(--space-8); font-size: var(--text-body); }
 .m-name .logo { width: 13px; height: 13px; color: var(--ink2); }
-.m-sub { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+.m-sub { font-size: var(--text-label); color: var(--ink3); white-space: nowrap; }
 
-.gauge { display: block; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
-.gauge > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.4s var(--ease); }
+.gauge { display: block; height: 3px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
+.gauge > span { display: block; height: 100%; border-radius: var(--radius-full); background: var(--accent); transition: width 0.4s var(--ease); }
 .gauge > span.hot { background: var(--warn); }
 /* A ceiling nobody has stated cannot be drawn against. The track stays, so
    the row keeps its shape, and nothing is poured into it. */
@@ -106,8 +106,8 @@
 /* Where a figure came from, worn beside the thing it measures. It is set
    quietly: it qualifies the number, it is not a second number. */
 .said {
-  font-style: normal; font-size: 11px; letter-spacing: 0.04em;
-  padding: var(--space-2) var(--space-8); border-radius: 999px; white-space: nowrap;
+  font-style: normal; font-size: var(--text-meta); letter-spacing: 0.04em;
+  padding: var(--space-2) var(--space-8); border-radius: var(--radius-full); white-space: nowrap;
   color: var(--ink2); background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 .said.provider { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
@@ -122,9 +122,9 @@
 /* One failed or slow call to a row. The middle column carries the model, the
    door and the plan, because those three are the whole of what can be said
    about a call without saying what was in it. */
-.rows.fails .note { font-size: 11.5px; color: var(--ink3); }
+.rows.fails .note { font-size: var(--text-label); color: var(--ink3); }
 .rows.fails .state { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); text-align: right; }
-.rows.fails .state .s { font-size: 11px; color: var(--ink3); }
+.rows.fails .state .s { font-size: var(--text-meta); color: var(--ink3); }
 
 /* What is running this second. The beat is the only thing on the page that
    moves on its own. */
@@ -135,15 +135,15 @@
 
 /* A sorted list with a bar behind it is the whole chart. */
 .bars li { display: grid; grid-template-columns: 186px 1fr 128px; gap: var(--space-16); align-items: center; }
-.bars .val { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); font-size: 12.5px; }
-.bars .val .s { font-size: 11px; color: var(--ink3); }
+.bars .val { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); font-size: var(--text-body); }
+.bars .val .s { font-size: var(--text-meta); color: var(--ink3); }
 /* Where two connections own a tool of the same name, the door goes underneath. */
 .named { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.named .s { font-size: 11px; color: var(--ink3); }
+.named .s { font-size: var(--text-meta); color: var(--ink3); }
 .bars li.go:hover .gauge > span { background: var(--ink); }
 
 /* A thing that has done nothing still says so, in the same quiet voice. */
-.a-none { margin: 0; font-size: 12.5px; color: var(--ink3); }
+.a-none { margin: 0; font-size: var(--text-body); color: var(--ink3); }
 .a-none + .a-note { margin-top: var(--space-8); }
 /* The export note closes the page with the same space above it as a section heading. */
 .a-note.foot { margin-top: var(--space-24); }
@@ -151,7 +151,7 @@
 /* The rest of the list is one word away, and it opens where it stands. */
 .a-more {
   display: block; flex: none; margin-top: var(--space-12); padding: 0; border: 0; background: none; cursor: pointer;
-  font-size: 12.5px; color: var(--ink3); text-align: left;
+  font-size: var(--text-body); color: var(--ink3); text-align: left;
   transition: color 0.18s var(--ease);
 }
 .a-more:hover { color: var(--ink); }
@@ -162,17 +162,17 @@
 .ridge-plot { position: relative; padding-top: var(--space-24); }
 .ridge-tip {
   position: absolute; z-index: 3; bottom: 0; margin: 0; padding: 0 var(--space-2);
-  white-space: nowrap; font-size: 11.5px; color: var(--ink3);
+  white-space: nowrap; font-size: var(--text-label); color: var(--ink3);
   pointer-events: none;
 }
 .ridge-tip b { font-weight: 450; color: var(--ink); }
 .ridge-axis {
   display: flex; justify-content: space-between; margin-top: var(--space-8);
-  font-size: 11px; color: var(--ink3);
+  font-size: var(--text-meta); color: var(--ink3);
 }
 .col {
   position: relative; flex: 1 1 0; min-width: 0;
-  border-radius: 7px; cursor: pointer;
+  border-radius: 7px; cursor: pointer; /* layout-ok: goo column body, frozen */
   border: 0; background: none; padding: 0; appearance: none; -webkit-appearance: none;
   transition: height 0.32s var(--ease);
 }
@@ -188,7 +188,7 @@
   display: grid; grid-template-columns: 46px 1fr 164px 128px 62px;
   gap: var(--space-16); align-items: center;
   padding: var(--space-8) 0; border-bottom: 1px solid var(--line);
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 .calls li:last-child { border-bottom: 0; }
 .calls .t { color: var(--ink3); }
@@ -202,15 +202,15 @@
 
 .hint {
   position: absolute; left: 0; right: 0; text-align: center;
-  font-size: 11.5px; color: var(--ink3);
+  font-size: var(--text-label); color: var(--ink3);
   transition: opacity 0.3s var(--ease);
 }
 .fade-out { opacity: 0; pointer-events: none; }
 
 .boom {
-  margin: var(--space-48); padding: var(--space-24); border-radius: 10px;
+  margin: var(--space-48); padding: var(--space-24); border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--warn) 12%, transparent);
-  color: var(--warn); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--warn); font: var(--text-label)/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap;
 }
 
@@ -225,24 +225,24 @@
 .windows .field-act.days {
   display: inline-flex; align-items: center; gap: var(--space-8);
   flex: none; white-space: nowrap; padding: var(--space-4) var(--space-8);
-  border-radius: 8px; opacity: 0.72;
+  border-radius: var(--radius-sm); opacity: 0.72;
 }
-.windows .field-act.days > span { font-size: 12.5px; }
+.windows .field-act.days > span { font-size: var(--text-body); }
 .windows .field-act.days:hover, .windows .field-act.days.on { opacity: 1; }
 
 .cal-drop {
   position: absolute; top: calc(var(--h-control-sm) + var(--space-2)); right: 0; z-index: 8;
   padding: var(--space-12) var(--space-12) var(--space-12);
-  border-radius: 14px; border: 1px solid var(--line);
+  border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--bg); box-shadow: var(--win-shadow);
   animation: rise 0.2s var(--ease) both;
 }
 
 .cal { width: 232px; }
 .cal-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); margin-bottom: var(--space-8); }
-.cal-top b { font-size: 12.5px; font-weight: 500; }
+.cal-top b { font-size: var(--text-body); font-weight: 500; }
 .cal-step {
-  display: flex; padding: var(--space-4); border: 0; border-radius: 7px;
+  display: flex; padding: var(--space-4); border: 0; border-radius: var(--radius-sm);
   background: none; color: var(--ink3); cursor: pointer;
   transition: color 0.16s var(--ease), background 0.16s var(--ease);
 }
@@ -255,11 +255,11 @@
 .cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-2); }
 .cal-week span {
   padding: var(--space-2) 0; text-align: center;
-  font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
+  font-size: var(--text-meta); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
 }
 .cal-grid button {
-  height: 28px; border: 0; border-radius: 8px; background: none;
-  font: inherit; font-size: 12px; color: var(--ink2); cursor: pointer;
+  height: var(--h-control-sm); border: 0; border-radius: var(--radius-sm); background: none;
+  font: inherit; font-size: var(--text-label); color: var(--ink2); cursor: pointer;
   font-variant-numeric: tabular-nums;
   transition: background 0.14s var(--ease), color 0.14s var(--ease);
 }
@@ -268,7 +268,7 @@
 /* A day with nothing behind it is shown, not hidden, so the edge of what is
    known is part of the picture rather than a place the calendar stops. */
 .cal-grid button:disabled { opacity: 0.22; cursor: default; }
-.cal-say { margin: var(--space-8) 0 0; font-size: 11px; color: var(--ink3); text-align: center; }
+.cal-say { margin: var(--space-8) 0 0; font-size: var(--text-meta); color: var(--ink3); text-align: center; }
 /* Near the foot of a page it unfolds upward, so a calendar is never half a
    calendar. */
 .cal-drop.up { top: auto; bottom: calc(var(--h-control-sm) + var(--space-2)); }
@@ -298,11 +298,11 @@
 .rows.activity li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; }
 .rows.activity li.kid { position: relative; padding-left: var(--space-32); padding-top: var(--space-4); }
 .rows.activity li:has(+ li.kid) { border-bottom-color: transparent; }
-.rows.activity li.kid::before { content: ""; position: absolute; left: 20.5px; top: -6px; bottom: 11px; border-left: 1px solid var(--line); } /* layout-ok: the tree line runs from the parent mark to the child mark */
+.rows.activity li.kid::before { content: ""; position: absolute; left: calc(var(--pad-card) + var(--space-8) + 12.5px); top: -6px; bottom: 11px; border-left: 1px solid var(--line); } /* layout-ok: row and button padding, then half the 26px agent mark less half the line, so the line runs from the mark centre */
 .rows.activity li.kid:has(+ li.kid)::before { bottom: -6px; } /* layout-ok: joins the next child's line */
 .rows.activity .row-face { align-items: flex-start; }
 .rows.activity .end { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-4); flex: none; padding-top: var(--space-2); }
-.rows.activity .end .s { font-size: 11px; color: var(--ink3); }
+.rows.activity .end .s { font-size: var(--text-meta); color: var(--ink3); }
 
 /* Which kind of call a row is, said in the section's own icon beside the word. */
 .rows.activity .kind { display: inline-flex; align-items: center; gap: var(--space-4); }

@@ -33,7 +33,7 @@
 .sat.small .sat-face { flex-direction: row; }
 .sat-face .icon { width: 26px; height: 26px; transition: width var(--move) var(--ease), height var(--move) var(--ease); }
 .sat-face .n {
-  font-size: 24px; line-height: 1; font-weight: 300; letter-spacing: -0.03em; color: var(--ink);
+  font-size: 24px; line-height: 1; font-weight: 300; letter-spacing: -0.03em; color: var(--ink); /* layout-ok: frozen canvas node numeral */
   transition: font-size var(--move) var(--ease), opacity 0.2s linear;
 }
 .sat.small .sat-face { gap: 0; }
@@ -70,7 +70,7 @@
 /* A menu row is a labelled line, not a pill with a word in it. Every row is
    the same width, so the goo holds the seven of them as one body rather than a
    chain of different-sized beads. */
-.act { font-size: 12.5px; white-space: nowrap; color: var(--ink); justify-content: stretch; }
+.act { font-size: var(--text-body); white-space: nowrap; color: var(--ink); justify-content: stretch; }
 /* Icons and words start on one left edge, so the column reads down like a
    list and not as a stack of centred buttons. */
 .act-face { display: flex; align-items: center; gap: var(--gap-inline); padding: 0 var(--pad-card); width: 100%; }
@@ -98,7 +98,7 @@
 /* The one line the unavailable rows point at, a pill in the same body on the
    same left edge as the rows under it. */
 .act-why {
-  margin: 0; font-size: 11.5px; line-height: 28px; color: var(--ink3);
+  margin: 0; font-size: var(--text-label); line-height: 28px; color: var(--ink3);
   padding: 0 var(--pad-card); white-space: nowrap; justify-content: start; text-align: left;
 }
 /* Under the open column the page goes behind a dense tint of glass, never a
@@ -134,11 +134,11 @@
 .wordmark {
   font-family: "Ethnocentric", -apple-system, ui-sans-serif, system-ui, sans-serif;
 }
-.wm-name { font-size: 1em; letter-spacing: 0.16em; color: var(--ink); }
+.wm-name { font-size: 1em; letter-spacing: 0.16em; color: var(--ink); } /* layout-ok: the lockup scales from one font size */
 /* Tracking adds a trailing space, which drags a centred line left by half
    of it. The indent puts the glyphs back on the centre line. */
 .wm-sub {
-  font-size: 0.44em; letter-spacing: 0.44em; text-indent: 0.44em;
+  font-size: 0.44em; letter-spacing: 0.44em; text-indent: 0.44em; /* layout-ok: the lockup scales from one font size */
   color: var(--ink3);
 }
 /* As a window header the lockup is flush left, so the trailing space of the
@@ -163,7 +163,7 @@
 /* The one mark that wants a human keeps its colour. */
 .ava.warn { color: var(--warn); }
 
-.ava-text { font-size: 11px; color: var(--ink3); letter-spacing: -0.01em; white-space: nowrap; }
+.ava-text { font-size: var(--text-meta); color: var(--ink3); letter-spacing: -0.01em; white-space: nowrap; }
 
 /* The mark is a mask, so every logo paints in the current ink and both
    themes get the same weight without a second file. */
@@ -177,7 +177,7 @@
    a mask, so it keeps the colours the brand is recognised by, which is the
    whole reason to carry two thousand of them. Rows below the fold fetch theirs
    only when they are reached. */
-.mark { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+.mark { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; } /* layout-ok: drawn provider mark */
 /* A mark drawn for a light page is often dark ink on nothing, and on the
    dark theme it would vanish. There each one sits on a pale tile, the ground
    it was drawn for. */

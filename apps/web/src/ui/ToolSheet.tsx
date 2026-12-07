@@ -210,7 +210,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           <button type="button" className="pill" onClick={() => void copy()}>Copy to share</button>
           {live ? <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("share")}>Share to community</button> : null}
           {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
-          <button type="button" className="a-more" onClick={() => { onClose(); openTrust(); }}>Edit permissions</button>
+          <button type="button" className="pill" onClick={() => { onClose(); openTrust(); }}>Edit permissions</button>
         </div>
       </section>
       {part("Schedules", schedules("timed"))}

@@ -15,8 +15,8 @@
 /* ---------------- what Home says ---------------- */
 
 .say { position: absolute; left: 0; right: 0; text-align: center; }
-.say-1 { margin: 0; font-size: 14.5px; color: var(--ink); letter-spacing: -0.005em; }
-.say-2 { margin: var(--space-8) 0 0; font-size: 11.5px; color: var(--ink3); }
+.say-1 { margin: 0; font-size: var(--text-title); color: var(--ink); letter-spacing: -0.005em; }
+.say-2 { margin: var(--space-8) 0 0; font-size: var(--text-label); color: var(--ink3); }
 
 /* The one dominant action, wherever it stands. Home grows it for starting a
    stopped Connect, or for opening the agent pane once one is ready, and an
@@ -24,16 +24,16 @@
    Everything else on those screens is a quiet invitation. */
 .say-do {
   display: inline-flex; align-items: center; gap: var(--gap-inline);
-  padding: var(--space-8) var(--space-16); border-radius: 999px;
+  padding: var(--space-8) var(--space-16); border-radius: var(--radius-full);
   background: var(--ink); color: var(--bg);
-  font-size: 12.5px; letter-spacing: 0.01em;
+  font-size: var(--text-body); letter-spacing: 0.01em;
 }
 .say-do .icon { width: 15px; height: 15px; }
 .say-do:hover { opacity: 0.86; }
 /* At the foot of the floor it wants air over it, so it never reads as the
    last line of the paragraph above it. */
 .say-do.low { margin-top: var(--space-12); }
-.say-do-note { margin: var(--space-8) 0 0; font-size: 12px; color: var(--ink3); }
+.say-do-note { margin: var(--space-8) 0 0; font-size: var(--text-label); color: var(--ink3); }
 
 /* ---------------- the action under each node ---------------- */
 
@@ -42,12 +42,12 @@
 .node-act {
   position: absolute; z-index: 2; transform: translateX(-50%);
   display: flex; align-items: center; justify-content: center; gap: var(--gap-tight);
-  padding: var(--space-4) var(--pad-control-x); border-radius: 999px; white-space: nowrap;
-  font-size: 11.5px; color: var(--ink2);
+  padding: var(--space-4) var(--pad-control-x); border-radius: var(--radius-full); white-space: nowrap;
+  font-size: var(--text-label); color: var(--ink2);
   transition: opacity 0.3s var(--ease), color 0.2s linear, background 0.2s linear;
 }
 .node-act .icon { width: 13px; height: 13px; }
-.node-act.quiet { color: var(--ink3); font-size: 11px; }
+.node-act.quiet { color: var(--ink3); font-size: var(--text-meta); }
 .node-act:hover, .node-act.lit, .node-act:focus-visible {
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 7%, transparent);
@@ -66,21 +66,21 @@
    number about how finished it is would be a number about nothing. */
 .nudge {
   margin: 0; display: flex; align-items: center; gap: var(--gap-stack);
-  font-size: 11.5px; color: var(--ink3);
+  font-size: var(--text-label); color: var(--ink3);
 }
 .nudge button {
-  font-size: 11.5px; color: var(--ink);
-  padding: var(--space-4) var(--pad-control-x); border-radius: 999px;
+  font-size: var(--text-label); color: var(--ink);
+  padding: var(--space-4) var(--pad-control-x); border-radius: var(--radius-full);
   border: 1px solid var(--line);
 }
 .nudge button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 
 .fresh {
   margin: 0; display: flex; align-items: center; gap: var(--gap-inline);
-  font-size: 11.5px; color: var(--ink3);
+  font-size: var(--text-label); color: var(--ink3);
 }
 .fresh .icon { width: 14px; height: 14px; }
-.fresh button { font-size: 11.5px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.fresh button { font-size: var(--text-label); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------------- the things that need you ---------------- */
 
@@ -95,7 +95,7 @@
 /* The one place where a port or a path may appear, and only after it has been asked for. */
 .at-tech {
   margin: 0; padding: 0 var(--pad-card) var(--space-12) 56px; /* layout-ok: starts under the row text, past the mark */
-  font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font: var(--text-meta)/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--ink2); overflow-wrap: anywhere;
 }
 /* What needs you is read whole: the text is short, so it wraps and never trails off. */
@@ -121,26 +121,26 @@
 }
 .palette {
   width: 420px; max-height: 66vh; overflow: auto;
-  border-radius: 14px; border: 1px solid var(--line);
+  border-radius: var(--radius-lg); border: 1px solid var(--line);
   background: var(--bg); box-shadow: var(--win-shadow);
   padding: var(--space-12);
 }
 .palette input {
-  width: 100%; padding: var(--space-8) var(--pad-control-x); border-radius: 9px;
+  width: 100%; padding: var(--space-8) var(--pad-control-x); border-radius: var(--radius-md);
   border: 1px solid var(--line); background: transparent;
-  font-size: 13px; color: var(--ink);
+  font-size: var(--text-body); color: var(--ink);
 }
 .palette input:focus { border-color: var(--ink3); }
 .palette ul { list-style: none; margin: var(--space-8) 0 0; padding: 0; }
 .palette li button {
   width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-12);
-  padding: var(--space-8) var(--space-12); border-radius: 8px;
-  font-size: 12.5px; color: var(--ink); text-align: left;
+  padding: var(--space-8) var(--space-12); border-radius: var(--radius-sm);
+  font-size: var(--text-body); color: var(--ink); text-align: left;
 }
 .palette li button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .palette li button.on { color: var(--accent); }
-.pal-key { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink3); }
-.pal-foot { margin: var(--space-8) var(--space-4) var(--space-2); font-size: 11px; color: var(--ink3); }
+.pal-key { font: var(--text-meta) ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink3); }
+.pal-foot { margin: var(--space-8) var(--space-4) var(--space-2); font-size: var(--text-meta); color: var(--ink3); }
 
 /* Reduced motion is no morph, not a faster one. Everything that travels here
    simply arrives. */
@@ -158,9 +158,9 @@
 .more-acts { display: flex; gap: var(--gap-inline); }
 .more-acts > button {
   display: inline-flex; align-items: center; gap: var(--gap-inline);
-  padding: var(--space-4) var(--pad-control-x); border-radius: 999px;
+  padding: var(--space-4) var(--pad-control-x); border-radius: var(--radius-full);
   border: 1px solid var(--line);
-  font-size: 11.5px; color: var(--ink2);
+  font-size: var(--text-label); color: var(--ink2);
   transition: background 0.2s linear, color 0.2s linear;
 }
 .more-acts > button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
@@ -171,7 +171,7 @@
 .bench { display: inline-flex; align-items: center; gap: var(--gap-inline); margin-top: var(--space-12); }
 .bench .say-do.low { margin-top: 0; }
 .bench-more {
-  display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  display: grid; place-items: center; width: var(--h-control); height: var(--h-control); padding: 0;
   border-radius: 50%; border: 1px solid var(--line); background: none;
   color: var(--ink2); cursor: pointer;
   transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
@@ -192,16 +192,16 @@
 .mid-cut { display: flex; min-width: 0; white-space: nowrap; }
 .mid-head { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mid-tail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.bench-where, .bench-gone { font-size: 11px; color: var(--ink3); }
+.bench-where, .bench-gone { font-size: var(--text-meta); color: var(--ink3); }
 .bench-gone { color: var(--warn); }
 
 /* Pause sits in the same row and the same round shape, with the room wake
    switch inside it saying whether Connect is paused. */
 .more-acts .pause {
   display: inline-flex; align-items: center; gap: var(--gap-inline);
-  padding: var(--space-4) var(--pad-control-x); border-radius: 999px;
+  padding: var(--space-4) var(--pad-control-x); border-radius: var(--radius-full);
   border: 1px solid var(--line);
-  font-size: 11.5px; color: var(--ink2); cursor: pointer;
+  font-size: var(--text-label); color: var(--ink2); cursor: pointer;
 }
 .more-acts .pause:hover { color: var(--ink); }
 /* The pill with its switch stands taller than the buttons beside it, so the row keeps clear of the label under it. */

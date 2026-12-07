@@ -12,7 +12,7 @@
    with the title. It is off the page, so no page has to make room for it. */
 .back {
   position: absolute; left: -40px; top: 4px; /* layout-ok: centred in the gutter beside the title */
-  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+  width: var(--h-control-sm); height: var(--h-control-sm); padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center;
   background: none; color: var(--ink3); cursor: pointer;
   animation: rise 0.34s var(--ease) both;
@@ -39,10 +39,10 @@
 .panel > .body-top:where(:not(:has(h3.thing))) { margin-bottom: var(--space-12); }
 /* A line that belongs to the title sits close under it. */
 .body-top:has(+ :is(.thing-line, .thing-why, .thing-do, .ask, .acct-who)) { margin-bottom: var(--gap-inline); }
-.body-top h3 { margin: 0; font-size: 26px; font-weight: 300; letter-spacing: -0.032em; }
+.body-top h3 { margin: 0; font-size: var(--text-display); font-weight: 300; letter-spacing: -0.032em; }
 /* The count is a footnote to the title, not a second title. */
 .body-top .count { margin-left: 0.62em; /* layout-ok: scales with the title type */ font-size: 0.46em; letter-spacing: 0; color: var(--ink3); }
-.add { flex: none; height: 34px; padding: 0 var(--space-16); border-radius: 17px; border: 1px solid var(--line); font-size: 12.5px; white-space: nowrap; }
+.add { flex: none; height: var(--h-control); padding: 0 var(--space-16); border-radius: var(--radius-full); border: 1px solid var(--line); font-size: var(--text-body); white-space: nowrap; }
 .add:hover { border-color: var(--ink3); }
 /* The one way in that leads, where a page offers two. */
 .add.lead { background: var(--ink); border-color: var(--ink); color: var(--bg); }
@@ -56,7 +56,7 @@
   padding: var(--space-12) 0; border-bottom: 1px solid var(--line);
 }
 .rows li:last-child { border-bottom: 0; }
-.rows h4 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+.rows h4 { margin: 0; font-size: var(--text-body); font-weight: 450; letter-spacing: -0.005em; overflow-wrap: anywhere; }
 /* A row that leads somewhere says so at rest with a quiet chevron, and again
    under the pointer by moving. The name moves, never the whole row, so the
    word on the right holds its place and is never pushed off the edge. */
@@ -95,7 +95,7 @@ button.row-face {
 .rows .ava .mark { width: 17px; height: 17px; }
 /* The note on an option is the reason to choose it, so it reads on the right
    in the same place a status would. */
-.rows .note { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+.rows .note { font-size: var(--text-label); color: var(--ink3); white-space: nowrap; }
 .rows .note.held { display: inline-flex; align-items: center; gap: var(--space-4); color: var(--ink2); }
 .rows .note.held .icon { width: 14px; height: 14px; color: var(--accent); }
 /* A row that is ticked keeps its one fact beside the tick, at the far end,
@@ -124,12 +124,12 @@ button.row-face {
    line and the list keeps the height they would otherwise have taken. */
 .hunt { display: flex; align-items: center; gap: var(--gap-inline); flex: none; margin-bottom: var(--space-8); }
 /* A button beside the search stands as tall as the search, so the row has one height. */
-.hunt .add { height: 38px; border-radius: 19px; }
+.hunt .add { height: var(--h-control); border-radius: var(--radius-full); }
 .hunt input {
-  width: 100%; max-width: 430px; height: 38px; padding: 0 var(--pad-control-x);
-  border-radius: 11px; border: 1px solid var(--line);
+  width: 100%; max-width: 430px; height: var(--h-control); padding: 0 var(--pad-control-x);
+  border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--chip); color: var(--ink);
-  font: inherit; font-size: 13.5px; letter-spacing: -0.005em;
+  font: inherit; font-size: var(--text-body); letter-spacing: -0.005em;
   transition: border-color 0.2s var(--ease);
 }
 .hunt input:focus { border-color: var(--ink3); }
@@ -157,10 +157,10 @@ button.row-face {
 .picker:has(.pick-list)::after { rotate: -135deg; margin-top: -1px; } /* layout-ok: optical centre of the flipped chevron */
 .shelf-pick {
   display: inline-flex; align-items: center;
-  height: 38px; max-width: 220px; padding: 0 var(--space-32) 0 var(--pad-control-x);
-  border-radius: 11px; border: 1px solid var(--line);
+  height: var(--h-control); max-width: 220px; padding: 0 var(--space-32) 0 var(--pad-control-x);
+  border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--chip); color: var(--ink2);
-  font: inherit; font-size: 12.5px; letter-spacing: -0.005em;
+  font: inherit; font-size: var(--text-body); letter-spacing: -0.005em;
   appearance: none; -webkit-appearance: none; cursor: pointer;
   transition: border-color 0.2s var(--ease), color 0.2s var(--ease);
 }
@@ -173,14 +173,14 @@ button.row-face {
   position: absolute; top: calc(100% + var(--space-4)); right: 0; z-index: 40;
   width: 272px; max-height: 306px; overflow-y: auto; padding: var(--space-8);
   display: flex; flex-direction: column;
-  border-radius: 14px; border: 1px solid var(--line); background: var(--bg);
+  border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--bg);
   box-shadow: 0 20px 46px rgba(0, 0, 0, 0.16);
   animation: rise 0.18s var(--ease) both;
 }
 .pick-row {
   display: flex; align-items: center; gap: var(--gap-inline); width: 100%;
-  padding: var(--space-8) var(--pad-control-x); border: 0; border-radius: 9px; background: none;
-  color: var(--ink2); font: inherit; font-size: 12.5px; letter-spacing: -0.005em;
+  padding: var(--space-8) var(--pad-control-x); border: 0; border-radius: var(--radius-sm); background: none;
+  color: var(--ink2); font: inherit; font-size: var(--text-body); letter-spacing: -0.005em;
   text-align: left; cursor: pointer;
   transition: background 0.16s var(--ease), color 0.16s var(--ease);
 }
@@ -188,7 +188,7 @@ button.row-face {
   flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pick-row em {
-  font-style: normal; font-size: 11.5px; color: var(--ink3);
+  font-style: normal; font-size: var(--text-label); color: var(--ink3);
   font-variant-numeric: tabular-nums;
 }
 .pick-row:hover { background: var(--chip); color: var(--ink); }
@@ -196,7 +196,7 @@ button.row-face {
 .pick-row.on { color: var(--ink); }
 /* A round mark is one answer of many; a square one is as many as you like. The
    shape says which before the first click does. */
-.pick-row .tick { position: relative; border-radius: 5px; }
+.pick-row .tick { position: relative; border-radius: 5px; } /* layout-ok: drawn tick box */
 .pick-row.on .tick { background: var(--accent); border-color: var(--accent); }
 .pick-row.on .tick::after {
   content: ""; position: absolute; left: 4.5px; top: 1.4px; /* layout-ok: check mark drawn inside the tick */
@@ -221,7 +221,7 @@ button.row-face {
      headings and the full width rows around them. */
   margin-inline: calc(-1 * var(--space-12));
 }
-.rows.wide li { border-bottom: 0; padding: var(--space-8) var(--space-12); border-radius: 12px; align-items: flex-start; }
+.rows.wide li { border-bottom: 0; padding: var(--space-8) var(--space-12); border-radius: var(--radius-md); align-items: flex-start; }
 .rows.wide li.go:hover { background: var(--chip); }
 .rows.wide li.go:hover .row-face { translate: 0 0; }
 .rows.wide .row-face { align-items: flex-start; flex: 1; }
@@ -233,7 +233,7 @@ button.row-face {
 .row-say { min-width: 0; }
 .row-say h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-say p {
-  margin: var(--space-2) 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink3);
+  margin: var(--space-2) 0 0; font-size: var(--text-label); line-height: 1.35; color: var(--ink3);
   overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   text-overflow: ellipsis; overflow-wrap: anywhere;
 }
@@ -242,12 +242,12 @@ button.row-face {
    wrote a skill, and which agents can use it. It is quieter still than the
    line above it, because it is the answer to a second question. */
 .row-sub { color: var(--ink3); opacity: 0.72; }
-.row-trouble { margin-top: var(--space-4); max-width: 60ch; font-size: 12px; line-height: 1.4; color: var(--warn); }
+.row-trouble { margin-top: var(--space-4); max-width: 60ch; font-size: var(--text-label); line-height: 1.4; color: var(--warn); }
 
 /* The harnesses a skill goes to, as their marks at the end of that line. The
    marks keep full strength: the quiet is for the words, not for who. */
 .goes { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-2); min-width: 0; }
-.goes .row-sub { font-size: 11.5px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.goes .row-sub { font-size: var(--text-label); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .goes-marks { display: inline-flex; align-items: center; gap: var(--space-4); flex: none; }
 .rows .goes-marks .ava.solo { width: 18px; height: 18px; margin: 0; cursor: inherit; }
 .rows .goes-marks .ava .logo, .rows .goes-marks .ava .icon { width: 12px; height: 12px; }
@@ -262,8 +262,8 @@ button.row-face {
 .reach-chips { display: flex; flex-wrap: wrap; gap: var(--gap-inline); }
 .reach-chip {
   display: inline-flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-12) var(--space-4) var(--space-4);
-  border-radius: 999px; border: 1px solid var(--line); background: transparent;
-  font: inherit; font-size: 11.5px; color: var(--ink3); cursor: pointer;
+  border-radius: var(--radius-full); border: 1px solid var(--line); background: transparent;
+  font: inherit; font-size: var(--text-label); color: var(--ink3); cursor: pointer;
   transition: color 0.16s var(--ease), border-color 0.16s var(--ease), background 0.16s var(--ease);
 }
 .reach-chip:hover { border-color: var(--ink3); color: var(--ink2); }
@@ -279,10 +279,10 @@ button.row-face {
 .rows .reach-chip[aria-pressed="true"] .ava.solo, .rows .reach-chip[aria-pressed="mixed"] .ava.solo { filter: none; opacity: 1; }
 /* A chip that knows its harness's Skill folder carries it under the name, in
    the path face, so the two lines read as one target. */
-.reach-chip.rooted { border-radius: 10px; padding: var(--space-4) var(--space-12) var(--space-4) var(--space-8); gap: var(--space-8); text-align: left; }
+.reach-chip.rooted { border-radius: var(--radius-md); padding: var(--space-4) var(--space-12) var(--space-4) var(--space-8); gap: var(--space-8); text-align: left; }
 .reach-who { display: flex; flex-direction: column; gap: var(--space-2); line-height: 1.25; }
-.reach-root { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; letter-spacing: 0; color: var(--ink3); }
-.reach-why { margin: var(--space-8) 0 0; max-width: 60ch; font-size: 12px; line-height: 1.4; color: var(--ink2); }
+.reach-root { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: var(--text-meta); letter-spacing: 0; color: var(--ink3); }
+.reach-why { margin: var(--space-8) 0 0; max-width: 60ch; font-size: var(--text-label); line-height: 1.4; color: var(--ink2); }
 /* An edited copy's two answers sit under the line that asks, in the row's own quiet button. */
 .reach-acts { display: flex; flex-wrap: wrap; gap: var(--gap-inline); margin-top: var(--space-8); }
 
@@ -292,19 +292,19 @@ button.row-face {
 .rows.wide .kin-rows li { display: flex; align-items: baseline; gap: var(--space-8); padding: 0; border-radius: 0; }
 .kin-rows button {
   appearance: none; background: none; border: 0; padding: var(--space-2) 0; margin: 0;
-  font: inherit; font-size: 12.5px; color: var(--ink2); text-align: left; cursor: pointer;
+  font: inherit; font-size: var(--text-body); color: var(--ink2); text-align: left; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
 .kin-rows button:hover { color: var(--ink); }
-.kin-rows .state { font-size: 11px; }
+.kin-rows .state { font-size: var(--text-meta); }
 
 /* The one thing you would do to a row, on the row. It is quiet, because a grid
    of eighteen bright buttons is a grid with nothing to look at, but never
    faded: a faded button reads as one that cannot be pressed. */
 .get {
-  flex: none; margin-top: var(--space-2); padding: var(--space-4) var(--pad-control-x); border-radius: 999px;
+  display: inline-flex; align-items: center; flex: none; min-height: var(--h-control-sm); margin-top: var(--space-2); padding: 0 var(--pad-control-x); border-radius: var(--radius-full);
   border: 1px solid var(--line); background: transparent;
-  font: inherit; font-size: 11.5px; color: var(--ink2); cursor: pointer;
+  font: inherit; font-size: var(--text-label); color: var(--ink2); cursor: pointer;
   transition: color 0.16s var(--ease), border-color 0.16s var(--ease);
 }
 .rows li.go:hover .get, .get:hover, .get:focus-visible { color: var(--ink); border-color: var(--ink3); }
@@ -323,7 +323,7 @@ button.row-face {
    the row, level with the name they are about. The end is one line of the
    name's type tall, so a state, a button or both centre on the name's line
    and a taller button spills evenly above and below it. */
-.rows.wide .row-end { align-items: center; gap: var(--space-12); height: 1lh; font-size: 13.5px; }
+.rows.wide .row-end { align-items: center; gap: var(--space-12); height: 1lh; font-size: var(--text-body); }
 
 /* Two columns, not as many as fit. An agent card carries a state and a button
    on its right as well as a name and a sentence on its left, so the column
@@ -334,7 +334,7 @@ button.row-face {
    row never moves its right edge when it changes from one to the other. */
 .deeds { position: relative; flex: none; }
 .dot {
-  width: 26px; height: 24px; padding: 0; border: 0; border-radius: 8px;
+  width: var(--h-control-sm); height: var(--h-control-sm); padding: 0; border: 0; border-radius: var(--radius-sm);
   display: grid; place-items: center;
   background: none; color: var(--ink3); cursor: pointer;
   opacity: 0.5; transition: opacity 0.16s var(--ease), background 0.16s var(--ease), color 0.16s var(--ease);
@@ -346,15 +346,15 @@ button.row-face {
    over a busy list, with rows on one left edge. */
 .menu-list {
   z-index: 70; min-width: 150px; max-height: var(--radix-dropdown-menu-content-available-height);
-  overflow-y: auto; padding: var(--space-4); border-radius: 11px; border: 1px solid var(--line);
+  overflow-y: auto; padding: var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--bg); box-shadow: var(--win-shadow);
   display: flex; flex-direction: column; gap: var(--space-2);
   animation: rise 0.2s var(--ease) both;
 }
 .menu-item {
   display: flex; align-items: center; gap: var(--gap-inline);
-  padding: var(--space-8) var(--pad-control-x); border-radius: 7px;
-  font-size: 12.5px; color: var(--ink); cursor: pointer; outline: none; user-select: none;
+  padding: var(--space-8) var(--pad-control-x); border-radius: var(--radius-sm);
+  font-size: var(--text-body); color: var(--ink); cursor: pointer; outline: none; user-select: none;
 }
 .menu-item .icon { width: 15px; height: 15px; flex: none; color: var(--ink3); }
 .menu-item[data-highlighted] { background: var(--chip); }
@@ -373,9 +373,9 @@ button.row-face {
 .sel {
   display: inline-flex; align-items: center; justify-content: space-between; gap: var(--gap-inline);
   width: 100%; height: var(--h-control); padding: 0 var(--space-8) 0 var(--pad-control-x);
-  border-radius: 8px; border: 1px solid var(--line);
+  border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--chip); color: var(--ink);
-  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+  font: inherit; font-size: var(--text-label); text-align: left; cursor: pointer;
   transition: border-color 0.2s var(--ease);
 }
 .sel > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -386,13 +386,13 @@ button.row-face {
 .sel-list {
   z-index: 70; min-width: var(--radix-select-trigger-width);
   max-height: var(--radix-select-content-available-height);
-  padding: var(--space-4); border-radius: 11px; border: 1px solid var(--line);
+  padding: var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--bg); box-shadow: var(--win-shadow);
   animation: rise 0.2s var(--ease) both;
 }
 .sel-item {
-  padding: var(--space-8) var(--pad-control-x); border-radius: 7px;
-  font-size: 12.5px; color: var(--ink2); cursor: pointer; outline: none; user-select: none;
+  padding: var(--space-8) var(--pad-control-x); border-radius: var(--radius-sm);
+  font-size: var(--text-body); color: var(--ink2); cursor: pointer; outline: none; user-select: none;
 }
 .sel-item[data-highlighted] { background: var(--chip); color: var(--ink); }
 .sel-item[data-state="checked"] { color: var(--ink); font-weight: 500; }
@@ -401,14 +401,14 @@ button.row-face {
 /* The shadcn Switch, for a thing that is either on or off. */
 .switch {
   position: relative; flex: none; width: 34px; height: 20px; padding: 0;
-  border-radius: 10px; border: 1px solid var(--line); background: var(--chip);
+  border-radius: var(--radius-full); border: 1px solid var(--line); background: var(--chip);
   cursor: pointer; transition: background 0.2s var(--ease), border-color 0.2s var(--ease);
 }
 .switch[data-state="checked"] { background: var(--accent); border-color: var(--accent); }
 .switch:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--accent); }
 .switch:disabled { opacity: 0.5; cursor: default; }
 .switch-thumb {
-  display: block; width: 14px; height: 14px; border-radius: 7px; background: var(--bg);
+  display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--bg);
   box-shadow: 0 1px 2px rgba(0,0,0,.2); transform: translateX(2px); transition: transform 0.2s var(--ease);
 }
 .switch[data-state="checked"] .switch-thumb { transform: translateX(16px); }
@@ -417,7 +417,7 @@ button.row-face {
 /* The shadcn Checkbox, for one of several things to tick. */
 .check {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 16px; height: 16px; padding: 0; border-radius: 4px;
+  width: 16px; height: 16px; padding: 0; border-radius: 4px; /* layout-ok: drawn checkbox mark */
   border: 1px solid var(--ink3); background: transparent; color: var(--bg);
   cursor: pointer; transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
 }
@@ -441,7 +441,7 @@ button.row-face {
 .shelf { margin-bottom: var(--space-24); }
 .shelf:last-child { margin-bottom: var(--space-2); }
 
-.shelf-top > h4 { margin: 0; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink3); font-weight: 500; }
+.shelf-top > h4 { margin: 0; font-size: var(--text-meta); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink3); font-weight: 500; }
 .shelf-top > h4 .count { margin-left: var(--space-8); letter-spacing: 0; }
 
 /* The shelf name and the way past it on one line, so the size of the shelf
@@ -456,7 +456,7 @@ button.row-face {
 }
 .shelf-name:hover h4 { color: var(--accent); }
 .shelf-top h4 {
-  margin: 0; font-size: 12px; font-weight: 500; color: var(--ink2);
+  margin: 0; font-size: var(--text-label); font-weight: 500; color: var(--ink2);
   letter-spacing: 0.04em; text-transform: uppercase;
   transition: color 0.16s var(--ease);
 }
@@ -467,8 +467,8 @@ button.row-face {
 /* The rest of a shelf stands where you run out of the shelf, on the left,
    under the first thing you read rather than above it. */
 .see-all {
-  margin-top: var(--space-8); padding: var(--space-4) var(--pad-control-x); border: 0; border-radius: 8px;
-  background: none; font: inherit; font-size: 12px; color: var(--ink3);
+  margin-top: var(--space-8); padding: var(--space-4) var(--pad-control-x); border: 0; border-radius: var(--radius-sm);
+  background: none; font: inherit; font-size: var(--text-label); color: var(--ink3);
   cursor: pointer; transition: color 0.16s var(--ease), background 0.16s var(--ease);
 }
 .see-all:hover { color: var(--ink); background: var(--chip); }
@@ -482,10 +482,10 @@ button.row-face {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
   flex: none; margin-top: var(--space-8); padding-top: var(--space-8); border-top: 1px solid var(--line);
 }
-.pager p { margin: 0; font-size: 11.5px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.pager p { margin: 0; font-size: var(--text-label); color: var(--ink3); font-variant-numeric: tabular-nums; }
 .pager div { display: flex; gap: var(--gap-inline); }
 .step {
-  width: 32px; height: 26px; padding: 0; border-radius: 8px;
+  width: var(--h-control); height: var(--h-control-sm); padding: 0; border-radius: var(--radius-sm);
   border: 1px solid var(--line); background: none; color: var(--ink2);
   display: grid; place-items: center; cursor: pointer;
   transition: border-color 0.18s var(--ease), color 0.18s var(--ease), opacity 0.18s var(--ease);
@@ -507,8 +507,8 @@ button.row-face {
 .tabs { display: flex; align-items: center; gap: var(--gap-inline); margin: 0 0 var(--space-8); }
 .tab {
   appearance: none; border: 0; background: none; cursor: pointer;
-  padding: var(--space-4) var(--pad-control-x); border-radius: 999px;
-  font: inherit; font-size: 13px; color: var(--ink3);
+  padding: var(--space-4) var(--pad-control-x); border-radius: var(--radius-full);
+  font: inherit; font-size: var(--text-body); color: var(--ink3);
   transition: color 140ms ease, background 140ms ease;
 }
 .tab:hover { color: var(--ink); }
@@ -516,14 +516,14 @@ button.row-face {
 .tab .count { margin-left: 0.55em; /* layout-ok: scales with the tab type */ letter-spacing: 0; opacity: 0.6; }
 .tabs .add { margin-left: auto; }
 
-.group-none { margin: var(--space-8) 0 0; font-size: 13px; color: var(--ink3); }
+.group-none { margin: var(--space-8) 0 0; font-size: var(--text-body); color: var(--ink3); }
 
 /* A connection row is two lines: the service, and the account it is to. One
    line carrying "Gmail · jay@enclavis.ai" was legible with one Gmail and not
    with two. */
 .row-said { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .row-said h4 { margin: 0; }
-.row-under { font-size: 11.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-under { font-size: var(--text-label); color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The identity a few connections share, over the connections. It is a heading
    and not a row: nothing opens, because an identity is not a thing that can be
@@ -533,7 +533,7 @@ button.row-face {
 .rows.links .link-group:hover { background: none; }
 .link-head {
   margin: 0; padding: var(--space-16) 0 var(--space-4);
-  font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
+  font-size: var(--text-meta); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
 }
 
 /* The heading carries a menu, so it is a line with two ends rather than a
@@ -551,6 +551,6 @@ button.row-face {
    above it. */
 .link-odd {
   margin: 0 0 var(--space-8); padding: 0 0 var(--space-2);
-  font-size: 12px; line-height: 1.5; color: var(--ink3);
+  font-size: var(--text-label); line-height: 1.5; color: var(--ink3);
 }
 .see-all.by-hand { flex: none; align-self: flex-start; margin-top: var(--space-8); }

@@ -57,7 +57,7 @@ function Address({ hook, control, onChanged }: { hook: Hook; control: Control; o
           : <button type="button" className="cta" disabled={busy} onClick={() => void act("resume", "Events to this address are on")}>Turn on</button>}
         <button type="button" className="pill" disabled={busy} onClick={() => void act("new_secret", "This address has a new secret")}>New secret</button>
         <button type="button" className="pill" disabled={busy} onClick={() => void act("remove", "The address is removed")}>Remove</button>
-        {hook.deliveries.length > 0 ? <button type="button" className="a-more" aria-expanded={log} onClick={() => setLog(!log)}>{log ? "Hide delivery log" : "Delivery log"}</button> : null}
+        {hook.deliveries.length > 0 ? <button type="button" className="pill" aria-expanded={log} onClick={() => setLog(!log)}>{log ? "Hide delivery log" : "Delivery log"}</button> : null}
       </div>
       {secret ? <Secret secret={secret} onClose={() => setSecret(null)} /> : null}
       {log ? (

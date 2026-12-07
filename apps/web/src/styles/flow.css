@@ -1,7 +1,7 @@
 /* ---------------- a flow: one question at a time ---------------- */
 
 /* The question sits under the title in plain words and never runs wide. */
-.ask { margin: 0 0 var(--space-16); max-width: 46ch; font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
+.ask { margin: 0 0 var(--space-16); max-width: 46ch; font-size: var(--text-body); color: var(--ink2); letter-spacing: -0.005em; }
 
 /* When an answer is followed by the one button that takes it, the list gives
    up its stretch so the button stays with the question. */
@@ -11,7 +11,7 @@
 /* One line under the box. It takes the margin the box was carrying, so a
    field with a note is not a field with a gap and then a note. */
 .field:has(+ .field-note) { margin-bottom: var(--space-8); }
-.field-note { max-width: 430px; margin: 0 0 var(--space-24); font-size: 11.5px; color: var(--ink3); }
+.field-note { max-width: 430px; margin: 0 0 var(--space-24); font-size: var(--text-label); color: var(--ink3); }
 .field-note + .cta { margin-top: var(--space-4); }
 /* The rest of a listed provider's details fold under the key. */
 .field-note:has(+ .a-more) { margin-bottom: var(--gap-block); }
@@ -19,25 +19,25 @@
 .field .seg { width: fit-content; }
 
 .field { display: flex; flex-direction: column; gap: var(--space-8); max-width: 430px; margin-bottom: var(--space-24); }
-.field label { font-size: 11.5px; color: var(--ink3); }
+.field label { font-size: var(--text-label); color: var(--ink3); }
 .field input, .field select, .field textarea {
-  height: 42px; padding: 0 var(--space-16);
-  border-radius: 11px; border: 1px solid var(--line);
+  height: var(--h-control); padding: 0 var(--space-16);
+  border-radius: var(--radius-md); border: 1px solid var(--line);
   background: var(--chip); color: var(--ink);
-  font: inherit; font-size: 13.5px; letter-spacing: -0.005em;
+  font: inherit; font-size: var(--text-body); letter-spacing: -0.005em;
   transition: border-color 0.2s var(--ease);
 }
 .field input::placeholder { color: var(--ink3); }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
 .sched-form .field:has(textarea) { max-width: none; }
-.field textarea { height: auto; min-height: 220px; padding: var(--space-12) var(--space-16); line-height: 1.5; resize: vertical; }
+.field textarea { height: auto; min-height: 220px; padding: var(--space-12) var(--space-16); line-height: 1.5; resize: vertical; } /* layout-ok: a writing area, sized for the text it holds */
 
 /* One dominant action per screen, in ink. Everything else stays quiet. */
 .cta {
   align-self: flex-start; flex: none;
-  height: 40px; padding: 0 var(--space-24); border-radius: 20px;
+  height: var(--h-control-lg); padding: 0 var(--space-24); border-radius: var(--radius-full);
   background: var(--ink); color: var(--bg);
-  font-size: 12.5px; letter-spacing: -0.005em;
+  font-size: var(--text-body); letter-spacing: -0.005em;
   transition: opacity 0.2s linear, translate 0.2s var(--ease);
 }
 .cta:hover { translate: 0 -1px; }
@@ -45,7 +45,7 @@
 /* The button that takes something away wears the warning colour instead. */
 .cta.hot { background: var(--warn); color: var(--bg); }
 
-.working { display: flex; align-items: center; gap: var(--space-12); margin: 0 0 var(--space-24); font-size: 13.5px; color: var(--ink2); }
+.working { display: flex; align-items: center; gap: var(--space-12); margin: 0 0 var(--space-24); font-size: var(--text-body); color: var(--ink2); }
 .beat { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--accent); animation: pulse 1.05s ease-in-out infinite; }
 .beat.done { animation: none; }
 /* A check that found something other than what it went for. The dot stops and
@@ -57,13 +57,13 @@
    the engineering only if asked, and then the ways out. */
 .snag { display: flex; flex-direction: column; animation: rise 0.26s var(--ease) both; }
 .snag .working { margin-bottom: var(--space-8); color: var(--ink); }
-.snag .a-more { margin: 0 0 var(--space-4); font-size: 11.5px; }
+.snag .a-more { margin: 0 0 var(--space-4); font-size: var(--text-label); }
 .snag .at-tech { margin: 0 0 var(--space-8); }
 .snag .note-acts { padding-top: var(--space-12); }
 
 /* What a step is about to do, one line each, so nothing is a surprise. */
 .lines { list-style: none; margin: 0 0 var(--space-24); padding: 0; }
-.lines li { padding: var(--space-12) 0; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--ink2); }
+.lines li { padding: var(--space-12) 0; border-bottom: 1px solid var(--line); font-size: var(--text-body); color: var(--ink2); }
 .lines li:last-child { border-bottom: 0; }
 /* A list under its own label, such as "What changes:", starts right below it. */
 .ask:has(+ .lines) { margin-bottom: var(--gap-inline); }
@@ -72,7 +72,7 @@
    back from the list above it, because it is an answer to a question the
    reader asked rather than part of what they were told. */
 .lines + .a-more:has(+ .lines.quiet) { margin-bottom: var(--space-2); }
-.lines.quiet li { border-bottom: 0; padding: var(--space-4) 0; color: var(--ink3); font-size: 12.5px; }
+.lines.quiet li { border-bottom: 0; padding: var(--space-4) 0; color: var(--ink3); font-size: var(--text-body); }
 .lines:has(+ .a-more) { margin-bottom: var(--space-8); }
 .lines + .a-more { display: block; margin: 0 0 var(--space-16); }
 
@@ -91,7 +91,7 @@
    not have. */
 .hand-who { display: flex; align-items: center; gap: var(--space-12); margin-bottom: var(--space-8); }
 .hand-who h4 {
-  margin: 0; font-size: 19px; font-weight: 450; letter-spacing: -0.018em; color: var(--ink);
+  margin: 0; font-size: var(--text-lead); font-weight: 450; letter-spacing: -0.018em; color: var(--ink);
 }
 .hand-who .ava.solo { width: 30px; height: 30px; }
 .hand-who .mark { width: 19px; height: 19px; }
@@ -99,10 +99,10 @@
 
 /* The quiet line under the ask. It says what is not being asked for, which is
    the half of a consent screen no consent screen ever prints. */
-.hand-not { margin: 0 0 var(--space-24); max-width: 50ch; font-size: 11.5px; line-height: 1.5; color: var(--ink3); }
+.hand-not { margin: 0 0 var(--space-24); max-width: 50ch; font-size: var(--text-label); line-height: 1.5; color: var(--ink3); }
 
 /* What is happening, in one line, level with the figure above it. */
-.hand-say { margin: var(--space-2) 0 var(--space-8); font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
+.hand-say { margin: var(--space-2) 0 var(--space-8); font-size: var(--text-body); color: var(--ink2); letter-spacing: -0.005em; }
 /* A stop is still the headline of the card it heads, so it keeps its weight
    and gives up only its colour. */
 .hand-say.off { margin-bottom: var(--space-16); color: var(--ink2); }
@@ -158,7 +158,7 @@
 /* The words carry the baseline and the dot centres on them. With the dot in
    baseline alignment an empty box set the baseline instead, and the word sat
    2px low beside any neighbour aligned on its own text. */
-.state { display: inline-flex; align-items: baseline; gap: var(--space-8); font-size: 11.5px; color: var(--ink2); white-space: nowrap; }
+.state { display: inline-flex; align-items: baseline; gap: var(--space-8); font-size: var(--text-label); color: var(--ink2); white-space: nowrap; }
 .state::before { content: ""; align-self: center; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .state.idle::before { background: var(--ink3); }
 .state.warn::before { background: var(--warn); }
@@ -181,12 +181,12 @@
   display: flex;
   align-items: center;
   gap: var(--space-12);
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--ink3);
   transition: color 160ms ease;
 }
 .ticks li.on { color: var(--ink); }
-.ticks .tick { flex: none; border-radius: 5px; position: relative; }
+.ticks .tick { flex: none; border-radius: 5px; position: relative; } /* layout-ok: drawn tick box */
 .ticks li.on .tick { background: var(--accent); border-color: var(--accent); }
 .ticks li.on .tick::after {
   content: ""; position: absolute; left: 4.5px; top: 1.4px; /* layout-ok: draws the tick inside its box */
@@ -203,10 +203,10 @@
 .note-acts + .note-acts { margin-top: var(--space-8); }
 /* Every way out in a dialog stands as tall as the one action, with or
    without it beside them, so each sheet's buttons read as one choice. */
-.note-acts > .pill { height: 40px; padding: 0 var(--space-16); border-radius: 20px; font-size: 12.5px; }
+.note-acts > .pill { height: var(--h-control-lg); padding: 0 var(--space-16); border-radius: var(--radius-full); font-size: var(--text-body); }
 
 .copy-line { display: flex; gap: var(--space-8); align-items: center; }
-.copy-line input { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.copy-line input { flex: 1; min-width: 0; font: var(--text-label) ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 /* Between the press and the answer the button turns, so a commit that takes
    seconds reads as work. Without motion, the verb on the button says it. */
