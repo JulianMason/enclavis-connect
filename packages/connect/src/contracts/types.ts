@@ -265,6 +265,8 @@ export interface HarnessSignInV1 {
   readonly warning?: string;
   /** Kept in the macOS Keychain, so macOS may ask once when Connect first reads it. */
   readonly keychain: boolean;
+  /** Kept in a file that has run out, so Connect refuses to add it until the harness signs in again. */
+  readonly expired?: true;
 }
 
 export interface ToolSourceDetailProjectionV1 {

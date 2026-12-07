@@ -1,3 +1,4 @@
+import { borrowedSentence } from "../../contracts/harness-sign-in-policy.js";
 import { findSetUp, runSetUp, type SetUpLineV1, type SetUpResultV1 } from "../../contracts/set-up.js";
 import { requestControl } from "../control/control-client.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
@@ -61,16 +62,18 @@ export interface SetUpReportV1 {
 
 /* The one sentence and the one step for each thing only the person can do, said for this computer. */
 const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, again: string, windowSays?: WindowSaysV1): SetUpReportV1 => {
+  /* A dry run says what a real run would: Connect refuses a sign in a harness file holds once it has run out. */
+  const lines = dryRun ? result.lines.map((line): SetUpLineV1 => line.state === "todo" && !line.off && line.signIn?.expired ? { ...line, state: "needs_person", need: "fix", said: borrowedSentence(line.signIn.harness, "expired") } : line) : result.lines;
   const needs = new Map<string, NeedV1>();
   const need = (key: string, text: string, fix: string, label?: string, run?: string) => {
     const item = needs.get(key) ?? { said: text, fix, for: [], ...(run === undefined ? {} : { run }) };
     if (label !== undefined && !item.for.includes(label)) item.for.push(label);
     needs.set(key, item);
   };
-  const keyed = result.lines.some((line) => line.kind === "model" && line.off);
+  const keyed = lines.some((line) => line.kind === "model" && line.off);
   const addModel = `Open Connect, then Models, then Add provider.${keyed ? " Or run enclavis-connect setup --use-env-keys to use the key Connect found." : ""}`;
   if (result.needsModel) need("model", "Connect has no model yet, so a harness has nothing to run.", addModel);
-  for (const line of result.lines.filter((one) => one.state === "needs_person")) {
+  for (const line of lines.filter((one) => one.state === "needs_person")) {
     if (line.need === "model") need("model", "Connect has no model yet, so a harness has nothing to run.", addModel, line.label);
     else if (line.need === "window" && windowSays !== undefined) need("window", windowSays.said, windowSays.fix, line.label);
     else if (line.need === "window") {
@@ -84,10 +87,13 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, agai
     schema: "SetUpReportV1",
     dryRun,
     changed: dryRun ? 0 : result.changed,
-    setUp: result.lines.filter((line) => dryRun ? line.state === "todo" && !line.off : line.state === "done").map((line) => ({ ...of(line), said: dryRun ? (line.kind === "harness" ? "Would attach and test." : "Would add.") : line.said ?? "Done." })),
-    skipped: result.lines.filter((line) => line.state === "skipped" || line.off && line.state === "todo").map((line) => ({ ...of(line), why: line.off ? `${line.note ?? "A key was found"}. Left off. Add --use-env-keys to use it.` : line.said ?? "Nothing to do." })),
+    setUp: lines.filter((line) => dryRun ? line.state === "todo" && !line.off : line.state === "done").map((line) => ({ ...of(line), said: dryRun ? (line.kind === "harness" ? "Would attach and test." : "Would add.") : line.said ?? "Done." })),
+    skipped: [
+      ...lines.filter((line) => line.state === "skipped" || line.off && line.state === "todo").map((line) => ({ ...of(line), why: line.off ? `${line.note ?? "A key was found"}. Left off. Add --use-env-keys to use it.` : line.said ?? "Nothing to do." })),
+      ...lines.flatMap((line) => (line.skillsNotAdded ?? []).map((skill) => ({ kind: "skill", label: skill.label, why: `Not added to ${line.label}. ${skill.why}` }))),
+    ],
     needsPerson: [...needs.values()],
-    failed: result.lines.filter((line) => line.state === "failed").map((line) => ({ ...of(line), said: line.said ?? "It failed." })),
+    failed: lines.filter((line) => line.state === "failed").map((line) => ({ ...of(line), said: line.said ?? "It failed." })),
   };
 };
 

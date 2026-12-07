@@ -25,7 +25,10 @@ export interface SetUpLineV1 {
   readonly said?: string;
   readonly reason?: string;
   readonly need?: SetUpNeedV1;
+  /** The Skills an attach named but did not add, each with Connect's reason. */
+  readonly skillsNotAdded?: readonly SetUpSkillNotAddedV1[];
 }
+export interface SetUpSkillNotAddedV1 { readonly label: string; readonly why: string }
 export interface SetUpResultV1 {
   readonly schema: "SetUpResultV1";
   readonly lines: readonly SetUpLineV1[];
@@ -34,7 +37,7 @@ export interface SetUpResultV1 {
   /** How many lines this run set up. Zero on a second run. */
   readonly changed: number;
 }
-export interface AgentChangeV1 { readonly state: "done" | "pending" | "needs_person" | "failed"; readonly said?: string; readonly reason?: string; readonly need?: SetUpNeedV1; readonly url?: string }
+export interface AgentChangeV1 { readonly state: "done" | "pending" | "needs_person" | "failed"; readonly said?: string; readonly reason?: string; readonly need?: SetUpNeedV1; readonly url?: string; readonly skillsNotAdded?: readonly SetUpSkillNotAddedV1[] }
 
 const object = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : undefined;
@@ -75,7 +78,11 @@ const planned = async (ask: ControlAsk, actionId: string, input: Record<string, 
       if (plan?.status !== "ready" || !text(plan.planId) || !text(plan.planDigest)) return refusal(plan, text(plan?.reason) ?? "invalid_plan");
       const result = object(await ask(actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }));
       const status = text(result?.status) ?? "";
-      if (DONE.includes(status)) return { state: "done" };
+      if (DONE.includes(status)) {
+        const missed = (Array.isArray(result?.skillsAdded) ? result.skillsAdded : []).map(object).filter((skill) => skill?.status === "not_added")
+          .map((skill): SetUpSkillNotAddedV1 => ({ label: text(skill!.label) ?? "A Skill", why: text(skill!.detail) ?? "Connect did not say why." }));
+        return { state: "done", ...(missed.length ? { skillsNotAdded: missed } : {}) };
+      }
       if (status === "vendor_acquisition_pending") return { state: "pending", url: text(result?.vendorJourneyUrl), said: text(result?.detection) ?? "Finish the install in your browser, then come back to Connect." };
       const reason = text(result?.reason) ?? status;
       if (REPLAN.includes(reason) && attempt === 0) continue;
@@ -117,7 +124,7 @@ export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { reado
   const items = (preview.items ?? []).filter((item) => !(item.kind === "model" && item.status === "new" && signIns.some((line) => line.signIn!.provider === item.label))).map((item) => itemLine(item, useEnvKeys));
   const order = ["model", "harness", "server", "skill", "plugin"];
   const lines = [...signIns, ...harnesses, ...items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-  return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off), changed: 0 };
+  return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off && !line.signIn?.expired), changed: 0 };
 };
 
 /** What Set up takes when the person picks nothing by hand: every new line that is not held back. */
@@ -127,7 +134,7 @@ export const picksOf = (found: SetUpResultV1): Set<string> => new Set(found.line
 export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: ReadonlySet<string> = picksOf(found), onLine: (line: SetUpLineV1) => void = () => {}): Promise<SetUpResultV1> => {
   const lines = new Map(found.lines.map((line) => [line.id, line]));
   const put = (line: SetUpLineV1) => { lines.set(line.id, line); onLine(line); };
-  const settle = (line: SetUpLineV1, change: AgentChangeV1) => put({ ...line, state: change.state === "pending" ? "needs_person" : change.state, ...(change.said ? { said: change.said } : {}), ...(change.reason ? { reason: change.reason } : {}), ...(change.state === "pending" ? { need: "fix" as const } : change.need ? { need: change.need } : {}) });
+  const settle = (line: SetUpLineV1, change: AgentChangeV1) => put({ ...line, state: change.state === "pending" ? "needs_person" : change.state, ...(change.said ? { said: change.said } : {}), ...(change.reason ? { reason: change.reason } : {}), ...(change.state === "pending" ? { need: "fix" as const } : change.need ? { need: change.need } : {}), ...(change.skillsNotAdded ? { skillsNotAdded: change.skillsNotAdded } : {}) });
   const todo = (kinds: readonly string[]) => [...lines.values()].filter((line) => line.state !== "done" && line.state !== "skipped" && picked.has(line.id) && kinds.includes(line.kind));
   const bring = async (kinds: readonly string[]) => {
     const batch = todo(kinds).filter((line) => line.signIn === undefined);
@@ -158,7 +165,7 @@ export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: Re
     put({ ...line, state: "working" });
     const agent = agents.find((one) => one.agentId === line.agentId) ?? { agentId: line.agentId!, modelCapable: true, toolsCapable: true };
     const change = await attachHarness(ask, agent);
-    settle(line, change.state === "done" ? { state: "done", said: "Attached and tested." } : change);
+    settle(line, change.state === "done" ? { ...change, said: "Attached and tested." } : change);
   }));
   await bring(["skill", "plugin"]);
   const all = [...lines.values()];

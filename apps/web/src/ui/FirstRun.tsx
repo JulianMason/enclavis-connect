@@ -4,11 +4,23 @@ import { agentFace } from "../data/agents";
 import { THIS_MAC } from "../data/platform";
 import type { Attend } from "../data/types";
 import type { Option } from "../flows/types";
+import type { SetUpLineV1 } from "../../../../packages/connect/src/contracts/set-up";
 import { findNow, flip, ticked, useSetUp, type SetUpView } from "../product-control/setup-run";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
 import { HarnessChoices, ModelChoices } from "./SetUpChoices";
 import { FoundTile } from "./SetUpTile";
+
+/* The page that fixes what a line names. A failed add leaves no entry behind, so a model or a
+   server opens its list, where it is added again. A Skill that waits for a harness opens Harnesses. */
+const fixOf = (line: SetUpLineV1): Pick<Attend, "act" | "to"> =>
+  line.state === "failed" || line.need === "window" || line.need === "model" || line.reason === "conflict" && line.kind !== "skill" ? { act: "Try again" }
+    : line.kind === "model" ? { act: "Open Models", to: { open: "models" } }
+      : line.kind === "server" || line.reason === "tools_not_configured" ? { act: "Open Connections", to: { open: "connections" } }
+        : line.kind === "harness" ? { act: `Open ${line.label}`, to: { open: "agents", detail: line.label } }
+          : line.reason === "conflict" ? { act: "Open Harnesses", to: { open: "agents" } }
+            : line.kind === "skill" ? { act: "Open Skills", to: { open: "skills" } }
+              : { act: "Open Packages", to: { open: "packages" } };
 
 /** What the set up left for the person, as Needs you items with one button each. */
 export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentId: string) => boolean): Attend[] => view.phase !== "settled" ? [] : view.lines.flatMap((line): Attend[] => {
@@ -17,11 +29,10 @@ export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentI
   /* With no model yet, the page itself offers the sign in and the key. */
   if (line.need === "model" && !hasModel) return [];
   const face = line.kind === "harness" ? agentFace(line.label) : { icon: "connections" };
-  const again = line.state === "failed" || line.need === "window" || line.need === "model";
   return [{
     id: `setup:${line.id}`, title: line.state === "failed" ? `${line.label} did not set up` : `${line.label} needs you`, body: line.said ?? "Connect could not do this by itself.",
     level: line.state === "failed" ? "Blocked" : "Waiting",
-    ...(again ? { act: "Try again" } : line.signIn ? { act: "Open Models", to: { open: "models" } } : { act: "Open Harnesses", to: { open: "agents" } }),
+    ...fixOf(line),
     ...face,
   }];
 });
