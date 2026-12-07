@@ -235,6 +235,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
   /* A tool source over http may sign in machine to machine with a client ID and secret instead of a key. */
   const signsIn = intent.kind === "add_tool_source" && ["mcp", "openapi", "graphql"].includes(protocol);
+  /* A Google Discovery source sends only a sign in, never an API key, so it asks for none. */
+  const keyless = intent.kind === "add_tool_source" && protocol === "discovery";
   const machine = useMemo(() => way === "client" && (signsIn || intent.kind === "edit_connection" && intent.clientCredentials) ? clientCredential(client, savedClient) : undefined, [client, intent, savedClient, signsIn, way]);
   const draft = useMemo(() => {
     const typed = intent.kind === "edit_connection" && intent.environment ? environmentText(secret) ?? "" : secret;
@@ -248,7 +250,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters, ...(signIn.grant === undefined ? {} : { grant: signIn.grant }) };
       return { actionId: "connections.add", label: signIn.provider, input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
     }
-    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: machine ?? (secret ? credential : ownClientCredential(own) ?? { kind: "detect" }) } };
+    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: machine ?? (secret && !keyless ? credential : ownClientCredential(own) ?? { kind: "detect" }) } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId, ...(intent.kind === "reauthorize" ? ownClientChange(own) : {}) } };
     if (intent.kind === "edit_connection") return { actionId: "connections.edit", label: intent.label, input: { kind: "edit_connection", authorityId: intent.authorityId, connectionId: intent.connectionId, ...(source.trim() === intent.address ? {} : { address: source.trim() }), ...(machine ? { credential: machine } : secret ? { credential } : {}) } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId, ...(intent.newPass ? { newPass: true } : {}) } };
@@ -275,7 +277,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       return { actionId: "packages.install", label: intent.label, input };
     }
     return null;
-  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, machine, own, protocol, provider, secret, keyFile, signIn, source, way]);
+  }, [accessLimits, accessSelected, authorityId, endpoint, intent, keyless, label, machine, own, protocol, provider, secret, keyFile, signIn, source, way]);
   /* A harness change with no lines to show cannot be confirmed: the owner
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
@@ -457,7 +459,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     : undefined;
   const moreRow = <button type="button" className="a-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button>;
   const wayRow = signsIn ? <div className="field"><label id="cer-sign">How to connect</label><div className="seg" role="group" aria-labelledby="cer-sign">{([["key", "API key"], ["client", "Client ID and secret"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => setWay(key)}>{word}</button>)}</div></div> : null;
-  const credentialBox = <>{wayRow}{signsIn && way === "client" ? <ClientCredentialsFields draft={client} onDraft={setClient} /> : keyBox}</>;
+  const credentialBox = keyless ? null : <>{wayRow}{signsIn && way === "client" ? <ClientCredentialsFields draft={client} onDraft={setClient} /> : keyBox}</>;
   const keyFirst = listed ? <div className="field-acts">{credentialBox}{moreRow}</div> : null;
 
   if (quiet) return null;
