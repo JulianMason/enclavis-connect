@@ -93,7 +93,7 @@ export function FirstRun({ hasModel, still, fixes, onPlace, onKey, onHarness, on
         {harnesses ? <HarnessChoices onOpen={onHarness} /> : null}
         {fixes.length ? (
           <ul className="fixes">{fixes.map((item) => (
-            <li key={item.id} className="banner">{ICONS.warn}<span title={`${item.title}. ${item.body}`}><b>{item.title}.</b> {item.body}</span>
+            <li key={item.id} className="banner">{ICONS.warn}<span><b>{item.title}.</b> {item.body}</span>
               <button type="button" className="btn sm" onClick={() => onFix(item)}>{item.act}</button>
             </li>
           ))}</ul>

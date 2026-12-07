@@ -8,7 +8,7 @@
 
 .welcome {
   --tile-w: 184px; --tile-h: 112px;
-  align-items: center; height: 100%; padding: var(--space-48) var(--gutter-page);
+  align-items: center; height: 100%; padding: var(--space-32) var(--gutter-page);
 }
 /* Auto margins centre the block and still let it start at the top when it is taller than the window. */
 .welcome-head { margin-top: auto; display: flex; flex-direction: column; align-items: center; text-align: center; flex: none; }
@@ -21,6 +21,14 @@
   flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-top: var(--gap-section);
   width: calc(var(--cols) * var(--tile-w) + (var(--cols) - 1) * var(--gap-stack) + 2 * var(--space-4));
   max-width: 100%; padding: var(--space-4);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-over)), transparent);
+}
+/* While tiles run past the bottom edge they dissolve there, as other long lists do, instead of
+   ending on a hard cut. Scrolled to the end, or with nothing to scroll, the edge is clear. */
+@property --fade-over { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes fade-over { from { --fade-over: 28px; } to { --fade-over: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .welcome-body { animation: fade-over linear both; animation-timeline: scroll(self); animation-range: calc(100% - 28px) 100%; }
 }
 .tiles-group + .tiles-group { margin-top: var(--gap-block); }
 .page-body > .welcome .tiles-group h2 { margin-left: 0; }
@@ -45,6 +53,8 @@
 .tile > b { grid-area: name; font-size: var(--text-body); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile[aria-pressed="false"] > b { color: var(--ink2); }
 .tile > small { grid-area: sub; margin-top: var(--space-2); font-size: var(--text-label); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An unseen line in the sub line's place, so a name sits on one baseline with or without a sub line. */
+.tile::after { content: "\00a0"; grid-area: sub; margin-top: var(--space-2); font-size: var(--text-label); visibility: hidden; }
 .tile-mark { grid-area: mark; display: flex; color: var(--ink2); }
 .tile-mark > .icon { width: 16px; height: 16px; }
 .tile[aria-pressed] .tile-mark > .icon { color: var(--warn); }
@@ -53,7 +63,8 @@
 
 .welcome .fixes { list-style: none; margin: var(--gap-block) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--gap-inline); }
 .welcome .fixes .banner { margin: 0; }
-.welcome .fixes .banner > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.welcome .fixes .banner > span { min-width: 0; text-wrap: pretty; }
+.welcome .fixes .banner > .btn { flex: none; }
 
 /* One column of buttons, as wide as its widest label. */
 .welcome-foot { margin: var(--gap-section) 0 auto; display: grid; gap: var(--gap-inline); flex: none; }

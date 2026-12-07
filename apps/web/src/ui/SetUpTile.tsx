@@ -24,6 +24,15 @@ const word = (line: SetUpLineV1): string | undefined => {
   return undefined;
 };
 
+/* What a found server, skill or plugin is and where it came from. Set up notes say "From <harness>"
+   for those; any other note says more than the kind, so it stays. */
+const KIND = { server: "Server", skill: "Skill", plugin: "Plugin" } as const;
+const about = (line: SetUpLineV1): string | undefined => {
+  if (line.kind === "model" || line.kind === "harness") return line.note;
+  if (line.note && !line.note.startsWith("From ")) return line.note;
+  return line.note ? `${KIND[line.kind]} from ${line.note.slice("From ".length)}` : KIND[line.kind];
+};
+
 const TICK = <span className="check-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.4 L10.2 16.6 L18 8" /></svg></span>;
 
 function Tile({ face, name, sub, mark, pressed, disabled, onClick }: {
@@ -54,7 +63,7 @@ export function FoundTile({ line, on, running, onFlip }: { line: SetUpLineV1; on
       : line.state === "skipped" && !kept ? null
         : <span className="check" data-state={on || kept ? "checked" : "unchecked"} aria-hidden="true">{on || kept ? TICK : null}</span>;
   const name = line.signIn ? `${line.signIn.harness} sign in` : line.label;
-  return <Tile face={faceOf(line)} name={name} sub={said ?? line.note} mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
+  return <Tile face={faceOf(line)} name={name} sub={said ?? about(line)} mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
 }
 
 /** A popular choice on an empty Mac: it opens the add flow Connect already has for it. */
