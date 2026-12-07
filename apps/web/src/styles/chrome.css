@@ -4,8 +4,8 @@
 
 .bar {
   flex: 0 0 auto;
-  display: flex; align-items: center; gap: 14px;
-  padding: 10px 22px;
+  display: flex; align-items: center; gap: var(--gap-block);
+  padding: var(--space-12) var(--gutter-page);
   border-bottom: 1px solid var(--line);
 }
 .bar .brand { font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -14,12 +14,12 @@
 
 .ghost {
   font-size: 12px; color: var(--ink2);
-  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
+  padding: var(--space-4) var(--pad-control-x); border-radius: 8px; border: 1px solid var(--line);
 }
 .ghost:hover { color: var(--ink); }
 
-.seg { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.seg button { font-size: 12px; padding: 5px 11px; border-radius: 7px; color: var(--ink2); }
+.seg { display: flex; gap: var(--space-2); padding: var(--space-2); border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.seg button { font-size: 12px; padding: var(--space-4) var(--pad-control-x); border-radius: 7px; color: var(--ink2); }
 .seg button[aria-pressed="true"] { background: var(--glass-on); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 /* The Usage grouping row is raised off its track, so its chosen segment still
    reads in dark, where the liquid surface matches the track. */
@@ -58,11 +58,11 @@
    a PID. That detail lives on the diagnostics page, where it is gone looking
    for rather than handed out. */
 .well {
-  display: inline-flex; align-items: center; gap: 7px;
+  display: inline-flex; align-items: center; gap: var(--gap-inline);
   font-size: 11.5px; color: var(--ink3);
 }
 button.well {
-  height: 26px; padding: 0 10px; border-radius: 999px;
+  height: var(--h-control-sm); padding: 0 var(--pad-control-x); border-radius: 999px;
   border: 1px solid var(--line); color: var(--ink); cursor: pointer;
 }
 button.well:hover { border-color: var(--ink3); }
@@ -79,12 +79,12 @@ button.well:hover { border-color: var(--ink3); }
 /* The launch line. It stays away for the first second, because a message that
    arrives and leaves before it can be read is noise. */
 .lifting {
-  position: absolute; left: 0; right: 0; bottom: 46px; margin: 0;
-  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  position: absolute; left: 0; right: 0; bottom: var(--space-48); margin: 0;
+  display: flex; flex-direction: column; align-items: center; gap: var(--gap-inline);
   font-size: 12px; color: var(--ink3);
   animation: liftIn 0.4s var(--ease) both;
 }
-.lifting.under { bottom: 22px; }
+.lifting.under { bottom: var(--space-24); }
 /* With no canvas above it, the line is the whole window and sits in its middle. */
 .lifting.alone { position: static; }
 .lifting-why { font-size: 11.5px; max-width: 420px; text-align: center; }
@@ -106,12 +106,12 @@ button.well:hover { border-color: var(--ink3); }
    words: the page it opens says what happened, and a badge that tries to say
    it as well is a sentence squeezed into a circle. */
 .crown {
-  position: absolute; z-index: 6; top: 26px; right: 30px;
+  position: absolute; z-index: 6; top: var(--space-24); right: var(--space-32);
   transition: opacity 0.32s var(--ease);
 }
 .bell {
-  display: inline-flex; align-items: center; gap: 7px;
-  height: 30px; padding: 0 11px 0 9px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: var(--gap-inline);
+  height: var(--h-control); padding: 0 var(--pad-control-x) 0 var(--space-8); border-radius: 999px;
   border: 1px solid var(--line); background: var(--bg);
   color: var(--ink2); cursor: pointer;
   transition: color 0.16s var(--ease), border-color 0.16s var(--ease), background 0.16s var(--ease);
@@ -124,18 +124,18 @@ button.well:hover { border-color: var(--ink3); }
    A blocked install and a waiting update are not the same morning. */
 .bell-num::before {
   content: ""; display: inline-block; vertical-align: middle;
-  width: 5px; height: 5px; margin: -1px 6px 0 0; border-radius: 50%;
+  width: 5px; height: 5px; margin: -1px var(--gap-tight) 0 0; border-radius: 50%; /* layout-ok: 1px optical lift centres the dot on the digits */
   background: var(--ink3);
 }
 .bell.degraded .bell-num::before { background: var(--warn); }
 .bell.blocked .bell-num::before { background: var(--bad); }
 
 /* ---------------- the service cannot be reached ---------------- */
-.unavailable { gap: 9px; max-width: 460px; margin: 0 auto; }
+.unavailable { gap: var(--gap-inline); max-width: 460px; margin: 0 auto; }
 .unavailable-mark .icon { width: 22px; height: 22px; color: var(--warn); }
 .unavailable-what { font-size: 13.5px; color: var(--ink); text-align: center; }
-.unavailable-acts { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+.unavailable-acts { display: flex; gap: var(--gap-inline); align-items: center; margin-top: var(--space-8); }
 .unavailable-note { color: var(--warn); }
-.unavailable-code { margin-top: 4px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; letter-spacing: 0.02em; color: var(--ink3); opacity: 0.8; }
+.unavailable-code { margin-top: var(--space-4); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; letter-spacing: 0.02em; color: var(--ink3); opacity: 0.8; }
 /* Sheets drawn outside the window's tree hide with it while the service cannot be reached. */
 body[data-outage] > :not(#root) { display: none; }

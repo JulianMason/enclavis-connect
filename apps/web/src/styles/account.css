@@ -3,7 +3,7 @@
    to read like one. It is quiet, it is short, and the loudest thing on it is
    a single button. Nothing here is allowed to look like a gate. */
 
-.acct-who { display: flex; align-items: center; gap: 14px; margin: -6px 0 20px; }
+.acct-who { display: flex; align-items: center; gap: var(--space-16); margin: 0 0 var(--space-24); }
 
 /* The picture, or the person icon standing in for one. A missing avatar is
    not a state, so the fallback is silent about being a fallback. */
@@ -12,7 +12,7 @@
   display: flex; align-items: center; justify-content: center;
   background: var(--line); color: var(--ink3);
 }
-.acct-named { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acct-named { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .acct-named strong { font-size: 14px; font-weight: 500; }
 .acct-named > span { font-size: 12px; color: var(--ink3); }
 .acct-who .state { margin-left: auto; }
@@ -21,24 +21,24 @@
    which: a check for something done, a dot over a line for news, and the
    warning mark for a fault. */
 .acct-note {
-  display: flex; align-items: flex-start; gap: 9px;
-  margin: 0 0 20px; padding: 12px 14px;
+  display: flex; align-items: flex-start; gap: var(--space-8);
+  margin: 0 0 var(--space-24); padding: var(--space-12) var(--space-16);
   border: 1px solid var(--line); border-radius: 10px;
   font-size: 12.5px; line-height: 1.55; color: var(--ink3);
 }
-.acct-note .icon { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.acct-note .icon { flex: none; width: 14px; height: 14px; margin-top: var(--space-2); }
 .acct-note strong { font-weight: 500; color: var(--ink); }
 .acct-note.warn { color: var(--warn); }
 .acct-note.warn strong { color: var(--warn); }
 
-.acct-say { margin: 0 0 18px; font-size: 12.5px; line-height: 1.6; color: var(--ink3); max-width: 60ch; white-space: pre-line; }
-.fields + .acct-stays { margin-top: 14px; }
+.acct-say { margin: 0 0 var(--space-16); font-size: 12.5px; line-height: 1.6; color: var(--ink3); max-width: 60ch; white-space: pre-line; }
+.fields + .acct-stays { margin-top: var(--space-16); }
 .acct-face .icon { width: 17px; height: 17px; }
 
 /* Who stands behind a thing, where that is not you. Small enough to sit
    inside a row's own name without competing with it. */
 .by {
-  margin-left: 8px; padding: 1px 6px; border-radius: 5px;
+  margin-left: var(--space-8); padding: var(--space-2) var(--space-8); border-radius: 5px;
   border: 1px solid var(--line);
   font-size: 9.5px; font-weight: 400; letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--ink3);
@@ -48,42 +48,43 @@
 /* Room wake. An agent row carries its two switches under its name, indented
    to the name's edge so the marks keep one column down the list. */
 .acct-agents li { display: block; }
-.acct-agent-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.acct-agent-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); }
 .acct-switch {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 10px 0 0 38px; font-size: 12.5px; color: var(--ink2);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
+  padding: var(--space-12) 0 0 var(--space-32); font-size: 12.5px; color: var(--ink2);
 }
-.acct-switch-say { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acct-switch-say { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .acct-switch-say small { font-size: 11.5px; color: var(--ink3); }
-.acct-folders .row-end, .acct-waiting .row-end { gap: 8px; }
+.acct-folders .row-end, .acct-waiting .row-end { gap: var(--space-8); }
 /* What the teammate asked for, in their words: the line the owner decides on. */
 .acct-waiting .row-say p.acct-asked { color: var(--ink2); }
 .pill.acct-go { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .pill.acct-go:hover { color: var(--bg); border-color: var(--ink); opacity: 0.86; }
-.add.acct-more { margin-top: 12px; }
+.add.acct-more { margin-top: var(--space-12); }
 
 /* Signed out: what an account adds, three lines and one button. */
-.acct-adds { list-style: none; margin: 0 0 24px; padding: 0; display: flex; flex-direction: column; gap: 14px; }
-.acct-adds li { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: var(--ink2); }
+.acct-adds { list-style: none; margin: 0 0 var(--space-24); padding: 0; display: flex; flex-direction: column; gap: var(--space-16); }
+.acct-adds li { display: flex; align-items: center; gap: var(--space-12); font-size: 13.5px; color: var(--ink2); }
 .acct-adds .icon { flex: none; width: 17px; height: 17px; color: var(--ink3); }
 
 /* The sheets. A question is narrow; a change is as wide as the sheet allows. */
 .sheet:has(.acct-confirm) { width: min(440px, 100%); }
-.acct-confirm .sign-in-uses { max-height: 40vh; overflow-y: auto; margin: -6px 0 12px; }
+.acct-confirm .sign-in-uses { max-height: 40vh; overflow-y: auto; margin: 0 0 var(--space-12); }
+.acct-say:has(+ .sign-in-uses) { margin-bottom: var(--space-8); }
 .acct-sheet .scroll { flex: 0 1 auto; }
 .acct-sheet form .cta { margin-top: 0; }
 .acct-mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; letter-spacing: 0; }
 .acct-files li { padding: 0; }
 .acct-file {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  width: 100%; padding: 9px 0; text-align: left; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
+  width: 100%; padding: var(--space-8) 0; text-align: left; cursor: pointer;
 }
 .acct-file:hover .acct-mono { color: var(--accent); }
 .acct-file:disabled { cursor: default; }
-.acct-diff { margin-top: 22px; }
-.acct-diff h4 { margin: 0 0 8px; font-weight: 500; color: var(--ink2); overflow-wrap: anywhere; }
+.acct-diff { margin-top: var(--space-24); }
+.acct-diff h4 { margin: 0 0 var(--space-8); font-weight: 500; color: var(--ink2); overflow-wrap: anywhere; }
 .acct-diff pre {
-  margin: 0; padding: 6px 0; overflow-x: auto;
+  margin: 0; padding: var(--space-4) 0; overflow-x: auto;
   border: 1px solid var(--line); border-radius: 10px;
   font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; line-height: 1.6;
   /* Code colours come from the app's own inks, so light and dark follow the page. */
@@ -93,7 +94,7 @@
   --code-token-constant: var(--bad); --code-token-deleted: var(--bad);
   --code-token-comment: var(--ink3); --code-token-parameter: var(--ink2); --code-token-punctuation: var(--ink2);
 }
-.acct-line { display: block; width: max-content; min-width: 100%; padding-right: 14px; }
+.acct-line { display: block; width: max-content; min-width: 100%; padding-right: var(--space-16); }
 .acct-sign { display: inline-block; width: 28px; text-align: center; color: var(--ink3); user-select: none; }
 /* A program the owner must read in full before it runs wraps instead of scrolling sideways. */
 .acct-diff iframe { display: block; width: 100%; height: 360px; border: 1px solid var(--line); border-radius: 12px; background: var(--chip); }
@@ -103,57 +104,58 @@
 .acct-line.is-add .acct-sign { color: var(--accent); }
 .acct-line.is-del { background: color-mix(in srgb, var(--bad) 13%, transparent); }
 .acct-line.is-del .acct-sign { color: var(--bad); }
-.acct-line.is-hunk { padding: 6px 14px 2px 28px; color: var(--ink3); }
+.acct-line.is-hunk { padding: var(--space-4) var(--space-16) var(--space-2) var(--space-24); color: var(--ink3); }
 .acct-line.is-hunk:first-child { padding-top: 0; }
-.acct-foot { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.acct-foot { margin-top: var(--space-16); padding-top: var(--space-16); border-top: 1px solid var(--line); }
 /* The footer's line closes the fields, so the last field draws none of its own. */
 .scroll:has(+ .acct-foot) > .fields:last-child > div:last-child { border-bottom: 0; }
-.acct-note .field-act { flex: none; margin-left: auto; align-self: center; padding-left: 12px; }
+.acct-note .field-act { flex: none; margin-left: auto; align-self: center; padding-left: var(--space-12); }
 
 /* What an agent may do, one row per audience. The two choices sit in fixed
    columns so they line up down the block and across agents. A level that
    reaches past the copy, full access or a merge, wears the warning ink. */
 .acct-levels {
   display: grid; grid-template-columns: minmax(0, 1fr) 12rem 12rem 4.75rem;
-  column-gap: 10px; row-gap: 8px; align-items: center;
-  padding: 14px 0 0 38px; font-size: 12.5px; color: var(--ink2);
+  column-gap: var(--space-12); row-gap: var(--space-8); align-items: center;
+  padding: var(--space-16) 0 0 var(--space-32); font-size: 12.5px; color: var(--ink2);
 }
 .acct-level { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
-.acct-level-head { font-size: 11.5px; color: var(--ink3); margin-bottom: -2px; }
+.acct-level-head { font-size: 11.5px; color: var(--ink3); }
 .acct-level-who { min-width: 0; overflow-wrap: anywhere; }
 .acct-level-end { display: flex; justify-content: flex-end; }
 .acct-levels .sel.risky { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
-.acct-level-say { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; color: var(--ink3); }
-.acct-note.acct-level-say { margin: 4px 0 0; }
-.acct-level-add { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
+.acct-level-say { grid-column: 1 / -1; margin: var(--space-2) 0 0; font-size: 11.5px; color: var(--ink3); }
+.acct-note.acct-level-say { margin: var(--space-4) 0 0; }
+.acct-level-add { grid-column: 1 / -1; justify-self: start; margin-top: var(--space-2); }
 
 /* Done automatically: a fallback says why in a quiet line under the row. */
-.acct-older { margin: 2px 0 6px; }
-.rows .row-say p.acct-fell { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); white-space: normal; }
+.acct-older { margin: var(--space-2) 0 var(--space-8); }
+.rows .row-say p.acct-fell { display: flex; align-items: flex-start; gap: var(--space-8); color: var(--warn); white-space: normal; }
 .rows .acct-fell-mark { display: flex; flex: none; }
-.rows .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: 2px; }
+.rows .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: var(--space-2); }
 .acct-note .unavailable-code { display: block; }
 /* A built tool's schedules sit under its facts, one row each, with the runs folded under. */
 .sched-list ul { margin: 0; padding: 0; list-style: none; }
 .sched + .sched { border-top: 1px solid var(--line); }
-.sched { padding: 10px 0; }
-.sched .k { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.sched { padding: var(--space-12) 0; }
+.sched .k { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-12); }
 .sched .k-name { font-size: 13.5px; }
-.sched .k-said, .sched-list > .k-said, .sched-run .k-said { display: block; margin: 4px 0 8px; font-size: 12px; color: var(--ink2); }
-.sched .note-acts, .sched-form .note-acts { flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.sched-runs { margin: 8px 0 0; padding: 0; list-style: none; }
+.sched .k-said, .sched-list > .k-said, .sched-run .k-said { display: block; margin: var(--space-4) 0 var(--space-8); font-size: 12px; color: var(--ink2); }
+.sched-list > .note-acts { flex-wrap: wrap; }
+.sched .note-acts, .sched-form .note-acts { flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-8); }
+.sched-runs { margin: var(--space-8) 0 0; padding: 0; list-style: none; }
 .sched .note-acts > .a-more, .sched-list .note-acts > .a-more { margin: 0; }
-.sched-run { display: block; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.sched-run { display: block; padding: var(--space-4) 0; border-top: 1px solid var(--line); font-size: 12px; }
 .sched-said { color: var(--ink); }
 .sched-said .bad { color: var(--bad); }
-.sched-run .k-said { margin: 2px 0 0; }
-.sched-form { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
+.sched-run .k-said { margin: var(--space-2) 0 0; }
+.sched-form { display: flex; flex-direction: column; gap: var(--space-12); margin: var(--space-8) 0; }
 .sched-form .seg { width: fit-content; }
 .sched-form .field { margin-bottom: 0; }
-.sched-form .field .sel { height: 42px; padding: 0 12px 0 14px; border-radius: 11px; font-size: 13.5px; }
-.sched-line { display: flex; align-items: center; gap: 10px; }
+.sched-form .field .sel { height: 42px; padding: 0 var(--space-12) 0 var(--space-16); border-radius: 11px; font-size: 13.5px; }
+.sched-line { display: flex; align-items: center; gap: var(--space-12); }
 .sched-line .k-said { margin: 0; font-size: 13px; color: var(--ink2); }
 .sched-line .sel { width: 160px; }
-.sched-num, .sched-time { height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); font: inherit; font-size: 13px; }
-.sched-num { width: 72px; }
+.sched-num, .sched-time { height: 34px; padding: 0 var(--space-12); border-radius: 9px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); font: inherit; font-size: 13px; }
+.sched-num { width: 80px; }
 .sched-num:focus, .sched-time:focus { border-color: var(--accent); outline: none; }

@@ -6,8 +6,8 @@
    cut through the middle of a letter. The fade lives in the gap under the
    title, so nothing moves and the first line is never dimmed at rest. */
 .scroll {
-  flex: 1; min-height: 0; overflow: auto; padding-right: 4px; margin-right: -4px;
-  margin-top: -12px; padding-top: 12px;
+  flex: 1; min-height: 0; overflow: auto; padding-right: var(--space-4); margin-right: calc(-1 * var(--space-4));
+  margin-top: calc(-1 * var(--space-12)); padding-top: var(--space-12);
   mask-image: linear-gradient(to bottom, transparent calc(var(--fade-under, 12px) - 32px), #000 var(--fade-under, 12px));
 }
 /* Once the page moves, the fade grows deep enough to swallow a line cut in
@@ -21,10 +21,10 @@
 /* In a sheet the scroll bar runs in the sheet's own margin, so a line that
    ends at the right edge, like a call's state, ends where the rest of the
    sheet does and never under the bar. */
-.sheet .scroll { padding-right: 16px; margin-right: -16px; }
+.sheet .scroll { padding-right: var(--space-16); margin-right: calc(-1 * var(--space-16)); }
 .scroll .rows, .scroll .fields { flex: none; overflow: visible; }
 /* The window tabs keep the scroll fade below them, so a list scrolled up dissolves in a gap of its own instead of under the tabs. */
-.tabs.window { margin-bottom: 20px; }
+.tabs.window { margin-bottom: var(--space-24); }
 /* A day needs ten figures, so each field is as wide as a date and the two read
    as one span with a plain word between them. The figures keep one width so the
    field does not shift while a day is typed. The picker mark is as quiet as the
@@ -33,26 +33,27 @@
 .hunt.days input::-webkit-calendar-picker-indicator { opacity: 0.5; cursor: pointer; transition: opacity 0.2s var(--ease); }
 .hunt.days input::-webkit-calendar-picker-indicator:hover { opacity: 0.9; }
 .hunt.days .days-to { color: var(--ink3); font-size: 12.5px; }
-.hunt.days .add { margin-left: 4px; }
+.hunt.days .add { margin-left: var(--space-4); }
 /* Grouping is the same segmented control as the chart ranges: the chosen
    segment is raised on its own surface, so it reads as chosen in either theme.
    It is set off from the readings by the gap every heading on the page uses. */
-.seg.group-by { width: fit-content; margin: 24px 0 8px; }
+.seg.group-by { width: fit-content; margin: var(--space-24) 0 var(--space-8); }
 
 /* A quiet label is enough to part one kind of number from another. */
 .a-head {
-  margin: 30px 0 14px; font-size: 11px; letter-spacing: 0.11em;
+  margin: var(--space-32) 0 var(--space-16); font-size: 11px; letter-spacing: 0.11em;
   text-transform: uppercase; color: var(--ink3);
 }
 .scroll > .a-head:first-child { margin-top: 0; }
 .a-head.row { display: flex; align-items: center; justify-content: space-between; }
 /* A lens says what it is and how far back, on one line under its own title. */
-.a-head.under { margin: -8px 0 18px; padding-left: 42px; }
-.a-sub { margin: 24px 0 6px; font-size: 11.5px; color: var(--ink3); }
+.a-head:has(+ .a-head.under) { margin-bottom: var(--gap-inline); }
+.a-head.under { margin: 0 0 var(--space-16); padding-left: var(--space-48); }
+.a-sub { margin: var(--space-24) 0 var(--space-8); font-size: 11.5px; color: var(--ink3); }
 
 /* Two or three ways to read one list. The way you are reading is the label of
    the chart; the others stand beside it, quiet, waiting to be asked. */
-.a-tabs { display: flex; gap: 18px; margin: 24px 0 6px; }
+.a-tabs { display: flex; gap: var(--space-16); margin: var(--space-24) 0 var(--space-8); }
 .a-tabs button {
   padding: 0; border: 0; background: none; cursor: pointer;
   font-size: 11.5px; color: var(--ink3); transition: color 0.18s var(--ease);
@@ -62,20 +63,20 @@
 
 /* When a chart is measured in something other than work, it says so once.
    What the chart leaves in or out is said at the other end of the same line. */
-.a-note { margin: -2px 0 10px; font-size: 11.5px; color: var(--ink3); }
-.a-note.row { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+.a-note { margin: 0 0 var(--space-8); font-size: 11.5px; color: var(--ink3); }
+.a-note.row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-16); }
 .a-note button {
   flex: none; padding: 0; border: 0; background: none; cursor: pointer;
   font-size: 11.5px; color: var(--ink3); transition: color 0.18s var(--ease);
 }
 .a-note button:hover { color: var(--ink); }
-.a-note .pages { display: flex; gap: 16px; }
-.rows.activity + .a-note.row, .rows.activity + .a-note.after, .acct-diff + .a-note.after { margin-top: 12px; }
-.seg.small button { font-size: 11.5px; padding: 4px 10px; }
+.a-note .pages { display: flex; gap: var(--space-16); }
+.rows.activity + .a-note.row, .rows.activity + .a-note.after, .acct-diff + .a-note.after { margin-top: var(--space-12); }
+.seg.small button { font-size: 11.5px; padding: var(--space-4) var(--space-12); }
 
 /* Four readings across, each one a number with its own footnote. */
-.reads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-bottom: 18px; }
-.read { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.reads { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-16); margin-bottom: var(--space-16); }
+.read { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .read .k { font-size: 11.5px; color: var(--ink3); }
 .read .v { font-size: 25px; font-weight: 300; letter-spacing: -0.032em; }
 /* A name where a number usually stands: smaller, and allowed to run long. */
@@ -87,11 +88,11 @@
 
 /* A limit is a line that fills. The bar is the only place on the page where
    colour means hurry. */
-.meters { list-style: none; margin: 20px 0 0; padding: 0; }
-.meters li { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.meters { list-style: none; margin: var(--space-24) 0 0; padding: 0; }
+.meters li { padding: var(--space-12) 0; border-bottom: 1px solid var(--line); }
 .meters li:last-child { border-bottom: 0; }
-.m-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 9px; }
-.m-name { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
+.m-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); margin-bottom: var(--space-8); }
+.m-name { display: flex; align-items: center; gap: var(--space-8); font-size: 12.5px; }
 .m-name .logo { width: 13px; height: 13px; color: var(--ink2); }
 .m-sub { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
 
@@ -106,11 +107,11 @@
    quietly: it qualifies the number, it is not a second number. */
 .said {
   font-style: normal; font-size: 11px; letter-spacing: 0.04em;
-  padding: 2px 6px; border-radius: 999px; white-space: nowrap;
+  padding: var(--space-2) var(--space-8); border-radius: 999px; white-space: nowrap;
   color: var(--ink2); background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 .said.provider { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
-.said.estimate { color: var(--ink3); border: 1px dashed color-mix(in srgb, var(--ink) 18%, transparent); background: none; padding: 1px 5px; }
+.said.estimate { color: var(--ink3); border: 1px dashed color-mix(in srgb, var(--ink) 18%, transparent); background: none; padding: var(--space-2) var(--space-4); }
 .meters li.unsure .m-name { color: var(--ink2); }
 
 /* A reading that leads somewhere says so under the hand, and nowhere else. */
@@ -122,34 +123,34 @@
    door and the plan, because those three are the whole of what can be said
    about a call without saying what was in it. */
 .rows.fails .note { font-size: 11.5px; color: var(--ink3); }
-.rows.fails .state { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.rows.fails .state { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); text-align: right; }
 .rows.fails .state .s { font-size: 11px; color: var(--ink3); }
 
 /* What is running this second. The beat is the only thing on the page that
    moves on its own. */
-.rows.live { margin-top: 8px; }
-.rows.live .state { gap: 9px; color: var(--ink2); }
+.rows.live { margin-top: var(--space-8); }
+.rows.live .state { gap: var(--space-8); color: var(--ink2); }
 .rows.live .state::before { display: none; }
 .rows.live .beat { width: 6px; height: 6px; }
 
 /* A sorted list with a bar behind it is the whole chart. */
-.bars li { display: grid; grid-template-columns: 186px 1fr 128px; gap: 18px; align-items: center; }
-.bars .val { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; }
+.bars li { display: grid; grid-template-columns: 186px 1fr 128px; gap: var(--space-16); align-items: center; }
+.bars .val { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); font-size: 12.5px; }
 .bars .val .s { font-size: 11px; color: var(--ink3); }
 /* Where two connections own a tool of the same name, the door goes underneath. */
-.named { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.named { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .named .s { font-size: 11px; color: var(--ink3); }
 .bars li.go:hover .gauge > span { background: var(--ink); }
 
 /* A thing that has done nothing still says so, in the same quiet voice. */
 .a-none { margin: 0; font-size: 12.5px; color: var(--ink3); }
-.a-none + .a-note { margin-top: 10px; }
+.a-none + .a-note { margin-top: var(--space-8); }
 /* The export note closes the page with the same space above it as a section heading. */
-.a-note.foot { margin-top: 24px; }
+.a-note.foot { margin-top: var(--space-24); }
 
 /* The rest of the list is one word away, and it opens where it stands. */
 .a-more {
-  display: block; flex: none; margin-top: 12px; padding: 0; border: 0; background: none; cursor: pointer;
+  display: block; flex: none; margin-top: var(--space-12); padding: 0; border: 0; background: none; cursor: pointer;
   font-size: 12.5px; color: var(--ink3); text-align: left;
   transition: color 0.18s var(--ease);
 }
@@ -157,16 +158,16 @@
 
 /* Every day is a column of goo. Next to each other they fuse at the base,
    so a month reads as a landscape before it reads as a chart. */
-.ridge { margin: 6px 0 22px; }
-.ridge-plot { position: relative; padding-top: 26px; }
+.ridge { margin: var(--space-8) 0 var(--space-24); }
+.ridge-plot { position: relative; padding-top: var(--space-24); }
 .ridge-tip {
-  position: absolute; z-index: 3; bottom: 0; margin: 0; padding: 0 2px;
+  position: absolute; z-index: 3; bottom: 0; margin: 0; padding: 0 var(--space-2);
   white-space: nowrap; font-size: 11.5px; color: var(--ink3);
   pointer-events: none;
 }
 .ridge-tip b { font-weight: 450; color: var(--ink); }
 .ridge-axis {
-  display: flex; justify-content: space-between; margin-top: 9px;
+  display: flex; justify-content: space-between; margin-top: var(--space-8);
   font-size: 11px; color: var(--ink3);
 }
 .col {
@@ -176,17 +177,17 @@
   transition: height 0.32s var(--ease);
 }
 .col.on::after {
-  content: ""; position: absolute; left: 50%; top: -10px;
-  width: 5px; height: 5px; margin-left: -2.5px;
+  content: ""; position: absolute; left: 50%; top: -10px; /* layout-ok: the chosen column's dot floats above it */
+  width: 5px; height: 5px; margin-left: -2.5px; /* layout-ok: half the dot, to centre it */
   border-radius: 50%; background: var(--accent);
 }
 
 /* One line for one call: when, what, how much, how fast, how it ended. */
-.calls { list-style: none; margin: 6px 0 0; padding: 0; }
+.calls { list-style: none; margin: var(--space-8) 0 0; padding: 0; }
 .calls li {
   display: grid; grid-template-columns: 46px 1fr 164px 128px 62px;
-  gap: 14px; align-items: center;
-  padding: 9px 0; border-bottom: 1px solid var(--line);
+  gap: var(--space-16); align-items: center;
+  padding: var(--space-8) 0; border-bottom: 1px solid var(--line);
   font-size: 12px;
 }
 .calls li:last-child { border-bottom: 0; }
@@ -207,7 +208,7 @@
 .fade-out { opacity: 0; pointer-events: none; }
 
 .boom {
-  margin: 40px; padding: 20px; border-radius: 10px;
+  margin: var(--space-48); padding: var(--space-24); border-radius: 10px;
   background: color-mix(in srgb, var(--warn) 12%, transparent);
   color: var(--warn); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   white-space: pre-wrap;
@@ -218,30 +219,30 @@
 /* The three named windows and the calendar stand on one line, because they
    answer one question and a control that answers it should look like one
    control. */
-.windows { position: relative; display: flex; align-items: center; gap: 8px; }
+.windows { position: relative; display: flex; align-items: center; gap: var(--space-8); }
 /* Named, not just drawn. The words make the target big enough to hit and stop
    the control being the thing a narrow window clips away first. */
 .windows .field-act.days {
-  display: inline-flex; align-items: center; gap: 6px;
-  flex: none; white-space: nowrap; padding: 5px 9px;
+  display: inline-flex; align-items: center; gap: var(--space-8);
+  flex: none; white-space: nowrap; padding: var(--space-4) var(--space-8);
   border-radius: 8px; opacity: 0.72;
 }
 .windows .field-act.days > span { font-size: 12.5px; }
 .windows .field-act.days:hover, .windows .field-act.days.on { opacity: 1; }
 
 .cal-drop {
-  position: absolute; top: 30px; right: 0; z-index: 8;
-  padding: 12px 13px 10px;
+  position: absolute; top: calc(var(--h-control-sm) + var(--space-2)); right: 0; z-index: 8;
+  padding: var(--space-12) var(--space-12) var(--space-12);
   border-radius: 14px; border: 1px solid var(--line);
   background: var(--bg); box-shadow: var(--win-shadow);
   animation: rise 0.2s var(--ease) both;
 }
 
 .cal { width: 232px; }
-.cal-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.cal-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); margin-bottom: var(--space-8); }
 .cal-top b { font-size: 12.5px; font-weight: 500; }
 .cal-step {
-  display: flex; padding: 3px; border: 0; border-radius: 7px;
+  display: flex; padding: var(--space-4); border: 0; border-radius: 7px;
   background: none; color: var(--ink3); cursor: pointer;
   transition: color 0.16s var(--ease), background 0.16s var(--ease);
 }
@@ -251,9 +252,9 @@
 /* Later is earlier turned round, so it is one drawing and not two. */
 .cal-step.on .icon { rotate: 180deg; }
 
-.cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: var(--space-2); }
 .cal-week span {
-  padding: 2px 0; text-align: center;
+  padding: var(--space-2) 0; text-align: center;
   font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
 }
 .cal-grid button {
@@ -267,10 +268,10 @@
 /* A day with nothing behind it is shown, not hidden, so the edge of what is
    known is part of the picture rather than a place the calendar stops. */
 .cal-grid button:disabled { opacity: 0.22; cursor: default; }
-.cal-say { margin: 9px 0 0; font-size: 11px; color: var(--ink3); text-align: center; }
+.cal-say { margin: var(--space-8) 0 0; font-size: 11px; color: var(--ink3); text-align: center; }
 /* Near the foot of a page it unfolds upward, so a calendar is never half a
    calendar. */
-.cal-drop.up { top: auto; bottom: 30px; }
+.cal-drop.up { top: auto; bottom: calc(var(--h-control-sm) + var(--space-2)); }
 
 /* ---------------- reduced motion ---------------- */
 
@@ -292,16 +293,18 @@
 /* One tool call to a row: the tool and who used it on the left, how it ended
    and when on the right. A call made by code sits under that code, indented
    to where the face would be, so the pair reads as one piece of work. */
-.rows.activity li { align-items: flex-start; }
-.rows.activity li.kid { position: relative; padding-left: 38px; padding-top: 3px; }
+/* Every row shares one end column, so each row's glass tile ends at the same edge. */
+.rows.activity { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; }
+.rows.activity li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; }
+.rows.activity li.kid { position: relative; padding-left: var(--space-32); padding-top: var(--space-4); }
 .rows.activity li:has(+ li.kid) { border-bottom-color: transparent; }
-.rows.activity li.kid::before { content: ""; position: absolute; left: 12.5px; top: -6px; bottom: 11px; border-left: 1px solid var(--line); }
-.rows.activity li.kid:has(+ li.kid)::before { bottom: -6px; }
+.rows.activity li.kid::before { content: ""; position: absolute; left: 20.5px; top: -6px; bottom: 11px; border-left: 1px solid var(--line); } /* layout-ok: the tree line runs from the parent mark to the child mark */
+.rows.activity li.kid:has(+ li.kid)::before { bottom: -6px; } /* layout-ok: joins the next child's line */
 .rows.activity .row-face { align-items: flex-start; }
-.rows.activity .end { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; padding-top: 2px; }
+.rows.activity .end { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-4); flex: none; padding-top: var(--space-2); }
 .rows.activity .end .s { font-size: 11px; color: var(--ink3); }
 
 /* Which kind of call a row is, said in the section's own icon beside the word. */
-.rows.activity .kind { display: inline-flex; align-items: center; gap: 4px; }
+.rows.activity .kind { display: inline-flex; align-items: center; gap: var(--space-4); }
 .rows.activity .kind .icon { width: 11px; height: 11px; }
 .meters .ava.solo { width: 18px; height: 18px; }

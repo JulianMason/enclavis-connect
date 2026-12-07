@@ -29,7 +29,7 @@
 /* On the canvas a node is a small stack: the icon, the count, the name. In the
    spine the stack collapses to the icon alone, and the goo carries the change
    because every box in it moves on one curve. */
-.sat-face { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.sat-face { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); }
 .sat.small .sat-face { flex-direction: row; }
 .sat-face .icon { width: 26px; height: 26px; transition: width var(--move) var(--ease), height var(--move) var(--ease); }
 .sat-face .n {
@@ -47,7 +47,7 @@
    clear the curve, and the left padding matches the tracking after the last
    letter so the ink sits in the middle. */
 .sat-word {
-  font-size: 10px; letter-spacing: 0.05em; padding-left: 0.05em; text-transform: uppercase; color: var(--ink3);
+  font-size: 10px; letter-spacing: 0.05em; padding-left: 0.05em; text-transform: uppercase; color: var(--ink3); /* layout-ok: equals the tracking so the ink is centred */
   transition: font-size var(--move) var(--ease), opacity 0.2s linear;
 }
 .sat.small .sat-word { font-size: 0; opacity: 0; }
@@ -73,7 +73,7 @@
 .act { font-size: 12.5px; white-space: nowrap; color: var(--ink); justify-content: stretch; }
 /* Icons and words start on one left edge, so the column reads down like a
    list and not as a stack of centred buttons. */
-.act-face { display: flex; align-items: center; gap: 10px; padding: 0 18px; width: 100%; }
+.act-face { display: flex; align-items: center; gap: var(--gap-inline); padding: 0 var(--pad-card); width: 100%; }
 .act-value { margin-left: auto; color: var(--ink3); }
 .act-face .icon { width: 15px; height: 15px; flex: none; color: var(--ink3); }
 .act:hover .act-face .icon, .act:focus-visible .act-face .icon { color: var(--ink); }
@@ -99,7 +99,7 @@
    same left edge as the rows under it. */
 .act-why {
   margin: 0; font-size: 11.5px; line-height: 28px; color: var(--ink3);
-  padding: 0 18px; white-space: nowrap; justify-content: start; text-align: left;
+  padding: 0 var(--pad-card); white-space: nowrap; justify-content: start; text-align: left;
 }
 /* Under the open column the page goes behind a dense tint of glass, never a
    solid sheet: the pills are read against it and the page stays where it was. */
@@ -119,7 +119,7 @@
    carries the whole lockup from canvas to header. */
 .wordmark {
   position: absolute; z-index: 3;
-  display: flex; flex-direction: column; align-items: center; gap: 0.34em;
+  display: flex; flex-direction: column; align-items: center; gap: 0.34em; /* layout-ok: the lockup scales from one font size */
   text-transform: uppercase; white-space: nowrap;
   pointer-events: none;
   transition:
@@ -181,9 +181,9 @@
 /* A mark drawn for a light page is often dark ink on nothing, and on the
    dark theme it would vanish. There each one sits on a pale tile, the ground
    it was drawn for. */
-:root[data-theme="dark"] img.mark { background: #f2f2ef; padding: 2px; box-sizing: border-box; }
+:root[data-theme="dark"] img.mark { background: #f2f2ef; padding: var(--space-2); box-sizing: border-box; }
 @media (prefers-color-scheme: dark) {
-  :root[data-theme="auto"] img.mark { background: #f2f2ef; padding: 2px; box-sizing: border-box; }
+  :root[data-theme="auto"] img.mark { background: #f2f2ef; padding: var(--space-2); box-sizing: border-box; }
 }
 
 /* With no morph there is no goo, and with no goo the white body of every node

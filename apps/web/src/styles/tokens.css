@@ -1,0 +1,32 @@
+/* Spacing and layout tokens. Every padding, margin, gap and offset in the
+   other style files uses these. The rules are in docs/design/layout-system.md
+   and scripts/spacing-guard.mjs enforces them. */
+
+:root {
+  /* The scale. Nothing else is a spacing value. */
+  --space-0: 0;
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+
+  /* Roles. Use a role where one fits and the scale otherwise. */
+  --gutter-page: var(--space-24);   /* page content to the window or pane edge */
+  --pad-card: var(--space-16);      /* inside a card, list card, panel or menu; row sides too */
+  --pad-sheet: var(--space-24);     /* inside a sheet or dialog */
+  --gap-section: var(--space-32);   /* between page sections */
+  --gap-block: var(--space-16);     /* heading to its content; between cards in a stack */
+  --gap-stack: var(--space-12);     /* between items in a form or vertical group */
+  --gap-inline: var(--space-8);     /* between sibling controls; icon to label */
+  --gap-tight: var(--space-4);      /* inside a chip; label to its meta */
+  --pad-control-x: var(--space-12); /* side padding of buttons, tabs and inputs */
+
+  /* Heights. A row that opens something is at least --h-row. */
+  --h-control-sm: 28px;
+  --h-control: 32px;
+  --h-row: 44px;
+}
