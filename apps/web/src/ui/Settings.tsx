@@ -60,7 +60,7 @@ function Telemetry() {
   const test = async () => { setSaid((await holds.testTelemetry()).message); };
   const line = said ?? (now.source === "setting" ? `Connect sends a trace for each call, and its log lines, to ${now.endpoint}.${now.headersSaved ? ` Your headers are in ${KEYCHAIN}.` : ""}`
     : now.source === "environment" ? `Connect sends to ${now.endpoint}, set by OTEL_EXPORTER_OTLP_ENDPOINT. An address here replaces it.`
-    : "Send a trace and the log lines of each call to your own collector.");
+    : "Send each call's trace and logs to your own collector.");
   const typed = address.trim();
   return (
     <div className="set wrap" data-find="set-telemetry">{ICONS.doctor}<span id="set-telemetry">Traces and logs<small>{line}</small></span>
@@ -93,9 +93,9 @@ function ControlApi() {
   const address = port?.port === undefined ? undefined : `http://127.0.0.1:${port.port}`;
   const line = refused ?? (key !== undefined ? "Copy the key now. Connect cannot show it again."
     : port?.on && address ? <>Scripts can also call <code>{address}</code> with the key as a bearer. Nothing beyond {THIS_MAC} can reach it.</>
-    : `Scripts that cannot open the socket can call a port on ${THIS_MAC} with a key.`);
+    : "A keyed port for scripts that cannot open the socket.");
   return (
-    <div className="set wrap" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small><FolderPath path={socket} className="acct-mono" /></small><small>Scripts on {THIS_MAC} call Connect at this socket. Only {YOUR_MAC} user can open it.</small></span>
+    <div className="set wrap" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small><FolderPath path={socket} className="acct-mono" /></small><small>Only {YOUR_MAC} user can open this socket.</small></span>
       <CopyName name={socket} label="Copy address" className="btn" />
       <CopyName name={`curl --unix-socket ${quoted} http://connect/v1/control/openapi.json`} label="Copy document command" className="btn" />
       {port === undefined ? null : (
@@ -131,7 +131,7 @@ function LanDashboard({ off }: { off?: string }) {
     : lan.on ? <>Open <code>{lan.addresses.join(" or ")}</code> on the other device. Check that the browser shows this fingerprint: <code>{lan.fingerprint}</code></>
     : off ?? "The browser warns the first time. Check the fingerprint here.");
   return (
-    <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Other devices on your network can look, approve and remove. Anything that adds power or shows a secret stays on {THIS_MAC}.</small></span>
+    <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Devices on your network can look, approve and remove. Nothing more.</small></span>
       <span className="changed quiet"><span className="grow">{line}</span>
         {pairing ? <>{pairing.link ? <CopyName name={pairing.link} label="Copy link" className="btn" /> : null}<button type="button" className="btn" onClick={() => setPairing(undefined)}>Done</button></> : null}
         {lan.on && !pairing ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change({ op: "pair" }); }}>Pair a device</button> : null}

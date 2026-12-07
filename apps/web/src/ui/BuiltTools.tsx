@@ -88,7 +88,7 @@ function BringIn({ harnesses, control, onDone, onClose }: { harnesses: BuiltTool
                 </Select>
               )}
             </div>
-            <p className="k-said">Connect finds each connection here by its name and checks the tool as it checks any proposal. It waits for you to make it live. A tool with a name you already have becomes its next version.</p>
+            <p className="k-said">Connect checks it like any proposal and waits for you to make it live. A name you already have becomes its next version.</p>
             <div className="note-acts">
               <button type="submit" className="cta" disabled={busy || text.trim() === "" || agentId === ""}>{busy ? "Working" : "Bring in"}</button>
               <button type="button" className="pill" disabled={busy} onClick={onClose}>Cancel</button>
@@ -197,7 +197,7 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
             </span>
           </p>
         ) : null}
-        <p className="a-note after">A built tool reaches only the addresses it names and never sees a key. To review each one first, use Permissions.</p>
+        <p className="a-note after">Built tools reach only the addresses they name and never see a key.</p>
         {read && read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
         {control && read ? <button type="button" className="a-more" onClick={() => setBringing(true)}>Bring in a tool</button> : null}
         {control && read ? <button type="button" className="a-more" onClick={() => setSharing(true)}>Community tools</button> : null}

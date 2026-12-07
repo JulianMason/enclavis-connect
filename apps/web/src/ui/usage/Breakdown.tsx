@@ -54,6 +54,6 @@ export function Breakdown({ report, groupBy, onGroupBy, faces, onPick }: {
         return pick ? <li key={key} className="go"><button type="button" className="go-btn" title={tip} onClick={pick}>{body}</button></li> : <li key={key} title={tip}>{body}</li>;
       })}
     </ul>}
-    {report.groupBy === "skill" ? <p className="a-note">These are tool calls through connections a skill brought. Connect cannot yet see when a harness reads a skill on its own.</p> : null}
+    {report.groupBy === "skill" ? <p className="a-note">Tool calls through connections a skill brought. A harness reading a skill on its own is not counted yet.</p> : null}
   </section>;
 }

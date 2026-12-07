@@ -189,7 +189,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
         </div>
       ) : (
         <div className="acct-who">
-          <span className="acct-named"><span>Connect works fully without an account. Your models, harnesses and files stay on {THIS_MAC}.</span></span>
+          <span className="acct-named"><span>Connect works fully without an account.</span></span>
           <span className={`state${waiting ? " idle" : " off"}`}>{waiting ? "Waiting" : "Signed out"}</span>
         </div>
       )}
@@ -257,7 +257,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
 
             {roomWake ? <>
               <h4 className="a-head">Project folders</h4>
-              <p className="acct-say">Harnesses work on a separate copy of the folder. What happens when they finish is set for each harness above. Nothing is pushed. The harness runs as you on {THIS_MAC}.</p>
+              <p className="acct-say">Harnesses work on a separate copy and run as you on {THIS_MAC}. Nothing is pushed.</p>
               {noteAt("folders")}
               {roomWake.links.length === 0
                 ? <p className="acct-say">No Project folders yet. Link one so your harnesses can work on it when someone asks.</p>
@@ -275,7 +275,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
               {connections > 0 ? <div><dt>Connections</dt><dd>{plural(connections, `${HOST} connection`)} in your Connections list</dd><button className="field-act" onClick={() => onThing("connections", "")}>Open Connections</button></div> : null}
               {tools.length > 0 ? <div><dt>Tools</dt><dd>{tools.map((source) => source.label).join(", ")}</dd><span></span></div> : null}
             </dl>
-            <p className="acct-say acct-stays">Your keys, your files, your local models and every credential you added yourself stay on {THIS_MAC}.</p>
+            <p className="acct-say acct-stays">Your keys, files, local models and credentials stay on {THIS_MAC}.</p>
           </>
         ) : (
           <>

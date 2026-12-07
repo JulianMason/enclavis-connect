@@ -87,7 +87,7 @@ export function ShareSheet({ range, year, plan, onQuery, onShare, onClose }: {
         <button type="button" className="pill share-repo" onClick={() => void onShare({ action: "open", url: REPO_URL }).catch(() => setSaid({ text: "Connect could not open that page.", warn: true }))}>Connect on GitHub</button>
       </div>
       {said === null ? null : said.warn ? <WarnNote role="status">{said.text}</WarnNote> : <p className="a-note" role="status">{said.text}</p>}
-      <p className="a-note">A card holds only totals and dates. It never names a connection, account, folder, prompt or tool.</p>
+      <p className="a-note">Totals and dates only. No connection, account, folder, prompt or tool.</p>
     </div>
   </Sheet>;
 }

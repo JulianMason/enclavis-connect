@@ -155,7 +155,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
       {form === "rename" ? <Rename name={title}
         onSave={async (words) => { try { const to = slugOf(words); await control.rename(version.name, to); toast(`${title} is now ${toolWords(to)}`); onRenamed(to); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
-      {form === "copy" ? <Rename name={`${title} copy`} hint={`A copy of version ${version.version}, for ${version.proposerLabel}. It waits for you to make it live. Schedules and Always allow stay with ${title}.`}
+      {form === "copy" ? <Rename name={`${title} copy`} hint={`Version ${version.version}, for ${version.proposerLabel}. It waits to go live. Schedules and Always allow stay with ${title}.`}
         onSave={async (words) => { try { const added = await control.add({ name: version.name, version: version.version, to: slugOf(words) }); toast(`Made ${toolWords(added.name)}. It waits for you to make it live.`); onRenamed(added.name); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
       {form === "share" && live ? (

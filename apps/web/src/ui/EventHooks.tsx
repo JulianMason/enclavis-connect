@@ -128,7 +128,7 @@ export function EventHooks({ control, onClose }: { control: Control; onClose: ()
       <div className="panel acct-sheet">
         <div className="body-top"><h3>Send events</h3></div>
         <div className="scroll">
-          <p className="k-said">Connect sends a signed message to each address when something happens. It names the harness and the tool, never what was asked or any secret.</p>
+          <p className="k-said">Each address gets a signed message naming the harness and tool. Never the request or a secret.</p>
           {lost ? <WarnNote role="status">Connect is not answering. What you see may be out of date.</WarnNote> : null}
           {secret ? <Secret secret={secret} onClose={() => setSecret(null)} /> : null}
           {hooks.length > 0 ? <ul className="sched-rows">{hooks.map((hook) => <Address key={hook.hookId} hook={hook} control={control} onChanged={changed} />)}</ul>

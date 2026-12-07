@@ -214,7 +214,7 @@ export function SkillsTab({ version, control, onDone }: { version: Version; cont
         </section>
       ))}
       {editing === null ? <div className="acct-diff note-acts"><button type="button" className="pill" disabled={busy} onClick={() => setEditing("")}>Add a skill</button></div> : null}
-      <p className="a-note after">A skill is a file in skills, beside main.js. Every harness that can call the tool reads its skills. Each change you or a harness saves is a new version{version.status === "live" ? ", live at once" : ""}.</p>
+      <p className="a-note after">A skill is a file in skills, beside main.js. Each save is a new version{version.status === "live" ? ", live at once" : ""}.</p>
     </div>
   );
 }

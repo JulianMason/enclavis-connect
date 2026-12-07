@@ -398,7 +398,7 @@ export const fromLine = (link: Link | undefined): string => {
   const said = held.length > 2 ? `${held[0]}, ${held[1]} and ${held[2]}` : `${held[0]} and ${held[1]}`;
   return s.face
     ? `${said} from ${s.from}`
-    : `${said} from ${s.from}. No picture: the provider offered none, and Connect will not ask for your contacts to find one`;
+    : `${said} from ${s.from}. No picture offered`;
 };
 
 /* ---------------- the one place a connection is written down ----------------
@@ -583,7 +583,7 @@ export const oddOf = (rows: Thing[]): string | null => {
   }
   if (names.size < 2) return null;
   const said = [...names].map(([name, from]) => `${commaList(from)} say${from.length > 1 ? "" : "s"} ${name}`);
-  return `${commaList(said)}. The address is the part the provider verified, so that is what these are grouped by.`;
+  return `${commaList(said)}. Grouped by the verified address.`;
 };
 
 const commaList = (list: string[]): string =>

@@ -122,8 +122,7 @@ export function Diagnostics({ self, trouble, limited, onExport, onAct }: {
         ) : null}
 
         <p className="own-note">
-          An export holds versions, timings and error shapes.
-          It holds no keys, files, prompts, messages, addresses or accounts.
+          Versions, timings and error shapes only. No keys, files, prompts, messages, addresses or accounts.
         </p>
       </div>
     </div>

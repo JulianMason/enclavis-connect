@@ -94,7 +94,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     </>;
     return <>
       {working(entry?.state === "authorized" ? `You signed in. Connect is finishing ${label}.` : "Waiting for you to sign in.")}
-      <p className="ask">Sign in on the page that opened in your browser. Connect then finishes the setup by itself. You can close this.</p>
+      <p className="ask">Sign in on the page that opened in your browser. You can close this.</p>
       <div className="note-acts">
         {button("Open the sign in page again", reopen, "cta")}
         {button("Cancel sign in", cancel)}
