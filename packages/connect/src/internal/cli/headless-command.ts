@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { isSea } from "node:sea";
 import { promisify } from "node:util";
 import { controlCommandOperations, controlSocketPath, requestControl, type ControlCommandOperation } from "../control/control-client.js";
+import { otherServerText } from "../credentials/oauth-callback-server.js";
 import { connectEnvironment, serviceLogDirectory } from "../lifecycle/connect-environment.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 
@@ -44,7 +45,7 @@ export const runSignInCommand = async (args: readonly string[]): Promise<number>
     asked.end();
   });
   if (status === 200) { process.stdout.write("Signed in.\n"); return 0; }
-  console.error(status === 0 ? "Connect is not waiting for this sign in. Start the sign in again." : status === 202 ? "The provider has not finished yet. Try again in a moment." : "The sign in was not completed. Start it again.");
+  console.error(status === 0 ? "Connect is not waiting for this sign in. Start the sign in again." : status === 202 ? "The provider has not finished yet. Try again in a moment." : status === 403 ? otherServerText : "The sign in was not completed. Start it again.");
   return 1;
 };
 

@@ -92,7 +92,7 @@ const helper = join(stage, windows ? "connectd-runner.exe" : "connectd-runner");
 const flags = darwin ? ["--target", target === "darwin-x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"] : windows ? [] : ["-C", "target-feature=+crt-static", "-C", "relocation-model=static"];
 execFileSync("rustc", ["--edition", "2021", "-O", ...flags, join(root, "apps/daemon/runner/connectd-runner.rs"), "-o", helper], { stdio: "inherit" });
 if (windows) rmSync(join(stage, "connectd-runner.pdb"), { force: true });
-if (target.startsWith("linux")) copyFileSync(helper, join(artifacts, `connectd-runner-${target}`));
+if (!windows) copyFileSync(helper, join(artifacts, `connectd-runner-${target.replace("darwin", "macos")}`));
 copyFileSync(join(artifacts, "conductor-runtime.cjs"), join(stage, "conductor-runtime.cjs"));
 copyFileSync(join(artifacts, "conductor-runtime-manifest.json"), join(stage, "conductor-runtime-manifest.json"));
 copyFileSync(join(root, "LICENSE"), join(stage, "LICENSE"));

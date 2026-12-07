@@ -86,9 +86,9 @@ export const installStableConductor = async (): Promise<boolean> => {
   mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
   validateConductorSource();
   const files: (readonly [string, string])[] = [[conductorSourcePath(), installedConductorRuntimePath()], [conductorSourceManifestPath(), installedConductorManifestPath()]];
-  // On Linux the code runner's guard (apps/daemon/runner/connectd-runner.rs) ships beside the conductor.
+  // On Linux and a Mac the code runner's guard (apps/daemon/runner/connectd-runner.rs) ships beside the conductor.
   const runnerGuard = join(conductorSourceDirectory(), "connectd-runner"), installedGuard = join(runtimeDirectory(), "connectd-runner");
-  const guarded = process.platform === "linux" && existsSync(runnerGuard);
+  const guarded = process.platform !== "win32" && existsSync(runnerGuard);
   // A guard root owns came with a system package, the deb, whose AppArmor profile names its path.
   // A link keeps that path in force; a copy in the person's home would lose it.
   const linkGuard = guarded && lstatSync(runnerGuard).uid === 0;

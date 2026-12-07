@@ -44,12 +44,17 @@ export const stageDesktopInputs = (root, { stubMissing = false, target = hostTar
     mkdirSync(dirname(universal), { recursive: true });
     execFileSync("lipo", ["-create", "-output", universal, ...parts]);
     execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", universal]);
+    const runners = parts.map((part) => part.replace("connectd-", "connectd-runner-"));
+    const runnerMissing = runners.find((part) => !existsSync(part));
+    if (runnerMissing !== undefined) throw new Error(`Desktop packaging needs ${runnerMissing}`);
+    mkdirSync(join(tauri, "resources"), { recursive: true });
+    execFileSync("lipo", ["-create", "-output", join(tauri, "resources/connectd-runner"), ...runners]);
   } else if (sidecars[target] !== undefined) stage(join(root, "artifacts", sidecars[target]), `binaries/connectd-${target}`, placeholderBinary, 0o755);
   else throw new Error(`Desktop target must be one of ${[...Object.keys(sidecars), "universal-apple-darwin"].join(", ")}`);
   stage(join(root, "artifacts/conductor-runtime.cjs"), "resources/conductor-runtime.cjs", placeholderText);
   stage(join(root, "artifacts/conductor-runtime-manifest.json"), "resources/conductor-runtime-manifest.json", "{}\n");
-  // Linux only: the code runner's guard, which package-headless.mjs builds beside the sidecar (tauri.linux.conf.json).
-  if (target.endsWith("linux-gnu")) stage(join(root, "artifacts", sidecars[target].replace("connectd-", "connectd-runner-")), "resources/connectd-runner", placeholderBinary, 0o755);
+  // The code runner's guard: package-daemon.mjs builds the Mac one, package-headless.mjs the others.
+  if (target !== "universal-apple-darwin") stage(join(root, "artifacts", sidecars[target].replace("connectd-", "connectd-runner-")), "resources/connectd-runner", placeholderBinary, 0o755);
   // The connect and enclavis-connect commands ship in the app and run the app's own connectd.
   stage(join(root, "scripts/connect-command.sh"), "resources/bin/connect", placeholderBinary, 0o755);
   stage(join(root, "scripts/enclavis-connect-command.sh"), "resources/bin/enclavis-connect", placeholderBinary, 0o755);

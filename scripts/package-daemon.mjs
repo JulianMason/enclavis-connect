@@ -113,6 +113,8 @@ if (process.env.ENCLAVIS_CONNECT_SKIP_ADHOC !== "1") execFileSync("codesign", ["
 const executableBytes = readFileSync(executable);
 if (executableBytes.includes(Buffer.from(root, "utf8"))) throw new Error("packaged daemon contains absolute repository-path bytes");
 const digest = createHash("sha256").update(executableBytes).digest("hex");
+// The desktop app ships the code runner's guard beside the conductor; on a Mac it ends a runner left by a killed daemon (apps/daemon/runner/connectd-runner.rs).
+execFileSync("rustc", ["--edition", "2021", "-O", "--target", arch === "x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin", join(root, "apps/daemon/runner/connectd-runner.rs"), "-o", join(artifacts, `connectd-runner-macos-${arch}`)], { stdio: "inherit" });
 writeFileSync(`${executable}.sha256`, `${digest}  ${executableName}\n`);
 const packageRuntime = join(root, "packages/connect/dist/runtime");
 mkdirSync(packageRuntime, { recursive: true });
