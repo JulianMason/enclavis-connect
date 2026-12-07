@@ -81,6 +81,9 @@ a:hover { text-decoration-color: currentColor; }
 .btn.lead { height: var(--h-lead); padding: 0 var(--space-24); font-size: var(--text-lead); background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .btn.lead:hover { background: var(--ink2); border-color: var(--ink2); }
 .btn.small { height: var(--h-small); padding: 0 var(--space-12); font-size: var(--text-meta); flex: none; }
+/* A copy button keeps the width of "Copied", so its label can change without the row moving. */
+[data-copy] { flex-direction: column; row-gap: 0; }
+[data-copy]::after { content: "Copied"; height: 0; overflow: hidden; visibility: hidden; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .steps { list-style: none; margin: 0 0 var(--space-24); padding: 0; counter-reset: step; display: grid; gap: var(--space-16); }
 .steps li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; gap: var(--space-12); color: var(--ink2); }
@@ -107,7 +110,7 @@ a:hover { text-decoration-color: currentColor; }
   body { padding: var(--space-24) var(--space-12); place-content: start center; }
   .sheet { padding: var(--space-24); }
   h1 { margin-top: var(--space-24); }
-  .btn.lead { width: 100%; }
+  .btn.lead:not(.small) { width: 100%; }
 }
 </style>
 </head>
