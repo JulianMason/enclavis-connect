@@ -6,7 +6,7 @@ import { load } from "js-yaml";
 import JSON5 from "json5";
 import type { BrowserSetup } from "../browser/browser-setup.js";
 import type { Connections } from "../../connections/index.js";
-import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../contracts/agent-imports.js";
+import { hostOf, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "../../contracts/agent-imports.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { Packages } from "../../packages/index.js";
 import { fetchesUnpinned, fileSha256, parseStdioSource, scriptPin, stdioSource, UNPINNED_NOTE } from "../upstream/stdio-source.js";
@@ -169,7 +169,7 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
     }
     for (const model of await findModels()) {
       const itemId = idOf(["model", model.provider]);
-      found.set(itemId, { env: {}, model, project: false, item: { itemId, kind: "model", label: model.label, agents: new Set(), settingNames: new Set(model.keyName === undefined ? [] : [model.keyName]), ...(model.models.length ? { models: model.models } : {}), ...(model.keyName === undefined ? {} : { askFirst: true as const }) } });
+      found.set(itemId, { env: {}, model, project: false, item: { itemId, kind: "model", label: model.label, url: model.endpoint, agents: new Set(), settingNames: new Set(model.keyName === undefined ? [] : [model.keyName]), ...(model.models.length ? { models: model.models } : {}), ...(model.keyName === undefined ? {} : { askFirst: true as const }) } });
     }
     const snapshot = await connections.snapshot({ authorityId: "local" });
     const imported = new Set<string>();
@@ -186,7 +186,9 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
   const shown = (found: Found, imported: ReadonlySet<string>): AgentImportItemV1 => {
     const { agents, settingNames, ...item } = found.item;
     const status = item.reason !== undefined ? "unsupported" : imported.has(item.itemId) ? "imported" : "new";
-    const heldBack = status !== "new" ? undefined : found.project ? FROM_PROJECT : undefined;
+    // A source with no key is a server on this computer: whatever answers at its address gets the prompts.
+    const heldBack = status !== "new" ? undefined : found.project ? FROM_PROJECT
+      : found.model !== undefined && found.model.keyName === undefined ? `Whatever answers at ${hostOf(found.model.endpoint)} on ${HERE} gets your prompts, so you choose it yourself.` : undefined;
     return { ...item, agents: [...agents].sort(), settingNames: [...settingNames].sort(), status, ...(heldBack === undefined ? {} : { heldBack }) };
   };
   return {

@@ -2,7 +2,7 @@
    The Home card and `enclavis-connect setup` both run these two functions, so they cannot drift.
    Every step goes through the same guarded control actions a person's own press uses:
    a step that needs the Connect window or Touch ID comes back as needs_person, never as done. */
-import { commandLine, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "./agent-imports.js";
+import { commandLine, hostOf, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "./agent-imports.js";
 import type { AgentSummaryV1 } from "./agent-types.js";
 import { borrowedSentence, foundSignInLine } from "./harness-sign-in-policy.js";
 import type { HarnessSignInV1 } from "./types.js";
@@ -107,7 +107,8 @@ const attachHarness = async (ask: ControlAsk, agent: Pick<AgentSummaryV1, "agent
 const itemLine = (item: AgentImportItemV1, useEnvKeys: boolean): SetUpLineV1 => {
   const note = item.askFirst ? `Key found: ${item.settingNames.join(", ")}`
     : item.transport === "stdio" ? `Runs ${commandLine(item)}${item.note === undefined ? "" : `. ${item.note}`}`
-      : item.models?.length ? item.models.join(", ") : item.agents.length ? `From ${item.agents.join(", ")}` : undefined;
+      : item.kind === "model" && item.heldBack !== undefined ? `At ${hostOf(item.url)}${item.models?.length ? `, ${item.models.join(", ")}` : ""}`
+        : item.models?.length ? item.models.join(", ") : item.agents.length ? `From ${item.agents.join(", ")}` : undefined;
   const base = { id: item.itemId, kind: item.kind, label: item.label, ...(note === undefined ? {} : { note }) };
   if (item.status === "imported") return { ...base, state: "skipped", said: "Already in Connect." };
   if (item.status === "unsupported") return { ...base, state: "skipped", said: item.reason ?? "Connect cannot take this one." };

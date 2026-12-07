@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { commandLine, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
+import { commandLine, hostOf, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
 import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
@@ -12,7 +12,7 @@ import { KEYCHAIN, MAC, THIS_MAC } from "../data/platform";
 const where = (item: AgentImportItemV1): string => {
   if (item.kind === "skill") return "Skill";
   if (item.kind === "plugin") return "Plugin";
-  if (item.kind === "model") return item.askFirst ? `Key found: ${item.settingNames.join(", ")}` : `Models on ${THIS_MAC}${item.models?.length ? `: ${item.models.join(", ")}` : ""}`;
+  if (item.kind === "model") return item.askFirst ? `Key found: ${item.settingNames.join(", ")}` : `Models at ${hostOf(item.url) ?? THIS_MAC}${item.models?.length ? `: ${item.models.join(", ")}` : ""}`;
   if (item.transport === "http" && item.url) { try { return `Tool server at ${new URL(item.url).host}`; } catch { return "Tool server on the web"; } }
   return `Runs ${commandLine(item)}`;
 };

@@ -68,7 +68,7 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, agai
     if (label !== undefined && !item.for.includes(label)) item.for.push(label);
     needs.set(key, item);
   };
-  const keyed = lines.some((line) => line.kind === "model" && line.off);
+  const keyed = lines.some((line) => line.kind === "model" && line.off && line.heldBack === undefined);
   const addModel = `Open Connect, then Models, then Add provider.${keyed ? " Or run enclavis-connect setup --use-env-keys to use the key Connect found." : ""}`;
   if (result.needsModel) need("model", "Connect has no model yet, so a harness has nothing to run.", addModel);
   for (const line of lines.filter((one) => one.state === "needs_person")) {

@@ -84,8 +84,9 @@ A real report from a computer with Ollama, Claude Code, one tool server, one ski
     {"kind": "model", "label": "OpenAI", "why": "Key found: OPENAI_API_KEY. Left off. Add --use-env-keys to use it."}
   ],
   "needsPerson": [
-    {"said": "Connect asks for your yes in its window before it adds or attaches anything.", "fix": "Run enclavis-connect setup --json --confirm", "for": ["Ollama", "localfs", "tidy-notes"], "run": "enclavis-connect setup --json --confirm"},
-    {"said": "Connect has no model yet, so a harness has nothing to run.", "fix": "Open Connect, then Models, then Add provider. Or run enclavis-connect setup --use-env-keys to use the key Connect found.", "for": ["Claude Code"]}
+    {"said": "Connect has no model yet, so a harness has nothing to run.", "fix": "Open Connect, then Models, then Add provider. Or run enclavis-connect setup --use-env-keys to use the key Connect found.", "for": ["Claude Code"]},
+    {"said": "Connect asks for your yes in its window before it adds or attaches anything.", "fix": "Run enclavis-connect setup --json --confirm", "for": ["localfs", "tidy-notes"], "run": "enclavis-connect setup --json --confirm"},
+    {"said": "Whatever answers at 127.0.0.1:11434 on this computer gets your prompts, so you choose it yourself.", "fix": "Open Connect, then Harnesses, then Import from harnesses, and pick it there.", "for": ["Ollama"]}
   ],
   "failed": []
 }
@@ -93,10 +94,10 @@ A real report from a computer with Ollama, Claude Code, one tool server, one ski
 
 ## What needs the person
 
-Tell the person each `needsPerson` item in one sentence: its `said`, then its `fix`, then the `for` names. If the person declined, for example: "You declined in the Connect window, so Connect changed nothing. Run enclavis-connect setup to ask once more (Ollama, localfs, tidy-notes)."
+Tell the person each `needsPerson` item in one sentence: its `said`, then its `fix`, then the `for` names. If the person declined, for example: "You declined in the Connect window, so Connect changed nothing. Run enclavis-connect setup to ask once more (localfs, tidy-notes)."
 
 - A key in `skipped` with "Left off": ask "Connect found `OPENAI_API_KEY`. May it use that key?" On yes, run `"$CONNECT" setup --json --use-env-keys`.
-- A tool server from one project's settings: Connect never sets it up from a command, so it is not in the plan. Tell the person its `said` and `fix`. They pick it in the app if they trust it.
+- A tool server from one project's settings, or a model source on this computer such as Ollama: Connect never sets it up from a command, so it is not in the plan. Tell the person its `said` and `fix`. They pick it in the app if they trust it.
 - No model: the person adds one in Connect under Models, Add provider. Do not pick a paid plan for them.
 - Each `failed` item: tell the person its `label` and `said`.
 

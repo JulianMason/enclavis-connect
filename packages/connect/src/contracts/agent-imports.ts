@@ -30,3 +30,5 @@ export const commandLine = (item: Pick<AgentImportItemV1, "command" | "args">): 
   const line = [item.command ?? "", ...item.args ?? []].join(" ").replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 };
+/** Where an address points, as host and port, or nothing when it is not an address. */
+export const hostOf = (url: string | undefined): string | undefined => { try { return new URL(url ?? "").host || undefined; } catch { return undefined; } };
