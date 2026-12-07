@@ -23,5 +23,6 @@ export const KEY_PAGES: Readonly<Record<string, string>> = {
   Qwen: "https://modelstudio.console.alibabacloud.com/ap-southeast-1/settings/api-key",
   Stripe: "https://dashboard.stripe.com/apikeys",
   Sentry: "https://sentry.io/settings/account/api/auth-tokens/",
+  Vercel: "https://vercel.com/account/tokens",
   Twilio: "https://1console.twilio.com/go?to=/account/__account__/settings/us1/api-keys/list",
 };

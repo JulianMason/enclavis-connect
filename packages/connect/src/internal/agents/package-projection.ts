@@ -408,6 +408,11 @@ const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): read
 };
 const safePath = portableRelativePath;
 const readTree = (root: string): readonly BoundedTreeFileV1[] => readBoundedTree(root, ownershipMarkerName);
+/** Whether Connect wrote this folder and still keeps it: its own mark there names this very folder. */
+export const keptByConnect = (root: string): boolean => {
+  try { const marker = markerIntent(root); return marker !== undefined && markedElsewhere(root, marker) === undefined; } catch { return false; }
+};
+
 /**
  * Whether a folder Connect did not write holds exactly these files already. The harness reads that Skill
  * as its own there, so Connect writes no copy over it. Other content in the folder keeps the refusal.

@@ -102,7 +102,7 @@ const found = (key: string, source: Source): HarnessSignInV1 | undefined => {
   const token = fromFiles(source);
   const keychain = token === undefined ? keychainOf(source) : undefined;
   if (token === undefined && (keychain === undefined || object(readJson(keychain.signedIn)?.oauthAccount) === undefined)) return undefined;
-  return { source: key, harness: source.harness, provider: plan.provider, plan: plan.product, profile: plan.profile, endpoint: plan.modelEndpoint, ticked: policy.ticked, ...(policy.warning === undefined ? {} : { warning: policy.warning }), keychain: token === undefined, ...(token?.planLabel === undefined ? {} : { planLabel: token.planLabel }) };
+  return { source: key, harness: source.harness, provider: plan.provider, plan: plan.product, profile: plan.profile, endpoint: plan.modelEndpoint, ticked: policy.ticked, ...(policy.warning === undefined ? {} : { warning: policy.warning }), keychain: token === undefined, ...(token?.planLabel === undefined ? {} : { planLabel: token.planLabel }), ...(token?.expiresAt !== undefined && token.expiresAt <= Date.now() ? { expired: true as const } : {}) };
 };
 
 // ponytail: a 10 second memo, since the status poll asks often and ~/.claude.json can be large.

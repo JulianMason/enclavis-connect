@@ -14,6 +14,7 @@ import type { AgentAdapter, AgentInstallationV1 } from "./agent-adapter.js";
 import { onPath } from "./adapters/agent-binary.js";
 import { findModels, keyOf, type FoundModel } from "./found-models.js";
 import { readOwnedFile } from "./adapters/owned-file.js";
+import { keptByConnect } from "./package-projection.js";
 import { tomlTables } from "./adapters/toml-fragment.js";
 
 /**
@@ -126,7 +127,6 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
     const notCovered: Array<{ agent: string; reason: string }> = [];
     const packageSnapshot = packages === undefined ? undefined : await packages.snapshot();
     const live = packageSnapshot?.packages.filter((item) => item.lifecycleState !== "uninstalled") ?? [];
-    const projected = new Set(live.flatMap((item) => item.contributions?.map((contribution) => contribution.contributionId) ?? []));
     const add = (identity: readonly unknown[], agent: string, make: () => Omit<Found, "item"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> }): void => {
       const itemId = idOf(identity);
       const held = found.get(itemId);
@@ -147,7 +147,8 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         for (const setting of item.settingNames) found.get(idOf(identity))!.item.settingNames.add(setting);
       }
       for (const skillRoot of skillRootsOf(installation)) {
-        const skills = existsSync(skillRoot) ? readdirSync(skillRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !projected.has(entry.name) && existsSync(join(skillRoot, entry.name, "SKILL.md"))) : [];
+        // A copy Connect wrote and keeps is its own Skill, not one found in the harness.
+        const skills = existsSync(skillRoot) ? readdirSync(skillRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !keptByConnect(join(skillRoot, entry.name)) && existsSync(join(skillRoot, entry.name, "SKILL.md"))) : [];
         for (const skill of skills) {
           const root = join(skillRoot, skill.name);
           add(["skill", root], agent, () => ({ env: {}, root, item: { kind: "skill", label: skill.name.slice(0, 128), settingNames: new Set() } }));

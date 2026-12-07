@@ -61,10 +61,11 @@
 /* A tick that lands, a turn that stops: each mark rises in as the menus do. */
 .tile-mark > * { animation: rise 0.2s var(--ease) both; }
 
-.welcome .fixes { list-style: none; margin: var(--gap-block) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--gap-inline); }
-.welcome .fixes .banner { margin: 0; }
+/* Every fix shares one button track, so each button paints the width of the widest label. */
+.welcome .fixes { list-style: none; margin: var(--gap-block) 0 0; padding: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: var(--gap-inline) var(--space-12); }
+.welcome .fixes .banner { margin: 0; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .welcome .fixes .banner > span { min-width: 0; text-wrap: pretty; }
-.welcome .fixes .banner > .btn { flex: none; }
+.welcome .fixes .banner > .btn { justify-content: center; }
 
 /* One column of buttons, as wide as its widest label. */
 .welcome-foot { margin: var(--gap-section) 0 auto; display: grid; gap: var(--gap-inline); flex: none; }
