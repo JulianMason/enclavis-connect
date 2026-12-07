@@ -30,8 +30,10 @@ export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentI
   /* With no model yet, the page itself offers the sign in and the key. */
   if (line.need === "model" && !hasModel) return [];
   const face = line.kind === "harness" ? agentFace(line.label) : { icon: "connections" };
+  const words = line.signIn?.expired ? { title: `${line.signIn.harness} sign in ran out`, body: "Sign in again in Models." }
+    : { title: line.state === "failed" ? `${line.label} did not set up` : `${line.label} needs you`, body: line.said ?? "Connect could not do this by itself." };
   return [{
-    id: `setup:${line.id}`, title: line.state === "failed" ? `${line.label} did not set up` : `${line.label} needs you`, body: line.said ?? "Connect could not do this by itself.",
+    id: `setup:${line.id}`, ...words,
     level: line.state === "failed" ? "Blocked" : "Waiting",
     ...fixOf(line),
     ...face,
