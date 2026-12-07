@@ -46,7 +46,9 @@ CONNECT="/Applications/Enclavis Connect.app/Contents/Resources/bin/enclavis-conn
    "$CONNECT" setup --json
    ```
 
-3. If a `needsPerson` item has a `run` field, run that command once, with `"$CONNECT"` in place of `enclavis-connect`. It adds `--confirm`, which stands in for the person's yes on a Connect with no window. The person asked you to set up Connect, so this is that yes. If the next report still asks for the window, tell the person. On a Mac with the Connect window, there is no `run`: the person presses Set up on Home once.
+   On a Mac with the Connect app open, the window shows the person one prompt that names each change. Standard error says "Waiting for Approve in the Connect window." Tell the person "Press Approve in Connect". The command returns when they answer, or after 5 minutes with nothing changed.
+
+3. If a `needsPerson` item has a `run` field, run that command once, with `"$CONNECT"` in place of `enclavis-connect`. It adds `--confirm`, which stands in for the person's yes on a Connect with no window. The person asked you to set up Connect, so this is that yes. If the next report still asks for the window, tell the person.
 
 4. After the person acts, run your last setup command again. A repeat run changes only what is still left. It is safe.
 
@@ -91,7 +93,7 @@ A real report from a computer with Ollama, Claude Code, one tool server, one ski
 
 ## What needs the person
 
-Tell the person each `needsPerson` item in one sentence: its `said`, then its `fix`, then the `for` names. On a Mac with the Connect window, for example: "Connect needs your yes in its window: open Connect and press Set up on Home (Ollama, localfs, tidy-notes)."
+Tell the person each `needsPerson` item in one sentence: its `said`, then its `fix`, then the `for` names. If the person declined, for example: "You declined in the Connect window, so Connect changed nothing. Run enclavis-connect setup to ask once more (Ollama, localfs, tidy-notes)."
 
 - A key in `skipped` with "Left off": ask "Connect found `OPENAI_API_KEY`. May it use that key?" On yes, run `"$CONNECT" setup --json --use-env-keys`.
 - No model: the person adds one in Connect under Models, Add provider. Do not pick a paid plan for them.

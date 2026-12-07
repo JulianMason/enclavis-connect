@@ -20,6 +20,7 @@ import { handleWorkspaces } from "./workspace-commands.js";
 import { handleReach, type Reach } from "./reach-commands.js";
 import { handleGovernance } from "./governance-commands.js";
 import { handleBrowserAccess } from "./browser-access.js";
+import { createSetupAsk } from "./setup-ask.js";
 import { handleReports } from "./report-commands.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
@@ -130,6 +131,12 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  */
 export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, reach, productState, status, usage, planLimits, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database, webhooks, localOwner }: DispatcherParts) => {
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
+  /* A program's set up ask is read as the window reads it, and on the person's Approve committed as the window commits it. */
+  const setupAsk = database === undefined ? undefined : createSetupAsk(database, (window) => async (actionId, operation, input) => {
+    const answer = await executeEnvelope(JSON.stringify({ schema: "connect.control.v1", actionId, operation, input }), "desktop-window", window ? { kind: "local-control", window: true } : { kind: "local-control" });
+    if (answer.status !== 200) throw new Error(`connectd returned HTTP ${answer.status}: ${answer.body.slice(0, 200)}`);
+    return JSON.parse(answer.body) as unknown;
+  }, attachSkills?.skillsFor ?? (async () => []));
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
@@ -164,7 +171,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
     if (path.startsWith("/projects/")) return internal ? handleProjects(path, raw, database) : undefined;
-    if (path.startsWith("/governance/browser-access")) return internal ? handleBrowserAccess(path, raw, session) : undefined;
+    if (path.startsWith("/governance/browser-access")) return internal ? handleBrowserAccess(path, raw, session, setupAsk) : undefined;
     if (path.startsWith("/governance/")) return internal ? handleGovernance(path, raw, database) : undefined;
     if (path.startsWith("/reports/")) return internal ? handleReports(path, raw) : undefined;
     if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;
