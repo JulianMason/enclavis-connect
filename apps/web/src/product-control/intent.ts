@@ -57,7 +57,7 @@ export const intentTitle = (intent: ProductIntent): string => {
     case "workspace": return intent.view === "all" ? "All workspaces" : intent.view === "new" ? "New workspace" : "Open a workspace";
     case "workbench_update": return intent.operation === "install" ? "Install the Harness Orchestration Pane" : intent.operation === "repair" ? "Repair the Harness Orchestration Pane" : "Update the Harness Orchestration Pane";
     case "skill_import": return "Add a skill";
-    case "agent_import": return "Import from your harnesses";
+    case "agent_import": return "Import from harnesses";
     case "product_update": return "Updates";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;

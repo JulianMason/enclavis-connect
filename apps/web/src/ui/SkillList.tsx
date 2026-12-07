@@ -243,7 +243,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
           placeholder="Search skills" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
-        {onImport ? <button type="button" className={`add${importLead ? " lead" : ""}`} onClick={onImport}>Import from your harnesses</button> : null}
+        {onImport ? <button type="button" className={`add${importLead ? " lead" : ""}`} onClick={onImport}>Import from harnesses</button> : null}
       </div>
       <div className="shelves agents">
         {mine.length ? (

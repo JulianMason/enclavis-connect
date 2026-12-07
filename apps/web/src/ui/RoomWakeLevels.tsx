@@ -106,7 +106,7 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
       <p className="acct-level-say">{agent.teammatesUnset ? `Teammates get nothing from ${agent.displayName} until you choose a level.` : teammatesSay(agent.teammates)}</p>
       <p className="acct-level-say">Your own requests use your own {agent.displayName} settings. Requests from teammates do not.</p>
       {refused ? <p className="acct-note warn acct-level-say" role="alert">{ICONS.warn}<span>{refused}</span></p> : null}
-      {run ? <button type="button" className="pill acct-level-add" onClick={(event) => { opener.current = event.currentTarget; setAdding(true); }}>Add a rule for a teammate</button> : null}
+      {run ? <button type="button" className="pill acct-level-add" onClick={(event) => { opener.current = event.currentTarget; setAdding(true); }}>Add teammate rule</button> : null}
 
       {ask && asked ? (
         <Confirm title={asked.title} say={asked.say} act={asked.act}
@@ -114,9 +114,9 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
           onClose={() => { setAsk(null); back(); }} />
       ) : null}
       {adding ? (
-        <Sheet label="Add a rule for a teammate" onClose={() => { setAdding(false); back(); }}>
+        <Sheet label="Add teammate rule" onClose={() => { setAdding(false); back(); }}>
           <div className="panel acct-sheet">
-            <div className="body-top"><h3>Add a rule for a teammate</h3></div>
+            <div className="body-top"><h3>Add teammate rule</h3></div>
             <p className="ask">Choose who gets their own levels with {agent.displayName}. The rule starts at the teammates levels, and you change it after.</p>
             {choices.length > 0 ? (
               <div className="scroll">

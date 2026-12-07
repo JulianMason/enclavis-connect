@@ -138,7 +138,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
           placeholder="Search harnesses" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
-        {onImport ? <button type="button" className="add" onClick={onImport}>Import from your harnesses</button> : null}
+        {onImport ? <button type="button" className="add" onClick={onImport}>Import from harnesses</button> : null}
       </div>
       <div className="shelves agents">
         {([["Attached", driven], [`On ${THIS_MAC}`, idle]] as const).map(([title, list]) => list.length ? (
