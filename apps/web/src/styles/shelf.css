@@ -125,3 +125,8 @@
 .mdl.on .mdl-state { color: var(--accent); }
 .mdl-state.warn, .mdl.on .mdl-state.warn { color: var(--warn); }
 .mdl-rows .whom { grid-column: 2 / -1; }
+
+/* Found sign ins share one button track, so every Use paints the width of the widest. */
+.rows.found { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: var(--space-16); }
+.rows.found > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.rows.found .get { flex: 1 0 auto; justify-content: center; }

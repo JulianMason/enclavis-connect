@@ -1,6 +1,8 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { borrowedSentence } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
+
 import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
 import { packageCommand, packageMend } from "../product-control/package-truth";
 import { agentAttached, detachNeed, onThisMac, ownedByConnect } from "../data/agent-state";
@@ -312,7 +314,7 @@ export function ThingPanel({
       if (thing.packageControl && onPackageAction && makeWhole) onPackageAction(thing, makeWhole);
       else start(deed.run());
     }}>{page ? null : ICONS["agents"]}<span>{deed.word}</span></button> : null}
-    {(section.key === "connections" || section.key === "models") && thing.control?.signsInAgain && onConnectionIntent ? <button className={look("main")} type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>Sign in again</span></button> : null}
+    {(section.key === "connections" || section.key === "models") && thing.control?.signsInAgain && onConnectionIntent ? <button className={look(thing.control.borrowed && !thing.control.borrowed.problem ? "quiet" : "main")} type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>{thing.control.borrowed ? "Sign in properly" : "Sign in again"}</span></button> : null}
     {(section.key === "connections" || section.key === "models") && thing.control?.edits && onConnectionIntent ? <button className={look("quiet")} type="button" onClick={() => onConnectionIntent("edit", thing)}>{thing.control.edits.environment ? "Change environment" : thing.control.edits.clientCredentials ? "Change client ID or address" : "Change key or address"}</button> : null}
     {page && held && section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <button className="btn" type="button" onClick={() => setRenaming(true)}>Rename</button> : null}
     {harness ? <>
@@ -357,7 +359,7 @@ export function ThingPanel({
         <h1 className="thing-head"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h1>
         {state}
         <span className="grow" />
-        <span className="head-acts">{first}{out}{drop}</span>
+        <span className={`head-acts${section.key === "models" ? " even" : ""}`}>{first}{out}{drop}</span>
       </>, head) : null) : (
         <div className="body-top">
           <h3 className="thing"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h3>
@@ -375,6 +377,7 @@ export function ThingPanel({
       {section.key === "connections" && (thing.fix ?? whyOf(thing)) ? (
         <p className="thing-why">{thing.fix ?? whyOf(thing)}</p>
       ) : null}
+      {section.key === "models" && thing.control?.borrowed ? <p className="thing-why">{borrowedSentence(thing.control.borrowed.harness, thing.control.borrowed.problem)}</p> : null}
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>
       ) : null}

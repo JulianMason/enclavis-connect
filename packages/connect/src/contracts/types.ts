@@ -92,6 +92,8 @@ export type ConnectionCredentialInputV1 =
   /** A machine to machine sign in (OAuth 2.0 client_credentials). The secret is stored in Keychain with each token Connect fetches. */
   | { readonly kind: "client_credentials"; readonly tokenEndpoint: string; readonly clientId: string; readonly clientSecret: string; readonly scopes: readonly string[]; readonly audience?: string; /** How the client proves itself: an HTTP Basic header (the default), form body fields, or, for a Google service account, an assertion signed with its private key (RFC 7523): the client ID is then its email and the secret its PKCS #8 key in base64. */ readonly clientAuthentication?: "basic" | "body" | "jwt_bearer"; readonly deliveryAudience?: string }
   | { readonly kind: "none" }
+  /** A plan sign in a harness on this Mac holds, named by the source the connection snapshot found. Connect keeps where it is, never the token. */
+  | { readonly kind: "harness_sign_in"; readonly source: string }
   /** A tool source added by address: Connect asks the address whether it needs a sign in and, when it does, finds how from the provider's metadata. */
   | { readonly kind: "detect"; /** An app the owner registered with a provider that lets no app register itself. The secret crosses this input boundary only and is kept in the OS credential store. */ readonly clientId?: string; readonly clientSecret?: string };
 
@@ -240,6 +242,29 @@ export interface ConnectionModelDetailProjectionV1 {
   readonly proxy?: string;
   /** The owner's rules for this connection's calls. Absent when it has none. */
   readonly rules?: ModelConnectionRulesViewV1;
+  /** The harness whose sign in this connection uses, and what is wrong with that sign in now. */
+  readonly borrowedFrom?: { readonly harness: string; readonly problem?: HarnessSignInProblemV1 };
+}
+
+/** Why a borrowed sign in does not work now: it ran out, the harness signed out, or macOS would not let Connect read it. */
+export type HarnessSignInProblemV1 = "expired" | "signed_out" | "keychain_denied";
+/** A plan sign in a harness on this Mac holds that no connection uses yet. Never the token. */
+export interface HarnessSignInV1 {
+  readonly source: string;
+  readonly harness: string;
+  readonly provider: string;
+  /** The plan's product name, such as "ChatGPT". */
+  readonly plan: string;
+  /** The plan tier the harness recorded, such as "plus", when it recorded one. */
+  readonly planLabel?: string;
+  readonly profile: OAuthSubscriptionProfile;
+  readonly endpoint: string;
+  /** False when the provider policy offers it only after its warning. */
+  readonly ticked: boolean;
+  /** The provider policy's warning sentence, when it has one. */
+  readonly warning?: string;
+  /** Kept in the macOS Keychain, so macOS may ask once when Connect first reads it. */
+  readonly keychain: boolean;
 }
 
 export interface ToolSourceDetailProjectionV1 {
@@ -360,6 +385,7 @@ export interface EmptyConnectionSnapshotV1 {
   readonly toolSources: readonly [];
   readonly generation: 0;
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
+  readonly harnessSignIns?: readonly HarnessSignInV1[];
 }
 export interface AvailableConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -369,6 +395,7 @@ export interface AvailableConnectionSnapshotV1 {
   readonly toolSources: readonly ToolSourceSummaryV1[];
   readonly generation: number;
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
+  readonly harnessSignIns?: readonly HarnessSignInV1[];
 }
 export interface DegradedConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -379,6 +406,7 @@ export interface DegradedConnectionSnapshotV1 {
   readonly generation: number;
   readonly degradation: "source_unavailable" | "verification_required" | "stale_projection";
   readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
+  readonly harnessSignIns?: readonly HarnessSignInV1[];
 }
 export type ConnectionSnapshotV1 = EmptyConnectionSnapshotV1 | AvailableConnectionSnapshotV1 | DegradedConnectionSnapshotV1;
 

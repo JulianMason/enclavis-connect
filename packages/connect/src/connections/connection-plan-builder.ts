@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionCredentialRefV1, EditedClientCredentialsV1, ModelConnectionRulesV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel, isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition, planOf } from "../internal/credentials/oauth-profile.js";
-import { planSigningIn, type OAuthSubscriptionDefinition } from "../contracts/oauth-subscriptions.js";
+import { OAUTH_SUBSCRIPTIONS, planSigningIn, type OAuthSubscriptionDefinition } from "../contracts/oauth-subscriptions.js";
 import { closedSignIn } from "../internal/trust/trust-settings.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
@@ -16,6 +16,7 @@ import { fetchesUnpinned, isStdioEnvironment, parseStdioSource, pinStdio, stdioS
 import { parseConnectionProxy } from "../internal/upstream/outbound-proxy.js";
 import { checkedConnectionRules, connectionRulesView } from "../internal/upstream/model-connection-rules.js";
 import type { FoundSignIn } from "../internal/credentials/oauth-discovery.js";
+import { harnessReference, harnessSignIn, harnessSignInRefused } from "../internal/credentials/harness-sign-ins.js";
 
 /** Where a secret goes: the macOS keychain, or the sealed file Connect keeps when it has no Mac window. */
 const secretStore = (): string => connectEnvironment.noMacDesktop() ? "the sealed credential file in Connect's data folder" : "the macOS credential store";
@@ -31,8 +32,10 @@ const connectedTarget = (target: ModelRouteTargetV1, state: AuthorityState, data
 };
 
 type ClientCredentialsInput = Extract<ConnectionCredentialInputV1, { readonly kind: "client_credentials" }>;
+/** A plan sign in a harness on this Mac holds. The secret stored is only where to read it. */
+type BorrowedSignIn = { readonly kind: "harness_sign_in"; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly deliveryAudience?: undefined };
 export type PlannedChange =
-  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: FoundSignIn | ClientCredentialsInput }
+  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: FoundSignIn | ClientCredentialsInput | BorrowedSignIn }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string; readonly oauth?: FoundSignIn }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
@@ -217,6 +220,24 @@ export const buildConnectionPlan = async ({ database, protocolRegistry, state, c
   }
   // Owner preparation resolves a detected sign in first, so one reaching here was never resolved.
   if (command.credential.kind === "detect") return { reason: "invalid_command" };
+  if (command.kind === "add_model" && command.credential.kind === "harness_sign_in") {
+    const refused = harnessSignInRefused(command.credential.source);
+    if (refused !== undefined) return { reason: "invalid_command", cause: refused };
+    const found = harnessSignIn(command.credential.source);
+    const plan = Object.values(OAUTH_SUBSCRIPTIONS).find((candidate) => candidate.modelEndpoint === found?.endpoint);
+    if (found === undefined || plan === undefined) return { reason: "invalid_command", cause: "No harness on this Mac holds that sign in now.", fix: "Sign in properly instead." };
+    const label = (command.label ?? found.plan).trim();
+    if (command.provider.trim() !== found.provider || normalizedAddress(command.endpoint.trim()) !== found.endpoint || label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
+    if (holdsSubscription(database, state, found.profile)) return { reason: "already_connected" };
+    const closed = closedPlan(database, plan);
+    if (closed !== undefined) return closed;
+    const draft = { kind: "add_model" as const, provider: found.provider, endpoint: found.endpoint, label, ...(plan.wireProfile === undefined ? {} : { wireProfile: plan.wireProfile }) };
+    return {
+      change: { kind: "add", draft, credentialKind: "api_key", secret: harnessReference(found.source), oauth: { kind: "harness_sign_in", subscriptionProfile: found.profile } },
+      command: { ...draft, credential: { kind: "oauth", provider: found.provider, subscriptionProfile: found.profile } },
+      changes: [`add model connection ${label}`, `use the ${found.plan} sign in ${found.harness} holds on this Mac, read where ${found.harness} keeps it at each call`, `keep only where it is in ${secretStore()}, never a copy`, ...(found.keychain ? ["macOS may ask once to let Connect read it"] : []), "check the endpoint answers before saving anything"],
+    };
+  }
   if (command.kind === "add_model") {
     const provider = command.provider.trim();
     const endpoint = normalizedAddress(command.endpoint.trim());
@@ -228,7 +249,7 @@ export const buildConnectionPlan = async ({ database, protocolRegistry, state, c
     const wireProfile: ModelWireProfile = signInPlan?.wireProfile ?? command.wireProfile ?? "openai_compatible";
     const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
     const subscription = profile === undefined ? undefined : oauthSubscriptionDefinition(profile);
-    if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "agentcard_user_token" || command.credential.kind === "client_credentials" && (command.credential.deliveryAudience !== undefined || carriesSecret(command.credential.clientSecret, [provider, endpoint, label, command.credential.tokenEndpoint, command.credential.clientId, ...command.credential.scopes])) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
+    if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "agentcard_user_token" || command.credential.kind === "harness_sign_in" || command.credential.kind === "client_credentials" && (command.credential.deliveryAudience !== undefined || carriesSecret(command.credential.clientSecret, [provider, endpoint, label, command.credential.tokenEndpoint, command.credential.clientId, ...command.credential.scopes])) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
     if (holdsSubscription(database, state, profile)) return { reason: "already_connected" };
     const closed = closedPlan(database, signInPlan);
     if (closed !== undefined) return closed;
@@ -276,7 +297,7 @@ export const buildConnectionPlan = async ({ database, protocolRegistry, state, c
   if (client !== undefined && (!["mcp", "openapi", "graphql"].includes(command.protocol) || stdio !== undefined || client.deliveryAudience !== undefined && deliveryAudience === undefined || carriesSecret(client.clientSecret, [source, label, command.source, client.tokenEndpoint, client.clientId, client.audience ?? "", ...client.scopes]))) return { reason: "invalid_command" };
   // AgentCard is a user-token surface. OAuth discovery and organization
   // credentials are not valid admission paths for this exact endpoint.
-  if (source === AGENTCARD_MCP_ENDPOINT || command.credential.kind === "agentcard_user_token") return { reason: "invalid_command" };
+  if (source === AGENTCARD_MCP_ENDPOINT || command.credential.kind === "agentcard_user_token" || command.credential.kind === "harness_sign_in") return { reason: "invalid_command" };
   const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
   if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined || profile === undefined || profile !== "generic_oauth")) return { reason: "invalid_command" };
   const packageBinding = command.protocol === "executable" ? executableBinding(source, executableIntegrations) : undefined;
