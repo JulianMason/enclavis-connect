@@ -516,6 +516,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             unused={usageSnapshot?.status === "empty"}
             onPlace={readOnly ? addPlace : undefined}
             onRefresh={onRefresh}
+            onHarness={(name) => openThing("agents", name)}
           />
         ) : settings ? (
           <Settings actions={actions} health={stage.health} onAction={runAction} />

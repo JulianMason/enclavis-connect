@@ -1,0 +1,62 @@
+/* ---------------- the first run ----------------
+   Until Connect is set up, set up is the whole window: no sidebar, no header.
+   The mark, one big line, what was found as tiles, and one ink button. */
+
+.app-shell:has(.welcome) { grid-template-columns: minmax(0, 1fr); }
+.app-shell:has(.welcome) > .side, .page:has(.welcome) > .page-head { display: none; }
+.page-body:has(> .welcome) { max-width: none; height: 100%; padding: 0; }
+
+.welcome {
+  --tile-w: 184px; --tile-h: 112px;
+  align-items: center; height: 100%; padding: var(--space-48) var(--gutter-page);
+}
+/* Auto margins centre the block and still let it start at the top when it is taller than the window. */
+.welcome-head { margin-top: auto; display: flex; flex-direction: column; align-items: center; text-align: center; flex: none; }
+.welcome-head h1 { margin: var(--gap-block) 0 0; font-size: var(--text-display); font-weight: 400; letter-spacing: -0.032em; outline: none; }
+.welcome-head p { margin: var(--gap-inline) 0 0; font-size: var(--text-body); color: var(--ink2); }
+.welcome-head .welcome-helper { margin-top: var(--gap-tight); font-size: var(--text-label); color: var(--ink3); }
+
+/* The tiles scroll when the window is short, so the button under them stays in reach. */
+.welcome-body {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-top: var(--gap-section);
+  width: calc(var(--cols) * var(--tile-w) + (var(--cols) - 1) * var(--gap-stack) + 2 * var(--space-4));
+  max-width: 100%; padding: var(--space-4);
+}
+.tiles-group + .tiles-group { margin-top: var(--gap-block); }
+.page-body > .welcome .tiles-group h2 { margin-left: 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, var(--tile-w)); grid-auto-rows: var(--tile-h); gap: var(--gap-stack); }
+
+.tile {
+  display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto 1fr auto auto;
+  grid-template-areas: "face . mark" ". . ." "name name name" "sub sub sub";
+  align-items: start; align-self: stretch; min-width: 0; text-align: left;
+  padding: var(--pad-card); border-radius: var(--radius-md); border: 1px solid var(--line);
+  background: var(--glass); color: var(--ink); cursor: pointer;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.tile:hover:not(:disabled) { border-color: var(--ink2); }
+.tile:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--accent); }
+.tile:disabled { cursor: default; }
+.tile[aria-pressed="true"] { background: var(--glass-on); border-color: var(--edge); }
+.tile > .ava { grid-area: face; cursor: inherit; }
+.tile > .ava .logo, .tile > .ava .icon { width: 24px; height: 24px; }
+.tile > .ava .mark { width: 26px; height: 26px; }
+.tile[aria-pressed="false"] > .ava { opacity: 0.45; }
+.tile > b { grid-area: name; font-size: var(--text-body); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile[aria-pressed="false"] > b { color: var(--ink2); }
+.tile > small { grid-area: sub; margin-top: var(--space-2); font-size: var(--text-label); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-mark { grid-area: mark; display: flex; color: var(--ink2); }
+.tile-mark > .icon { width: 16px; height: 16px; }
+.tile[aria-pressed] .tile-mark > .icon { color: var(--warn); }
+/* A tick that lands, a turn that stops: each mark rises in as the menus do. */
+.tile-mark > * { animation: rise 0.2s var(--ease) both; }
+
+.welcome .fixes { list-style: none; margin: var(--gap-block) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--gap-inline); }
+.welcome .fixes .banner { margin: 0; }
+.welcome .fixes .banner > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* One column of buttons, as wide as its widest label. */
+.welcome-foot { margin: var(--gap-section) 0 auto; display: grid; gap: var(--gap-inline); flex: none; }
+.welcome-foot .btn.main { height: var(--h-control-lg); padding: 0 var(--space-24); }
+
+@media (prefers-reduced-motion: reduce) { .tile, .tile-mark > * { transition: none; animation: none; } }

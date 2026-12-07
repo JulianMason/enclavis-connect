@@ -1,30 +1,20 @@
-import type { SetUpLineV1 } from "../../../../packages/connect/src/contracts/set-up";
+import { useEffect, useRef, type CSSProperties } from "react";
+
 import { agentFace } from "../data/agents";
-import { PROVIDERS } from "../data/places";
 import { THIS_MAC } from "../data/platform";
 import type { Attend } from "../data/types";
 import type { Option } from "../flows/types";
-import { flip, setUpNow, ticked, useSetUp, type SetUpView } from "../product-control/setup-run";
-import { Checkbox } from "./Checkbox";
-import { markIn } from "./icons";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./Menu";
-
-const KIND: Record<SetUpLineV1["kind"], string> = { model: "Model", harness: "Harness", server: "Tool server", skill: "Skill", plugin: "Plugin" };
-const PLANS = PROVIDERS.filter((place) => place.signIn && place.plan);
-
-const word = (line: SetUpLineV1, on: boolean): readonly [string, string] => {
-  if (line.state === "todo") return on ? ["New", "state"] : ["Left off", "state off"];
-  if (line.state === "working") return ["Working", "state idle"];
-  if (line.state === "done") return [line.kind === "harness" ? "Attached" : "Added", "state"];
-  if (line.state === "skipped") return line.said?.startsWith("Already") ? [line.kind === "harness" ? "Attached" : "In Connect", "state idle"] : ["Not supported", "state off"];
-  return [line.state === "failed" ? "Failed" : "Needs you", "state warn"];
-};
+import { findNow, flip, ticked, useSetUp, type SetUpView } from "../product-control/setup-run";
+import { ICONS } from "./icons";
+import { Mark } from "./Mark";
+import { HarnessChoices, ModelChoices } from "./SetUpChoices";
+import { FoundTile } from "./SetUpTile";
 
 /** What the set up left for the person, as Needs you items with one button each. */
 export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentId: string) => boolean): Attend[] => view.phase !== "settled" ? [] : view.lines.flatMap((line): Attend[] => {
   if (line.state !== "failed" && line.state !== "needs_person") return [];
   if (line.agentId && attached(line.agentId)) return [];
-  /* With no model yet, the card itself offers the sign in and the key. */
+  /* With no model yet, the page itself offers the sign in and the key. */
   if (line.need === "model" && !hasModel) return [];
   const face = line.kind === "harness" ? agentFace(line.label) : { icon: "connections" };
   const again = line.state === "failed" || line.need === "window" || line.need === "model";
@@ -36,61 +26,85 @@ export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentI
   }];
 });
 
-/** The first run card: what Connect found here, ticked, and one button that sets it all up. */
-export function FirstRun({ hasModel, onPlace, onKey, onFind, onRefresh }: {
+const plural = (count: number) => `${count} ${count === 1 ? "thing" : "things"}`;
+
+/** The first run, as the whole window: what Connect found here as tiles to tick, and one button that sets them up. */
+export function FirstRun({ hasModel, still, fixes, onPlace, onKey, onHarness, onFix, onSetUp, onLeave }: {
   hasModel: boolean;
+  still: boolean;
+  /** What the last run left, one line each. */
+  fixes: Attend[];
   /** Opens the sign in for one plan. */
   onPlace: (option: Option) => void;
   /** Opens the provider list to paste a key. */
   onKey: () => void;
-  onFind: () => void;
-  onRefresh?: () => unknown;
+  /** Opens one harness's page, where it installs. */
+  onHarness: (name: string) => void;
+  onFix: (item: Attend) => void;
+  onSetUp: () => void;
+  onLeave: () => void;
 }) {
   const view = useSetUp();
+  /* The button that opened the page is gone, so the heading takes the focus. */
+  const top = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (document.activeElement === document.body) top.current?.focus(); }, []);
   const running = view.phase === "running";
-  const picked = view.lines.filter((line) => ticked(line, view.flips));
-  const harness = view.lines.some((line) => line.kind === "harness");
-  /* No model in Connect and none ticked or on its way: the card offers the sign in and the key. */
+  const looking = view.phase === "idle" || view.phase === "finding";
+  const settled = view.phase === "settled";
+  const todo = view.lines.filter((line) => line.state === "todo");
+  const picked = todo.filter((line) => ticked(line, view.flips));
+  /* No model in Connect and none ticked or on its way: the page offers the sign in and the key. */
   const needsModel = !hasModel && !view.lines.some((line) => line.kind === "model" && (line.state === "done" || line.state === "working" || ticked(line, view.flips)));
-  const setUp = running || view.lines.some((line) => line.state === "todo");
-  const lead = view.phase === "idle" || view.phase === "finding" ? `Looking at ${THIS_MAC}…`
-    : view.error ?? (setUp && !picked.length && !running ? `Nothing is ticked. ${needsModel ? "Add a model to start, or tick a line to set it up." : "Tick what you want Connect to set up."}`
-      : `${view.lines.length ? `Connect found these on ${THIS_MAC}.` : `Connect found nothing on ${THIS_MAC}.`}${needsModel ? " Add a model to start." : ""}`);
-  const choose = needsModel && !running && view.phase !== "finding";
-  /* One ink button: Set up while it has work, else the sign in. */
-  const inkSetUp = picked.length > 0 || running || !choose;
+  const models = needsModel && (view.phase === "ready" || settled);
+  const harnesses = view.phase === "ready" && !view.lines.some((line) => line.kind === "harness");
+  const stuck = view.lines.filter((line) => line.state === "failed" || line.state === "needs_person").length;
+  const sub = looking ? `Looking at ${THIS_MAC}…`
+    : view.error ?? (settled ? stuck ? `${plural(stuck)} ${stuck === 1 ? "needs" : "need"} you.` : "Connect is set up."
+      : view.lines.length ? `Found ${plural(view.lines.length)} on ${THIS_MAC}.` : `Nothing found on ${THIS_MAC}.`);
+  const helper = !running && !settled && todo.length > 0 && picked.length === 0 ? "Tap a tile to tick it." : null;
+  const ink = running ? { label: "Setting up…" }
+    : picked.length ? { label: picked.length < todo.length ? `Set up ${picked.length}` : picked.length > 1 ? "Set up all" : "Set up", act: onSetUp }
+      : settled ? { label: "Open Home", act: onLeave }
+        : todo.length || looking ? { label: "Set up" }
+          : { label: "Look again", act: () => void findNow() };
+  /* Every group shares one set of tracks, so their edges line up. Found tiles alone take the
+     count that leaves the last row least empty. */
+  const found = view.lines.length;
+  const cols = models || harnesses ? 4 : found <= 4 ? Math.max(found, 1) : found % 4 === 0 || found % 4 === 3 ? 4 : 3;
+  const groups = (view.lines.length ? 1 : 0) + (models ? 1 : 0) + (harnesses ? 1 : 0);
   return (
-    <section aria-label="Set up">
-      <h2>Set up Connect</h2>
-      <p className="imports-lead" id="set-up-said" role="status">{lead}</p>
-      {view.lines.length ? (
-        <ul className="rows imports">{view.lines.map((line) => {
-          const on = ticked(line, view.flips);
-          const [said, tone] = word(line, on);
-          const note = line.state === "needs_person" || line.state === "failed" ? line.said : line.note;
-          return <li key={line.id} className={line.state === "todo" ? undefined : "shut"}><label>
-            <Checkbox checked={line.state === "todo" ? on : line.state !== "skipped" || line.said?.startsWith("Already") === true} disabled={line.state !== "todo" || running} onCheckedChange={(checked) => flip(line.id, checked === true)} aria-label={line.label} />
-            <span className="what"><h4 title={line.label}>{line.label}</h4>{note ? <span className="note" title={note}>{note}</span> : null}</span>
-            <span className="note used-by">{KIND[line.kind]}</span>
-            <span className={tone}>{said}</span>
-          </label></li>;
-        })}</ul>
-      ) : null}
-      {setUp || choose ? (
-        <div className="acts set-up-acts">
-          {setUp ? <button type="button" className={`btn${inkSetUp ? " main" : ""}`} disabled={running || !picked.length} aria-describedby="set-up-said" onClick={() => void setUpNow(onRefresh)}>{running ? "Setting up…" : picked.length > 1 ? "Set up all" : "Set up"}</button> : null}
-          {choose ? <>
-            <Menu>
-              <MenuTrigger asChild><button type="button" className={`btn${inkSetUp ? "" : " main"}`}>Sign in with a plan</button></MenuTrigger>
-              <MenuContent side="bottom" align="start">
-                {PLANS.map((place) => <MenuItem key={place.name} onSelect={() => onPlace(place as unknown as Option)}>{markIn(place)}<span>{place.plan}</span></MenuItem>)}
-              </MenuContent>
-            </Menu>
-            <button type="button" className="btn" onClick={onKey}>Paste a key</button>
-            {harness ? null : <button type="button" className="btn" onClick={onFind}>Find a harness</button>}
-          </> : null}
-        </div>
-      ) : null}
-    </section>
+    <div className="panel welcome" key="welcome">
+      <header className="welcome-head">
+        <Mark size={48} still={still} />
+        <h1 ref={top} tabIndex={-1}>Set up Enclavis Connect</h1>
+        <p id="set-up-said" role="status">{sub}</p>
+        {helper ? <p className="welcome-helper">{helper}</p> : null}
+      </header>
+      <div className="welcome-body" style={{ "--cols": cols } as CSSProperties}>
+        {view.lines.length ? (
+          <section className="tiles-group" aria-labelledby={groups > 1 ? "found-here" : undefined} aria-label={groups > 1 ? undefined : "Found"}>
+            {groups > 1 ? <h2 id="found-here">Found</h2> : null}
+            <div className="tiles">
+              {view.lines.map((line) => <FoundTile key={line.id} line={line} on={ticked(line, view.flips)} running={running} onFlip={(on) => flip(line.id, on)} />)}
+            </div>
+          </section>
+        ) : null}
+        {models ? <ModelChoices onPlace={onPlace} onKey={onKey} /> : null}
+        {harnesses ? <HarnessChoices onOpen={onHarness} /> : null}
+        {fixes.length ? (
+          <ul className="fixes">{fixes.map((item) => (
+            <li key={item.id} className="banner">{ICONS.warn}<span title={`${item.title}. ${item.body}`}><b>{item.title}.</b> {item.body}</span>
+              <button type="button" className="btn sm" onClick={() => onFix(item)}>{item.act}</button>
+            </li>
+          ))}</ul>
+        ) : null}
+      </div>
+      <footer className="welcome-foot">
+        <button type="button" className="btn main" aria-disabled={!ink.act || undefined} aria-busy={running || undefined} aria-describedby="set-up-said" onClick={ink.act}>
+          {running ? <span className="spin" aria-hidden="true" /> : null}{ink.label}
+        </button>
+        {ink.act === onLeave ? null : <button type="button" className="btn" onClick={onLeave}>Skip for now</button>}
+      </footer>
+    </div>
   );
 }
