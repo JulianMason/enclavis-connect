@@ -96,6 +96,7 @@ A real report from a computer with Ollama, Claude Code, one tool server, one ski
 Tell the person each `needsPerson` item in one sentence: its `said`, then its `fix`, then the `for` names. If the person declined, for example: "You declined in the Connect window, so Connect changed nothing. Run enclavis-connect setup to ask once more (Ollama, localfs, tidy-notes)."
 
 - A key in `skipped` with "Left off": ask "Connect found `OPENAI_API_KEY`. May it use that key?" On yes, run `"$CONNECT" setup --json --use-env-keys`.
+- A tool server from one project's settings: Connect never sets it up from a command, so it is not in the plan. Tell the person its `said` and `fix`. They pick it in the app if they trust it.
 - No model: the person adds one in Connect under Models, Add provider. Do not pick a paid plan for them.
 - Each `failed` item: tell the person its `label` and `said`.
 

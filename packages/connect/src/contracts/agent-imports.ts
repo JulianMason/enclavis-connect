@@ -19,6 +19,14 @@ export interface AgentImportItemV1 {
   readonly models?: readonly string[];
   /** A provider key found in Connect's environment, by name in settingNames. It is offered unticked. */
   readonly askFirst?: true;
+  /** Why a new item that runs code or gets prompts is offered unticked and never set up without the person's pick. */
+  readonly heldBack?: string;
 }
 export interface AgentImportPreviewV1 { readonly schema: "AgentImportPreviewV1"; readonly items: readonly AgentImportItemV1[]; readonly notCovered: readonly { readonly agent: string; readonly reason: string }[] }
 export interface AgentImportResultV1 { readonly schema: "AgentImportResultV1"; readonly imported: readonly string[]; readonly skipped: readonly string[]; readonly failed: readonly { readonly label: string; readonly reason: string }[] }
+
+/** The program a tool server runs, with its arguments, as one line of plain text cut to fit. */
+export const commandLine = (item: Pick<AgentImportItemV1, "command" | "args">): string => {
+  const line = [item.command ?? "", ...item.args ?? []].join(" ").replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+};

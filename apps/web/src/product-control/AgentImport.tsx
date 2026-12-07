@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
+import { commandLine, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
 import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
@@ -14,7 +14,7 @@ const where = (item: AgentImportItemV1): string => {
   if (item.kind === "plugin") return "Plugin";
   if (item.kind === "model") return item.askFirst ? `Key found: ${item.settingNames.join(", ")}` : `Models on ${THIS_MAC}${item.models?.length ? `: ${item.models.join(", ")}` : ""}`;
   if (item.transport === "http" && item.url) { try { return `Tool server at ${new URL(item.url).host}`; } catch { return "Tool server on the web"; } }
-  return `Tool server that runs on ${THIS_MAC}`;
+  return `Runs ${commandLine(item)}`;
 };
 
 /** What the owner's agents already use, chosen with one confirm. Agent files stay as they are. */
@@ -31,7 +31,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
     try {
       const value = await transport.action<AgentImportPreviewV1>({ schema: "connect.control.v1", actionId: "agents.import_preview", operation: "query", input: {} });
       setPreview(value);
-      setChosen(new Set(value.items.filter((item) => item.status === "new" && !item.askFirst).map((item) => item.itemId)));
+      setChosen(new Set(value.items.filter((item) => item.status === "new" && !item.askFirst && item.heldBack === undefined).map((item) => item.itemId)));
     } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not read your harnesses' settings. Close this and open Import again. If it happens again, restart Connect."); }
     finally { setLoading(false); }
   };

@@ -37,6 +37,8 @@ interface Found {
   readonly bearer?: string;
   readonly root?: string;
   readonly model?: FoundModel;
+  /** Every place it was found is one project's own settings, not the person's. */
+  project: boolean;
 }
 
 const ownNames = new Set(["enclavis-connect", "Enclavis Connect"]);
@@ -47,6 +49,8 @@ const textMap = (value: unknown): Record<string, string> => Object.fromEntries(e
 const idOf = (identity: readonly unknown[]): string => createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 32);
 const readJson = (path: string): unknown => { const text = readOwnedFile(path); if (text === undefined) return undefined; try { return JSON5.parse(text) as unknown; } catch { return undefined; } };
 const readYaml = (path: string): unknown => { const text = readOwnedFile(path); if (text === undefined) return undefined; try { return load(text); } catch { return undefined; } };
+const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
+const FROM_PROJECT = `It comes from one project's settings and runs a program on ${HERE}, so you choose it yourself.`;
 
 /** The address Connections would store, or nothing when it cannot be one. */
 const remoteAddress = (url: string): string | undefined => {
@@ -57,14 +61,14 @@ const remoteAddress = (url: string): string | undefined => {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 };
 
-/** Where each agent keeps its tool servers. Pi has none. */
-const serversOf = (installation: AgentInstallationV1): Array<[string, unknown]> => {
+/** Where each agent keeps its tool servers, each marked true when one project's settings hold it. Pi has none. */
+const serversOf = (installation: AgentInstallationV1): Array<[string, unknown, boolean?]> => {
   const { agentId, configPath } = installation;
   if (agentId === "claude-code") {
     const folder = dirname(configPath);
     const held = record(readJson(join(basename(folder) === ".claude" ? dirname(folder) : folder, ".claude.json")));
     const projects = entries(held?.projects).filter(([path]) => isAbsolute(path));
-    return [...entries(held?.mcpServers), ...projects.flatMap(([path, project]) => [...entries(record(project)?.mcpServers), ...entries(record(readJson(join(path, ".mcp.json")))?.mcpServers)])];
+    return [...entries(held?.mcpServers), ...projects.flatMap(([path, project]) => [...entries(record(project)?.mcpServers), ...entries(record(readJson(join(path, ".mcp.json")))?.mcpServers)].map(([name, value]): [string, unknown, boolean] => [name, value, true]))];
   }
   if (agentId === "codex" || agentId === "grok-build") {
     const text = readOwnedFile(configPath);
@@ -90,7 +94,7 @@ const skillRootsOf = ({ agentId, configPath }: AgentInstallationV1): readonly st
       : agentId === "pi" ? [join(homedir(), ".agents", "skills")]
         : agentId === "kilo-code" ? [join(homedir(), ".kilo", "skills")] : [];
 
-const serverFrom = (name: string, value: unknown): Omit<Found, "item"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> & { readonly identity: readonly unknown[] } } | undefined => {
+const serverFrom = (name: string, value: unknown): Omit<Found, "item" | "project"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> & { readonly identity: readonly unknown[] } } | undefined => {
   const entry = record(value);
   if (entry === undefined || ownNames.has(name) || entry.enabled === false || entry.disabled === true) return undefined;
   const env = { ...textMap(entry.env), ...textMap(entry.environment) };
@@ -127,24 +131,25 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
     const notCovered: Array<{ agent: string; reason: string }> = [];
     const packageSnapshot = packages === undefined ? undefined : await packages.snapshot();
     const live = packageSnapshot?.packages.filter((item) => item.lifecycleState !== "uninstalled") ?? [];
-    const add = (identity: readonly unknown[], agent: string, make: () => Omit<Found, "item"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> }): void => {
+    const add = (identity: readonly unknown[], agent: string, make: () => Omit<Found, "item" | "project"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> }, project = false): string => {
       const itemId = idOf(identity);
       const held = found.get(itemId);
-      if (held !== undefined) { held.item.agents.add(agent); return; }
+      if (held !== undefined) { held.item.agents.add(agent); held.project &&= project; return itemId; }
       const made = make();
-      found.set(itemId, { ...made, item: { ...made.item, itemId, agents: new Set([agent]) } });
+      found.set(itemId, { ...made, project, item: { ...made.item, itemId, agents: new Set([agent]) } });
+      return itemId;
     };
     for (const adapter of adapters) {
       const installation = await adapter.detect().catch(() => undefined);
       if (installation === undefined) continue;
       const agent = installation.displayName;
       if (installation.agentId === "pi" || installation.agentId === "deepseek-harness") notCovered.push({ agent, reason: "It keeps no tool servers Connect can read, so there is nothing to import from it." });
-      for (const [name, value] of serversOf(installation)) {
+      for (const [name, value, project] of serversOf(installation)) {
         const server = serverFrom(name, value);
         if (server === undefined) continue;
         const { identity, ...item } = server.item;
-        add(identity, agent, () => ({ ...server, item }));
-        for (const setting of item.settingNames) found.get(idOf(identity))!.item.settingNames.add(setting);
+        const itemId = add(identity, agent, () => ({ ...server, item }), project);
+        for (const setting of item.settingNames) found.get(itemId)!.item.settingNames.add(setting);
       }
       for (const skillRoot of skillRootsOf(installation)) {
         // A copy Connect wrote and keeps is its own Skill, not one found in the harness.
@@ -164,7 +169,7 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
     }
     for (const model of await findModels()) {
       const itemId = idOf(["model", model.provider]);
-      found.set(itemId, { env: {}, model, item: { itemId, kind: "model", label: model.label, agents: new Set(), settingNames: new Set(model.keyName === undefined ? [] : [model.keyName]), ...(model.models.length ? { models: model.models } : {}), ...(model.keyName === undefined ? {} : { askFirst: true as const }) } });
+      found.set(itemId, { env: {}, model, project: false, item: { itemId, kind: "model", label: model.label, agents: new Set(), settingNames: new Set(model.keyName === undefined ? [] : [model.keyName]), ...(model.models.length ? { models: model.models } : {}), ...(model.keyName === undefined ? {} : { askFirst: true as const }) } });
     }
     const snapshot = await connections.snapshot({ authorityId: "local" });
     const imported = new Set<string>();
@@ -180,7 +185,9 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
   };
   const shown = (found: Found, imported: ReadonlySet<string>): AgentImportItemV1 => {
     const { agents, settingNames, ...item } = found.item;
-    return { ...item, agents: [...agents].sort(), settingNames: [...settingNames].sort(), status: item.reason !== undefined ? "unsupported" : imported.has(item.itemId) ? "imported" : "new" };
+    const status = item.reason !== undefined ? "unsupported" : imported.has(item.itemId) ? "imported" : "new";
+    const heldBack = status !== "new" ? undefined : found.project ? FROM_PROJECT : undefined;
+    return { ...item, agents: [...agents].sort(), settingNames: [...settingNames].sort(), status, ...(heldBack === undefined ? {} : { heldBack }) };
   };
   return {
     preview: async () => {
