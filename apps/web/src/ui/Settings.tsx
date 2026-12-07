@@ -39,8 +39,8 @@ function HarnessPort() {
   const line = refused ?? (port.next !== undefined && port.next !== port.now ? `Restart Connect to use port ${port.next}. Then repair each harness.` : port.now === undefined ? "Connect picks a free port when it starts." : `Harnesses reach Connect at port ${port.now}.`);
   return (
     <div className="set" data-find="set-port">{ICONS.agents}<span id="set-port">Harness port<small>{line}</small></span>
-      <input className="sched-num" type="number" min={1024} max={65535} aria-labelledby="set-port" value={typed} onChange={(event) => setTyped(event.target.value)} />
-      <button type="button" className="btn" disabled={!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535 || wanted === (port.next ?? port.now)} onClick={() => void save()}>Save</button>
+      <span className="act-row"><input className="sched-num" type="number" min={1024} max={65535} aria-labelledby="set-port" value={typed} onChange={(event) => setTyped(event.target.value)} />
+        <button type="button" className="btn" disabled={!Number.isInteger(wanted) || wanted < 1024 || wanted > 65535 || wanted === (port.next ?? port.now)} onClick={() => void save()}>Save</button></span>
     </div>
   );
 }
@@ -66,9 +66,9 @@ function Telemetry() {
     <div className="set wrap" data-find="set-telemetry">{ICONS.doctor}<span id="set-telemetry">Traces and logs<small>{line}</small></span>
       <span className="changed quiet"><input className="sched-time grow" aria-label="Collector address" placeholder="http://localhost:4318" value={address} onChange={(event) => { setAddress(event.target.value); setSaid(undefined); }} spellCheck={false} autoComplete="off" />
       <input className="sched-time" type="password" aria-label="Headers" placeholder={now.headersSaved ? "Saved headers kept" : "Headers, as name=value"} value={headers} onChange={(event) => { setHeaders(event.target.value); setSaid(undefined); }} autoComplete="off" />
-      <button type="button" className="btn" disabled={typed === "" || (typed === (now.source === "setting" ? now.endpoint : undefined) && headers === "")} onClick={() => void save({ endpoint: typed, ...(headers.trim() ? { headers: headers.trim() } : {}) })}>Save</button>
+      <span className="act-row"><button type="button" className="btn" disabled={typed === "" || (typed === (now.source === "setting" ? now.endpoint : undefined) && headers === "")} onClick={() => void save({ endpoint: typed, ...(headers.trim() ? { headers: headers.trim() } : {}) })}>Save</button>
       {now.source !== "none" ? <button type="button" className="btn" onClick={() => void test()}>Send a test</button> : null}
-      {now.source === "setting" ? <button type="button" className="btn" onClick={() => void save(null)}>Clear</button> : null}</span>
+      {now.source === "setting" ? <button type="button" className="btn" onClick={() => void save(null)}>Clear</button> : null}</span></span>
     </div>
   );
 }
@@ -96,11 +96,11 @@ function ControlApi() {
     : "A keyed port for scripts that cannot open the socket.");
   return (
     <div className="set wrap" data-find="set-api">{ICONS.agents}<span id="set-api">Control API<small><FolderPath path={socket} className="acct-mono" /></small><small>Only {YOUR_MAC} user can open this socket.</small></span>
-      <CopyName name={socket} label="Copy address" className="btn" />
-      <CopyName name={`curl --unix-socket ${quoted} http://connect/v1/control/openapi.json`} label="Copy document command" className="btn" />
+      <span className="act-row"><CopyName name={socket} label="Copy address" className="btn" />
+        <CopyName name={`curl --unix-socket ${quoted} http://connect/v1/control/openapi.json`} label="Copy document command" className="btn" /></span>
       {port === undefined ? null : (
         <span className="changed quiet"><span className="grow" id="set-api-port">{line}</span>
-          {key !== undefined ? <><CopyName name={key} label="Copy key" className="btn" /><button type="button" className="btn" onClick={() => setKey(undefined)}>Done</button></> : null}
+          {key !== undefined ? <span className="act-row"><CopyName name={key} label="Copy key" className="btn" /><button type="button" className="btn" onClick={() => setKey(undefined)}>Done</button></span> : null}
           {port.on && key === undefined ? <button type="button" className="btn" onClick={() => setAsking("replace")}>Replace key</button> : null}
           <Switch aria-label="API port" checked={port.on} onCheckedChange={(on) => { if (on) void change("on"); else setAsking("off"); }} />
         </span>
@@ -133,7 +133,7 @@ function LanDashboard({ off }: { off?: string }) {
   return (
     <div className="set wrap" data-find="set-lan">{ICONS.browser}<span id="set-lan">Local network<small>Devices on your network can look, approve and remove. Secrets and new access stay on {THIS_MAC}.</small></span>
       <span className="changed quiet"><span className="grow">{line}</span>
-        {pairing ? <>{pairing.link ? <CopyName name={pairing.link} label="Copy link" className="btn" /> : null}<button type="button" className="btn" onClick={() => setPairing(undefined)}>Done</button></> : null}
+        {pairing ? <span className="act-row">{pairing.link ? <CopyName name={pairing.link} label="Copy link" className="btn" /> : null}<button type="button" className="btn" onClick={() => setPairing(undefined)}>Done</button></span> : null}
         {lan.on && !pairing ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change({ op: "pair" }); }}>Pair a device</button> : null}
         <Switch aria-label="Local network" checked={lan.on} disabled={!lan.on && !!off} onCheckedChange={(on) => { if (on) void change({ op: "on" }); else setAsking("off"); }} />
       </span>
@@ -166,10 +166,10 @@ function CommandLine({ off }: { off?: string }) {
     : <>Your shell does not look in ~/.local/bin. Add this line to {read.profile}: <code>{read.line}</code></>);
   return (
     <div className="set" data-find="set-command">{ICONS.agents}<span id="set-command">Command line tool<small>{line}</small></span>
-      {shell && read.canAdd && refused === undefined ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change("shell"); }}>Add to my shell</button> : null}
+      <span className="act-row">{shell && read.canAdd && refused === undefined ? <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change("shell"); }}>Add to my shell</button> : null}
       {shell && (!read.canAdd || refused !== undefined) ? <CopyName name={read.line} label="Copy line" className="btn" /> : null}
       {linked ? <button type="button" className="btn" onClick={() => void change("remove")}>Remove</button>
-        : <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change("link"); }}>Add to PATH</button>}
+        : <button type="button" className="btn" aria-disabled={off ? true : undefined} title={off} onClick={() => { if (!off) void change("link"); }}>Add to PATH</button>}</span>
     </div>
   );
 }
@@ -191,8 +191,8 @@ function Updates({ off, hostOff, check }: { off?: string; hostOff?: string; chec
   const blocked = other?.refused ?? hostOff;
   return (
     <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{line ? <small>{line}</small> : null}</span>
-      {other ? <button type="button" className="btn" aria-disabled={blocked ? true : undefined} title={blocked} onClick={() => { if (!blocked) setAsking(true); }}>{go}</button> : null}
-      {check}
+      <span className="act-row">{other ? <button type="button" className="btn" aria-disabled={blocked ? true : undefined} title={blocked} onClick={() => { if (!blocked) setAsking(true); }}>{go}</button> : null}
+        {check}</span>
       {asking && other ? <Confirm title={`${go}?`} say={`Connect restarts on version ${other.version}. Work in progress may stop. Your data stays as it is.`} act={go} onConfirm={async () => { setRefused(await holds?.switchVersion()); setAsking(false); reread(); }} onClose={() => setAsking(false)} /> : null}
     </div>
   );
@@ -223,17 +223,17 @@ export function Settings({ actions, health, onAction }: {
     >{label}</button>
   ) : null;
   return (
-    <div className="panel settings" key="settings">
+    <div className="panel settings act-col" key="settings">
       <div className="body-top"><h3 tabIndex={-1}>Settings</h3></div>
-      <section>
+      <section className="act-col">
         <h2>Account</h2>
-        <div className="list">
-          <div className="set" data-find="set-account">{ICONS.who}<span>{account?.label ?? "Enclavis account"}</span>{button(account, "Open")}</div>
+        <div className="list act-col">
+          <div className="set" data-find="set-account">{ICONS.who}<span>{account?.label ?? "Enclavis account"}</span><span className="act-row">{button(account, "Open")}</span></div>
         </div>
       </section>
-      <section>
+      <section className="act-col">
         <h2>Appearance</h2>
-        <div className="list">
+        <div className="list act-col">
           <div className="set" data-find="set-theme">{ICONS.appearance}<span>Theme</span>
             <div className="seg" role="radiogroup" aria-label="Appearance">
               {APPEARANCES.map((choice) => (
@@ -246,33 +246,33 @@ export function Settings({ actions, health, onAction }: {
           </div>
         </div>
       </section>
-      <section>
+      <section className="act-col">
         <h2>Approvals</h2>
-        <div className="list">
+        <div className="list act-col">
           <div className="set" data-find="set-touch">{ICONS.touch}<span id="set-touch">Touch ID for approvals<small>{touchId === null ? "Touch ID needs a Mac. Here you approve in this window." : touch?.off ?? "Asks for Touch ID before a yes counts."}</small></span>
             {touchId === null ? null : <Switch aria-labelledby="set-touch" checked={touchId === true} disabled={!!touch?.off || touchId === undefined} onCheckedChange={() => flipTouchId()} />}
           </div>
         </div>
       </section>
-      <section>
+      <section className="act-col">
         <h2>Connect service</h2>
-        <div className="list">
+        <div className="list act-col">
           <div className="set" data-find="set-service">{ICONS.power}<span>{SERVICE[health]}{power?.off ? <small>{power.off}</small> : null}</span>
-            {button(restart, "Restart")}
-            {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}
+            <span className="act-row">{button(restart, "Restart")}
+              {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}</span>
           </div>
           <HarnessPort />
           <CommandLine off={off} />
           <ControlApi />
           <LanDashboard off={off} />
           <Updates off={update?.off} hostOff={restart?.off} check={button(update, "Check for updates")} />
-          {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span>{button(remove, "Remove Connect", "danger")}</div> : null}
+          {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span><span className="act-row">{button(remove, "Remove Connect", "danger")}</span></div> : null}
         </div>
       </section>
-      <section>
+      <section className="act-col">
         <h2>Diagnostics</h2>
-        <div className="list">
-          <div className="set" data-find="set-diagnostics">{ICONS.doctor}<span>Health checks</span>{button(diagnostics, "Open diagnostics")}</div>
+        <div className="list act-col">
+          <div className="set" data-find="set-diagnostics">{ICONS.doctor}<span>Health checks</span><span className="act-row">{button(diagnostics, "Open diagnostics")}</span></div>
           <Telemetry />
           {onLan() ? null : <Feedback />}
         </div>

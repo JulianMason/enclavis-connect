@@ -70,10 +70,12 @@
 .lines.steps li { counter-increment: step; display: flex; align-items: center; gap: var(--gap-stack); }
 .lines.steps li::before { content: counter(step); flex: none; width: var(--space-16); color: var(--ink3); font-variant-numeric: tabular-nums; }
 .lines.steps li > span { flex: 1; }
-.lines.steps li > .pill { flex: none; }
+/* A step with a button lays out on its .act-col: the number, then the words up to the shared button track. */
+.lines.steps li:has(> .act-row)::before { grid-column: mark; margin-inline-end: var(--act-gap); }
+.lines.steps li:has(> .act-row) > :first-child { grid-column: lead / act; }
 /* A list under its own label, such as "What changes:", starts right below it. */
-.ask:has(+ .lines) { margin-bottom: var(--gap-inline); }
-.ask + .lines li:first-child { padding-top: 0; }
+.ask:has(+ .lines, + .act-col > .lines:first-child) { margin-bottom: var(--gap-inline); }
+:is(.ask + .lines, .ask + .act-col > .lines:first-child) li:first-child { padding-top: 0; }
 /* The folded half of a note: the licence, the version, the digest. It is set
    back from the list above it, because it is an answer to a question the
    reader asked rather than part of what they were told. */
@@ -211,7 +213,7 @@
    without it beside them, so each sheet's buttons read as one choice. */
 .note-acts > .pill { height: var(--h-control-lg); padding: 0 var(--space-16); border-radius: var(--radius-full); font-size: var(--text-body); }
 
-.copy-line { display: flex; gap: var(--space-8); align-items: center; }
+.copy-line { --act-gap: var(--space-8); display: flex; gap: var(--space-8); align-items: center; }
 .copy-line input { flex: 1; min-width: 0; font: var(--text-label) ui-monospace, SFMono-Regular, Menlo, monospace; }
 .key-line { display: flex; gap: var(--gap-inline); align-items: center; }
 .key-line input { flex: 1; min-width: 0; }

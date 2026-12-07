@@ -77,7 +77,7 @@ export function FirstRun({ hasModel, onPlace, onKey, onFind, onRefresh }: {
         })}</ul>
       ) : null}
       {setUp || choose ? (
-        <div className="acts set-up-acts">
+        <div className="set-up-acts">
           {setUp ? <button type="button" className={`btn${inkSetUp ? " main" : ""}`} disabled={running || !picked.length} aria-describedby="set-up-said" onClick={() => void setUpNow(onRefresh)}>{running ? "Setting up…" : picked.length > 1 ? "Set up all" : "Set up"}</button> : null}
           {choose ? <>
             <Menu>

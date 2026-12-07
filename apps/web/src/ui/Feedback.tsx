@@ -85,7 +85,7 @@ export function Feedback() {
   if (!holds) return null;
   return (
     <div className="set" data-find="set-feedback">{ICONS.doctor}<span>Send feedback<small>Tell Enclavis what works and what to change.</small></span>
-      <button type="button" className="btn" onClick={() => setOpen(true)}>Write a note</button>
+      <span className="act-row"><button type="button" className="btn" onClick={() => setOpen(true)}>Write a note</button></span>
       {open ? createPortal(<FeedbackSheet onClose={() => setOpen(false)} />, document.body) : null}
     </div>
   );

@@ -206,10 +206,10 @@ export function ChangesSheet({ proposal, agent, project, busy, refused, onAccept
           ))}
         </div>
         {onAccept || onDiscard ? (
-          <div className="note-acts acct-foot">
+          <div className="acct-foot"><div className="note-acts">
             {onAccept ? <button type="button" className="cta" ref={primary} disabled={busy} onClick={onAccept}>{busy ? "Working" : "Accept"}</button> : null}
             {onDiscard ? <button type="button" className="pill" disabled={busy} onClick={(event) => onDiscard(event.currentTarget)}>Discard</button> : null}
-          </div>
+          </div></div>
         ) : null}
       </div>
     </Sheet>
