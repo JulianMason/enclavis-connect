@@ -31,7 +31,6 @@
   .welcome-body { animation: fade-over linear both; animation-timeline: scroll(self); animation-range: calc(100% - 28px) 100%; }
 }
 .tiles-group + .tiles-group { margin-top: var(--gap-block); }
-.page-body > .welcome .tiles-group h2 { margin-left: 0; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, var(--tile-w)); grid-auto-rows: var(--tile-h); gap: var(--gap-stack); }
 
 .tile {

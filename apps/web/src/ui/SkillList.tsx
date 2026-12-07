@@ -245,21 +245,21 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
         />
         {onImport ? <button type="button" className={`add${importLead ? " lead" : ""}`} onClick={onImport}>Import from harnesses</button> : null}
       </div>
-      <div className="shelves agents">
+      <div className="shelves agents act-col">
         {mine.length ? (
-          <section className="shelf">
+          <section className="shelf act-col">
             <div className="shelf-top">
               <h4>On {THIS_MAC}<span className="count num">{mine.length}</span></h4>
             </div>
-            <ul className="rows wide open">{groups.map(card)}</ul>
+            <ul className="rows wide open act-col">{groups.map(card)}</ul>
           </section>
         ) : null}
         {more.length ? (
-          <section className="shelf">
+          <section className="shelf act-col">
             <div className="shelf-top">
               <h4>Available to enable<span className="count num">{more.length}</span></h4>
             </div>
-            <ul className="rows wide open">
+            <ul className="rows wide open act-col">
               {more.map((s) => (
                 <li key={s.name} className="go">
                   <button type="button" className="row-face" onClick={() => onAdd(s.name)}>

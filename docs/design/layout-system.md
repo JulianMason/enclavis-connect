@@ -113,7 +113,8 @@ A button never sets its own width. The layout gives it one:
   buttons runs in lines of three, so a sheet never overflows.
 - `.act-col` lines up the buttons of many rows. Put it on the list, and on each container
   between that list and its rows. It makes one grid with the tracks `mark`, `lead`, `ctl` and
-  `act`, and each nested `.act-col` takes those tracks as a subgrid. A row with an `.act-row`
+  `act`, and each nested `.act-col` takes those tracks as a subgrid. A column whose rows end
+  in a switch adds an `end` track past `act` for it. A row with an `.act-row`
   child becomes a subgrid row too. Its children read in this order: an optional mark (an icon
   or a bullet), the lead text, an optional control (an input or a state), the `.act-row`, and
   then anything that runs on its own line under the row. A control needs a mark before it.
@@ -121,9 +122,14 @@ A button never sets its own width. The layout gives it one:
   has the width of the widest one. A row with one button puts it at the end of the track.
   A form line under the row (`.changed`) that ends in an `.act-row` joins the tracks too: its
   fields fill `lead` and `ctl`, and with two fields the first takes a line of its own.
-- A page list of rows that open something (`.rows` with `li.go`) joins an `.act-col` the same
-  way. The row face spans every track, a `.state` sits in `ctl` and the `.get` deed sits in
-  `act`.
+  An input just before the `.act-row` ends at the `act` track, so every field in the column
+  ends on one edge.
+- A page list of rows that open something (`.rows` with `li.go` or `li.kin`) joins an
+  `.act-col` the same way. The row face spans every track, a `.state` sits in `ctl`, the `.get`
+  deed sits in `act` and a `.switch` sits in `end`.
+- In a sheet, field actions and footer actions are two kinds. Footer actions share one
+  `.note-acts` row. Field actions share one track in `.field-acts`: "Get a key" beside its key
+  and "More options" under the fields both sit at the end of the fields.
 - `--act-gap` sets the space between the tracks of an `.act-col` row. It is `--gap-stack` by
   default. A tight line, such as a copy field, sets it to `--space-8`. This is the one exception
   to rule 4: an `.act-col` has no column gap, so an empty track adds no space, and each item

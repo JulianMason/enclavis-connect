@@ -218,6 +218,15 @@
 .key-line { display: flex; gap: var(--gap-inline); align-items: center; }
 .key-line input { flex: 1; min-width: 0; }
 .key-line .pill { flex: none; min-height: var(--h-control); }
+/* A sheet's field actions paint one width: "Get a key" beside its key and "More options" under
+   the fields share one track at the end of the fields. */
+.field-acts:has(.key-line > .pill) { display: grid; grid-template-columns: minmax(0, 1fr) max-content; }
+.field-acts:has(.key-line > .pill) > * { grid-column: 1 / -1; }
+.field-acts .field:has(> .key-line > .pill) { display: grid; grid-template-columns: subgrid; column-gap: 0; }
+.field-acts .field:has(> .key-line > .pill) > * { grid-column: 1 / -1; }
+.field-acts .key-line:has(> .pill) { display: grid; grid-template-columns: subgrid; column-gap: 0; }
+.field-acts .key-line:has(> .pill) > input { margin-inline-end: var(--gap-inline); }
+.field-acts .key-line > .pill, .field-acts.field-acts:has(.key-line > .pill) > button.a-more { grid-column: 2; justify-self: stretch; justify-content: center; inline-size: auto; }
 
 /* Between the press and the answer the button turns, so a commit that takes
    seconds reads as work. Without motion, the verb on the button says it. */

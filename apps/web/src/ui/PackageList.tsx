@@ -81,11 +81,11 @@ export function PackageList({ world, onPack, onDeed, onTool, onAdd, onCatalogue,
     : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, sub: fromWhom(item) + (item.status === "ready" ? "Ready to install" : item.status === "setup_required" ? "May ask you to sign in once it is added" : plain(item.reason ?? "unsupported_in_c0")) }));
 
   const shelf = (title: string, list: Thing[]) => (list.length ? (
-    <section className="shelf" key={title}>
+    <section className="shelf act-col" key={title}>
       <div className="shelf-top">
         <h4>{title}<span className="count num">{list.length}</span></h4>
       </div>
-      <ul className="rows wide open">
+      <ul className="rows wide open act-col">
         {list.map((row) => {
           const deed = packDeed(row);
           return (
@@ -134,16 +134,16 @@ export function PackageList({ world, onPack, onDeed, onTool, onAdd, onCatalogue,
         <button type="button" className="get" onClick={onLink}>Add from a link</button>
         <button type="button" className="get" onClick={onFile}>Choose a file</button>
       </div> : null}
-      <div className="shelves agents">
+      <div className="shelves agents act-col">
         {shelf("Needs attention", sore)}
         {shelf("Needs a connection", held_up)}
         {shelf("Installed", fine)}
         {more.length ? (
-          <section className="shelf">
+          <section className="shelf act-col">
             <div className="shelf-top">
               <h4>Available to install<span className="count num">{more.length}</span></h4>
             </div>
-            <ul className="rows wide open">
+            <ul className="rows wide open act-col">
               {more.map((p) => (
                 <li key={p.id} className="go">
                   <button type="button" className="row-face" disabled={p.status === "unsupported"} onClick={() => catalogue === undefined ? onAdd(p.name) : onCatalogue?.(p)}>

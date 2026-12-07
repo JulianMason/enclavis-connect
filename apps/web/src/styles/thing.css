@@ -260,7 +260,8 @@
 .page-head h1.thing-head { display: inline-flex; align-items: center; gap: var(--space-12); }
 .page-head h1.thing-head .ava.solo { flex: none; width: 26px; height: 26px; }
 .page-head .head-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-8); }
-/* One action row paints one width: the widest label sets every button in it. */
-.page-head .head-acts.even { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+/* One action row paints one width: the widest label sets every button in it. It keeps that
+   width in a narrow window; the name before it gives way and ends in an ellipsis instead. */
+.page-head .head-acts.even { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; flex: none; }
 .page-body > .panel:not(:has(> .body-top)) > :is(.thing-line, .thing-do, .thing-why, .thing-pane-note) { padding-left: 0; }
 .thing-do:empty, .thing-line:empty { display: none; }
