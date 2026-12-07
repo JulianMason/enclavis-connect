@@ -20,7 +20,8 @@ const word = (line: SetUpLineV1): string | undefined => {
   if (line.state === "done") return line.kind === "harness" ? "Attached" : "Added";
   if (line.state === "skipped") return line.said?.startsWith("Already") ? line.kind === "harness" ? "Attached" : "In Connect" : "Not supported";
   if (line.state === "failed") return "Failed";
-  if (line.state === "needs_person") return "Needs you";
+  /* A found sign in that ran out says so in its own note. */
+  if (line.state === "needs_person") return line.signIn?.expired ? undefined : "Needs you";
   return undefined;
 };
 

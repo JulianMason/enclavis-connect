@@ -4,7 +4,7 @@
    a step that needs the Connect window or Touch ID comes back as needs_person, never as done. */
 import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "./agent-imports.js";
 import type { AgentSummaryV1 } from "./agent-types.js";
-import { foundSignInLine } from "./harness-sign-in-policy.js";
+import { borrowedSentence, foundSignInLine } from "./harness-sign-in-policy.js";
 import type { HarnessSignInV1 } from "./types.js";
 
 export type ControlAsk = (actionId: string, operation: "query" | "prepare" | "commit", input: Record<string, unknown>) => Promise<unknown>;
@@ -115,16 +115,18 @@ export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { reado
   const product = object(object(await ask("product.status", "query", {}))?.product);
   const agents = (object(product?.agentAccess)?.agents ?? []) as readonly AgentSummaryV1[];
   const models = (object(product?.connections)?.models ?? []) as readonly { readonly provider?: unknown }[];
-  /* One source per provider: one already in Connect wins, then a harness's sign in, then a key from the environment. */
+  /* One source per provider: one already in Connect wins, then a harness's sign in, then a key from the environment.
+     A sign in the harness file says has run out is not offered: Connect refuses it, so it waits for the person. */
   const signIns = ((object(product?.connections)?.harnessSignIns ?? []) as readonly HarnessSignInV1[]).filter((item) => !models.some((model) => model.provider === item.provider))
-    .map((item): SetUpLineV1 => ({ id: `sign-in:${item.source}`, kind: "model", label: `Use the sign in from ${item.harness}`, note: foundSignInLine(item), signIn: item, state: "todo", ...(item.ticked ? {} : { off: true as const }) }));
+    .map((item): SetUpLineV1 => ({ id: `sign-in:${item.source}`, kind: "model", label: `Use the sign in from ${item.harness}`, signIn: item,
+      ...item.expired ? { note: "Sign in ran out.", state: "needs_person", need: "fix", said: borrowedSentence(item.harness, "expired") } : { note: foundSignInLine(item), state: "todo", ...(item.ticked ? {} : { off: true as const }) } }));
   const preview = await ask("agents.import_preview", "query", {}) as AgentImportPreviewV1;
   const harnesses = agents.filter((agent) => agent.installed && !agent.detecting && agent.supported !== false && agent.certified === true && agent.attachmentKind !== "external_mcp_client" && agent.attachmentKind !== "enclavis_chat" && !agent.needsDetach)
     .map((agent): SetUpLineV1 => ({ id: `harness:${agent.agentId}`, kind: "harness", label: agent.displayName, agentId: agent.agentId, ...(agent.attached ? { state: "skipped", said: "Already attached." } : { state: "todo" }) }));
   const items = (preview.items ?? []).filter((item) => !(item.kind === "model" && item.status === "new" && signIns.some((line) => line.signIn!.provider === item.label))).map((item) => itemLine(item, useEnvKeys));
   const order = ["model", "harness", "server", "skill", "plugin"];
   const lines = [...signIns, ...harnesses, ...items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-  return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off && !line.signIn?.expired), changed: 0 };
+  return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off), changed: 0 };
 };
 
 /** What Set up takes when the person picks nothing by hand: every new line that is not held back. */

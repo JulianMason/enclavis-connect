@@ -22,15 +22,18 @@ const fixOf = (line: SetUpLineV1): Pick<Attend, "act" | "to"> =>
             : line.kind === "skill" ? { act: "Open Skills", to: { open: "skills" } }
               : { act: "Open Packages", to: { open: "packages" } };
 
-/** What the set up left for the person, as Needs you items with one button each. */
-export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentId: string) => boolean): Attend[] => view.phase !== "settled" ? [] : view.lines.flatMap((line): Attend[] => {
+/** What the set up left for the person, as Needs you items with one button each. A found sign in
+    that ran out needs the person before any press, so its line shows once the look is done. */
+export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentId: string) => boolean): Attend[] => view.phase !== "settled" && view.phase !== "ready" ? [] : view.lines.flatMap((line): Attend[] => {
   if (line.state !== "failed" && line.state !== "needs_person") return [];
   if (line.agentId && attached(line.agentId)) return [];
   /* With no model yet, the page itself offers the sign in and the key. */
   if (line.need === "model" && !hasModel) return [];
   const face = line.kind === "harness" ? agentFace(line.label) : { icon: "connections" };
+  const words = line.signIn?.expired ? { title: `${line.signIn.harness} sign in ran out`, body: "Sign in again in Models." }
+    : { title: line.state === "failed" ? `${line.label} did not set up` : `${line.label} needs you`, body: line.said ?? "Connect could not do this by itself." };
   return [{
-    id: `setup:${line.id}`, title: line.state === "failed" ? `${line.label} did not set up` : `${line.label} needs you`, body: line.said ?? "Connect could not do this by itself.",
+    id: `setup:${line.id}`, ...words,
     level: line.state === "failed" ? "Blocked" : "Waiting",
     ...fixOf(line),
     ...face,

@@ -50,11 +50,14 @@ const createSchema53 = (path = ":memory:"): DatabaseSync => {
   // The predecessor fixture is the repository's own schema-53 prefix. The
   // bytes written below intentionally use the legacy empty-attempt shape that
   // the declared 77ec65fe release-hardening baseline emitted.
+  // One transaction: on a file each statement would otherwise flush to disk on its own.
+  database.exec("BEGIN");
   for (const step of MIGRATION_CHAIN) {
     if (step.version > 53) break;
     for (const statement of step.statements) database.exec(statement);
   }
   database.exec("PRAGMA user_version = 53");
+  database.exec("COMMIT");
   return database;
 };
 
@@ -162,7 +165,8 @@ describe("model attempt format upgrade", () => {
     const path = join(directory, "owner.sqlite");
     const database = createSchema53(path);
     try {
-      database.exec("PRAGMA application_id = 0x45434f4e");
+      // The owner opener migrates in WAL mode (owner-database.ts).
+      database.exec("PRAGMA journal_mode = WAL; PRAGMA application_id = 0x45434f4e");
       expect(migrateOwnerDatabase(database, 53)).toBe(latestSchemaVersion);
     } finally {
       database.close();

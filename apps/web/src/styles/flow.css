@@ -16,6 +16,8 @@
 /* The rest of a listed provider's details fold under the key. */
 .field-note:has(+ .a-more) { margin-bottom: var(--gap-block); }
 .field-note + .a-more { margin: 0 0 var(--space-24); }
+/* A listed source that asks for no key keeps the same space under its fold. */
+.field-acts > .a-more:only-child { margin-bottom: var(--space-24); }
 .field .seg { width: fit-content; }
 
 .field { display: flex; flex-direction: column; gap: var(--space-8); max-width: 430px; margin-bottom: var(--space-24); }
