@@ -1,4 +1,3 @@
-import { borrowedSentence } from "../../contracts/harness-sign-in-policy.js";
 import { findSetUp, runSetUp, type SetUpLineV1, type SetUpResultV1 } from "../../contracts/set-up.js";
 import { requestControl } from "../control/control-client.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
@@ -62,8 +61,7 @@ export interface SetUpReportV1 {
 
 /* The one sentence and the one step for each thing only the person can do, said for this computer. */
 const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, again: string, windowSays?: WindowSaysV1): SetUpReportV1 => {
-  /* A dry run says what a real run would: Connect refuses a sign in a harness file holds once it has run out. */
-  const lines = dryRun ? result.lines.map((line): SetUpLineV1 => line.state === "todo" && !line.off && line.signIn?.expired ? { ...line, state: "needs_person", need: "fix", said: borrowedSentence(line.signIn.harness, "expired") } : line) : result.lines;
+  const lines = result.lines;
   const needs = new Map<string, NeedV1>();
   const need = (key: string, text: string, fix: string, label?: string, run?: string) => {
     const item = needs.get(key) ?? { said: text, fix, for: [], ...(run === undefined ? {} : { run }) };

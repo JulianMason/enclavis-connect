@@ -22,8 +22,9 @@ const fixOf = (line: SetUpLineV1): Pick<Attend, "act" | "to"> =>
             : line.kind === "skill" ? { act: "Open Skills", to: { open: "skills" } }
               : { act: "Open Packages", to: { open: "packages" } };
 
-/** What the set up left for the person, as Needs you items with one button each. */
-export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentId: string) => boolean): Attend[] => view.phase !== "settled" ? [] : view.lines.flatMap((line): Attend[] => {
+/** What the set up left for the person, as Needs you items with one button each. A found sign in
+    that ran out needs the person before any press, so its line shows once the look is done. */
+export const setUpWants = (view: SetUpView, hasModel: boolean, attached: (agentId: string) => boolean): Attend[] => view.phase !== "settled" && view.phase !== "ready" ? [] : view.lines.flatMap((line): Attend[] => {
   if (line.state !== "failed" && line.state !== "needs_person") return [];
   if (line.agentId && attached(line.agentId)) return [];
   /* With no model yet, the page itself offers the sign in and the key. */
