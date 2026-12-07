@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Download Enclavis Connect</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none'%3E%3Ccircle cx='50' cy='50' r='12' stroke='%23111' stroke-width='4'/%3E%3Cpath d='M50 8L88 27V73L50 92L12 73V27L50 8Z' stroke='%23111' stroke-width='7' stroke-linejoin='round'/%3E%3Ccircle cx='50' cy='50' r='6' fill='%2314713f'/%3E%3C/svg%3E">
+<script>
+// The one place to change the release. Every download address on this page comes from here.
+const CONNECT_RELEASE = {
+  version: "0.1.0-c4.0",
+  base: "https://github.com/JulianMason/enclavis-connect/releases/latest/download",
+  installScript: "https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/scripts/install.sh",
+  docs: "https://github.com/JulianMason/enclavis-connect/blob/main/docs",
+};
+</script>
+<style>
+:root {
+  --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-24: 24px; --space-32: 32px; --space-48: 48px;
+  --radius-sm: 8px; --radius-md: 12px; --radius-lg: 16px; --radius-full: 999px;
+  --h-small: 32px; --h-control: 40px; --h-lead: 44px;
+  --text-meta: 12px; --text-body: 13px; --text-lead: 15px; --text-title: 26px;
+  --ease: cubic-bezier(0.32, 0.9, 0.3, 1);
+  --bg: #f2f2ef; --ink: #101110; --ink2: #4b504b; --ink3: #5e635e; --accent: #14713f;
+  --line: rgba(16, 17, 16, 0.1); --edge: rgba(16, 17, 16, 0.3); --tile: rgba(16, 17, 16, 0.06); --tile-hover: rgba(16, 17, 16, 0.09);
+  --paper: rgba(246, 246, 243, 0.86); --code: rgba(16, 17, 16, 0.05); --mark: rgba(16, 17, 16, 0.07);
+  --win-shadow: 0 24px 60px rgba(16, 17, 16, 0.18), 0 2px 8px rgba(16, 17, 16, 0.08); --inset: rgba(16, 17, 16, 0.09);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
+  color: var(--ink); background: var(--bg); color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0b0a; --ink: #eaeee9; --ink2: #a0a6a0; --ink3: #888e88; --accent: #74d9a0;
+    --line: rgba(234, 238, 233, 0.12); --edge: rgba(234, 238, 233, 0.3); --tile: rgba(234, 238, 233, 0.06); --tile-hover: rgba(234, 238, 233, 0.1);
+    --paper: rgba(23, 25, 23, 0.82); --code: rgba(234, 238, 233, 0.05); --mark: rgba(234, 238, 233, 0.06);
+    --win-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4); --inset: rgba(234, 238, 233, 0.09);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+::selection { background: var(--accent); color: var(--bg); }
+html, body { margin: 0; min-height: 100%; }
+body {
+  min-height: 100vh; display: grid; grid-template-columns: minmax(0, 560px); place-content: center; padding: var(--space-48) var(--space-16);
+  font-size: var(--text-lead); line-height: 1.5; caret-color: var(--accent); overflow-x: hidden;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+.backdrop { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 0; }
+.backdrop svg { width: min(120vw, 1100px); height: auto; stroke: var(--mark); }
+.sheet {
+  position: relative; z-index: 1; width: 100%; max-width: 560px; padding: var(--space-32);
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-lg);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5);
+  box-shadow: inset 0 1px 0 var(--inset), var(--win-shadow);
+}
+.brand { display: flex; align-items: center; gap: var(--space-12); color: var(--ink); }
+.brand .mark { width: 32px; height: 32px; flex: none; }
+.brand .word { height: 23px; width: auto; }
+.brand .word .sub { fill: var(--ink2); }
+h1 { font-size: var(--text-title); line-height: 1.2; font-weight: 600; letter-spacing: -0.01em; margin: var(--space-32) 0 var(--space-8); text-wrap: balance; }
+h2 { font-size: var(--text-lead); font-weight: 600; margin: 0 0 var(--space-12); }
+p { margin: 0; }
+.lead { color: var(--ink2); max-width: 42ch; }
+.panel { margin-top: var(--space-24); }
+.panel[hidden], [hidden] { display: none !important; }
+.meta { margin-top: var(--space-12); font-size: var(--text-meta); color: var(--ink3); }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--edge); }
+a:hover { text-decoration-color: currentColor; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-8);
+  height: var(--h-control); padding: 0 var(--space-16); border-radius: var(--radius-full);
+  border: 1px solid var(--edge); background: transparent; color: var(--ink);
+  font: inherit; font-size: var(--text-body); font-weight: 500; text-decoration: none; cursor: pointer;
+  transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.btn:hover { border-color: var(--ink2); background: var(--tile-hover); }
+.btn:active { transform: scale(0.98); }
+.btn.lead { height: var(--h-lead); padding: 0 var(--space-24); font-size: var(--text-lead); background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn.lead:hover { background: var(--ink2); border-color: var(--ink2); }
+.btn.small { height: var(--h-small); padding: 0 var(--space-12); font-size: var(--text-meta); flex: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.steps { list-style: none; margin: 0 0 var(--space-24); padding: 0; counter-reset: step; display: grid; gap: var(--space-16); }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; gap: var(--space-12); color: var(--ink2); }
+.steps li::before {
+  content: counter(step); width: 28px; height: 28px; border-radius: var(--radius-full); display: grid; place-items: center;
+  background: var(--tile); color: var(--ink); font-size: var(--text-body); font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.steps b { color: var(--ink); font-weight: 600; }
+.after .steps li { animation: rise 0.6s var(--ease) both; }
+.after .steps li:nth-child(2) { animation-delay: 0.06s; }
+.after .steps li:nth-child(3) { animation-delay: 0.12s; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); filter: blur(2px); } }
+@media (prefers-reduced-motion: reduce) { .after .steps li { animation: none; } .btn { transition: none; } }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16); font-size: var(--text-body); }
+.other { margin-top: var(--space-32); padding-top: var(--space-24); border-top: 1px solid var(--line); }
+.other p { font-size: var(--text-body); color: var(--ink2); margin-bottom: var(--space-12); }
+.command { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12); background: var(--code); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.command code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 12px/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+.platforms { margin-top: var(--space-24); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-12); font-size: var(--text-meta); color: var(--ink3); }
+.platforms button { font: inherit; color: var(--ink2); background: none; border: 0; padding: var(--space-4) 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--edge); }
+.platforms button[aria-current="true"] { color: var(--ink); text-decoration: none; font-weight: 600; cursor: default; }
+.note { margin-bottom: var(--space-16); font-size: var(--text-body); color: var(--ink2); }
+@media (max-width: 480px) {
+  body { padding: var(--space-24) var(--space-12); place-content: start center; }
+  .sheet { padding: var(--space-24); }
+  h1 { margin-top: var(--space-24); }
+  .btn.lead { width: 100%; }
+}
+</style>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"><svg viewBox="0 0 100 100" fill="none"><path d="M50 8L88 27V73L50 92L12 73V27L50 8Z" stroke-width="0.6" stroke-linejoin="round"/></svg></div>
+
+<main class="sheet">
+  <div class="brand" role="img" aria-label="Enclavis Connect">
+    <svg class="mark" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+      <circle cx="50" cy="50" r="12" stroke="currentColor" stroke-width="4"/>
+      <path d="M50 8L88 27V73L50 92L12 73V27L50 8Z" stroke="currentColor" stroke-width="7" stroke-linejoin="round"/>
+      <circle cx="50" cy="50" r="6" fill="var(--accent)"/>
+    </svg>
+    <svg class="word" viewBox="0 -2 760 146" fill="currentColor" aria-hidden="true">
+      <path d="M27 17.4H70.4L83.8 0H6.3V66.9H70.7L83.9 49.5H27V40.8H67.9L79.9 26H27ZM98.7 66.9H118.6V28L158.5 64.4C161.3 67 163.7 68.1 166.8 68.1C173.8 68.1 178.1 63.2 178.1 55.5V0H158.3V39L118.2 2.4C115.5 -0.1 113.1 -1.1 110 -1.1C103 -1.1 98.7 3.7 98.7 11.5ZM270.1 66.9 283.3 49.5H236.5C224.1 49.5 216.8 43.3 216.8 32.8C216.8 22.7 223.6 17.4 236.5 17.4H270.1L283.3 0H236.5C212.9 0 196.2 13.6 196.2 32.8C196.2 52.3 213.4 66.9 236.5 66.9ZM357.8 66.9 371.1 49.5H319.3V0H298.6V66.9ZM492 66.9 450.1 6.4C447.2 2.2 443.1 -1.1 436.9 -1.1C430.5 -1.1 426.5 2.4 423.6 6.4L380.7 66.9H404.9L436.6 22.2L455.5 49.5H426.7L414.3 66.9ZM613.2 0H589L557.5 45.5L526.6 0H502L543.9 60.5C547.5 65.7 551.7 68 557 68C562.3 68 566.8 65.5 570.3 60.5ZM649.5 66.9V0H628.8V66.9ZM730.3 66.9C748.9 66.9 757.3 60.2 757.3 45.5C757.3 32.8 748.5 26.1 731.9 26.1H695.4C691.1 26.1 689.1 24.7 689.1 21.7C689.1 18.8 691.1 17.4 695.4 17.4H742.2L755.5 0H697C678.1 0 668.8 6.9 668.8 20.7C668.8 33.4 678.2 40.8 694.5 40.8H730.7C735 40.8 737 42.1 737 45.2C737 48.2 735.1 49.5 730.9 49.5H679.7L666.4 66.9Z"/>
+      <path class="sub" d="M48.3 142.3 56.5 131.5H27.5C19.9 131.5 15.4 127.7 15.4 121.2C15.4 115 19.6 111.7 27.5 111.7H48.3L56.5 100.9H27.5C12.9 100.9 2.6 109.3 2.6 121.2C2.6 133.3 13.2 142.3 27.5 142.3ZM115.9 100.2C95.4 100.2 85.7 107.1 85.7 121.6C85.7 136.1 95.5 143 115.9 143C136.5 143 146.3 136.1 146.3 121.6C146.3 107.1 136.5 100.2 115.9 100.2ZM115.9 111C129.9 111 133.5 113.2 133.5 121.6C133.5 130 129.8 132.2 115.9 132.2C102.2 132.2 98.5 130 98.5 121.6C98.5 113.2 102.1 111 115.9 111ZM178.5 142.3H190.9V118.2L215.6 140.8C217.3 142.4 218.8 143.1 220.7 143.1C225 143.1 227.7 140 227.7 135.3V100.9H215.4V125L190.6 102.4C188.9 100.8 187.4 100.2 185.5 100.2C181.2 100.2 178.5 103.2 178.5 108ZM261.1 142.3H273.4V118.2L298.1 140.8C299.8 142.4 301.3 143.1 303.2 143.1C307.5 143.1 310.2 140 310.2 135.3V100.9H297.9V125L273.1 102.4C271.5 100.8 270 100.2 268 100.2C263.7 100.2 261.1 103.2 261.1 108ZM356.6 111.7H383.4L391.7 100.9H343.8V142.3H383.6L391.8 131.5H356.6V126.2H381.9L389.3 117H356.6ZM466.6 142.3 474.8 131.5H445.8C438.2 131.5 433.6 127.7 433.6 121.2C433.6 115 437.9 111.7 445.8 111.7H466.6L474.8 100.9H445.8C431.2 100.9 420.9 109.3 420.9 121.2C420.9 133.3 431.5 142.3 445.8 142.3ZM535 142.3V111.7H548L556.5 100.9H510.2L501.7 111.7H522.2V142.3Z"/>
+    </svg>
+  </div>
+
+  <h1 id="title">Get Enclavis Connect</h1>
+  <p class="lead">Connect links the AI agents and tools on your computer to Enclavis.</p>
+
+  <section class="panel" id="mac" hidden>
+    <p class="note" data-phone hidden>Open this page on your Mac to install Connect.</p>
+    <div data-before>
+      <a class="btn lead" id="mac-download" href="#">Download for Mac</a>
+      <p class="meta"><span data-version></span>. macOS 14 or later. <span id="mac-chip">Apple silicon</span>. <a id="mac-other" href="#">Get the <span id="mac-other-chip">Intel</span> version</a></p>
+    </div>
+    <div data-after hidden>
+      <h2>Now open it in 3 steps</h2>
+      <ol class="steps">
+        <li><span>Open the download. Drag <b>Enclavis Connect</b> to <b>Applications</b>.</span></li>
+        <li><span>Open Enclavis Connect from Applications. Your Mac says it could not verify it. Click <b>Done</b>.</span></li>
+        <li><span>Click <b>Open Privacy &amp; Security</b> below. Scroll down to <b>Security</b> and click <b>Open Anyway</b>. Click <b>Open Anyway</b> again and enter your Mac password.</span></li>
+      </ol>
+      <a class="btn lead" id="open-settings" href="x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension">Open Privacy &amp; Security</a>
+      <p class="meta">Your browser asks first. Choose to open System Settings. You do these steps only once. <b>Open Anyway</b> shows for about an hour after step 2. If it is gone, do step 2 again.</p>
+      <p class="meta">Download did not start? <a id="mac-again" href="#">Download again</a></p>
+    </div>
+    <div class="other">
+      <p>Or skip the steps: paste this line in Terminal. It installs Connect and opens it, with no Privacy &amp; Security step.</p>
+      <div class="command"><code data-command></code><button class="btn small" type="button" data-copy>Copy</button></div>
+    </div>
+  </section>
+
+  <section class="panel" id="linux" hidden>
+    <p class="note">Paste this line in a terminal. It puts Connect in your Applications folder, adds it to your app menu and opens it.</p>
+    <div class="command"><code data-command></code><button class="btn lead small" type="button" data-copy>Copy</button></div>
+    <p class="meta"><span data-version></span>. x64 and arm64.</p>
+    <div class="other">
+      <p>Or download a file yourself.</p>
+      <div class="row">
+        <a data-file="linux-x64.AppImage" href="#">AppImage, x64</a>
+        <a data-file="linux-arm64.AppImage" href="#">AppImage, arm64</a>
+        <a data-file="linux-x64.deb" href="#">Debian package, x64</a>
+        <a data-file="linux-arm64.deb" href="#">Debian package, arm64</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="windows" hidden>
+    <a class="btn lead" id="windows-download" href="#">Download for Windows</a>
+    <p class="meta"><span data-version></span>. Windows x64. On Windows, Connect runs as a command line and a background service. The Connect window runs on Mac and Linux. <a data-doc="platforms/windows.md" href="#">Windows guide</a></p>
+  </section>
+
+  <nav class="platforms" aria-label="Other computers">
+    Get it for
+    <button type="button" data-show="mac">Mac</button>
+    <button type="button" data-show="linux">Linux</button>
+    <button type="button" data-show="windows">Windows</button>
+  </nav>
+  <p class="meta">Every file has its SHA-256 in <a id="sums" href="#">SHA256SUMS</a>.</p>
+</main>
+
+<script>
+(() => {
+  const r = CONNECT_RELEASE;
+  const file = (tail) => `${r.base}/Enclavis-Connect-${r.version}-${tail}`;
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => document.querySelectorAll(selector);
+  const ua = navigator.userAgent;
+  const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+  const detected = /Win/i.test(platform) || /Windows/.test(ua) ? "windows"
+    : /Linux|X11|CrOS/i.test(platform + ua) && !/Android/.test(ua) ? "linux" : "mac";
+
+  $$("[data-version]").forEach((el) => { el.textContent = `Version ${r.version}`; });
+  $$("[data-command]").forEach((el) => { el.textContent = `curl -fsSL ${r.installScript} | sh`; });
+  $$("[data-file]").forEach((el) => { el.href = file(el.dataset.file); });
+  $$("[data-doc]").forEach((el) => { el.href = `${r.docs}/${el.dataset.doc}`; });
+  $("#sums").href = `${r.base}/SHA256SUMS`;
+  $("#windows-download").href = `${r.base}/enclavis-connect-${r.version}-win32-x64.zip`;
+  if (/iPhone|iPad|Android/.test(ua)) $("[data-phone]").hidden = false;
+
+  const mac = $("#mac");
+  let chip = "arm64";
+  const setChip = (next) => {
+    chip = next;
+    const intel = chip === "x64";
+    $("#mac-download").href = file(`macos-${chip}.dmg`);
+    $("#mac-again").href = $("#mac-download").href;
+    $("#mac-chip").textContent = intel ? "Intel" : "Apple silicon";
+    $("#mac-other-chip").textContent = intel ? "Apple silicon" : "Intel";
+  };
+  setChip("arm64");
+  if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(["architecture"])
+      .then((v) => { if (v.architecture === "x86") setChip("x64"); }).catch(() => {});
+  }
+  $("#mac-other").addEventListener("click", (event) => {
+    event.preventDefault();
+    setChip(chip === "x64" ? "arm64" : "x64");
+    $("#mac-download").focus();
+  });
+  // The browser starts the download; the page turns to the steps that follow it.
+  $("#mac-download").addEventListener("click", () => {
+    mac.classList.add("after");
+    $("[data-before]").hidden = true;
+    $("[data-after]").hidden = false;
+    $("#title").textContent = "Your download has started";
+  });
+
+  const show = (name) => {
+    ["mac", "linux", "windows"].forEach((id) => { $(`#${id}`).hidden = id !== name; });
+    $$("[data-show]").forEach((b) => {
+      b.setAttribute("aria-current", String(b.dataset.show === name));
+      b.disabled = b.dataset.show === name;
+    });
+  };
+  $$("[data-show]").forEach((b) => b.addEventListener("click", () => show(b.dataset.show)));
+  show(detected);
+
+  $$("[data-copy]").forEach((button) => button.addEventListener("click", async () => {
+    const text = button.parentElement.querySelector("code").textContent;
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const range = document.createRange();
+      range.selectNodeContents(button.parentElement.querySelector("code"));
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+      document.execCommand("copy");
+    }
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  }));
+})();
+</script>
+</body>
+</html>

@@ -4,6 +4,16 @@ Enclavis Connect runs on a Mac with macOS 14 or later, with Apple silicon or an 
 
 Enclavis signs Connect with its own certificate. Apple does not sign or notarize it. So the first time you open Connect, your Mac stops it and you must allow it once in System Settings. After that it opens normally.
 
+## The easiest way
+
+Paste this line in Terminal. It downloads the DMG for your chip, checks it against `SHA256SUMS`, installs Connect and opens it. Your Mac does not stop it, so you skip step 4. It also works on Linux.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/scripts/install.sh | sh
+```
+
+The download page is `docs/site/download/`. To install by hand, follow the steps below.
+
 ## 1. Download
 
 Find out which chip your Mac has: open the Apple menu and choose **About This Mac**. If it says **Chip** and names an Apple chip, such as Apple M2, download `Enclavis-Connect-<version>-macos-arm64.dmg`. If it says **Processor** and names an Intel chip, download `Enclavis-Connect-<version>-macos-x64.dmg`.

@@ -23,6 +23,6 @@
     "icon": ["icons/icon.icns", "icons/icon.png"],
     "externalBin": ["binaries/connectd"],
     "resources": { "THIRD_PARTY_NOTICES": "THIRD_PARTY_NOTICES", "LICENSE": "LICENSE", "NODE_RUNTIME_LICENSE": "NODE_RUNTIME_LICENSE", "resources/licenses": "resources/licenses", "resources/conductor-runtime.cjs": "resources/conductor-runtime.cjs", "resources/conductor-runtime-manifest.json": "resources/conductor-runtime-manifest.json", "resources/connectd-runner": "resources/connectd-runner", "resources/bin/connect": "bin/connect", "resources/bin/enclavis-connect": "bin/enclavis-connect" },
-    "macOS": { "minimumSystemVersion": "14.0", "entitlements": "entitlements.plist", "signingIdentity": "-" }
+    "macOS": { "minimumSystemVersion": "14.0", "entitlements": "entitlements.plist", "signingIdentity": "-", "dmg": { "background": "dmg/background.png", "windowSize": { "width": 660, "height": 448 }, "appPosition": { "x": 180, "y": 160 }, "applicationFolderPosition": { "x": 480, "y": 160 } } }
   }
 }
