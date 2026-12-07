@@ -30,11 +30,11 @@ export function Attention({ list, onGo, onAll, still, all = false }: {
   const seen = all ? list : list.slice(0, 3);
   const rest = list.length - seen.length;
   return (
-    <div className={`list attend${still ? " still" : ""}`} role="list" aria-label="Needs attention">
+    <div className={`list attend act-col${still ? " still" : ""}`} role="list" aria-label="Needs attention">
       {seen.map((item) => (
         /* The same three parts every row in this app has: whose it is, what
            is going on, and the one thing you would do about it. */
-        <div key={item.id} role="listitem" className={`at at-${item.level.toLowerCase()}`}>
+        <div key={item.id} role="listitem" className={`at act-col at-${item.level.toLowerCase()}`}>
           <div className="row">
             <span className="ava">{markIn(item)}</span>
             <span className="what"><b>{item.title}</b><span>{item.body}</span></span>
@@ -47,12 +47,12 @@ export function Attention({ list, onGo, onAll, still, all = false }: {
                 onClick={() => setShown(shown === item.id ? null : item.id)}
               >{ICONS["down"]}</button>
             ) : null}
-            <button type="button" className="btn sm" aria-label={`${item.act}: ${item.title}`} onClick={() => onGo(item)}>{item.act}</button>
+            <span className="act-row"><button type="button" className="btn sm" aria-label={`${item.act}: ${item.title}`} onClick={() => onGo(item)}>{item.act}</button></span>
           </div>
           {shown === item.id && item.detail ? <p className="at-tech">{item.detail}</p> : null}
         </div>
       ))}
-      {rest > 0 && onAll ? <div className="at-rest"><button type="button" className="btn sm" onClick={onAll}>Show all</button></div> : null}
+      {rest > 0 && onAll ? <div className="at-rest"><span className="act-row"><button type="button" className="btn sm" onClick={onAll}>Show all</button></span></div> : null}
     </div>
   );
 }

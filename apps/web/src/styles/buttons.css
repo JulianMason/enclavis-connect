@@ -111,3 +111,72 @@
 .sheet .rows > li.go + li { border-top: 1px solid var(--line); }
 .sheet .rows > li.go > .go-btn { padding: var(--space-12) var(--pad-card); background: var(--glass); transition: background 0.14s var(--ease); }
 .sheet .rows > li.go > .go-btn:hover { background: var(--glass-on); }
+
+/* Button widths. Buttons side by side in one action row paint one width, set by
+   the widest label: an equal column grid only as wide as its content. More than
+   three wrap into lines of three at that same width. */
+:is(.act-row, .note-acts, .set-up-acts, .note-fix) {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: center;
+  inline-size: fit-content; max-inline-size: 100%;
+}
+.act-row { column-gap: var(--gap-inline); row-gap: var(--gap-inline); }
+:is(.act-row, .note-acts, .set-up-acts, .note-fix):has(> :nth-child(4)) { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
+:is(.act-row, .note-acts, .set-up-acts, .note-fix) > * { justify-self: stretch; inline-size: auto; }
+/* Outweighs the fit-content width the older button classes carry; the doubled
+   class lifts the whole list above :is(.app-shell, .sheet) button.a-more. */
+:is(.app-shell, .sheet) :is(.act-row.act-row, .note-acts, .set-up-acts, .note-fix) > button { inline-size: auto; }
+
+/* A column of rows whose actions share one width down a page or sheet. Every
+   nested .act-col takes the same tracks through subgrid. A row is any child
+   that holds an .act-row: [mark] lead [control] .act-row, and anything after
+   the .act-row starts a line of its own. The gap rides on the items before the
+   actions, because a shared track can be empty in one row and a grid gap
+   would still show there. */
+.act-col {
+  --act-gap: var(--gap-stack);
+  display: grid; grid-template-columns: [mark] auto [lead] minmax(0, 1fr) [ctl] auto [act] max-content;
+  column-gap: 0; align-content: start;
+}
+.act-col > * { grid-column: 1 / -1; }
+.act-col .act-col { grid-template-columns: subgrid; }
+/* Grid items do not collapse margins. Two shelves each carry the gap between
+   them, so the second drops its share and the gap stays one gap. */
+.act-col.act-col > .shelf + .shelf { margin-top: 0; }
+.act-col.act-col > :has(> .act-row) { display: grid; grid-template-columns: subgrid; column-gap: 0; align-items: center; }
+:where(.act-col > *) > :has(~ .act-row) { grid-column: 1 / act; margin-inline-end: var(--act-gap); }
+:where(.act-col > *) > :first-child:not(:has(+ .act-row)):has(~ .act-row) { grid-column: mark; }
+:where(.act-col > *) > :first-child + :has(~ .act-row) { grid-column: lead / act; }
+:where(.act-col > *) > :first-child + :not(:has(+ .act-row)):has(~ .act-row) { grid-column: lead; }
+:where(.act-col > *) > :first-child + * ~ :has(~ .act-row) { grid-column: ctl; }
+:where(.act-col > *) > .act-row ~ * { grid-column: 1 / -1; }
+/* Every action cell in a column has as many equal slots as the fullest row,
+   filled from the end, so a lone button lines up under the last of a pair. */
+.act-col:has(:is(.act-col > *) > .act-row > :nth-child(2)) { --act-slots: 2; }
+.act-col:has(:is(.act-col > *) > .act-row > :nth-child(3)) { --act-slots: 3; }
+.act-col > * > .act-row {
+  grid-column: act; grid-auto-flow: row; grid-template-columns: repeat(var(--act-slots, 1), 1fr);
+  column-gap: var(--act-gap); inline-size: auto;
+}
+/* A row whose form line ends in buttons: the line under the title is a subgrid row too, its
+   fields fill lead and ctl and its .act-row takes the act track. With two fields the first
+   takes a line of its own, so the act track never squeezes them. */
+.act-col.act-col > :has(> .changed > .act-row:last-child) { display: grid; grid-template-columns: subgrid; column-gap: 0; align-items: center; }
+.act-col.act-col > :has(> .changed > .act-row:last-child) > :first-child:not(.changed) { grid-column: mark; margin-inline-end: var(--act-gap); }
+.act-col.act-col > :has(> .changed > .act-row:last-child) > :first-child + :not(.changed) { grid-column: lead / -1; }
+.act-col.act-col > * > .changed:has(> .act-row:last-child) { grid-column: lead / -1; display: grid; grid-template-columns: subgrid; column-gap: 0; row-gap: var(--space-8); margin-inline-start: 0; }
+.act-col.act-col > * > .changed:has(> .act-row:last-child) > :not(.act-row) { margin-inline-end: var(--act-gap); grid-column: lead / act; justify-self: stretch; inline-size: auto; min-inline-size: 0; }
+.act-col.act-col > * > .changed:has(> :nth-child(2) + .act-row:last-child) > :first-child { grid-column: lead / -1; margin-inline-end: 0; }
+.act-col.act-col > * > .changed > .act-row:last-child { grid-column: act; justify-self: end; }
+.act-col.act-col > * > .changed > .act-row:last-child:not(:has(> :nth-child(3))) { justify-self: stretch; grid-auto-flow: row; grid-template-columns: repeat(var(--act-slots, 1), 1fr); column-gap: var(--act-gap); inline-size: auto; }
+:is(.act-col > * > .act-row, .act-col > * > .changed > .act-row:last-child:not(:has(> :nth-child(3)))) > :nth-last-child(1) { grid-column: -2; }
+:is(.act-col > * > .act-row, .act-col > * > .changed > .act-row:last-child:not(:has(> :nth-child(3)))) > :nth-last-child(2) { grid-column: -3; }
+:is(.act-col > * > .act-row, .act-col > * > .changed > .act-row:last-child:not(:has(> :nth-child(3)))) > :nth-last-child(3) { grid-column: -4; }
+/* A page list of rows that open something joins an .act-col too: the row face
+   spans every track, the state sits in the ctl track and the deed in the act
+   track over it, so deeds line up across every list in the column. */
+.page-body .rows.act-col.act-col { display: grid; grid-template-columns: subgrid; column-gap: 0; }
+.page-body .rows.act-col > li.go:has(> button.row-face) { grid-template-columns: subgrid; }
+.page-body .rows.act-col > li.go:not(:has(> .row-end > .state)) > button.row-face > :last-child:not(:only-child) { grid-column: lead / act; }
+.page-body .rows.act-col > li.go > .row-end { grid-column: ctl / -1; display: grid; grid-template-columns: subgrid; align-items: center; block-size: auto; }
+.page-body .rows.act-col > li.go > .row-end > .state { grid-column: ctl; }
+.page-body .rows.act-col > li.go > .row-end > .get { grid-column: act; justify-self: stretch; justify-content: center; inline-size: auto; }

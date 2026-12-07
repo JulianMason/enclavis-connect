@@ -241,7 +241,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
             </div>
           ) : tab === "Data" ? <DataTab name={version.name} control={control} />
             : <ScreenTab key={version.name} name={version.name} control={control} />}
-        {tab === "Overview" && main ? <div className="note-acts acct-foot">{main}</div> : null}
+        {tab === "Overview" && main ? <div className="acct-foot"><div className="note-acts">{main}</div></div> : null}
       </div>
     </Sheet>
   );

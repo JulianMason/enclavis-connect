@@ -93,7 +93,7 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
             </div>
           </section>
         </div>
-        <div className="note-acts acct-foot"><button type="button" className="btn" onClick={onClose}>Done</button></div>
+        <div className="acct-foot"><div className="note-acts"><button type="button" className="btn" onClick={onClose}>Done</button></div></div>
       </div>
     </Sheet>,
     document.body,

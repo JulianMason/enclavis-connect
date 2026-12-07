@@ -143,22 +143,22 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport, onAttachAll
         />
         {onImport ? <button type="button" className="add" onClick={onImport}>Import from harnesses</button> : null}
       </div>
-      <div className="shelves agents">
+      <div className="shelves agents act-col">
         {([["Attached", driven], [`On ${THIS_MAC}`, idle]] as const).map(([title, list]) => list.length ? (
-          <section key={title} className="shelf">
+          <section key={title} className="shelf act-col">
             <div className="shelf-top">
               <h4>{title}<span className="count num">{list.length}</span></h4>
               {list === idle && onAttachAll && ready.length > 1 ? <button type="button" className="btn sm" onClick={() => onAttachAll(ready)}>Attach all</button> : null}
             </div>
-            <ul className="rows wide open">{list.map(held)}</ul>
+            <ul className="rows wide open act-col">{list.map(held)}</ul>
           </section>
         ) : null)}
         {more.length ? (
-          <section className="shelf">
+          <section className="shelf act-col">
             <div className="shelf-top">
               <h4>More harnesses<span className="count num">{more.length}</span></h4>
             </div>
-            <ul className="rows wide open">{more.map(spare)}</ul>
+            <ul className="rows wide open act-col">{more.map(spare)}</ul>
           </section>
         ) : null}
         {!mine.length && !more.length ? <p className="a-none">Nothing by that name.</p> : null}

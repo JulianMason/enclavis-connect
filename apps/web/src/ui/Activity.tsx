@@ -215,12 +215,12 @@ function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => voi
           {why ? <WarnNote role="status">{why}</WarnNote> : (entry.trust ?? entry.webhook)?.said ? <p className="line">{(entry.trust ?? entry.webhook)!.said}</p> : null}
           <dl className="fields">{facts.filter(([, value]) => value).map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
         </div>
-        <div className="note-acts acct-foot">
+        <div className="acct-foot"><div className="note-acts">
           {entry.invocationId.startsWith("revoke-") || entry.webhook ? null : <CopyName name={entry.invocationId} label="Copy reference" className="btn" />}
           <button type="button" className="btn" onClick={onClose}>Close</button>
           {onGo && attach ? <button type="button" className="btn main" onClick={() => { onClose(); onGo("agents", entry.agent.label); seek("attach", true); }}>Attach {entry.agent.label} again</button>
             : to && onGo ? <button type="button" className="btn main" onClick={() => { onClose(); onGo(to[0], to[1]); }}>Open {to[2]}</button> : null}
-        </div>
+        </div></div>
       </div>
     </Sheet>,
     document.body,

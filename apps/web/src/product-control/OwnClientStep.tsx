@@ -53,8 +53,10 @@ export const OwnClientStep = ({ own, onOwn, open, source }: { own: OwnClient; on
   const { guide, host, callback, createAddress } = own.setup;
   return <>
     <p className="ask">{guide === "slack" ? "Slack sets up the app for you. It already has the right access and this callback." : guide === "google" ? "Google needs an OAuth client from your own Google Cloud project." : `${host} needs an app you register there.`}</p>
-    <ol className="lines steps">{stepsFor(guide, createAddress, source).map(([say, button, address]) => <li key={say}><span>{say}</span>{button && address && open ? <button className="pill" type="button" onClick={() => open(address)}>{button}</button> : null}</li>)}</ol>
-    <Box id="cer-callback" label="Callback"><span className="copy-line"><input id="cer-callback" readOnly value={callback} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(callback)}>Copy</button></span></Box>
+    <div className="act-col">
+      <ol className="lines steps act-col">{stepsFor(guide, createAddress, source).map(([say, button, address]) => <li key={say}><span>{say}</span>{button && address && open ? <span className="act-row"><button className="pill" type="button" onClick={() => open(address)}>{button}</button></span> : null}</li>)}</ol>
+      <div className="field act-col"><label htmlFor="cer-callback">Callback</label><span className="copy-line"><input id="cer-callback" readOnly value={callback} onFocus={(event) => event.target.select()} /><span className="act-row"><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(callback)}>Copy</button></span></span></div>
+    </div>
     {fields}
   </>;
 };

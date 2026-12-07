@@ -198,9 +198,11 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
           </p>
         ) : null}
         <p className="a-note after">Built tools reach only the addresses they name and never see a key.</p>
-        {read && read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
-        {control && read ? <button type="button" className="a-more" onClick={() => setBringing(true)}>Bring in a tool</button> : null}
-        {control && read ? <button type="button" className="a-more" onClick={() => setSharing(true)}>Community tools</button> : null}
+        {read ? <div className="act-row">
+          {read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
+          {control ? <button type="button" className="a-more" onClick={() => setBringing(true)}>Bring in a tool</button> : null}
+          {control ? <button type="button" className="a-more" onClick={() => setSharing(true)}>Community tools</button> : null}
+        </div> : null}
       </div>
       {/* The dialog sits over the whole window, as the Approval dialog does. Inside the panel its scrim and blur stop at the panel edge. */}
       {control && read && opened.length > 0 ? createPortal(<ToolSheet key={open} versions={opened} read={read} control={control} {...(calls ? { calls } : {})} onDone={() => setTick((value) => value + 1)} onRenamed={(name) => { setOpen(name); setTick((value) => value + 1); }} onClose={() => setOpen(null)} />, document.body) : null}
