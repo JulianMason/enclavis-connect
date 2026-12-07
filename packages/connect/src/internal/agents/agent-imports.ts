@@ -12,6 +12,7 @@ import type { Packages } from "../../packages/index.js";
 import { fetchesUnpinned, fileSha256, parseStdioSource, scriptPin, stdioSource, UNPINNED_NOTE } from "../upstream/stdio-source.js";
 import type { AgentAdapter, AgentInstallationV1 } from "./agent-adapter.js";
 import { onPath } from "./adapters/agent-binary.js";
+import { findModels, keyOf, type FoundModel } from "./found-models.js";
 import { readOwnedFile } from "./adapters/owned-file.js";
 import { tomlTables } from "./adapters/toml-fragment.js";
 
@@ -34,6 +35,7 @@ interface Found {
   readonly env: Readonly<Record<string, string>>;
   readonly bearer?: string;
   readonly root?: string;
+  readonly model?: FoundModel;
 }
 
 const ownNames = new Set(["enclavis-connect", "Enclavis Connect"]);
@@ -159,8 +161,13 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         }
       }
     }
+    for (const model of await findModels()) {
+      const itemId = idOf(["model", model.provider]);
+      found.set(itemId, { env: {}, model, item: { itemId, kind: "model", label: model.label, agents: new Set(), settingNames: new Set(model.keyName === undefined ? [] : [model.keyName]), ...(model.models.length ? { models: model.models } : {}), ...(model.keyName === undefined ? {} : { askFirst: true as const }) } });
+    }
     const snapshot = await connections.snapshot({ authorityId: "local" });
     const imported = new Set<string>();
+    for (const model of snapshot.models) imported.add(idOf(["model", model.provider]));
     for (const source of snapshot.toolSources) {
       const address = source.detail?.source;
       if (address === undefined || source.protocol !== "mcp") continue;
@@ -189,6 +196,16 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         const { item } = candidate;
         // An import applies each plan the moment it prepares it, so no sheet stays open to be replaced: these plans take no session.
         try {
+          if (candidate.model !== undefined) {
+            const { model } = candidate;
+            const key = keyOf(model);
+            if (model.keyName !== undefined && key === undefined) { result.failed.push({ label: item.label, reason: `${model.keyName} is no longer set where Connect runs. Add the key by hand instead.` }); continue; }
+            const plan = await connections.prepare({ kind: "add_model", authorityId: "local", provider: model.provider, endpoint: model.endpoint, label: model.label, ...(model.wireProfile === undefined ? {} : { wireProfile: model.wireProfile }), credential: key === undefined ? { kind: "none" } : { kind: "api_key", value: key } }, undefined);
+            if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
+            const applied = await connections.apply(plan.planId, confirm(plan));
+            if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: "reason" in applied ? String(applied.reason) : applied.status });
+            continue;
+          }
           if (item.kind === "server") {
             const script = item.transport === "stdio" ? await scriptPin(item.args ?? []) : undefined;
             const source = item.transport === "stdio" ? stdioSource({ command: item.command!, args: item.args ?? [], sha256: await fileSha256(item.command!), ...(script === undefined ? {} : { script }) }) : item.url!;

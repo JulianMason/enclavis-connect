@@ -19,6 +19,7 @@ import { runProjectsCommand } from "./projects-command.js";
 import { runGovernanceCommand } from "./governance-command.js";
 import { runReportCommand } from "./report-command.js";
 import { runLanCommand } from "./lan-command.js";
+import { runSetupCommand } from "./setup-command.js";
 import { runControlCommand, runSignInCommand, runSystemdService, said } from "./headless-command.js";
 import { runWindowsService } from "./windows-service.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
@@ -34,9 +35,11 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "room-wake", "log", "model-log", "skills", "tools", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "team", "rotate-key", "projects", "rules", "feedback", "report", "control", "sign-in", "lan"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|rules [...]|feedback [list|remove <note>|remove all]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "setup", "room-wake", "log", "model-log", "skills", "tools", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "team", "rotate-key", "projects", "rules", "feedback", "report", "control", "sign-in", "lan"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|rules [...]|feedback [list|remove <note>|remove all]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token|run <harness> [arguments]|import [--all|<item>...]|setup [--dry-run] [--json] [--use-env-keys] [--confirm]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
     process.exitCode = 2;
+  } else if (command === "setup") {
+    process.exitCode = await runSetupCommand(args.slice(1));
   } else if (command === "control") {
     process.exitCode = await runControlCommand(args.slice(1));
   } else if (command === "lan") {
