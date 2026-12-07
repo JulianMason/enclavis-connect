@@ -50,6 +50,7 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
     const credential: ConnectionCredentialInputV1 = { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, subscriptionProfile: value.subscriptionProfile === undefined ? "generic_oauth" : value.subscriptionProfile };
     return { ...credential, ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }), ...(value.revocationEndpoint === undefined ? {} : { revocationEndpoint: value.revocationEndpoint }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }), ...(Object.keys(parameters).length === 0 ? {} : { authorizationParameters: parameters }), ...(value.grant === "device_code" ? { grant: "device_code" as const } : {}) };
   }
+  if (value.kind === "harness_sign_in" && text(value.source) && value.source.length <= 64) return { kind: "harness_sign_in", source: value.source };
   if (value.kind === "client_credentials" && text(value.clientSecret)) {
     const client = clientCredentialsOf(value);
     return client === undefined ? undefined : { ...client, clientSecret: value.clientSecret };
@@ -108,7 +109,8 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
     }
     case "add_model": {
       const credential = parseConnectionCredential(value.credential);
-      if (!text(value.provider) || !text(value.endpoint) || credential === undefined) return undefined;
+      // A harness's sign in is on this Mac, so only this Mac's Connect can use it.
+      if (!text(value.provider) || !text(value.endpoint) || credential === undefined || credential.kind === "harness_sign_in" && value.authorityId === "enclavis") return undefined;
       if (value.label !== undefined && !text(value.label)) return undefined;
       if (value.modelKey !== undefined && !text(value.modelKey)) return undefined;
       const wireProfile = value.wireProfile === undefined ? undefined : text(value.wireProfile) ? parseModelWireProfile(value.wireProfile) : undefined;
@@ -120,7 +122,7 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
     }
     case "add_tool_source": {
       const credential = parseConnectionCredential(value.credential);
-      if (!text(value.source) || credential === undefined || !toolProtocols.includes(value.protocol as ToolProtocolV1)) return undefined;
+      if (!text(value.source) || credential === undefined || credential.kind === "harness_sign_in" || !toolProtocols.includes(value.protocol as ToolProtocolV1)) return undefined;
       // This endpoint has a dedicated, user-token-only admission path. Generic
       // MCP setup cannot accidentally store an organization credential there.
       if (value.source.trim().replace(/\/+$/, "") === AGENTCARD_MCP_ENDPOINT) return undefined;

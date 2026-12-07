@@ -386,7 +386,7 @@ export const createLocalConnections = ({
     const generation = 1;
     const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, change.oauth === undefined ? "api_key" : "oauth_grant", generation) : undefined;
     const stamp = at.toISOString();
-    const subscriptionProfile = change.oauth?.kind !== "oauth" ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
+    const subscriptionProfile = change.oauth === undefined || change.oauth.kind === "client_credentials" ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
     const accountLabel = change.oauth === undefined ? undefined : oauthAccountLabel(change.oauth.deliveryAudience, change.oauth.kind === "client_credentials");
     if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed"); if (change.oauth !== undefined && holdsSubscription(database, currentState(), subscriptionProfile)) return rejectedResult(planId, "generation_conflict");
     const revision = nextAuthorityRevision(database);

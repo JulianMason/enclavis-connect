@@ -17,7 +17,7 @@ import { dropLinkFlow } from "../flows/link-group";
 import { enableNamedFlow } from "../flows/enable-skill";
 import { disableSkillFlow, skillDeed, uninstallSkillFlow } from "../flows/skill-manage";
 import type { Flow } from "../flows/types";
-import type { AccessControl, AgentMood, Key, Rule, SectionKey, SkillMood, Spot, Thing, Turn, World } from "../data/types";
+import type { AccessControl, AgentMood, Borrowed, Key, Rule, SectionKey, SkillMood, Spot, Thing, Turn, World } from "../data/types";
 import { hurtOf, techOf } from "../data/faults";
 import { toneOf, titleOf, whyOf, wordOf } from "../data/links";
 import type { Scope } from "../data/links";
@@ -179,6 +179,13 @@ const Rotation = ({ thing, onTurn }: { thing: Thing; onTurn: (turn: Turn) => voi
   );
 };
 
+/* A model on a sign in borrowed from a harness: one line on what that means, or on why it stopped. */
+const borrowedNote = ({ harness, problem }: Borrowed): string =>
+  problem === "expired" ? `The sign in from ${harness} ran out. Sign in properly to keep using it.`
+  : problem === "signed_out" ? `${harness} is no longer signed in. Sign in properly to keep using it.`
+  : problem === "keychain_denied" ? `macOS did not let Connect read the sign in from ${harness}. Sign in properly instead.`
+  : `This uses the sign in from ${harness}, so it stops when ${harness} signs out.`;
+
 /* One thing, opened: what it is, every field it carries, its history over a
    window you pick, and the way to be rid of it. Three of the fields are doors
    rather than lines, and they open where they are counted. */
@@ -312,7 +319,7 @@ export function ThingPanel({
       if (thing.packageControl && onPackageAction && makeWhole) onPackageAction(thing, makeWhole);
       else start(deed.run());
     }}>{page ? null : ICONS["agents"]}<span>{deed.word}</span></button> : null}
-    {(section.key === "connections" || section.key === "models") && thing.control?.signsInAgain && onConnectionIntent ? <button className={look("main")} type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>Sign in again</span></button> : null}
+    {(section.key === "connections" || section.key === "models") && thing.control?.signsInAgain && onConnectionIntent ? <button className={look(thing.control.borrowed && !thing.control.borrowed.problem ? "quiet" : "main")} type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>{thing.control.borrowed ? "Sign in properly" : "Sign in again"}</span></button> : null}
     {(section.key === "connections" || section.key === "models") && thing.control?.edits && onConnectionIntent ? <button className={look("quiet")} type="button" onClick={() => onConnectionIntent("edit", thing)}>{thing.control.edits.environment ? "Change environment" : thing.control.edits.clientCredentials ? "Change client ID or address" : "Change key or address"}</button> : null}
     {page && held && section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <button className="btn" type="button" onClick={() => setRenaming(true)}>Rename</button> : null}
     {harness ? <>
@@ -375,6 +382,7 @@ export function ThingPanel({
       {section.key === "connections" && (thing.fix ?? whyOf(thing)) ? (
         <p className="thing-why">{thing.fix ?? whyOf(thing)}</p>
       ) : null}
+      {section.key === "models" && thing.control?.borrowed ? <p className="thing-why">{borrowedNote(thing.control.borrowed)}</p> : null}
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>
       ) : null}

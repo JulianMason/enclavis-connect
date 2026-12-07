@@ -46,7 +46,7 @@ function SignInRow({ row, onRemove, onSignInAgain }: { row: Row; onRemove?: (nam
             {busy ? "Checking…" : "Check"}
           </button>
         ) : null}
-        {onSignInAgain ? <button type="button" className="field-act" aria-label={`Sign in again for ${named}`} onClick={onSignInAgain}>Sign in again</button> : null}
+        {onSignInAgain ? <button type="button" className="field-act" aria-label={`${row.control.borrowed ? "Sign in properly" : "Sign in again"} for ${named}`} onClick={onSignInAgain}>{row.control.borrowed ? "Sign in properly" : "Sign in again"}</button> : null}
         {onRemove ? <button type="button" className="field-act" aria-label={`Remove ${named}`} onClick={() => onRemove(named)}>Remove</button> : null}
       </div>
       {said ? <span className={`check-said${said.bad ? " bad" : ""}`} role="status">{said.text}</span> : null}

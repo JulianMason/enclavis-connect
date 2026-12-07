@@ -38,6 +38,7 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { boundServiceLogs, connectAgentAddressFile, connectOAuthCallbackAddressFile, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { holdCredentials } from "../credentials/held-credentials.js";
+import { borrowHarnessSignIns, withHarnessSignIns } from "../credentials/harness-sign-ins.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 import { createFileCredentialStore } from "../credentials/file-credential-store.js";
 import { inspectCredentialStore, watchCredentialStore } from "../credentials/store-status.js";
@@ -193,7 +194,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lifetime.own("owner database", () => database.close());
     opened = true;
     await compactOwnerDatabase(database);
-    const credentials = holdCredentials(watchCredentialStore(connectEnvironment.noMacDesktop() ? createFileCredentialStore(dataDirectory()) : createOsCredentialStore()));
+    const credentials = borrowHarnessSignIns(holdCredentials(watchCredentialStore(connectEnvironment.noMacDesktop() ? createFileCredentialStore(dataDirectory()) : createOsCredentialStore())));
     const reports = createReports({ database, credentials, clock });
     lifetime.own("reports", () => reports.close());
     const onePassword = createOnePasswordCredentialProvider(credentials);
@@ -222,7 +223,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       const deployment = normalizeEnclavisDeployment(process.env.ENCLAVIS_CONNECT_DEPLOYMENT?.trim() || DEFAULT_ENCLAVIS_DEPLOYMENT);
       hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
     } catch {}
-    const localConnections = createLocalConnections({
+    const localConnections = withHarnessSignIns(createLocalConnections({
       database: database.database,
       credentials,
       executableIntegrations,
@@ -240,7 +241,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       artifacts,
       verifyDatabaseIdentity: () => database.verifyIdentity(),
       sourceRefresh: { clock, everyMs: 5 * 60 * 1000 },
-    });
+    }), credentials);
     let authorityCatalogue: Catalogue | undefined;
     const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue,
       connectTool: async (attachmentId, input, budgetMs, projectId) => await answerInsideExecute(inProject(authorityCatalogue ?? localCatalogue, projectId), artifacts, attachmentId, input, budgetMs, async (outcome, decision) => {

@@ -114,7 +114,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
 };
 const modelState = (model: ControlStatusV1["product"]["connections"]["models"][number]): string => {
   const health = model.detail?.health;
-  if (health === "verification_required" || model.detail?.lastCheckFailed) return "Needs attention";
+  if (health === "verification_required" || model.detail?.lastCheckFailed || model.detail?.borrowedFrom?.problem !== undefined) return "Needs attention";
   if (model.detail?.eligibility.status !== undefined && model.detail.eligibility.status !== "eligible") return "Needs attention";
   if (health === "disabled" || !model.enabled) return "Disabled";
   if (health === "staging") return "Connecting";
@@ -129,6 +129,7 @@ const PLANS: Record<string, { word: string; logo: string }> = {
 };
 const signInWord = (model: ModelConnection): string => {
   const profile = model.detail?.subscriptionProfile;
+  if (model.detail?.borrowedFrom !== undefined) return `From ${model.detail.borrowedFrom.harness}`;
   if (profile !== undefined) return PLANS[profile]?.word ?? "Plan";
   return model.detail?.credentialMethod === "none" ? "No sign in needed" : credentialText(model.detail?.credentialMethod);
 };
@@ -608,7 +609,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     const ways = [...new Set(connections.map(signInWord))];
     const modelKeys = new Set(connections.flatMap((item) => item.detail?.models.map((model) => model.operationKey) ?? []));
     const modelCount = modelKeys.size || Math.max(0, ...connections.map((item) => item.detail?.modelCount ?? 0));
-    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...editsOf(item.authorityId, item.detail?.endpoint, item.detail?.credentialMethod, item.detail?.subscriptionProfile !== undefined), ...(item.authorityId !== "enclavis" && (item.detail?.subscriptionProfile === "codex_subscription" || item.detail?.subscriptionProfile === "claude_subscription") ? { signsInAgain: true } : {}), ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}), ...(item.detail?.lastCheckFailed ? { lastCheckFailed: item.detail.lastCheckFailed } : {}) });
+    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...editsOf(item.authorityId, item.detail?.endpoint, item.detail?.credentialMethod, item.detail?.subscriptionProfile !== undefined), ...(item.authorityId !== "enclavis" && (item.detail?.subscriptionProfile === "codex_subscription" || item.detail?.subscriptionProfile === "claude_subscription") || item.detail?.borrowedFrom !== undefined ? { signsInAgain: true } : {}), ...(item.detail?.borrowedFrom === undefined ? {} : { borrowed: item.detail.borrowedFrom }), ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}), ...(item.detail?.lastCheckFailed ? { lastCheckFailed: item.detail.lastCheckFailed } : {}) });
     return {
       name: providerName(first),
       ...(connections.length === 1 && first.label !== providerName(first) ? { typed: first.label } : {}),

@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import type { ControlStatusV1, ToolScopeV1 } from "../../../../packages/connect/src/contracts/types";
 import type { CommandLineV1, HarnessTokenChangeV1, HarnessTokensV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { FeedbackNoteV1, FeedbackPreviewV1 } from "../../../../packages/connect/src/contracts/hosted-types";
+import { connectFoundSignIns, type FoundSignIn } from "./found-sign-ins";
 import type { HoldRequest } from "./hold";
 import type { ControlTransport } from "./types";
 
@@ -65,6 +66,10 @@ export interface Holds {
   feedbackPreview(text?: string): Promise<FeedbackPreviewV1>;
   /** Sends the note; answers Connect's reason when it did not. */
   sendFeedback(note: FeedbackNoteV1): Promise<string | undefined>;
+  /** Plan sign ins harnesses on this Mac hold that no model uses yet. */
+  readonly foundSignIns: readonly FoundSignIn[];
+  /** Uses one as a model source; answers Connect's reason when it did not. */
+  borrowSignIn(found: FoundSignIn): Promise<string | undefined>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -87,6 +92,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
   const notes = status?.connectionNotes;
   const rules = status?.approvalRules;
   const origin = status?.agent.modelOrigin;
+  const found = status?.product.connections.harnessSignIns;
   /* A held send has the same toast: its Undo cancels the call before it runs. */
   useEffect(() => {
     if (heldCalls === undefined) return;
@@ -207,5 +213,10 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       try { await transport.action({ schema: "connect.control.v1", actionId: "feedback.send", operation: "commit", input: { ...note } }); return undefined; }
       catch (error) { return said(error); }
     },
-  }), [status?.paused, held, holding, scopes, notes, rules, origin, refresh, transport]);
+    foundSignIns: found ?? [],
+    borrowSignIn: async (item) => {
+      try { return (await connectFoundSignIns(transport, [item])).get(item.source); }
+      finally { await refresh(); }
+    },
+  }), [status?.paused, held, holding, scopes, notes, rules, origin, found, refresh, transport]);
 }
