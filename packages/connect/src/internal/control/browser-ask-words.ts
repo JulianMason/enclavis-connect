@@ -80,6 +80,6 @@ export const importWords = (preview: Json): Map<string, string> => new Map((Arra
   const agents = Array.isArray(item.agents) ? item.agents.flatMap((agent) => name(agent) ?? []) : [];
   const from = agents.length > 0 ? ` from ${agents.join(" and ")}` : "";
   const runs = item.transport === "stdio" ? `Add the tool source ${name(item.label) ?? "with no name"}${from}. It runs ${commandLine({ command: String(item.command), args: Array.isArray(item.args) ? item.args.map(String) : [] })} on this Mac${typeof item.note === "string" ? `. ${item.note.replace(/\s+/g, " ").trim()}` : ""}` : undefined;
-  const model = item.kind !== "model" ? undefined : `Add the model source ${name(item.label) ?? "with no name"} at ${host(item.url) ?? "an address on this Mac"}`;
+  const model = item.kind !== "model" ? undefined : item.askFirst === true && Array.isArray(item.settingNames) ? `Use the key in ${name(item.settingNames[0]) ?? "your environment"} for ${name(item.label) ?? "a model source"}` : `Add the model source ${name(item.label) ?? "with no name"} at ${host(item.url) ?? "an address on this Mac"}`;
   return typeof item.itemId === "string" ? [[item.itemId, runs ?? model ?? `Add ${item.kind === "skill" ? "the Skill " : item.kind === "plugin" ? "the plugin " : ""}${name(item.label) ?? "an item"}${at(item.url)}${from}`] as const] : [];
 }));
