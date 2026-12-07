@@ -53,6 +53,8 @@ export interface ControlTransport {
    * native destination picker; the browser uses its ordinary download path. */
   exportUsage(name: string, body: string, mediaType: "text/csv" | "application/json"): Promise<"saved">;
   openAuthorization(url: string): Promise<boolean>;
+  /** Desktop only: opens an app a fix button names, such as Ollama or Keychain Access. False when it is not on this Mac. */
+  openApp?(name: "Ollama" | "LM Studio" | "Keychain Access"): Promise<boolean>;
   /** A usage card: copied as an image, saved to Downloads, or the one post or repository page opened. */
   shareUsage(share: UsageShare): Promise<void>;
   /** Desktop only: why the service does not answer, and the ways to bring it back. */

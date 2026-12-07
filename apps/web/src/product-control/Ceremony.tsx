@@ -7,7 +7,7 @@ import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/
 import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
 import { Checkbox } from "../ui/Checkbox";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
-import { WarnNote } from "../ui/Note";
+import { CopyName, WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
 import { openScope, scopeKey, ToolScopeRows, type ScopeDraft } from "../ui/ToolScope";
@@ -40,6 +40,9 @@ import { KEYCHAIN, THIS_MAC, THIS_MAC_UP, YOUR_MAC } from "../data/platform";
 
 export type { ProductIntent, WorkspaceHarness } from "./intent";
 
+/* The model apps that run on this Mac, by the name they open by. */
+const LOCAL_APPS = ["Ollama", "LM Studio"] as const;
+
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
 export function Ceremony({ intent, transport, connections, account, heldCalls, keychain, refresh, onClose, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; /** Whether the owner has an Enclavis account to keep things on. */ account?: boolean; /** Calls waiting out their hold before sending. */ heldCalls?: readonly string[] | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onSwitch?: (intent: ProductIntent) => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
@@ -47,6 +50,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [going, setGoing] = useState(false);
   const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
+  /* A failure with a known fix keeps its reason, so its note carries the button that does the fix. */
+  const [trouble, setTrouble] = useState<{ readonly reason: string; readonly url?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   /* An allowed call that holds before sending is in its Undo toast now, so its card has nothing left to wait for. */
   useEffect(() => { if (intent.kind === "resume_approval" && heldCalls?.includes(intent.invocationId)) onClose(); }, [heldCalls, intent, onClose]);
@@ -100,7 +105,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
 
   useEffect(() => {
     setQuiet((intent.kind === "agent_action" || intent.kind === "add_tool_source") && intent.inPlace === true && !intent.unavailableReason); tried.current = false;
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false); setSpent(false); setRecovery("complete_original_generation");
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setTrouble(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false); setSpent(false); setRecovery("complete_original_generation");
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -183,11 +188,18 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     onClose();
   };
   const run = async (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): Promise<unknown> => {
-    setBusy(true); setMessage(null);
+    setBusy(true); setMessage(null); setTrouble(null);
     try { return await transport.action(envelope(actionId, operation, input)); }
     catch (error) { setMessage(operation === "commit" && input.decision === "approve" && mayHaveRun(error) ? LOST : errorText(error)); await refresh(); return undefined; }
     finally { setBusy(false); }
   };
+  /* A browser that did not open leaves the link here, to copy or to open again. */
+  const opened = async (url: string): Promise<boolean> => {
+    if (await transport.openAuthorization(url).catch(() => false)) return true;
+    setTrouble({ reason: "browser", url }); setMessage("Your browser did not open.");
+    return false;
+  };
+  const pasteKey = () => { setSecret(""); requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); };
   const settle = async (result: unknown, cancelled = false): Promise<void> => {
     if (result === undefined) return;
     if (cancelled) { await close(); return; }
@@ -212,9 +224,13 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && REPLAN.includes(String(record(result)?.reason));
     setReplan(again ? String(record(result)?.reason) : false);
     if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
-    if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);
     setContinuation(outcome.detail ?? null);
-    setMessage(outcome.message ?? "Connect is waiting for another step.");
+    const reason = record(result)?.reason;
+    const fixed = outcome.kind === "failure" ? fixSaid(reason, record(result)?.detail) : undefined;
+    setTrouble(fixed === undefined ? null : { reason: String(reason) });
+    setMessage(fixed ?? outcome.message ?? "Connect is waiting for another step.");
+    if (reason === "credential_rejected" && fixed !== undefined) pasteKey();
+    if (outcome.url !== undefined) await opened(outcome.url);
   };
   const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
   /* A tool source over http may sign in machine to machine with a client ID and secret instead of a key. */
@@ -287,8 +303,13 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (value.status === "expired") return "expired";
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
       if (!newest()) return undefined;
-      setOwn((held) => held ?? ownClientOf(value));
-      setMessage(typeof value.cause === "string" && typeof value.fix === "string" ? `${value.cause} ${value.fix}` : intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect.");
+      const guide = ownClientOf(value);
+      setOwn((held) => held ?? guide);
+      /* The guide is the fix, so it stands alone until a client is pasted. */
+      if (guide && !ownClientCredential(own)) { setMessage(null); return undefined; }
+      const fixed = fixSaid(value.reason, value.detail);
+      if (fixed !== undefined) setTrouble({ reason: String(value.reason) });
+      setMessage(fixed ?? (typeof value.cause === "string" && typeof value.fix === "string" ? `${value.cause} ${value.fix}` : intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect."));
       return undefined;
     }
     return { label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan };
@@ -347,8 +368,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
     const value = record(result);
     if (decision === "approve" && value?.status === "authorization_pending" && typeof value.authorizationUrl === "string" && (pending.actionId === "connections.add" || pending.actionId === "connections.add_tool_source" || pending.actionId === "connections.reauthorize")) {
-      await transport.openAuthorization(value.authorizationUrl);
-      setWaiting({ actionId: pending.actionId, planId: pending.planId, planDigest: pending.planDigest, label: label.trim() || (typeof record(record(pending.plan)?.command)?.label === "string" ? String(record(record(pending.plan)?.command)?.label) : pending.label), ...(intent.kind === "reauthorize" ? { connectionId: intent.connectionId } : {}) });
+      const missed = !await transport.openAuthorization(value.authorizationUrl).catch(() => false);
+      setWaiting({ ...(missed ? { missed: value.authorizationUrl } : {}), actionId: pending.actionId, planId: pending.planId, planDigest: pending.planDigest, label: label.trim() || (typeof record(record(pending.plan)?.command)?.label === "string" ? String(record(record(pending.plan)?.command)?.label) : pending.label), ...(intent.kind === "reauthorize" ? { connectionId: intent.connectionId } : {}) });
       return;
     }
     if (decision === "approve" && intent.kind === "access_change" && disposition(result).kind === "success") {
@@ -393,12 +414,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   useEffect(() => {
     if (!quiet) return;
     /* A service that needs a key, a sign in or a choice opens its sheet; one that needs none just connects. */
-    if (message !== null || waiting !== null || blocked || unlisted || lostLines.length) { toast.dismiss(inPlaceId(intent)); setQuiet(false); return; }
+    if (message !== null || own !== null || waiting !== null || blocked || unlisted || lostLines.length) { toast.dismiss(inPlaceId(intent)); setQuiet(false); return; }
     if (intent.kind === "add_tool_source") { if (!tried.current) { tried.current = true; toast(workingLabel(intent), { id: inPlaceId(intent) }); once(go); } return; }
     if (intent.kind !== "agent_action") return;
     if (done !== null) { toast(`${intent.label} is attached`, { id: inPlaceId(intent), description: [done.say, ...done.lines].join(" ") }); void close(); return; }
     if (planned !== null && !going) { toast(AGENT_WORKING[intent.command], { id: inPlaceId(intent) }); once(go); }
-  }, [quiet, planned, message, done, waiting, blocked]);
+  }, [quiet, planned, message, own, done, waiting, blocked]);
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked && !spent) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
@@ -412,9 +433,28 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
      name, so its sheet asks for the key alone and keeps the rest one press away. */
   const listed = (intent.kind === "add_model" && Boolean(intent.endpoint)) || (intent.kind === "add_tool_source" && Boolean(intent.source) && intent.protocol !== undefined);
   const unfolded = !listed || more;
+  /* A failed add says Try again, whatever its first button said. */
+  const retry = message !== null && trouble?.reason !== "browser" && (intent.kind === "add_model" || intent.kind === "add_tool_source");
   /* A key goes only to the address it was added with; each protocol refuses to send it anywhere else. */
   const keyHost = hostOfAddress((intent.kind === "add_model" ? endpoint : source).trim()) || undefined;
-  const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : intent.kind === "edit_connection" ? "New API key (optional)" : "API key (optional)"} note={keyHost ? `Saved in ${KEYCHAIN} and sent only to ${keyHost}. Harnesses never see it.` : `Saved in ${KEYCHAIN}. Harnesses never see it.`}><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
+  /* A place whose own docs name the page that hands out a key offers that page beside the key. */
+  const keyUrl = intent.kind === "add_model" || intent.kind === "add_tool_source" ? intent.keyUrl : undefined;
+  const fixButton = (word: string, act: () => unknown) => <button className="pill" type="button" onClick={() => void act()}>{word}</button>;
+  const keyInput = <input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" />;
+  const keyBox = <Box id="cer-key" label={(intent.kind === "add_model" && intent.needsKey) || keyUrl || trouble?.reason === "credential_rejected" ? "API key" : intent.kind === "edit_connection" ? "New API key (optional)" : "API key (optional)"} note={keyHost ? `Saved in ${KEYCHAIN}. Sent only to ${keyHost}.` : `Saved in ${KEYCHAIN}.`}>{keyUrl ? <span className="key-line">{keyInput}{fixButton("Get a key", () => opened(keyUrl))}</span> : keyInput}</Box>
+  const app = intent.kind === "add_model" ? LOCAL_APPS.find((name) => name === intent.provider) : undefined;
+  /* The failures Connect knows the fix for, each said in one line. */
+  const fixSaid = (reason: unknown, detail: unknown): string | undefined => {
+    if (reason === "credential_rejected" && way === "key") return `${(intent.kind === "add_model" ? provider : label).trim() || keyHost || "The service"} did not accept that key.`;
+    if (reason === "verification_failed" && app !== undefined) return `${app} is not running on ${THIS_MAC}.`;
+    if (reason === "apply_failed" && detail === undefined && intent.kind === "add_model" && signIn !== undefined) return `The sign in could not start. Close other ${intent.signIn?.plan ?? signIn.provider} sign in windows, then try again.`;
+    return undefined;
+  };
+  const fix = trouble === null ? undefined
+    : trouble.reason === "browser" && trouble.url !== undefined ? <><CopyName name={trouble.url} label="Copy link" className="pill" />{fixButton("Open again", async () => { if (await opened(trouble.url!)) { setTrouble(null); setMessage(null); } })}</>
+    : trouble.reason === "credential_rejected" ? fixButton("Paste a new key", pasteKey)
+    : trouble.reason === "verification_failed" && app !== undefined && transport.openApp ? fixButton(`Open ${app}`, async () => { if (!await transport.openApp?.(app)) { setTrouble(null); setMessage(`${app} is not installed on ${THIS_MAC}.`); } })
+    : undefined;
   const moreRow = <button type="button" className="a-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button>;
   const wayRow = signsIn ? <div className="field"><label id="cer-sign">How to connect</label><div className="seg" role="group" aria-labelledby="cer-sign">{([["key", "API key"], ["client", "Client ID and secret"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => setWay(key)}>{word}</button>)}</div></div> : null;
   const credentialBox = <>{wayRow}{signsIn && way === "client" ? <ClientCredentialsFields draft={client} onDraft={setClient} /> : keyBox}</>;
@@ -428,7 +468,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   return <Sheet label={intentTitle(intent)} onClose={leave}>
     <div className="panel" aria-label={intentTitle(intent)}>
       <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
-      {message ? warn(message) : null}
+      {message ? <WarnNote fix={fix}>{message}</WarnNote> : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
       {done ? <section className="scroll">
         {say(done.say)}
@@ -445,7 +485,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         <ul className="lines">{raised.map((line) => <li key={line}>{line}</li>)}</ul>
         <div className="note-acts"><button className="cta" type="button" aria-busy={working} disabled={busy || going || working} onClick={() => once(go)}>{pressed("Give access")}</button><button className="pill" type="button" disabled={busy || going || working} onClick={() => setRaised(null)}>Back</button></div>
       </section> : <form className="scroll" onSubmit={submit}>
-        {keychainSay ? <WarnNote role="status"><strong>{keychainSay.what}</strong> {keychainSay.todo}<span className="unavailable-code">{keychainSay.code}</span></WarnNote> : null}
+        {keychainSay ? <WarnNote role="status" fix={keychainSay.open && transport.openApp ? fixButton(keychainSay.open, () => transport.openApp?.("Keychain Access")) : undefined}><strong>{keychainSay.what}</strong> {keychainSay.todo}</WarnNote> : null}
         {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
           {intent.signIn || intent.serviceAccount ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{(intent.signIn ? [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const : [["key", "API key"], ["account", "Service account key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => { setWay(key); if (key === "key") requestAnimationFrame(() => document.getElementById("cer-key")?.focus()); }}>{word}</button>)}</div></div> : null}
           {way === "account" ? <ServiceAccountFields draft={keyFile} onDraft={setKeyFile} /> : signIn ? say(`Connect opens ${signIn.grant === "device_code" ? `the ${intent.signIn?.plan ?? "provider's"} sign in page` : new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on ${THIS_MAC}.`) : <>
@@ -459,12 +499,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {(signIn || way === "account" ? more : unfolded) ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
         </> : intent.kind === "add_tool_source" ? <>
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
-            {own ? <OwnClientStep own={own} onOwn={setOwn} open={(address) => void transport.openAuthorization(address).catch((error: unknown) => setMessage(errorText(error)))} /> : keyFirst}
+            {own ? <OwnClientStep own={own} onOwn={setOwn} open={(address) => void opened(address)} source={source} /> : keyFirst}
             {unfolded ? <>
               <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => { setSource(event.target.value); setOwn(null); if (!kindSet.current) setProtocol(kindOf(event.target.value)); }} placeholder="https://example.com/mcp" autoComplete="url" spellCheck={false} /></Box>
               {select("cer-kind", "Kind", protocol, (value) => { kindSet.current = true; setProtocol(value as ToolProtocolV1); }, [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Google Discovery"], ["website", "Website"], ["custom", "Custom"]])}
             </> : null}
-            {elsewhere(source, intent.domain)}
+            {unfolded ? elsewhere(source, intent.domain) : null}
             {unfolded ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
           </>}
         </> : intent.kind === "edit_connection" && intent.environment ? <>
@@ -474,7 +514,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {say("Connect checks the new details answer before it saves them. Calls and rules stay.")}
           <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} autoComplete="url" spellCheck={false} /></Box>
           {intent.clientCredentials ? <ClientCredentialsFields draft={client} onDraft={setClient} replacing={savedClient !== undefined} /> : intent.keyed ? keyBox : null}
-        </> : intent.kind === "reauthorize" ? <>{say("Connect opens your browser so you can sign in to this service again.")}{own ? <OwnClientStep own={own} onOwn={setOwn} /> : null}</>
+        </> : intent.kind === "reauthorize" ? <>{say("Connect opens your browser so you can sign in to this service again.")}{own ? <OwnClientStep own={own} onOwn={setOwn} open={(address) => void opened(address)} /> : null}</>
           : intent.kind === "disconnect" ? say(intent.browser ? "Harnesses stop using Browser. Chrome removes the Browse extension at its next start." : intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[agentStep(intent)] ? <p className="ask" role="status">{AGENT_TESTING[agentStep(intent)]}</p> : intent.newPass && !intent.unavailableReason ? null : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? `Connect takes its settings out of this harness. The harness stays on ${YOUR_MAC}.` : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
             {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
@@ -523,7 +563,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn && intent.kind === "add_model" ? intent.signIn?.profile : undefined))}</button>}
+          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused || retry ? "Try again" : actLabel(intent, signIn && intent.kind === "add_model" ? intent.signIn?.profile : undefined))}</button>}
           {intent.kind === "resume_approval" && intent.card?.remember ? <Menu>
             <MenuTrigger asChild><button className="pill" type="button" disabled={busy || working}>Always allow</button></MenuTrigger>
             <MenuContent align="start">
