@@ -14,6 +14,8 @@ export interface OAuthCallbackServer {
 
 interface CallbackPair { readonly origin: string; readonly close: () => Promise<void> }
 interface ActiveCallback { readonly token: symbol; readonly pair: CallbackPair; readonly expiry: NodeJS.Timeout }
+/** Also what `sign-in finish` prints for the same refusal. */
+export const otherServerText = "Connect did not use this sign in. The answer did not come from the sign in server Connect asked. Start the sign in again in Connect.";
 const callbackPath = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "/auth/callback" : profile === "claude_subscription" ? "/callback" : "/";
 
 const startLoopbackPair = async (operations: OAuthOperations, port: number, profile: OAuthSubscriptionProfile, onOutcome: (outcome: Awaited<ReturnType<OAuthOperations["completeByState"]>>) => Promise<void>): Promise<CallbackPair> => {
@@ -39,9 +41,11 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
       if (error) callback.error = error;
       const outcome = await operations.completeByState(callback);
       // The browser asked well when the token address refused or did not answer: that is the provider's failure, not a bad request.
-      const status = outcome.status === "succeeded" ? 200 : outcome.status === "authorization_pending" ? 202 : outcome.status === "effect_unknown" || outcome.status === "failed" && outcome.reason === "exchange_failed" ? 502 : 400;
+      // RFC 9207: an answer that names another sign in server, or none where its server always names itself, may come from a mix up.
+      const otherServer = outcome.status === "rejected" && outcome.reason === "issuer_mismatch";
+      const status = outcome.status === "succeeded" ? 200 : outcome.status === "authorization_pending" ? 202 : otherServer ? 403 : outcome.status === "effect_unknown" || outcome.status === "failed" && outcome.reason === "exchange_failed" ? 502 : 400;
       response.writeHead(status, { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "referrer-policy": "no-referrer" });
-      response.end(status === 200 ? "<!doctype html><title>Connect</title><p>Authorization completed. You can close this window.</p>" : "<!doctype html><title>Connect</title><p>Authorization was not completed. Return to Connect.</p>");
+      response.end(status === 200 ? "<!doctype html><title>Connect</title><p>Authorization completed. You can close this window.</p>" : otherServer ? `<!doctype html><title>Connect</title><p>${otherServerText}</p>` : "<!doctype html><title>Connect</title><p>Authorization was not completed. Return to Connect.</p>");
       void onOutcome(outcome).catch(() => undefined);
     })().catch(() => { response.writeHead(500, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }); response.end("OAuth callback failed."); });
   });

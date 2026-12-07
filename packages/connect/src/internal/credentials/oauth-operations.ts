@@ -84,7 +84,7 @@ export type OAuthOperationStatus =
   | { readonly status: "succeeded"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile }
   | { readonly status: "failed"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile; readonly reason: "provider_denied" | "exchange_failed" | "expired"; /** The provider's own words, while this run of Connect still has them. */ readonly detail?: string }
   | { readonly status: "effect_unknown"; readonly operationId: string; readonly provider: string; readonly subscriptionProfile: OAuthSubscriptionProfile }
-  | { readonly status: "rejected"; readonly reason: "invalid_callback" | "unknown_operation" };
+  | { readonly status: "rejected"; readonly reason: "invalid_callback" | "unknown_operation" | "issuer_mismatch" };
 
 export interface OAuthChallenge extends Extract<OAuthOperationStatus, { readonly status: "authorization_pending" }> {
   readonly authorizationUrl: string;
@@ -439,7 +439,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     try { privateState = JSON.parse(transient ?? "{}") as typeof privateState; } catch { return { status: "rejected", reason: "invalid_callback" }; }
     if (typeof privateState.state !== "string" || digest(privateState.state) !== row.stateSha256 || !same(privateState.state, callback.state)) return { status: "rejected", reason: "invalid_callback" };
     // RFC 9207: an answer from another sign in server is never taken, so a code it mixed in is not sent to this one's token address.
-    if (typeof privateState.issuer === "string" && (callback.iss === undefined ? privateState.issuerResponse === true : callback.iss !== privateState.issuer)) return { status: "rejected", reason: "invalid_callback" };
+    if (typeof privateState.issuer === "string" && (callback.iss === undefined ? privateState.issuerResponse === true : callback.iss !== privateState.issuer)) return { status: "rejected", reason: "issuer_mismatch" };
     if (callback.error) {
       await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
       if (!mark(row.operationId, "failed", "provider_denied", ["pending_callback"])) return await status(row.operationId);
