@@ -32,7 +32,9 @@ export const readNotices = (db: DatabaseSync, authorizations: readonly PendingCo
     notices.push({ id: `approval-${approval.invocationId}`, title: card ? `${card.harness} wants to use ${card.tool}` : "A harness is waiting for your approval", body: card ? `The call waits until you answer. Allow it, or deny it${reaches ? ` before it reaches ${reaches}` : ""}.` : "The call waits until you answer. Open Connect to allow it or deny it.", actions });
   }
   // A setup ask is answered on its prompt in the window, so its notice only opens Connect, also from the menu bar.
-  if (trustOn(db, "notify_approvals")) for (const ask of waitingAsks()) notices.push({ id: `ask-${ask.askId}`, title: ask.asker === "program" ? "A program asks for your yes" : "A browser tab asks for your yes", body: "It waits until you answer. Open Connect to approve or decline it.", actions: ["open"] });
+  // One notice under a fixed id names the oldest ask: an ask's id lets whoever holds it read its answer.
+  const ask = trustOn(db, "notify_approvals") ? [...waitingAsks()].sort((left, right) => left.at - right.at)[0] : undefined;
+  if (ask !== undefined) notices.push({ id: "ask-waiting", title: ask.asker === "program" ? "A program asks for your yes" : "A browser tab asks for your yes", body: "It waits until you answer. Open Connect to approve or decline it.", actions: ["open"] });
   if (!trustOn(db, "notify_needs")) return { schema: "NoticesReadV1", notices };
   for (const { connectionId, label, state } of authorizations) notices.push(state === "authorized"
     ? { id: `authorization-${connectionId}`, title: `${label} is ready to finish`, body: "You signed in. Finish the setup to use its models." }
