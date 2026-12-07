@@ -46,7 +46,7 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
     .then(() => { setEnding(undefined); toast(`${token.name} is revoked`); reread(); }, (error: unknown) => toast(said(error)));
   return (
     <section aria-label={`${name} tokens`}>
-      <h2>Tokens<span className="grow"></span>{read.command === "not_linked" ? <button type="button" className="btn sm" onClick={link}>Put connect on PATH</button> : null}</h2>
+      <h2>Tokens<span className="grow"></span>{read.command === "not_linked" ? <button type="button" className="btn sm" onClick={link}>Add to PATH</button> : null}</h2>
       {made !== undefined ? (
         <div className="made" role="status">
           <p className="k-said">Copy it now; Connect cannot show it again. In a shell: <span className="acct-mono">ENCLAVIS_CONNECT_TOKEN=token connect tools</span></p>

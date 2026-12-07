@@ -6,17 +6,17 @@
 
 /* The top row: the period as one control on the left, share and export as two marks on the right.
    A choice shows what is chosen and opens the rest on a click; the breakdown's grouping does the same. */
-.usage-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; }
-.usage-acts { display: flex; gap: 6px; margin-left: auto; }
+.usage-bar { display: flex; align-items: center; gap: var(--space-8); margin-bottom: var(--space-24); }
+.usage-acts { display: flex; gap: var(--space-8); margin-left: auto; }
 :is(.usage-bar, .group-by) .icon { width: 14px; height: 14px; color: var(--ink2); }
 .usage-acts .dot .icon, .chart-foot .dot .icon { width: 15px; height: 15px; }
-.group-by { margin-bottom: 10px; }
-.usage-bar + .hunt.days { margin-bottom: 20px; }
+.group-by { margin-bottom: var(--space-8); }
+.usage-bar + .hunt.days { margin-bottom: var(--space-24); }
 
 /* Three figures and nothing under them. What they hold opens from one small mark beside the first. */
-.reads.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 4px 0 26px; }
-.reads.three .read .k { display: flex; align-items: center; gap: 4px; min-height: 20px; }
-.read-flag { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; vertical-align: 4px; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--warn); }
+.reads.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: var(--space-4) 0 var(--space-24); }
+.reads.three .read .k { display: flex; align-items: center; gap: var(--space-4); min-height: 20px; }
+.read-flag { display: inline-flex; align-items: center; gap: var(--space-4); margin-left: var(--space-8); vertical-align: 4px; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--warn); }
 .read-flag .icon { width: 13px; height: 13px; }
 .about { position: relative; display: inline-flex; }
 .about-btn {
@@ -26,17 +26,17 @@
 .about-btn:hover, .about-btn[data-state="open"], .about-btn:focus-visible { background: var(--chip); color: var(--ink); outline: none; }
 .about-btn .icon { width: 14px; height: 14px; }
 .about-card {
-  position: absolute; top: calc(100% + 6px); left: -6px; z-index: 60; width: 300px; padding: 12px 14px;
+  position: absolute; top: calc(100% + var(--space-4)); left: -6px; /* layout-ok: the card's corner tucks under the button's corner */ z-index: 60; width: 300px; padding: var(--space-12) var(--space-16);
   border-radius: 11px; border: 1px solid var(--line); background: var(--bg); box-shadow: var(--win-shadow);
   font-size: 12px; color: var(--ink2); animation: rise 0.2s var(--ease) both;
 }
 .about-card:focus { outline: none; }
-.about-title { margin: 0 0 8px; font-size: 12px; font-weight: 500; color: var(--ink); }
-.about-card dl { display: grid; gap: 4px; margin: 0 0 10px; }
-.about-card dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.about-title { margin: 0 0 var(--space-8); font-size: 12px; font-weight: 500; color: var(--ink); }
+.about-card dl { display: grid; gap: var(--space-4); margin: 0 0 var(--space-8); }
+.about-card dl > div { display: flex; justify-content: space-between; gap: var(--space-12); }
 .about-card dd { margin: 0; color: var(--ink); }
-.about-card ul { list-style: none; display: grid; gap: 4px; margin: 0; padding: 0; color: var(--ink3); line-height: 1.45; }
-.about-card dl + ul { padding-top: 10px; border-top: 1px solid var(--line); }
+.about-card ul { list-style: none; display: grid; gap: var(--space-4); margin: 0; padding: 0; color: var(--ink3); line-height: 1.45; }
+.about-card dl + ul { padding-top: var(--space-12); border-top: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) { .about-card { animation: none; } }
 
 /* A split column is the same goo body, cut into layers from the floor up. */
@@ -46,38 +46,38 @@
 }
 .col .strata > span { flex: none; transition: height 0.32s var(--ease); }
 /* Under the chart, its legend and, at the right, how the columns are split. */
-.chart-foot { display: flex; align-items: center; gap: 12px; margin: -12px 0 12px; }
+.chart-foot { display: flex; align-items: center; gap: var(--space-12); margin: 0 0 var(--space-12); }
 .chart-foot .dot { flex: none; margin-left: auto; }
-.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; font-size: 11.5px; color: var(--ink2); }
-.legend li { display: inline-flex; align-items: center; gap: 7px; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); margin: 0; padding: 0; font-size: 11.5px; color: var(--ink2); }
+.legend li { display: inline-flex; align-items: center; gap: var(--space-8); }
 .legend i { width: 9px; height: 9px; border-radius: 3px; }
 .legend .num { color: var(--ink3); }
 
 /* A year of days, a week to a column, Monday at the top. */
 .heat {
   display: grid; grid-template-rows: repeat(7, auto); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-2);
 }
 .heat > span { aspect-ratio: 1; border-radius: 2px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .heat > span[data-level="1"] { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 .heat > span[data-level="2"] { background: color-mix(in srgb, var(--accent) 50%, transparent); }
 .heat > span[data-level="3"] { background: color-mix(in srgb, var(--accent) 74%, transparent); }
 .heat > span[data-level="4"] { background: var(--accent); }
-.year .ridge-axis { margin-bottom: 8px; }
+.year .ridge-axis { margin-bottom: var(--space-8); }
 
 /* A plan is a small block, two to a row, set apart by space alone. Each limit is one line on fixed tracks every block shares,
    so every bar on the screen starts and ends on the same edges within its block: the window, what is left as a bar and a
    figure, the reset. A limit the provider names for one model heads its own lines when it has more than one window. A
    long name is cut short; the line's title says it whole, with the provider's own id for it. */
-.plan-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px 44px; margin: 0 0 26px; padding: 0; }
+.plan-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-16) var(--space-48); margin: 0 0 var(--space-24); padding: 0; }
 .plan-grid > li { min-width: 0; }
-.plan-top { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 5px; }
+.plan-top { display: flex; align-items: center; gap: var(--space-8); min-width: 0; margin-bottom: var(--space-4); }
 .plan-top .ava.solo { width: 20px; height: 20px; }
 .plan-top h4 { margin: 0; font-size: 13px; font-weight: 500; letter-spacing: -0.005em; white-space: nowrap; }
 .plan-of { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink3); }
 .plan-age { margin-left: auto; font-size: 11px; color: var(--ink3); white-space: nowrap; }
-.plan-limits { list-style: none; display: grid; grid-template-columns: 96px minmax(48px, 1fr) 64px 30px; column-gap: 10px; margin: 0; padding: 0; }
-.plan-limits > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: 5px 0; font-size: 12px; }
+.plan-limits { list-style: none; display: grid; grid-template-columns: 96px minmax(48px, 1fr) 64px 30px; column-gap: var(--space-12); margin: 0; padding: 0; }
+.plan-limits > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: var(--space-4) 0; font-size: 12px; }
 .pl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); }
 .plan-limits .gauge { height: 4px; }
 .plan-limits .gauge > span.hot { background: var(--warn); }
@@ -87,48 +87,48 @@
 .plan-limits li.full .pl-left { color: var(--bad); }
 .plan-limits li.spent .pl-left { color: var(--ink3); }
 .pl-reset { text-align: right; white-space: nowrap; color: var(--ink3); }
-.pl-reset .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.plan-limits > li.pl-group { display: block; padding: 7px 0 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); }
+.pl-reset .sr { position: absolute; width: 1px; height: 1px; margin: -1px; /* layout-ok: visually hidden text */ overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.plan-limits > li.pl-group { display: block; padding: var(--space-8) 0 var(--space-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink2); }
 .plan-limits > li.quiet .pl-name, .pl-note { color: var(--ink3); }
 .pl-note { grid-column: 2 / -1; }
 .pv-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto 176px 150px; gap: 6px 18px; align-items: center;
-  margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 176px 150px; gap: var(--space-8) var(--space-16); align-items: center;
+  margin-top: var(--space-12); padding-top: var(--space-12); border-top: 1px dashed var(--line);
 }
-.pv-row .pv-value { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; }
+.pv-row .pv-value { display: flex; flex-direction: column; align-items: flex-end; gap: var(--space-2); font-size: 12.5px; }
 .pv-row .pv-value .s { font-size: 11px; color: var(--ink3); }
-.pv-row .pv-fee { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink3); }
+.pv-row .pv-fee { display: flex; align-items: center; gap: var(--space-8); font-size: 12.5px; color: var(--ink3); }
 .pv-row .pv-fee input {
-  width: 64px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  width: 64px; padding: var(--space-4) var(--space-8); border-radius: 8px; border: 1px solid var(--line);
   background: transparent; color: var(--ink); font: inherit; font-variant-numeric: tabular-nums;
 }
 .pv-row .pv-fee input:focus-visible { outline: none; border-color: var(--accent); }
 .pv-row .pv-source { grid-column: 1 / -1; font-size: 11px; color: var(--ink3); }
-.plan-fee-note { margin-top: 12px; }
+.plan-fee-note { margin-top: var(--space-12); }
 
 /* The share sheet: the card as it will be posted, then how it looks, then what to do with it. */
-.share-sheet { display: flex; flex-direction: column; gap: 14px; overflow: auto; }
+.share-sheet { display: flex; flex-direction: column; gap: var(--space-16); overflow: auto; }
 .share-sheet .body-top { margin-bottom: 0; }
-.share-pick { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.share-pick { display: flex; justify-content: space-between; gap: var(--space-12); flex-wrap: wrap; }
 .share-card { display: block; width: 100%; aspect-ratio: 1200 / 675; height: auto; border-radius: 12px; border: 1px solid var(--line); }
 .share-card.wait { display: grid; place-items: center; }
-.share-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.share-acts { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
 .share-acts .share-repo { margin-left: auto; }
 .share-sheet .a-note { margin: 0; }
 
 /* A breakdown row that narrows the page is the row's own button, laid out as the bar row is. */
 .rows.bars > li.go { display: flex; }
-.rows.bars > li.go > .go-btn { display: grid; grid-template-columns: 186px 1fr 128px; gap: 18px; align-items: center; }
+.rows.bars > li.go > .go-btn { display: grid; grid-template-columns: 186px 1fr 128px; gap: var(--space-16); align-items: center; }
 
 /* The usage chart's goo is poured in the accent and its columns stand apart; the top of the scale says what it stands for. */
 .ridge-peak {
-  position: absolute; left: 0; right: 0; bottom: 104px; z-index: 2; margin: 0; padding-bottom: 3px;
+  position: absolute; left: 0; right: 0; bottom: 104px; /* layout-ok: the scale label sits on the chart's top line */ z-index: 2; margin: 0; padding-bottom: var(--space-4);
   border-bottom: 1px dashed color-mix(in srgb, var(--ink) 16%, transparent);
   font-size: 11px; color: var(--ink3); pointer-events: none;
 }
 /* While a column says its own numbers, over the scale, the scale label steps back so the two never overprint. */
 .ridge-plot:has(.ridge-tip) .ridge-peak { opacity: 0; }
-.over-time .ridge-tip { padding: 3px 8px; border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--line); }
+.over-time .ridge-tip { padding: var(--space-4) var(--space-8); border-radius: 6px; background: var(--bg); box-shadow: 0 0 0 1px var(--line); }
 /* A column keeps a column's width when there are only a few, so a week reads as seven columns, not seven cushions. */
 .over-time .col { max-width: 44px; }
 /* An empty day pours no goo. Its column still answers the pointer over the chart's full height and shows a faint tick on
@@ -138,10 +138,10 @@
   background: linear-gradient(color-mix(in srgb, var(--ink) 16%, transparent), color-mix(in srgb, var(--ink) 16%, transparent)) center bottom / 50% 2px no-repeat;
 }
 /* Speed and the latest calls wait behind one word, below the picture of the period. */
-.a-more.usage-more { margin: 28px 0 14px; }
+.a-more.usage-more { margin: var(--space-32) 0 var(--space-16); }
 /* Under a column's calls and cost, its parts on one line, each with the swatch it wears in the column. */
-.ridge-tip .tip-parts { display: flex; gap: 10px; margin-top: 2px; }
-.ridge-tip .tip-parts > span { display: inline-flex; align-items: center; gap: 5px; }
+.ridge-tip .tip-parts { display: flex; gap: var(--space-12); margin-top: var(--space-2); }
+.ridge-tip .tip-parts > span { display: inline-flex; align-items: center; gap: var(--space-4); }
 .ridge-tip .tip-parts i { width: 8px; height: 8px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--line); }
 /* A breakdown row is a name, one bar cut into the same parts as the chart's columns, and one figure. */
 .rows.bars.lean li, .rows.bars.lean > li.go > .go-btn { grid-template-columns: 186px 1fr 72px; }
@@ -149,6 +149,6 @@
 .bars.lean .gauge { height: 6px; border-radius: 3px; }
 .bars.lean .gauge > .parts { display: flex; border-radius: 3px; }
 .bars.lean .gauge > .parts > i { flex: none; height: 100%; }
-.bars.lean .val { flex-direction: row; align-items: center; justify-content: flex-end; gap: 6px; }
+.bars.lean .val { flex-direction: row; align-items: center; justify-content: flex-end; gap: var(--space-8); }
 .row-flag { display: inline-flex; color: var(--warn); }
 .row-flag .icon { width: 13px; height: 13px; }

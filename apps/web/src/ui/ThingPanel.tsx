@@ -140,10 +140,10 @@ const Keys = ({ thing, onHome, onRotate, onAdd, onDrop, onPlan }: {
         })}
       </ul>
       <div className="k-acts">
-        <button className="pill" disabled={!canTurn(keys)} onClick={onRotate}>Move the work now</button>
+        <button className="pill" disabled={!canTurn(keys)} onClick={onRotate}>Switch key</button>
         <button className="pill" onClick={onAdd}>Add a key</button>
         {place && place.plan
-          ? <button className="pill" onClick={() => onPlan(usePlanFlow(thing, place))}>Use a plan instead</button>
+          ? <button className="pill" onClick={() => onPlan(usePlanFlow(thing, place))}>Use a plan</button>
           : null}
       </div>
       {keyNote(keys, thing.turn) ? <p className="k-note">{keyNote(keys, thing.turn)}</p> : null}

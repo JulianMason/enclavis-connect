@@ -1,26 +1,27 @@
 /* ---------------- a flow: one question at a time ---------------- */
 
 /* The question sits under the title in plain words and never runs wide. */
-.ask { margin: -4px 0 16px; max-width: 46ch; font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
+.ask { margin: 0 0 var(--space-16); max-width: 46ch; font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
 
 /* When an answer is followed by the one button that takes it, the list gives
    up its stretch so the button stays with the question. */
 .rows:has(+ .cta) { flex: 0 1 auto; }
-.rows + .cta { margin-top: 16px; }
-.field + .cta, .working + .cta, .lines + .cta { margin-top: 4px; }
+.rows + .cta { margin-top: var(--space-16); }
+.field + .cta, .working + .cta, .lines + .cta { margin-top: var(--space-4); }
 /* One line under the box. It takes the margin the box was carrying, so a
    field with a note is not a field with a gap and then a note. */
-.field:has(+ .field-note) { margin-bottom: 8px; }
-.field-note { max-width: 430px; margin: 0 0 22px; font-size: 11.5px; color: var(--ink3); }
-.field-note + .cta { margin-top: 4px; }
+.field:has(+ .field-note) { margin-bottom: var(--space-8); }
+.field-note { max-width: 430px; margin: 0 0 var(--space-24); font-size: 11.5px; color: var(--ink3); }
+.field-note + .cta { margin-top: var(--space-4); }
 /* The rest of a listed provider's details fold under the key. */
-.field-note + .a-more { margin: -8px 0 22px; }
+.field-note:has(+ .a-more) { margin-bottom: var(--gap-block); }
+.field-note + .a-more { margin: 0 0 var(--space-24); }
 .field .seg { width: fit-content; }
 
-.field { display: flex; flex-direction: column; gap: 9px; max-width: 430px; margin-bottom: 22px; }
+.field { display: flex; flex-direction: column; gap: var(--space-8); max-width: 430px; margin-bottom: var(--space-24); }
 .field label { font-size: 11.5px; color: var(--ink3); }
 .field input, .field select, .field textarea {
-  height: 42px; padding: 0 14px;
+  height: 42px; padding: 0 var(--space-16);
   border-radius: 11px; border: 1px solid var(--line);
   background: var(--chip); color: var(--ink);
   font: inherit; font-size: 13.5px; letter-spacing: -0.005em;
@@ -29,12 +30,12 @@
 .field input::placeholder { color: var(--ink3); }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
 .sched-form .field:has(textarea) { max-width: none; }
-.field textarea { height: auto; min-height: 220px; padding: 12px 14px; line-height: 1.5; resize: vertical; }
+.field textarea { height: auto; min-height: 220px; padding: var(--space-12) var(--space-16); line-height: 1.5; resize: vertical; }
 
 /* One dominant action per screen, in ink. Everything else stays quiet. */
 .cta {
   align-self: flex-start; flex: none;
-  height: 40px; padding: 0 22px; border-radius: 20px;
+  height: 40px; padding: 0 var(--space-24); border-radius: 20px;
   background: var(--ink); color: var(--bg);
   font-size: 12.5px; letter-spacing: -0.005em;
   transition: opacity 0.2s linear, translate 0.2s var(--ease);
@@ -44,7 +45,7 @@
 /* The button that takes something away wears the warning colour instead. */
 .cta.hot { background: var(--warn); color: var(--bg); }
 
-.working { display: flex; align-items: center; gap: 11px; margin: 0 0 22px; font-size: 13.5px; color: var(--ink2); }
+.working { display: flex; align-items: center; gap: var(--space-12); margin: 0 0 var(--space-24); font-size: 13.5px; color: var(--ink2); }
 .beat { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--accent); animation: pulse 1.05s ease-in-out infinite; }
 .beat.done { animation: none; }
 /* A check that found something other than what it went for. The dot stops and
@@ -55,24 +56,25 @@
 /* What a bad check says, in the order a person needs it: the fact, the cost,
    the engineering only if asked, and then the ways out. */
 .snag { display: flex; flex-direction: column; animation: rise 0.26s var(--ease) both; }
-.snag .working { margin-bottom: 9px; color: var(--ink); }
-.snag .a-more { margin: 0 0 4px; font-size: 11.5px; }
-.snag .at-tech { margin: 0 0 6px; }
-.snag .note-acts { padding-top: 12px; }
+.snag .working { margin-bottom: var(--space-8); color: var(--ink); }
+.snag .a-more { margin: 0 0 var(--space-4); font-size: 11.5px; }
+.snag .at-tech { margin: 0 0 var(--space-8); }
+.snag .note-acts { padding-top: var(--space-12); }
 
 /* What a step is about to do, one line each, so nothing is a surprise. */
-.lines { list-style: none; margin: 0 0 22px; padding: 0; }
-.lines li { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--ink2); }
+.lines { list-style: none; margin: 0 0 var(--space-24); padding: 0; }
+.lines li { padding: var(--space-12) 0; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--ink2); }
 .lines li:last-child { border-bottom: 0; }
 /* A list under its own label, such as "What changes:", starts right below it. */
-.ask + .lines { margin-top: -8px; }
+.ask:has(+ .lines) { margin-bottom: var(--gap-inline); }
 .ask + .lines li:first-child { padding-top: 0; }
 /* The folded half of a note: the licence, the version, the digest. It is set
    back from the list above it, because it is an answer to a question the
    reader asked rather than part of what they were told. */
-.lines.quiet { margin-top: -14px; }
-.lines.quiet li { border-bottom: 0; padding: 5px 0; color: var(--ink3); font-size: 12.5px; }
-.lines + .a-more { display: block; margin: -14px 0 14px; }
+.lines + .a-more:has(+ .lines.quiet) { margin-bottom: var(--space-2); }
+.lines.quiet li { border-bottom: 0; padding: var(--space-4) 0; color: var(--ink3); font-size: 12.5px; }
+.lines:has(+ .a-more) { margin-bottom: var(--space-8); }
+.lines + .a-more { display: block; margin: 0 0 var(--space-16); }
 
 /* ---------------- the handoff to your browser ---------------- */
 
@@ -80,14 +82,14 @@
    left edge like the rest of the flow, so going away and coming back does
    not move the page under you. */
 .hand { display: flex; flex-direction: column; animation: rise 0.26s var(--ease) both; }
-.hand .a-head { margin: 2px 0 8px; }
-.hand .lines { margin-bottom: 14px; }
-.hand .cta { margin-top: 4px; }
+.hand .a-head { margin: var(--space-2) 0 var(--space-8); }
+.hand .lines { margin-bottom: var(--space-16); }
+.hand .cta { margin-top: var(--space-4); }
 
 /* The door, wearing the mark of the place it opens. One line, because the page
    your browser is about to show says the rest, with authority this one does
    not have. */
-.hand-who { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; }
+.hand-who { display: flex; align-items: center; gap: var(--space-12); margin-bottom: var(--space-8); }
 .hand-who h4 {
   margin: 0; font-size: 19px; font-weight: 450; letter-spacing: -0.018em; color: var(--ink);
 }
@@ -97,24 +99,24 @@
 
 /* The quiet line under the ask. It says what is not being asked for, which is
    the half of a consent screen no consent screen ever prints. */
-.hand-not { margin: 0 0 20px; max-width: 50ch; font-size: 11.5px; line-height: 1.5; color: var(--ink3); }
+.hand-not { margin: 0 0 var(--space-24); max-width: 50ch; font-size: 11.5px; line-height: 1.5; color: var(--ink3); }
 
 /* What is happening, in one line, level with the figure above it. */
-.hand-say { margin: 2px 0 8px; font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
+.hand-say { margin: var(--space-2) 0 var(--space-8); font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
 /* A stop is still the headline of the card it heads, so it keeps its weight
    and gives up only its colour. */
-.hand-say.off { margin-bottom: 14px; color: var(--ink2); }
+.hand-say.off { margin-bottom: var(--space-16); color: var(--ink2); }
 
-.note-acts.one { padding-top: 4px; }
+.note-acts.one { padding-top: var(--space-4); }
 
 /* Three beads of one body. Away from you they swim apart and the goo stretches
    between them; when your browser gives you back they fall together and the
    filter fuses them into a single settled drop. */
-.swim { align-self: flex-start; width: 118px; height: 52px; margin: 6px 0 12px; }
+.swim { align-self: flex-start; width: 118px; height: 52px; margin: var(--space-8) 0 var(--space-12); }
 /* Big enough to survive the blur. A bead much smaller than the blur radius is
    spread past the contrast cutoff and vanishes. */
 .bead {
-  position: absolute; top: 13px; left: 46px;
+  position: absolute; top: 13px; left: 46px; /* layout-ok: centres the middle bead in the swim box */
   width: 26px; height: 26px; border-radius: 50%;
   animation: 2.1s var(--ease) infinite;
 }
@@ -156,7 +158,7 @@
 /* The words carry the baseline and the dot centres on them. With the dot in
    baseline alignment an empty box set the baseline instead, and the word sat
    2px low beside any neighbour aligned on its own text. */
-.state { display: inline-flex; align-items: baseline; gap: 7px; font-size: 11.5px; color: var(--ink2); white-space: nowrap; }
+.state { display: inline-flex; align-items: baseline; gap: var(--space-8); font-size: 11.5px; color: var(--ink2); white-space: nowrap; }
 .state::before { content: ""; align-self: center; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .state.idle::before { background: var(--ink3); }
 .state.warn::before { background: var(--warn); }
@@ -170,15 +172,15 @@
    readable at a glance, and nothing is ticked before it happened. */
 .ticks {
   list-style: none;
-  margin: 12px 0 0;
+  margin: var(--space-12) 0 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: var(--space-8);
 }
 .ticks li {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-12);
   font-size: 13px;
   color: var(--ink3);
   transition: color 160ms ease;
@@ -187,7 +189,7 @@
 .ticks .tick { flex: none; border-radius: 5px; position: relative; }
 .ticks li.on .tick { background: var(--accent); border-color: var(--accent); }
 .ticks li.on .tick::after {
-  content: ""; position: absolute; left: 4.5px; top: 1.4px;
+  content: ""; position: absolute; left: 4.5px; top: 1.4px; /* layout-ok: draws the tick inside its box */
   width: 3.5px; height: 8px;
   border: 1.6px solid var(--bg); border-top: 0; border-left: 0;
   rotate: 45deg;
@@ -196,19 +198,19 @@
 /* A note that leads somewhere carries the way on and the way out side by
    side. One button on a screen whose point is that something else has to
    happen first is an explanation with no door out of it. */
-.note-acts { display: flex; align-items: center; gap: 10px; }
+.note-acts { display: flex; align-items: center; gap: var(--space-12); }
 /* A row of ways out above the sheet's own actions keeps the same gap between rows as between buttons. */
-.note-acts + .note-acts { margin-top: 10px; }
+.note-acts + .note-acts { margin-top: var(--space-8); }
 /* Every way out in a dialog stands as tall as the one action, with or
    without it beside them, so each sheet's buttons read as one choice. */
-.note-acts > .pill { height: 40px; padding: 0 18px; border-radius: 20px; font-size: 12.5px; }
+.note-acts > .pill { height: 40px; padding: 0 var(--space-16); border-radius: 20px; font-size: 12.5px; }
 
-.copy-line { display: flex; gap: 8px; align-items: center; }
+.copy-line { display: flex; gap: var(--space-8); align-items: center; }
 .copy-line input { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 /* Between the press and the answer the button turns, so a commit that takes
    seconds reads as work. Without motion, the verb on the button says it. */
-.cta[aria-busy="true"] { display: inline-flex; align-items: center; gap: 8px; opacity: 1; }
+.cta[aria-busy="true"] { display: inline-flex; align-items: center; gap: var(--space-8); opacity: 1; }
 .spin {
   width: 12px; height: 12px; flex: none; border-radius: 50%;
   border: 1.6px solid currentColor; border-right-color: transparent;

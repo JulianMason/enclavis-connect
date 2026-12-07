@@ -20,7 +20,7 @@ import { THIS_MAC } from "../data/platform";
 const ENDED: Partial<Record<AccountMood, { say: string; why: string }>> = {
   cancelled: { say: "You cancelled the sign in", why: "Nothing was signed in and nothing was written." },
   expired: { say: "That sign in expired", why: "Nothing was signed in. Starting again makes a fresh one." },
-  "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Try the browser again below." },
+  "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Try again below." },
 };
 const QUIET = new Set([undefined, "ready", "idle"]);
 const CONNECTING = new Set<string | undefined>(["connecting", "handshaking", "replaying", "reconnecting", "refreshing_auth"]);
@@ -222,7 +222,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
               <div>
                 <dt>Sign in page</dt>
                 <dd>{mood === "no-browser" ? "Not open yet" : "Open in your browser"}</dd>
-                <button className="field-act" onClick={onSignIn}>{mood === "no-browser" ? "Try the browser again" : "Open browser again"}</button>
+                <button className="field-act" onClick={onSignIn}>{mood === "no-browser" ? "Retry browser" : "Open browser again"}</button>
               </div>
             </dl>
           </>
@@ -242,7 +242,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
             </> : null}
             {roomWake ? <Landings landings={roomWake.landings} linked={linkedRun} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
 
-            <h4 className="a-head">Harnesses in Enclavis rooms</h4>
+            <h4 className="a-head">Room harnesses</h4>
             {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach {THIS_MAC} right now. Your harnesses answer again once Connect reconnects.</span></p> : null}
             {noteAt("agents")}
             {roomWake?.deviceName ? <p className="acct-say">Teammates see {THIS_MAC} as {roomWake.deviceName}.</p> : null}
@@ -266,7 +266,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
                     onChange={live ? (item, from) => void openFolders(from, item.projectId) : undefined}
                     onRemove={live ? (item) => void remove(item) : undefined}
                   />}
-              {live ? <button type="button" className="add acct-more" onClick={(event) => void openFolders(event.currentTarget)}>Add a Project folder</button> : null}
+              {live ? <button type="button" className="add acct-more" onClick={(event) => void openFolders(event.currentTarget)}>Add Project folder</button> : null}
             </> : null}
 
             <h4 className="a-head">Enclavis on {THIS_MAC}</h4>

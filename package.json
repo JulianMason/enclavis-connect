@@ -26,7 +26,7 @@
     "typecheck": "pnpm run build:types && node scripts/stage-desktop-inputs.mjs --stub-missing && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked && pnpm --filter @enclavis/daemon typecheck",
     "guard:c4-cutover": "node scripts/check-c4-cutover.mjs",
     "typecheck:contracts": "pnpm run build:types && tsc -p tsconfig.contracts.json --noEmit",
-    "guard": "node scripts/architecture-guard.mjs && node scripts/lightweight-guard.mjs && node scripts/source-scan.mjs",
+    "guard": "node scripts/architecture-guard.mjs && node scripts/lightweight-guard.mjs && node scripts/source-scan.mjs && node scripts/spacing-guard.mjs",
     "release:macos": "node scripts/release-preview-macos.mjs",
     "release:preview": "node scripts/release-preview-macos.mjs",
     "release:statement": "pnpm --filter @enclavis/connect-sdk build && node scripts/release-statement.mjs",

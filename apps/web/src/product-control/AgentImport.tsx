@@ -52,8 +52,8 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
 
   const toggle = (itemId: string, on: boolean) => setChosen((current) => { const next = new Set(current); if (on) next.add(itemId); else next.delete(itemId); return next; });
 
-  return <div className="panel" aria-label="Import from your harnesses">
-    <div className="body-top"><h3>Import from your harnesses</h3></div>
+  return <div className="panel" aria-label="Import from harnesses">
+    <div className="body-top"><h3>Import from harnesses</h3></div>
     {message ? <WarnNote>{message}</WarnNote> : null}
     <section className="scroll">
       <p className="imports-lead">Connect found these in your harnesses’ settings. Choose what to bring in. Your harnesses’ own files are not changed, and any keys move into {MAC ? "your Mac’s keychain" : KEYCHAIN}.</p>

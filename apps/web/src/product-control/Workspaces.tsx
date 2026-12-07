@@ -159,7 +159,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
             ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => { const retried = view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry"); once(() => open({ workspaceId: view.workspaceId, ordinals: retried.map((pane) => pane.ordinal) }, view.title, view.back, harnessCounts(retried))); }}>Retry the ones not ready</button>
             : null,
           view.result.status === "refused" && view.workspaceId && list?.workspaces.some((workspace) => workspace.workspaceId === view.workspaceId && workspace.folderState === "missing")
-            ? <button key="remove" className="pill" type="button" disabled={busy} onClick={() => { const workspaceId = view.workspaceId!; once(() => remove(workspaceId)); setView({ kind: "all" }); }}>Remove from the list</button>
+            ? <button key="remove" className="pill" type="button" disabled={busy} onClick={() => { const workspaceId = view.workspaceId!; once(() => remove(workspaceId)); setView({ kind: "all" }); }}>Remove from list</button>
             : null,
           <button key="back" className="pill" type="button" disabled={busy} onClick={() => setView({ kind: view.back })}>Back</button>,
           close,

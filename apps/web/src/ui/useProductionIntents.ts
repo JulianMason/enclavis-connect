@@ -44,7 +44,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, inPlace: true as const, ...(domain ? { domain } : {}) } : {}), label: reaches ?? option.name };
     /* With no address on record the row is added by hand, its name already filled in. */
     if (kind !== "Command line") return { kind: "add_tool_source", label: option.name };
-    return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your harnesses first, then bring it in with Import from your harnesses." };
+    return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your harnesses first, then bring it in with Import from harnesses." };
   };
   const connectionControl = readOnly && onProductIntent ? (kind: "reauthorize" | "disconnect" | "edit", thing: Thing, keeps?: string) => { if (thing.control?.edits && kind === "edit") onProductIntent({ kind: "edit_connection", authorityId: thing.control.authorityId, connectionId: thing.control.connectionId, label: thing.typed ?? thing.name, ...thing.control.edits }); else if (thing.control && kind !== "edit") onProductIntent({ kind, authorityId: thing.control.authorityId, connectionId: thing.control.connectionId, label: thing.typed ?? thing.name, ...(kind === "disconnect" && keeps ? { keeps } : {}) }); } : undefined;
   const agentIntent = (thing: Thing, requested?: "attach" | "detach" | "update" | "new_pass"): ProductIntent => {

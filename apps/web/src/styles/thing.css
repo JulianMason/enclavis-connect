@@ -1,6 +1,6 @@
 /* ---------------- one thing's settings ---------------- */
 
-.body-top h3.thing { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.body-top h3.thing { display: flex; align-items: center; gap: var(--space-12); min-width: 0; }
 /* A lens has no logo to wear, so it wears the icon of its own section. */
 .body-top h3.thing > .icon { flex: none; width: 23px; height: 23px; color: var(--ink3); }
 /* Off the goo the mark needs a surface of its own, kept faint. */
@@ -9,8 +9,11 @@
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 
-.thing-line { display: flex; align-items: center; gap: 12px; margin: -8px 0 18px; }
-.thing-line.under { padding-left: 42px; }
+.thing-line { display: flex; align-items: center; gap: var(--space-12); margin: 0 0 var(--space-16); }
+/* The lines under a title read as one block: they stand close together, and
+   only the last keeps its own room after it. */
+:is(.thing-line, .thing-why, .thing-do):has(+ :is(.thing-why, .thing-do, .thing-pane-note, .thing-rename)) { margin-bottom: var(--gap-inline); }
+.thing-line.under { padding-left: var(--space-48); }
 /* The indent lines the line up with a title that wears a face. A title with
    no face starts at the edge, so the line does too. */
 .body-top:not(:has(h3.thing)) + .thing-line.under { padding-left: 0; }
@@ -19,10 +22,10 @@
    above the fields that qualify it. It sits under the same left edge as the
    state line so the page reads as one column and not as a header with a button
    loose beside it. */
-.thing-do { display: flex; align-items: center; gap: 18px; padding-left: 42px; margin: -8px 0 20px; }
+.thing-do { display: flex; align-items: center; gap: var(--space-16); padding-left: var(--space-48); margin: 0 0 var(--space-24); }
 .thing-do .quiet { font-size: 12.5px; color: var(--ink3); }
 .thing-do .quiet:hover { color: var(--ink); }
-.thing-pane-note { margin: -12px 0 20px; padding-left: 42px; font-size: 12px; color: var(--ink3); max-width: 60ch; }
+.thing-pane-note { margin: 0 0 var(--space-24); padding-left: var(--space-48); font-size: 12px; color: var(--ink3); max-width: 60ch; }
 .thing-meta { font-size: 11.5px; color: var(--ink3); }
 
 /* The fields take the room they need and no more, so the way out stays
@@ -30,8 +33,8 @@
 .fields { margin: 0; padding: 0; flex: 0 1 auto; min-height: 0; overflow: auto; }
 .fields > div {
   display: grid; grid-template-columns: 148px 1fr auto;
-  align-items: baseline; gap: 16px;
-  padding: 13px 0; border-bottom: 1px solid var(--line);
+  align-items: baseline; gap: var(--space-16);
+  padding: var(--space-12) 0; border-bottom: 1px solid var(--line);
 }
 .fields dt { font-size: 11.5px; color: var(--ink3); }
 .fields dd { margin: 0; font-size: 13.5px; letter-spacing: -0.005em; }
@@ -49,26 +52,26 @@
    label column and its gap, so a key starts on the same line as the words
    that count them. */
 .fields > .keys {
-  display: block; padding: 4px 0 15px 164px;
+  display: block; padding: var(--space-4) 0 var(--space-16) 164px; /* layout-ok: the 148px label column plus its gap, so a key starts under the values */
   border-bottom: 1px solid var(--line);
   animation: rise 0.24s var(--ease) both;
 }
 /* The line that counts the keys gives up its rule while the list is open, so
    the two read as one block rather than two. */
-.fields > div:has(+ .keys) { border-bottom: 0; padding-bottom: 2px; }
+.fields > div:has(+ .keys) { border-bottom: 0; padding-bottom: var(--space-2); }
 .keys ul { list-style: none; margin: 0; padding: 0; }
 /* Every rule here is written from .keys down, because the trail already calls
    a stat label k and neither one should reach the other. */
 .keys .k {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 0;
+  display: flex; align-items: center; gap: var(--space-12);
+  padding: var(--space-8) 0;
   transition: color 0.18s var(--ease);
 }
 /* The name is a button of its own and takes the width, so the state word it
    carries still lands on the right. The deeds beside it are siblings: a row
    used to be a button holding two more, which no keyboard can take apart. */
 .keys .k-face {
-  flex: 1; display: flex; align-items: center; gap: 12px;
+  flex: 1; display: flex; align-items: center; gap: var(--space-12);
   appearance: none; background: none; border: 0; padding: 0; margin: 0;
   font: inherit; color: inherit; text-align: left; cursor: pointer;
 }
@@ -91,7 +94,7 @@
    rather than instead of it. */
 .keys .k-home {
   font-size: 11px; letter-spacing: 0.04em; color: var(--ink3);
-  padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px;
+  padding: var(--space-2) var(--space-8); border: 1px solid var(--line); border-radius: 999px;
 }
 /* A key sitting out a limit cannot be handed the work, so it says so and
    stands back until the limit lifts. It can still be made the default: where
@@ -109,28 +112,28 @@
 .keys .k-edit:hover { color: var(--accent); }
 .keys .k-drop:hover { color: var(--warn); }
 
-.keys .k-acts { display: flex; gap: 8px; padding: 12px 0 0; }
-.keys .k-note { margin: 8px 0 0; max-width: 52ch; font-size: 11px; color: var(--ink3); }
+.keys .k-acts { display: flex; gap: var(--space-8); padding: var(--space-12) 0 0; }
+.keys .k-note { margin: var(--space-8) 0 0; max-width: 52ch; font-size: 11px; color: var(--ink3); }
 
 /* The rule, as three answers that say what they do. Each is a row rather than
    a radio and a label, because the sentence under the name is half the answer
    and a radio would leave it hanging outside the control. */
 .keys .k-turn .k {
-  display: block; padding: 9px 12px; margin-left: -12px; cursor: pointer;
+  display: block; padding: var(--space-8) var(--space-12); margin-left: calc(-1 * var(--space-12)); cursor: pointer;
   border-radius: 8px; border: 1px solid transparent;
 }
 .keys .k-turn .k:hover .k-said { color: var(--accent); }
 .keys .k-turn .k.on { border-color: var(--line); background: var(--chip); cursor: default; }
 .keys .k-turn .k.on .k-said { color: var(--ink); }
 .keys .k-turn .k-said { display: block; font-size: 13px; color: var(--ink2); }
-.keys .k-turn .k-note { margin: 3px 0 0; font-size: 11px; }
+.keys .k-turn .k-note { margin: var(--space-4) 0 0; font-size: 11px; }
 .keys .k-turn .k.on .k-note { color: var(--ink2); }
 
 /* ---------------- what a connection may do ---------------- */
 
 /* The actions open under the line that counts them, in the same step out of
    the three columns the keys take, because they are the same kind of door. */
-.acts .hunt { margin: 2px 0 2px; }
+.acts .hunt { margin: var(--space-2) 0 var(--space-2); }
 .acts .hunt input { max-width: 340px; height: 34px; font-size: 13px; }
 .areas { list-style: none; margin: 0; padding: 0; }
 .areas > li { display: block; }
@@ -138,14 +141,14 @@
    at opposite ends of the same line. */
 .area-top {
   display: grid; grid-template-columns: 1fr auto;
-  align-items: center; gap: 12px;
+  align-items: center; gap: var(--space-12);
 }
 /* The row that opens the area is its own button, so it carries the padding
    and the pointer that used to sit on the row itself. */
 .area-turn {
   display: grid; grid-template-columns: 16px 1fr auto;
-  align-items: center; gap: 12px;
-  width: 100%; padding: 9px 0; cursor: pointer;
+  align-items: center; gap: var(--space-12);
+  width: 100%; padding: var(--space-8) 0; cursor: pointer;
   background: none; border: 0; color: inherit; text-align: left; font: inherit;
 }
 .area-top h4 { margin: 0; font-size: 13px; font-weight: 400; }
@@ -158,7 +161,7 @@
    Quiet when the act simply runs, accent when it stops for you, and the
    warning ink when it is shut. */
 .rule {
-  min-width: 98px; padding: 3px 9px;
+  min-width: 98px; padding: var(--space-4) var(--space-8);
   border-radius: 12px; border: 1px solid transparent; background: none;
   font: inherit; font-size: 11px; color: var(--ink3); text-align: right;
   cursor: pointer; white-space: nowrap;
@@ -177,53 +180,53 @@
    Written from .acts down so it outweighs the list reset the keys panel puts
    on every ul inside it. */
 .acts .acts-list {
-  list-style: none; margin: 0 0 6px; padding: 0 0 0 28px;
+  list-style: none; margin: 0 0 var(--space-8); padding: 0 0 0 var(--space-24);
   animation: rise 0.2s var(--ease) both;
 }
 .acts .acts-list > li {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 6px 0;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
+  padding: var(--space-4) 0;
 }
 .act-name { font-size: 12.5px; color: var(--ink2); }
 /* The service's own floor, under the act it holds down. Quiet, because it is
    not a fault: it is the reason one of the three rules is not on offer. */
-.act-held { display: block; font-size: 11px; font-style: normal; color: var(--ink3); margin-top: 2px; }
-.acts .a-none { padding: 8px 0 4px; }
+.act-held { display: block; font-size: 11px; font-style: normal; color: var(--ink3); margin-top: var(--space-2); }
+.acts .a-none { padding: var(--space-8) 0 var(--space-4); }
 
 /* The one action that takes something away sits apart and stays quiet. */
-.danger { align-self: flex-start; margin-top: 18px; font-size: 11.5px; color: var(--ink3); }
+.danger { align-self: flex-start; margin-top: var(--space-16); font-size: 11.5px; color: var(--ink3); }
 .danger:hover { color: var(--warn); }
 /* Detaching and uninstalling stand together, because they are two answers to
    one question and reading them apart would make the second look like a
    different subject. */
-.ways-out { display: flex; align-items: center; gap: 20px; }
-.ways-out .danger { margin-top: 18px; }
+.ways-out { display: flex; align-items: center; gap: var(--space-24); }
+.ways-out .danger { margin-top: var(--space-16); }
 
 /* An affordance drawn rather than written. The word it replaces still rides
    along as a title, so a pointer and a screen reader get the same answer. */
 /* An icon has no baseline to sit on, so it is centred on the line it acts on
    rather than left to hang above it. */
-.field-act.trim { display: flex; align-self: center; padding: 2px; color: var(--ink3); }
+.field-act.trim { display: flex; align-self: center; padding: var(--space-2); color: var(--ink3); }
 .field-act.trim .icon { width: 15px; height: 15px; }
 .field-act.trim.on { color: var(--accent); }
 
 /* The window switch and the way through to everything sit together, so the
    heading keeps one thing on its left and one group on its right. */
-.head-acts { display: flex; align-items: center; gap: 10px; }
+.head-acts { display: flex; align-items: center; gap: var(--space-12); }
 
 /* The same icon acts on a shelf row and on a spot, so it is centred there too
    rather than left to the baseline of a line it has no text on. */
 .rows .field-act.trim, .a-head .field-act.trim { align-self: center; }
 
 /* A history that does not exist, said once, with room around it. */
-.a-none.flat { padding: 14px 0 4px; border-top: 1px solid var(--line); margin-top: 10px; }
+.a-none.flat { padding: var(--space-16) 0 var(--space-4); border-top: 1px solid var(--line); margin-top: var(--space-8); }
 
 /* A connection says what its state means, once, on its own page. The word
    alone told people what to call it and not what it meant. */
-.thing-why { margin: -12px 0 18px; padding-left: 42px; max-width: 56ch; font-size: 12px; color: var(--ink3); }
-.thing-hurt { margin: 18px 0 10px; max-width: 56ch; font-size: 12.5px; color: var(--ink2); }
+.thing-why { margin: 0 0 var(--space-16); padding-left: var(--space-48); max-width: 56ch; font-size: 12px; color: var(--ink3); }
+.thing-hurt { margin: var(--space-16) 0 var(--space-8); max-width: 56ch; font-size: 12.5px; color: var(--ink2); }
 .thing-tech {
-  margin: 8px 0 0; padding: 10px 12px; max-width: 56ch;
+  margin: var(--space-8) 0 0; padding: var(--space-12) var(--space-12); max-width: 56ch;
   border: 1px solid var(--line); border-radius: 8px; background: var(--chip);
   font-size: 11px; line-height: 1.6; color: var(--ink3); word-break: break-all;
 }
@@ -233,30 +236,29 @@
    one that writes is what somebody scanning this list came to find. */
 .keys .k.out .k-word { color: var(--warn); }
 /* A model's own switch, with the sentence that says what it does. */
-.thing-do.mdl-own { flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--ink2); }
+.thing-do.mdl-own { flex-wrap: wrap; gap: var(--space-12); font-size: 13px; color: var(--ink2); }
 .thing-do.mdl-own > p { flex-basis: 100%; margin: 0; }
 /* An open rename form is its own block with room after it; the switch under it lines up with the rows below. */
-.thing-rename { margin: -8px 0 28px; }
+.thing-rename { margin: 0 0 var(--space-32); }
 .thing-rename + .thing-do { padding-left: 0; }
 .thing-rename .sched-form { margin: 0; }
-.thing-terminal { display: grid; justify-items: start; gap: 8px; }
+.thing-terminal { display: grid; justify-items: start; gap: var(--space-8); }
 .thing-terminal p { margin: 0; }
 .thing-terminal .thing-terminal-bad { color: var(--bad); }
-.fields dd .check-said { display: block; margin-top: 4px; font-size: 12px; color: var(--ink3); max-width: 52ch; }
+.fields dd .check-said { display: block; margin-top: var(--space-4); font-size: 12px; color: var(--ink3); max-width: 52ch; }
 .fields dd .check-said.bad, .keys .check-said.bad { color: var(--bad); }
-.keys .check-said { display: block; padding: 0 0 8px; font-size: 12px; color: var(--ink3); max-width: 52ch; }
+.keys .check-said { display: block; padding: 0 0 var(--space-8); font-size: 12px; color: var(--ink3); max-width: 52ch; }
 
 /* Which tools a harness may use: one row per connection, and the tools of a chosen few under it. */
 .set .scope-pick { width: 150px; flex: none; }
-.set .scope-tools { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 6px 14px; }
-.set .scope-tools li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; font-size: 13px; }
+.set .scope-tools { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 var(--space-4) var(--space-16); }
+.set .scope-tools li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-height: 36px; font-size: 13px; }
 .set .scope-tools li + li { border-top: 1px solid var(--line); }
 
 /* On a page the name, state and buttons sit in the window's header, so the lines under it start at the edge. */
 .head-slot { display: contents; }
-.page-head h1.thing-head { display: inline-flex; align-items: center; gap: 10px; }
+.page-head h1.thing-head { display: inline-flex; align-items: center; gap: var(--space-12); }
 .page-head h1.thing-head .ava.solo { flex: none; width: 26px; height: 26px; }
-.page-head .head-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.page-head .head-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-8); }
 .page-body > .panel:not(:has(> .body-top)) > :is(.thing-line, .thing-do, .thing-why, .thing-pane-note) { padding-left: 0; }
-.page-body > .panel:not(:has(> .body-top)) > .thing-line:first-child { margin-top: 0; }
 .thing-do:empty, .thing-line:empty { display: none; }

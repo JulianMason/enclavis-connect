@@ -136,7 +136,7 @@ export function PackageList({ world, onPack, onDeed, onTool, onAdd, onCatalogue,
       </div> : null}
       <div className="shelves agents">
         {shelf("Needs attention", sore)}
-        {shelf("Waiting for a connection", held_up)}
+        {shelf("Needs a connection", held_up)}
         {shelf("Installed", fine)}
         {more.length ? (
           <section className="shelf">

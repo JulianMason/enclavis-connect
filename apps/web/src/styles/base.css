@@ -124,7 +124,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   .shelf-name, .see-all, .a-more, .field-act, .pill, .sw, .switch, .check, .go-btn,
   button.row-face, .thing-do .quiet, button.danger, button.well)::before {
   content: ""; position: absolute;
-  inset: min(0px, calc((100% - 28px) / 2)) min(0px, calc((100% - 28px) / 2));
+  inset: min(0px, calc((100% - var(--h-control-sm)) / 2)) min(0px, calc((100% - var(--h-control-sm)) / 2));
 }
 /* The last link in a panel sits on the scroll edge, so its layer reaches up only. */
-button.danger::before { top: min(0px, calc(100% - 28px)); bottom: 0; }
+button.danger::before { top: min(0px, calc(100% - var(--h-control-sm))); bottom: 0; }
