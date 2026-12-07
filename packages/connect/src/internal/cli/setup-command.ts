@@ -6,7 +6,8 @@ import { said } from "./headless-command.js";
 const USAGE = "Usage: enclavis-connect setup [--dry-run] [--json] [--use-env-keys] [--confirm]";
 const NAMES: Readonly<Record<SetUpLineV1["kind"], string>> = { model: "Model", harness: "Harness", server: "Tool server", skill: "Skill", plugin: "Plugin" };
 
-interface NeedV1 { readonly said: string; readonly fix: string; readonly for: string[] }
+/** `run` is set when the fix is one command the caller may run itself. */
+interface NeedV1 { readonly said: string; readonly fix: string; readonly for: string[]; readonly run?: string }
 export interface SetUpReportV1 {
   readonly schema: "SetUpReportV1";
   readonly dryRun: boolean;
@@ -19,10 +20,10 @@ export interface SetUpReportV1 {
 }
 
 /* The one sentence and the one step for each thing only the person can do, said for this computer. */
-const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean): SetUpReportV1 => {
+const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, again: string): SetUpReportV1 => {
   const needs = new Map<string, NeedV1>();
-  const need = (key: string, text: string, fix: string, label?: string) => {
-    const item = needs.get(key) ?? { said: text, fix, for: [] };
+  const need = (key: string, text: string, fix: string, label?: string, run?: string) => {
+    const item = needs.get(key) ?? { said: text, fix, for: [], ...(run === undefined ? {} : { run }) };
     if (label !== undefined && !item.for.includes(label)) item.for.push(label);
     needs.set(key, item);
   };
@@ -31,7 +32,10 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean): Set
   if (result.needsModel) need("model", "Connect has no model yet, so a harness has nothing to run.", addModel);
   for (const line of result.lines.filter((one) => one.state === "needs_person")) {
     if (line.need === "model") need("model", "Connect has no model yet, so a harness has nothing to run.", addModel, line.label);
-    else if (line.need === "window") need("window", "Connect asks for your yes in its window before it adds or attaches anything.", connectEnvironment.noMacDesktop() && !confirmed ? "Run enclavis-connect setup --confirm" : "Open Connect and press Set up on Home.", line.label);
+    else if (line.need === "window") {
+      const viaCommand = connectEnvironment.noMacDesktop() && !confirmed;
+      need("window", "Connect asks for your yes in its window before it adds or attaches anything.", viaCommand ? `Run ${again}` : "Open Connect and press Set up on Home.", line.label, viaCommand ? again : undefined);
+    }
     else need(`fix:${line.id}`, `${line.label}: ${line.said ?? "Connect could not do this by itself."}`, line.kind === "harness" ? `Open Connect, then Harnesses, then ${line.label}.` : "Then run enclavis-connect setup again.", line.label);
   }
   const of = (line: SetUpLineV1) => ({ kind: line.kind, label: line.label });
@@ -67,7 +71,8 @@ export const runSetupCommand = async (args: readonly string[]): Promise<number> 
   try {
     const found = await findSetUp(ask, { useEnvKeys: flags.has("--use-env-keys") });
     const result = flags.has("--dry-run") ? found : await runSetUp(ask, found);
-    const out = report(result, flags.has("--dry-run"), flags.has("--confirm"));
+    const again = ["enclavis-connect setup", ...args.filter((arg) => arg !== "--dry-run" && arg !== "--confirm"), "--confirm"].join(" ");
+    const out = report(result, flags.has("--dry-run"), flags.has("--confirm"), again);
     if (flags.has("--json")) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`); else print(out);
     return out.failed.length ? 1 : 0;
   } catch (error) {

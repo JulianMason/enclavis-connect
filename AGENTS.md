@@ -7,3 +7,14 @@ Every Enclavis prompt must first use `.agents/skills/om/SKILL.md`. Every approve
 Web UI spacing, control heights, radii and type sizes use the tokens in `apps/web/src/styles/tokens.css`; see `docs/design/layout-system.md`.
 Write no raw padding, margin, gap, offset, radius or font size lengths in CSS or inline styles, and no raw height on a button, input or tab.
 Run `pnpm run guard` before you commit; `scripts/spacing-guard.mjs` fails on any of them.
+
+## Install and set up Connect
+
+To install Connect for a person and set it up, follow `docs/for-agents.md`. In short:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/scripts/install.sh | sh
+"/Applications/Enclavis Connect.app/Contents/Resources/bin/enclavis-connect" setup --json
+```
+
+Run `setup --dry-run --json` first to see what it would change. Tell the person each `needsPerson` item.
