@@ -74,8 +74,8 @@ card takes `calc(var(--radius-md) - 1px)` so its corner sits inside the 1px bord
 Family, weights, colours and letter spacing are not tokens. One style per heading level:
 
 - Page title: `--text-title`, weight 600.
-- Section heading: `--text-meta`, upper case, the `.a-head` style.
-- Group label: `--text-body`, weight 500, second ink.
+- Section heading: `--text-meta`, weight 500, upper case, third ink, the `.a-head` style.
+- Group label: `--text-body`, weight 600, second ink.
 
 A heading is a plain name of one to three words. A heading never repeats the one above it.
 

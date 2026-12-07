@@ -147,6 +147,8 @@
 .set .changed { display: flex; align-items: center; gap: var(--space-12); flex-basis: 100%; margin: 0 0 var(--space-4); font-size: var(--text-label); color: var(--accent); }
 .set .changed.quiet { color: var(--ink2); }
 .set .changed .grow { flex: 1; min-width: 0; }
+/* A helper or switch line under a row starts at the label, past the 16px icon and its gap. */
+.set:has(> .icon) .changed { margin-left: calc(var(--space-16) + var(--space-12)); }
 .page-body .seg button[aria-checked="true"] { background: var(--glass-on); border-color: var(--ink); color: var(--ink); }
 .page-body > .panel.trust > .tabs { flex-wrap: wrap; gap: var(--gap-inline); margin: 0 0 var(--space-24); }
 .page-body > .panel.trust > .banner { margin: 0 0 var(--space-24); }

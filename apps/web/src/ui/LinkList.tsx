@@ -45,8 +45,17 @@ export const ThingRow = ({ row, on }: { row: Thing; on: () => void }) => {
   );
 };
 
-/** Every connection, grouped where a grouping helps and flat where it does
- *  not. */
+/** Rows with no heading next to each other share one inset card, like a group. */
+const runsOf = <G extends { head: string | null; rows: Thing[] }>(groups: G[]): G[] =>
+  groups.reduce<G[]>((out, g) => {
+    const last = out[out.length - 1];
+    if (!g.head && last && !last.head) last.rows = [...last.rows, ...g.rows];
+    else out.push({ ...g });
+    return out;
+  }, []);
+
+/** Every connection, grouped where a grouping helps and in one inset card where
+ *  it does not. */
 export const LinkList = ({ list, onOpen, forGroup }: {
   list: Thing[];
   onOpen: (name: string) => void;
@@ -55,10 +64,10 @@ export const LinkList = ({ list, onOpen, forGroup }: {
   forGroup?: (head: string, rows: Thing[]) => Deed[];
 }) => (
   <ul className="rows links">
-    {groupLinks(list).map((g) => (
-      g.head
-        ? (
-          <li key={g.head} className="link-group">
+    {runsOf(groupLinks(list)).map((g) => (
+      <li key={g.head ?? g.rows[0]?.name} className="link-group">
+        {g.head ? (
+          <>
             {/* The identity the provider verified, not a name Connect made up.
                 It is a heading and not a row: there is nothing to open here,
                 because an identity is not a thing you can revoke. The
@@ -72,16 +81,14 @@ export const LinkList = ({ list, onOpen, forGroup }: {
                 verified address. Ordinary, unverifiable, and worth saying once
                 rather than on every row. */}
             {oddOf(g.rows) ? <p className="link-odd">{oddOf(g.rows)}</p> : null}
-            <ul className="rows kids">
-              {g.rows.map((row) => (
-                <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
-              ))}
-            </ul>
-          </li>
-        )
-        : g.rows.map((row) => (
-          <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
-        ))
+          </>
+        ) : null}
+        <ul className="rows kids">
+          {g.rows.map((row) => (
+            <ThingRow key={row.name} row={row} on={() => onOpen(row.name)} />
+          ))}
+        </ul>
+      </li>
     ))}
   </ul>
 );

@@ -41,7 +41,7 @@
 
 /* A quiet label is enough to part one kind of number from another. */
 .a-head {
-  margin: var(--space-32) 0 var(--space-16); font-size: var(--text-meta); letter-spacing: 0.11em;
+  margin: var(--space-32) 0 var(--space-16); font-size: var(--text-meta); font-weight: 500; letter-spacing: 0.1em;
   text-transform: uppercase; color: var(--ink3);
 }
 .scroll > .a-head:first-child { margin-top: 0; }

@@ -82,7 +82,7 @@
 .acct-file:hover .acct-mono { color: var(--accent); }
 .acct-file:disabled { cursor: default; }
 .acct-diff { margin-top: var(--space-24); }
-.acct-diff h4 { margin: 0 0 var(--space-8); font-weight: 500; color: var(--ink2); overflow-wrap: anywhere; }
+.acct-diff h4 { margin: 0 0 var(--space-8); font-size: var(--text-body); font-weight: 600; color: var(--ink2); overflow-wrap: anywhere; }
 .acct-diff pre {
   margin: 0; padding: var(--space-4) 0; overflow-x: auto;
   border: 1px solid var(--line); border-radius: var(--radius-md);
@@ -141,7 +141,7 @@
 .sched .k { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-12); }
 .sched .k-name { font-size: var(--text-body); }
 .sched .k-said, .sched-list > .k-said, .sched-run .k-said { display: block; margin: var(--space-4) 0 var(--space-8); font-size: var(--text-label); color: var(--ink2); }
-.sched-list > .note-acts { flex-wrap: wrap; }
+.sched-list > .note-acts, .tool-part > .note-acts { flex-wrap: wrap; }
 .sched .note-acts, .sched-form .note-acts { flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-8); }
 .sched-runs { margin: var(--space-8) 0 0; padding: 0; list-style: none; }
 .sched .note-acts > .a-more, .sched-list .note-acts > .a-more { margin: 0; }

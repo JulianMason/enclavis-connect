@@ -200,8 +200,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
             : shown === null || typeof shown === "string" ? <p className="k-said">{shown ?? "Reading the program."}</p> : shown.texts["main.js"] === undefined ? <p className="k-said">The program is too big to show here.</p> : <Code lines={plain(shown.texts["main.js"])} />}
         </section>
       ) : null}
-      <section className="acct-diff sched-list" aria-label="More">
-        <h4>More</h4>
+      {part("Manage", (
         <div className="note-acts">
           {version.status === "proposed" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("decline")}>Decline</button> : null}
           {against && !running ? <button type="button" className="pill" onClick={() => setRunning(true)}>Run version {against.version}</button> : null}
@@ -212,7 +211,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
           <button type="button" className="pill" onClick={() => { onClose(); openTrust(); }}>Edit permissions</button>
         </div>
-      </section>
+      ))}
       {part("Schedules", schedules("timed"))}
       {part("Triggers", schedules("webhook"))}
       {part("Runs", <RunsTab name={version.name} calls={calls} />)}

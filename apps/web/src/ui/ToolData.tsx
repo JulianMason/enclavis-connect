@@ -77,8 +77,8 @@ export function DataTab({ name, control }: { name: string; control: BuiltToolCon
           )}
         </section>
       ) : null}
-      <section className="acct-diff sched-list" aria-label="More">
-        <h4>More</h4>
+      <section className="acct-diff sched-list" aria-label="Manage">
+        <h4>Manage</h4>
         {clearing ? (
           <div className="sched-form">
             <WarnNote role="alert">Clear removes every table and key {title} keeps. Its next run starts empty and shapes its data again. You cannot undo this.</WarnNote>
