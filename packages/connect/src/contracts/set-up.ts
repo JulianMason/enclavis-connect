@@ -46,9 +46,10 @@ const WORDS: Readonly<Record<string, readonly [string, SetUpNeedV1]>> = {
 };
 /* An import names its refusal by code; a sentence from the core passes as it is. */
 const importSaid = (line: SetUpLineV1, reason: string): string => reason === "conflict" && line.kind === "skill" ? "Attach a harness that can use skills first."
-  : reason === "verification_failed" ? "Connect could not start this tool server. Check that it runs on this computer."
-    : reason === "conflict" ? "Something else is changing this. Wait a moment."
-      : /^[a-z_]+$/.test(reason) ? "Connect could not add this by itself. Open it in Connect to see why." : reason;
+  : reason === "verification_failed" && line.kind === "model" ? "Connect could not make a test call to this provider. Check the key and the network."
+    : reason === "verification_failed" ? "Connect could not start this tool server. Check that it runs on this computer."
+      : reason === "conflict" ? "Something else is changing this. Wait a moment."
+        : /^[a-z_]+$/.test(reason) ? "Connect could not add this by itself. Open it in Connect to see why." : reason;
 const refusal = (value: Record<string, unknown> | undefined, reason: string): AgentChangeV1 => {
   const own = text(value?.cause) && text(value?.fix) ? `${String(value!.cause)} ${String(value!.fix)}` : text(value?.detail);
   return { state: "needs_person", reason, said: own ?? WORDS[reason]?.[0] ?? "Connect could not do this by itself. Open it in Connect to see why.", need: WORDS[reason]?.[1] ?? "fix" };

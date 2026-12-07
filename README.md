@@ -14,6 +14,12 @@ curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/s
 
 To use a browser instead, use the download page in `docs/site/download/`. See `docs/platforms/macos.md`.
 
+### For agents
+
+Paste this to your own agent with a shell, such as Codex, Claude Code or OpenCode. It follows [docs/for-agents.md](docs/for-agents.md).
+
+> Install Enclavis Connect and set it up: follow docs/for-agents.md at https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/docs/for-agents.md
+
 ## Install
 
 Connect runs on Apple Silicon Macs with macOS 14 or later. You download it from the Enclavis website as a DMG. Enclavis signs it with its own certificate. Apple does not notarize it, so you allow it once in System Settings the first time. The npm package is not published yet.
