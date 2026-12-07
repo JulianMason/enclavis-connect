@@ -4,6 +4,7 @@
  * records. Nothing the tab sends with its ask reaches them, and each name is cut to one short line.
  */
 import type { DatabaseSync } from "node:sqlite";
+import { commandLine } from "../../contracts/agent-imports.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../agents/external-mcp-client.js";
 import { signedInAppName } from "../persistence/oauth-client-store.js";
@@ -74,8 +75,11 @@ export const planWords = (database: DatabaseSync, plan: Json): string[] => {
   }
 };
 
-/** One line for each item in the import list Connect read, by its id, with the verb the rest of Connect uses for that kind. */
+/** One line for each item in the import list Connect read, by its id, with the verb the rest of Connect uses for that kind. A tool server on this Mac names what it runs. */
 export const importWords = (preview: Json): Map<string, string> => new Map((Array.isArray(preview.items) ? preview.items : []).map(object).flatMap((item) => {
   const agents = Array.isArray(item.agents) ? item.agents.flatMap((agent) => name(agent) ?? []) : [];
-  return typeof item.itemId === "string" ? [[item.itemId, `Add ${item.kind === "skill" ? "the Skill " : item.kind === "plugin" ? "the plugin " : ""}${name(item.label) ?? "an item"}${at(item.url)}${agents.length > 0 ? ` from ${agents.join(" and ")}` : ""}`] as const] : [];
+  const from = agents.length > 0 ? ` from ${agents.join(" and ")}` : "";
+  const runs = item.transport === "stdio" ? `Add the tool source ${name(item.label) ?? "with no name"}${from}. It runs ${commandLine({ command: String(item.command), args: Array.isArray(item.args) ? item.args.map(String) : [] })} on this Mac${typeof item.note === "string" ? `. ${item.note.replace(/\s+/g, " ").trim()}` : ""}` : undefined;
+  const model = item.kind !== "model" ? undefined : item.askFirst === true && Array.isArray(item.settingNames) ? `Use the key in ${name(item.settingNames[0]) ?? "your environment"} for ${name(item.label) ?? "a model source"}` : `Add the model source ${name(item.label) ?? "with no name"} at ${host(item.url) ?? "an address on this Mac"}`;
+  return typeof item.itemId === "string" ? [[item.itemId, runs ?? model ?? `Add ${item.kind === "skill" ? "the Skill " : item.kind === "plugin" ? "the plugin " : ""}${name(item.label) ?? "an item"}${at(item.url)}${from}`] as const] : [];
 }));

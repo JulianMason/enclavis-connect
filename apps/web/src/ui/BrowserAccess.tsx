@@ -24,6 +24,7 @@ type AccessV1 = {
 const COMMAND = "enclavis-connect link";
 const read = (transport: Transport) => transport.action<AccessV1>({ schema: "connect.control.v1", actionId: "browser_access.read", operation: "query", input: {} });
 const change = (transport: Transport, input: Record<string, string>) => transport.action<AccessV1>({ schema: "connect.control.v1", actionId: "browser_access.change", operation: "commit", input });
+const ARMED_MS = 1000;
 const pause = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 /** What the ask will do, in Connect's own words from the plan it names, one line each, then Decline and the one ink Approve on one equal track. Only who asks differs. */
 const asking = (who: string, lines: readonly string[], answer: (op: "approve" | "decline") => void) => (
@@ -84,13 +85,16 @@ export function BrowserAccess({ on }: { on: boolean }) {
   const inWindow = on && transport.kind === "tauri";
   useEffect(() => {
     if (!inWindow) return;
-    // Each ask stays until this window answers it or it leaves Connect's list, which says why.
-    const shown = new Map<string, number>();
+    // One ask at a time, oldest first. It stays until this window answers it or it leaves Connect's list, which says why.
+    let shown: { readonly askId: string; readonly expiresAt: number } | undefined;
     // A program ask this window approved, until Connect says whether its plan changed before it ran.
     const approved = new Set<string>();
+    // Asks this window answered, so a read that left before the answer cannot show one again.
+    const answered = new Set<string>();
     let stopped = false;
     const answer = (askId: string, program: boolean, op: "approve" | "decline") => {
-      shown.delete(askId);
+      if (shown?.askId === askId) shown = undefined;
+      answered.add(askId);
       if (program && op === "approve") approved.add(askId);
       toast.dismiss(askId);
       void change(transport, { op, askId }).catch(() => toast(program ? "That ask has ended. The program can ask again." : "That ask has ended. The tab can ask again."));
@@ -100,17 +104,19 @@ export function BrowserAccess({ on }: { on: boolean }) {
         const value = await read(transport).catch(() => undefined);
         const asks = value === undefined ? undefined : value.asks ?? [];
         if (value?.changed !== undefined && approved.delete(value.changed)) toast("Something changed after the ask. Connect changed nothing.");
-        for (const [askId, expiresAt] of asks === undefined ? [] : shown) {
-          if (asks!.some((ask) => ask.askId === askId)) continue;
-          shown.delete(askId);
-          toast.dismiss(askId);
-          toast(Date.now() >= expiresAt ? "That ask ran out of time." : "That ask has ended.");
+        if (shown !== undefined && asks !== undefined && !asks.some((ask) => ask.askId === shown!.askId)) {
+          toast.dismiss(shown.askId);
+          toast(Date.now() >= shown.expiresAt ? "That ask ran out of time." : "That ask has ended.");
+          shown = undefined;
         }
-        for (const ask of asks ?? []) {
-          if (shown.has(ask.askId) || ask.lines.length === 0) continue;
-          shown.set(ask.askId, Date.parse(ask.expiresAt));
-          const program = ask.asker === "program";
-          toast(asking(program ? "A program" : "A browser tab", ask.lines, (op) => answer(ask.askId, program, op)), { id: ask.askId, duration: Infinity });
+        // Every ask lives as long after it was made, so the one that ends first is the oldest.
+        const next = shown === undefined ? [...asks ?? []].filter((ask) => ask.lines.length > 0 && !answered.has(ask.askId)).sort((left, right) => Date.parse(left.expiresAt) - Date.parse(right.expiresAt))[0] : undefined;
+        if (next !== undefined) {
+          shown = { askId: next.askId, expiresAt: Date.parse(next.expiresAt) };
+          const program = next.asker === "program";
+          // A press meant for what was there before lands on Approve of a new ask, so Approve waits a moment first.
+          const from = Date.now();
+          toast(asking(program ? "A program" : "A browser tab", next.lines, (op) => { if (op === "decline" || Date.now() - from >= ARMED_MS) answer(next.askId, program, op); }), { id: next.askId, duration: Infinity });
         }
         await pause(2000);
       }

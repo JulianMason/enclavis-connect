@@ -50,8 +50,11 @@ export const createSetupAsk = (database: DatabaseSync, as: (window: boolean) => 
     const words = new Map<string, readonly string[]>();
     const allowed = new Set<string>();
     for (const line of picked) {
-      if (line.signIn !== undefined) words.set(line.id, planWords(database, { schema: "ConnectionPlanV1", command: { kind: "add_model", provider: line.signIn.provider, endpoint: line.signIn.endpoint } }));
-      else if (line.kind === "harness") {
+      if (line.signIn !== undefined) {
+        // The person reads whose sign in it borrows; the commit's own plan words are what the guard checks.
+        planWords(database, { schema: "ConnectionPlanV1", command: { kind: "add_model", provider: line.signIn.provider, endpoint: line.signIn.endpoint } }).forEach((one) => allowed.add(one));
+        words.set(line.id, [`Use your ${line.signIn.harness} sign in for ${line.signIn.provider}`]);
+      } else if (line.kind === "harness") {
         const agent = agents.find((one) => one.agentId === line.agentId);
         const skillsToAdd = await skillsFor(line.agentId!);
         const plan = (kind: string) => planWords(database, { schema: "AgentPlanV1", command: { kind, agentId: line.agentId }, skillsToAdd });

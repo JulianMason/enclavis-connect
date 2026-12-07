@@ -68,7 +68,7 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, agai
     if (label !== undefined && !item.for.includes(label)) item.for.push(label);
     needs.set(key, item);
   };
-  const keyed = lines.some((line) => line.kind === "model" && line.off);
+  const keyed = lines.some((line) => line.kind === "model" && line.off && line.heldBack === undefined);
   const addModel = `Open Connect, then Models, then Add provider.${keyed ? " Or run enclavis-connect setup --use-env-keys to use the key Connect found." : ""}`;
   if (result.needsModel) need("model", "Connect has no model yet, so a harness has nothing to run.", addModel);
   for (const line of lines.filter((one) => one.state === "needs_person")) {
@@ -80,6 +80,8 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, agai
     }
     else need(`fix:${line.id}`, `${line.label}: ${line.said ?? "Connect could not do this by itself."}`, line.kind === "harness" ? `Open Connect, then Harnesses, then ${line.label}.` : "Then run enclavis-connect setup again.", line.label);
   }
+  /* Held back lines are never in the plan: only the person can pick them, in the app. */
+  for (const line of lines.filter((one) => one.state === "todo" && one.heldBack !== undefined)) need(`held:${line.heldBack}`, line.heldBack!, "Open Connect, then Harnesses, then Import from harnesses, and pick it there.", line.label);
   const of = (line: SetUpLineV1) => ({ kind: line.kind, label: line.label });
   return {
     schema: "SetUpReportV1",
@@ -87,7 +89,7 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, agai
     changed: dryRun ? 0 : result.changed,
     setUp: lines.filter((line) => dryRun ? line.state === "todo" && !line.off : line.state === "done").map((line) => ({ ...of(line), said: dryRun ? (line.kind === "harness" ? "Would attach and test." : "Would add.") : line.said ?? "Done." })),
     skipped: [
-      ...lines.filter((line) => line.state === "skipped" || line.off && line.state === "todo").map((line) => ({ ...of(line), why: line.off ? `${line.note ?? "A key was found"}. Left off. Add --use-env-keys to use it.` : line.said ?? "Nothing to do." })),
+      ...lines.filter((line) => line.state === "skipped" || line.off && line.state === "todo" && line.heldBack === undefined).map((line) => ({ ...of(line), why: line.off ? `${line.note ?? "A key was found"}. Left off. Add --use-env-keys to use it.` : line.said ?? "Nothing to do." })),
       ...lines.flatMap((line) => (line.skillsNotAdded ?? []).map((skill) => ({ kind: "skill", label: skill.label, why: `Not added to ${line.label}. ${skill.why}` }))),
     ],
     needsPerson: [...needs.values()],
