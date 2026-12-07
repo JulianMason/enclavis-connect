@@ -116,6 +116,14 @@ export function Home({
       {down ? (
         <div className="acts"><button type="button" className="btn main" onClick={onStart}>{ICONS.power}<span>Start Connect</span></button></div>
       ) : null}
+      {first ? (
+        <section>
+          <h2>Send your first prompt</h2>
+          <p className="banner quiet"><span>Start a new {harness.name} session, then send: {SAMPLE}</span>
+            <CopyName name={SAMPLE} label="Copy" className="btn sm" />
+          </p>
+        </section>
+      ) : null}
       {wants.length ? (
         <section>
           <h2>Needs you</h2>
@@ -125,11 +133,6 @@ export function Home({
       {advise && nudge ? (
         <p className="banner quiet"><span>{nudge.say}</span>
           <button type="button" className="btn sm" onClick={() => onAct(nudge.to as SectionKey)}>{nudge.act}</button>
-        </p>
-      ) : null}
-      {first ? (
-        <p className="banner quiet"><span>Start a new {harness.name} session, then send: {SAMPLE}</span>
-          <CopyName name={SAMPLE} label="Copy" className="btn sm" />
         </p>
       ) : null}
       {stage.update ? (

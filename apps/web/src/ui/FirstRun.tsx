@@ -50,13 +50,19 @@ export function FirstRun({ hasModel, onPlace, onKey, onFind, onRefresh }: {
   const running = view.phase === "running";
   const picked = view.lines.filter((line) => ticked(line, view.flips));
   const harness = view.lines.some((line) => line.kind === "harness");
-  const needsModel = view.needsModel && !hasModel;
-  const lead = view.phase === "idle" || view.phase === "finding" ? `Looking at ${THIS_MAC}…` : view.error ?? `${view.lines.length ? `Connect found these on ${THIS_MAC}.` : `Connect found nothing on ${THIS_MAC}.`}${needsModel && !view.lines.some((line) => ticked(line, view.flips) && line.kind === "model") ? " Add a model to start." : ""}`;
-  const setUp = picked.length > 0 || running;
+  /* No model in Connect and none ticked or on its way: the card offers the sign in and the key. */
+  const needsModel = !hasModel && !view.lines.some((line) => line.kind === "model" && (line.state === "done" || line.state === "working" || ticked(line, view.flips)));
+  const setUp = running || view.lines.some((line) => line.state === "todo");
+  const lead = view.phase === "idle" || view.phase === "finding" ? `Looking at ${THIS_MAC}…`
+    : view.error ?? (setUp && !picked.length && !running ? `Nothing is ticked. ${needsModel ? "Add a model to start, or tick a line to set it up." : "Tick what you want Connect to set up."}`
+      : `${view.lines.length ? `Connect found these on ${THIS_MAC}.` : `Connect found nothing on ${THIS_MAC}.`}${needsModel ? " Add a model to start." : ""}`);
+  const choose = needsModel && !running && view.phase !== "finding";
+  /* One ink button: Set up while it has work, else the sign in. */
+  const inkSetUp = picked.length > 0 || running || !choose;
   return (
     <section aria-label="Set up">
       <h2>Set up Connect</h2>
-      <p className="imports-lead" role="status">{lead}</p>
+      <p className="imports-lead" id="set-up-said" role="status">{lead}</p>
       {view.lines.length ? (
         <ul className="rows imports">{view.lines.map((line) => {
           const on = ticked(line, view.flips);
@@ -70,19 +76,19 @@ export function FirstRun({ hasModel, onPlace, onKey, onFind, onRefresh }: {
           </label></li>;
         })}</ul>
       ) : null}
-      {setUp ? (
-        <div className="acts"><button type="button" className="btn main" disabled={running || !picked.length} onClick={() => void setUpNow(onRefresh)}>{running ? "Setting up…" : "Set up"}</button></div>
-      ) : null}
-      {needsModel && !running && view.phase !== "finding" ? (
-        <div className="acts">
-          <Menu>
-            <MenuTrigger asChild><button type="button" className={`btn${setUp ? "" : " main"}`}>Sign in with a plan</button></MenuTrigger>
-            <MenuContent side="bottom" align="center">
-              {PLANS.map((place) => <MenuItem key={place.name} onSelect={() => onPlace(place as unknown as Option)}>{markIn(place)}<span>{place.plan}</span></MenuItem>)}
-            </MenuContent>
-          </Menu>
-          <button type="button" className="btn" onClick={onKey}>Paste a key</button>
-          {harness ? null : <button type="button" className="btn" onClick={onFind}>Find a harness</button>}
+      {setUp || choose ? (
+        <div className="acts set-up-acts">
+          {setUp ? <button type="button" className={`btn${inkSetUp ? " main" : ""}`} disabled={running || !picked.length} aria-describedby="set-up-said" onClick={() => void setUpNow(onRefresh)}>{running ? "Setting up…" : picked.length > 1 ? "Set up all" : "Set up"}</button> : null}
+          {choose ? <>
+            <Menu>
+              <MenuTrigger asChild><button type="button" className={`btn${inkSetUp ? "" : " main"}`}>Sign in with a plan</button></MenuTrigger>
+              <MenuContent side="bottom" align="start">
+                {PLANS.map((place) => <MenuItem key={place.name} onSelect={() => onPlace(place as unknown as Option)}>{markIn(place)}<span>{place.plan}</span></MenuItem>)}
+              </MenuContent>
+            </Menu>
+            <button type="button" className="btn" onClick={onKey}>Paste a key</button>
+            {harness ? null : <button type="button" className="btn" onClick={onFind}>Find a harness</button>}
+          </> : null}
         </div>
       ) : null}
     </section>
