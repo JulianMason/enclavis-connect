@@ -16,6 +16,7 @@ export const borrowedSentence = (harness: string, problem?: HarnessSignInProblem
   problem === "expired" ? `The sign in from ${harness} ran out. Sign in properly to keep using it.`
   : problem === "signed_out" ? `${harness} is no longer signed in. Sign in properly to keep using it.`
   : problem === "keychain_denied" ? `macOS did not let Connect read the sign in from ${harness}. Sign in properly instead.`
+  : problem === "not_offered" ? `Connect no longer uses the sign in from ${harness}. Sign in properly instead.`
   : `This uses the sign in from ${harness}, so it stops when ${harness} signs out.`;
 
 /** One line under a found sign in: the provider's warning, that macOS may ask, else whose plan it is. */

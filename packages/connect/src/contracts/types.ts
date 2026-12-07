@@ -246,8 +246,8 @@ export interface ConnectionModelDetailProjectionV1 {
   readonly borrowedFrom?: { readonly harness: string; readonly problem?: HarnessSignInProblemV1 };
 }
 
-/** Why a borrowed sign in does not work now: it ran out, the harness signed out, or macOS would not let Connect read it. */
-export type HarnessSignInProblemV1 = "expired" | "signed_out" | "keychain_denied";
+/** Why a borrowed sign in does not work now: it ran out, the harness signed out, macOS would not let Connect read it, or Connect no longer offers it. */
+export type HarnessSignInProblemV1 = "expired" | "signed_out" | "keychain_denied" | "not_offered";
 /** A plan sign in a harness on this Mac holds that no connection uses yet. Never the token. */
 export interface HarnessSignInV1 {
   readonly source: string;

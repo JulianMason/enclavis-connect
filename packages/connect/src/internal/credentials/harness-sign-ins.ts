@@ -147,6 +147,8 @@ export const borrowHarnessSignIns = (store: CredentialStore): BorrowingCredentia
   /* Undefined: a Keychain sign in not read since Connect started, so nothing is known about it yet. */
   const current = async (key: string, keychain: boolean): Promise<Token | HarnessSignInProblemV1 | undefined> => {
     const source = SOURCES[key]!;
+    // The policy is read again on every use, so a sign in stored while it was offered stops when it no longer is.
+    if (!policyOf(source)?.offered) return "not_offered";
     const token = fromFiles(source);
     if (token !== undefined) return token.expiresAt !== undefined && token.expiresAt <= Date.now() ? "expired" : token;
     const item = keychainOf(source);

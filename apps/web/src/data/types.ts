@@ -21,7 +21,7 @@ export type { UsageMood };
 export type Rule = "Runs" | "Asks you first" | "Blocked";
 
 /** A model that uses the plan sign in a harness on this Mac holds, and what stops it now. */
-export type Borrowed = { readonly harness: string; readonly problem?: "expired" | "signed_out" | "keychain_denied" };
+export type Borrowed = { readonly harness: string; readonly problem?: "expired" | "signed_out" | "keychain_denied" | "not_offered" };
 
 export interface Act {
   name: string;
