@@ -6,7 +6,7 @@ Enclavis signs Connect with its own certificate. Apple does not sign or notarize
 
 ## The easiest way
 
-Paste this line in Terminal. It downloads the DMG for your chip, checks it against `SHA256SUMS`, installs Connect and opens it. Your Mac does not stop it, so you skip step 4. It also works on Linux.
+Paste this line in Terminal. It checks that the release's `SHA256SUMS` is signed with the Enclavis release key, downloads the DMG for your chip, checks it against `SHA256SUMS`, installs Connect and opens it. Your Mac does not stop it, so you skip step 4. It also works on Linux.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/scripts/install.sh | sh

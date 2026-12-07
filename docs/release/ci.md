@@ -68,6 +68,7 @@ Every file the workflow makes is unsigned for distribution:
 - The `connectd` in each macOS headless tarball carries an ad-hoc signature only.
 - The npm tarballs are packed, not published, and carry no registry provenance.
 - The Homebrew cask and formula point at the draft's download address and are in no tap.
+- `SHA256SUMS` has no release signature (`SHA256SUMS.sig`), so `scripts/install.sh` refuses the draft.
 
 ## What stays with the owner
 
@@ -75,7 +76,17 @@ These steps run on the owner's Mac, with keys that never reach GitHub:
 
 1. Sign the Mac app with the owner's stable certificate and sign the update file, with `cut-release.sh`. In this repo that signing path is `ENCLAVIS_RELEASE_MODE=production pnpm run release:preview`. It refuses to start without the signing identity, the keychain and the update key.
 2. Add the Intel app to the update list. An Intel Mac asks the list for `darwin-x86_64`, and today the production build writes only `darwin-aarch64`. Until the list has an Intel entry, Check for updates on an Intel Mac says the list is not one Connect can read, and changes nothing.
-3. Publish the release, the npm packages and the Homebrew tap.
+3. Sign `SHA256SUMS` with the release key, after every file in the release and `SHA256SUMS` itself are final. `scripts/install.sh` refuses a release with no `SHA256SUMS.sig`, or with one that the key in the script does not verify. In the folder that holds the final `SHA256SUMS`:
+
+   ```sh
+   ssh-keygen -Y sign -f <release key file> -n connect-release@enclavis.io SHA256SUMS
+   printf 'enclavis-connect namespaces="connect-release@enclavis.io" %s\n' "$(cut -d ' ' -f 1,2 <release key file>.pub)" > allowed_signers
+   ssh-keygen -Y verify -f allowed_signers -I enclavis-connect -n connect-release@enclavis.io -s SHA256SUMS.sig < SHA256SUMS
+   gh release upload <tag> SHA256SUMS.sig --repo JulianMason/enclavis-connect
+   ```
+
+   The release key is an Ed25519 SSH key that stays with the owner, made once with `ssh-keygen -t ed25519 -C enclavis-connect-release -f <release key file>` and a passphrase. Its public half is `RELEASE_KEY` in `scripts/install.sh`. Use the same key for every release.
+4. Publish the release, the npm packages and the Homebrew tap.
 
 ## Intel builds Connect fetches
 
