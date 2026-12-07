@@ -139,6 +139,9 @@
 }
 .act-col > * { grid-column: 1 / -1; }
 .act-col .act-col { grid-template-columns: subgrid; }
+/* Grid items do not collapse margins. Two shelves each carry the gap between
+   them, so the second drops its share and the gap stays one gap. */
+.act-col.act-col > .shelf + .shelf { margin-top: 0; }
 .act-col.act-col > :has(> .act-row) { display: grid; grid-template-columns: subgrid; column-gap: 0; align-items: center; }
 :where(.act-col > *) > :has(~ .act-row) { grid-column: 1 / act; margin-inline-end: var(--act-gap); }
 :where(.act-col > *) > :first-child:not(:has(+ .act-row)):has(~ .act-row) { grid-column: mark; }
