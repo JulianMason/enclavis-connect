@@ -13,7 +13,7 @@ Connect runs on macOS 14 or later, with Apple silicon or an Intel chip. Apple do
 
 3. Connect opens. You are done.
 
-The line runs `scripts/install.sh`. It downloads the DMG for your chip and checks it against the release's `SHA256SUMS`. If they differ, it deletes the file and stops. It puts the app in `/Applications`, or in `~/Applications` when this account cannot write there, and opens it. It asks for no password and changes no security setting. A file that `curl` downloads has no quarantine mark, so your Mac does not stop the app. Run the line again at any time: it installs a newer release, or says the current one is already there.
+The line runs `scripts/install.sh`. It checks that the release's `SHA256SUMS` is signed with the Enclavis release key, downloads the DMG for your chip and checks it against `SHA256SUMS`. If any check fails, it stops and installs nothing. It puts the app in `/Applications`, or in `~/Applications` when this account cannot write there, and opens it. It asks for no password and changes no security setting. A file that `curl` downloads has no quarantine mark, so your Mac does not stop the app. Run the line again at any time: it installs a newer release, or says the current one is already there.
 
 ## With the download page
 

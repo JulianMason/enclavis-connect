@@ -3,8 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/scripts/install.sh | sh
 #
-# It downloads the release file for this computer, checks it against the release's SHA256SUMS
-# and stops when they differ. It never asks for an administrator password and never changes a
+# It checks with ssh-keygen that the release's SHA256SUMS is signed by the release key below,
+# downloads the release file for this computer, checks it against SHA256SUMS and stops when
+# anything differs. It never asks for an administrator password and never changes a
 # security setting. A file that curl downloads carries no quarantine mark, so macOS opens the app
 # without the "could not verify" block that a browser download gets.
 #
@@ -13,6 +14,10 @@
 #                                Linux: ~/Applications)
 # ENCLAVIS_CONNECT_NO_OPEN=1     install only, do not open the app
 RELEASE_BASE="${ENCLAVIS_CONNECT_RELEASE_BASE:-https://github.com/JulianMason/enclavis-connect/releases/latest/download}"
+# The public half of the key that signs SHA256SUMS (docs/release/ci.md). Until the owner puts the
+# real key here, every install stops at the signature check.
+RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEftDXfSI8mKXrJzOmr/zk64NjjyjlYPRpgsRdjY33TA"
+RELEASE_NAMESPACE="connect-release@enclavis.io"
 
 set -eu
 
@@ -49,6 +54,15 @@ sha256() {
   if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d ' ' -f 1
   else sha256sum "$1" | cut -d ' ' -f 1
   fi
+}
+
+verify_sums() {
+  command -v ssh-keygen >/dev/null 2>&1 || fail "This needs ssh-keygen to check the release signature. Install the OpenSSH client, then run this again."
+  fetch SHA256SUMS.sig "$work/SHA256SUMS.sig"
+  printf 'enclavis-connect namespaces="%s" %s\n' "$RELEASE_NAMESPACE" "$RELEASE_KEY" >"$work/allowed_signers"
+  ssh-keygen -Y verify -f "$work/allowed_signers" -I enclavis-connect -n "$RELEASE_NAMESPACE" \
+    -s "$work/SHA256SUMS.sig" <"$work/SHA256SUMS" >/dev/null 2>&1 \
+    || fail "The release is not signed with the Enclavis release key. Do not install it, and tell jbm@enclavis.io."
 }
 
 # Prints the one file name in SHA256SUMS that matches the pattern, and its hash.
@@ -148,6 +162,7 @@ main() {
   trap 'exit 130' INT TERM
   say "Checking the latest Enclavis Connect release"
   fetch SHA256SUMS "$work/SHA256SUMS"
+  verify_sums
   case "$(uname -s)" in
     Darwin) install_mac ;;
     Linux) install_linux ;;
