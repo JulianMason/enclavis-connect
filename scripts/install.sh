@@ -16,7 +16,7 @@
 RELEASE_BASE="${ENCLAVIS_CONNECT_RELEASE_BASE:-https://github.com/JulianMason/enclavis-connect/releases/latest/download}"
 # The public half of the key that signs SHA256SUMS (docs/release/ci.md). Until the owner puts the
 # real key here, every install stops at the signature check.
-RELEASE_KEY="ssh-ed25519 REPLACE_WITH_THE_RELEASE_PUBLIC_KEY"
+RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEftDXfSI8mKXrJzOmr/zk64NjjyjlYPRpgsRdjY33TA"
 RELEASE_NAMESPACE="connect-release@enclavis.io"
 
 set -eu
