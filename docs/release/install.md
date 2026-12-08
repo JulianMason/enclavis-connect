@@ -66,7 +66,9 @@ Homebrew can do steps 1 to 3 for you. Add the Enclavis tap named on the download
 
 ## Updates
 
-Use **Check for updates** in Connect. Connect downloads the update itself. Before it replaces anything, it checks that:
+A Mac with an Intel chip does not update itself yet. To update it, install the newer DMG the same way.
+
+On a Mac with Apple silicon, use **Check for updates** in Connect. Connect downloads the update itself. Before it replaces anything, it checks that:
 
 - the file matches the update list;
 - the file is signed with the Enclavis update key that is built into your copy of Connect;
