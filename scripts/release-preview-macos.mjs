@@ -87,15 +87,16 @@ const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.s
 // The same signer on every release gives the app the same designated
 // requirement, which the in app updater checks before it swaps an update in.
 const assertProductionInputs = () => {
-  const required = ["ENCLAVIS_SIGNING_IDENTITY", "ENCLAVIS_SIGNING_KEYCHAIN", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT", "ENCLAVIS_UPDATER_MANIFEST_URL"];
+  const required = ["ENCLAVIS_SIGNING_KEYCHAIN", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT", "ENCLAVIS_UPDATER_MANIFEST_URL"];
   const missing = required.filter((name) => !process.env[name]);
   if (missing.length) throw new Error(`production release is fail-closed until real publication inputs are supplied: ${missing.join(", ")}`);
   if (!existsSync(process.env.ENCLAVIS_UPDATER_PRIVATE_KEY)) throw new Error("production release updater private-key path does not exist");
   if (!existsSync(process.env.ENCLAVIS_SIGNING_KEYCHAIN)) throw new Error("production release signing keychain path does not exist");
 };
-/** Sign inside out with the stable identity. codesign finds an identity only through the user keychain search list, so a throwaway HOME lists the signing keychain alone and the owner's own list is never changed. The keychain must already be unlocked. */
+/** The name of the identity that signed the app. ENCLAVIS_SIGNING_IDENTITY picks one; without it the keychain must hold exactly one. */
+let signingIdentity = process.env.ENCLAVIS_SIGNING_IDENTITY;
+/** Sign inside out with the stable identity. codesign finds an identity only through the user keychain search list, so a throwaway HOME lists the signing keychain alone and the owner's own list is never changed. A keychain locks itself after a few idle minutes, so it is unlocked here, just before signing: security asks for its password in the terminal. */
 const signWithStableIdentity = () => {
-  const identity = process.env.ENCLAVIS_SIGNING_IDENTITY;
   const keychain = realpathSync(process.env.ENCLAVIS_SIGNING_KEYCHAIN);
   const home = mkdtempSync(join(tmpdir(), "enclavis-connect-signing-home-"));
   try {
@@ -105,14 +106,19 @@ const signWithStableIdentity = () => {
     const searched = execFileSync("security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...process.env, ...env } });
     if (!searched.includes(keychain)) throw new Error("the signing keychain could not be put on the signing search list");
     // codesign words its own default requirement as "certificate leaf" or "certificate root" by itself, so each item names its signer explicitly.
-    const listed = execFileSync("security", ["find-identity", "-p", "codesigning", keychain], { encoding: "utf8", env: { ...process.env, ...env } });
-    const hashes = new Set([...listed.matchAll(/^\s*\d+\) ([0-9A-F]{40}) "(.*)"/gm)].filter((match) => match[2] === identity).map((match) => match[1].toLowerCase()));
-    if (hashes.size !== 1) throw new Error(`the signing keychain must hold exactly one code signing identity named ${identity}, found ${hashes.size}`);
+    run("security", ["unlock-keychain", keychain], { env });
+    const listed = [...execFileSync("security", ["find-identity", "-p", "codesigning", keychain], { encoding: "utf8", env: { ...process.env, ...env } }).matchAll(/^\s*\d+\) ([0-9A-F]{40}) "(.*)"/gm)];
+    signingIdentity ??= new Set(listed.map((match) => match[2])).size === 1 ? listed[0][2] : undefined;
+    const hashes = new Set(listed.filter((match) => match[2] === signingIdentity).map((match) => match[1].toLowerCase()));
+    if (hashes.size !== 1) throw new Error(`the signing keychain must hold exactly one code signing identity${signingIdentity === undefined ? "" : ` named ${signingIdentity}`}, found ${hashes.size}`);
     const [certificate] = hashes;
     const sign = (path, identifier, extra) => run("codesign", ["--force", "--options", "runtime", "--timestamp=none", "--keychain", keychain, "--sign", certificate, "--requirements", `=designated => identifier "${identifier}" and certificate leaf = H"${certificate}"`, ...extra, path], { env });
     sign(appSidecar, "com.enclavis.connect.connectd", ["--identifier", "com.enclavis.connect.connectd"]);
     sign(app, "com.enclavis.connect", ["--entitlements", join(root, "apps/desktop/src-tauri/entitlements.plist")]);
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  } finally {
+    spawnSync("security", ["lock-keychain", keychain], { stdio: "ignore" });
+    rmSync(home, { recursive: true, force: true });
+  }
   run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
 };
 /** macOS indexes files written to a fresh volume and holds it busy for a moment, so detach waits for that. */
@@ -200,7 +206,7 @@ const signatureText = `${signature.stdout ?? ""}\n${signature.stderr ?? ""}`;
 const designatedRequirement = /^designated => (.+)$/m.exec(spawnSync("codesign", ["-d", "-r-", app], { encoding: "utf8" }).stdout ?? "")?.[1]?.trim();
 if (production) {
   const authority = /^Authority=(.+)$/m.exec(signatureText)?.[1];
-  if (signature.status !== 0 || authority !== process.env.ENCLAVIS_SIGNING_IDENTITY || !/certificate leaf = H"[0-9a-f]{40}"/.test(designatedRequirement ?? "")) throw new Error("production app is not signed by the requested stable signing identity");
+  if (signature.status !== 0 || authority !== signingIdentity || !/certificate leaf = H"[0-9a-f]{40}"/.test(designatedRequirement ?? "")) throw new Error("production app is not signed by the requested stable signing identity");
 } else if (signature.status !== 0 || !/Signature=adhoc/.test(signatureText) || !/flags=.*adhoc/.test(signatureText)) throw new Error("preview app is not ad-hoc signed");
 assertCleanTrackedTree(root, "before inventory generation");
 const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -236,7 +242,8 @@ writeFileSync(checksums, `${fileHash(previewDmg)}  ${previewDmg.split("/").at(-1
 writeFileSync(provenance, `${JSON.stringify({ schema: "ConnectReleaseProvenanceV1", release_line: version, source_commit: sourceCommit, distribution, signing: inventory.signing, notarization: inventory.notarization, artifacts: { dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), sdk_sha256: fileHash(sdk) }, checksums_sha256: fileHash(checksums), source_provenance_sha256: fileHash(join(root, "docs/source/provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), generated_by: "scripts/release-preview-macos.mjs" }, null, 2)}\n`);
 if (production) {
   const updaterSignaturePath = `${previewDmg}.sig`;
-  run("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "signer", "sign", previewDmg, "--private-key-path", process.env.ENCLAVIS_UPDATER_PRIVATE_KEY], { env: { TAURI_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "" } });
+  // An empty password would stop tauri from asking, so the password is passed only when one is set. Otherwise tauri asks for it in the terminal.
+  run("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "signer", "sign", previewDmg, "--private-key-path", process.env.ENCLAVIS_UPDATER_PRIVATE_KEY], { env: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === undefined ? {} : { TAURI_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD } });
   if (!existsSync(updaterSignaturePath)) throw new Error("production updater signing did not produce the expected .sig artifact");
   const sbom = { schema: "ConnectSbomV1", format: "SPDX-2.3", release_line: version, source_commit: sourceCommit, package_lock_sha256: fileHash(join(root, "pnpm-lock.yaml")), rust_license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), packages: [{ name: "enclavis-connect", version, license: "MIT" }, { name: "node", version: "24.19.0", license: "MIT" }] };
   writeFileSync(join(artifacts, "sbom.json"), `${JSON.stringify(sbom, null, 2)}\n`);

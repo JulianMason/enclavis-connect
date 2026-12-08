@@ -1,6 +1,6 @@
 # CI and releases
 
-Four GitHub workflows build Connect. `ci.yml` checks Connect on both Mac chips. `linux.yml` checks every push on Linux, as `docs/platforms/linux.md` describes. `windows.yml` checks every push on Windows, as `docs/platforms/windows.md` describes. `release.yml` builds the release files and attaches them to a draft release. Neither one signs, notarizes or publishes anything, and neither holds a key or a secret.
+Four GitHub workflows build Connect. `ci.yml` checks Connect on both Mac chips. `linux.yml` checks every push on Linux, as `docs/platforms/linux.md` describes. `windows.yml` checks every push on Windows, as `docs/platforms/windows.md` describes. `release.yml` builds the release files and attaches them to a draft release. None of them signs, notarizes or publishes anything, and none holds a key or a secret.
 
 ## When the jobs run
 
@@ -62,31 +62,46 @@ The win32-x64 zip joins the release beside the tarballs and is listed in `SHA256
 
 ## What is not signed
 
-Every file the workflow makes is unsigned for distribution:
+Every file the workflow makes is unsigned for distribution until the owner runs `scripts/cut-release.sh`:
 
-- The two DMGs and the apps inside carry an ad-hoc signature only. They are not signed with the owner's certificate, and there is no update signature (`.sig`) or update list (`latest.json`).
-- The `connectd` in each macOS headless tarball carries an ad-hoc signature only.
+- The two DMGs and the apps inside carry an ad hoc signature only, and the draft has no update signature (`.sig`) or update list (`latest.json`). The script replaces the arm64 DMG and adds both. The Intel DMG stays the CI build.
+- The `connectd` in each macOS headless tarball carries an ad hoc signature only.
 - The npm tarballs are packed, not published, and carry no registry provenance.
 - The Homebrew cask and formula point at the draft's download address and are in no tap.
-- `SHA256SUMS` has no release signature (`SHA256SUMS.sig`), so `scripts/install.sh` refuses the draft.
+- `SHA256SUMS` has no release signature (`SHA256SUMS.sig`), so `scripts/install.sh` refuses the draft until the script signs it.
 
 ## What stays with the owner
 
-These steps run on the owner's Mac, with keys that never reach GitHub:
+The owner cuts the release on a Mac with Apple silicon. The keys never reach GitHub. In a clean enclavis-connect folder, at the draft's commit:
 
-1. Sign the Mac app with the owner's stable certificate and sign the update file, with `cut-release.sh`. In this repo that signing path is `ENCLAVIS_RELEASE_MODE=production pnpm run release:preview`. It refuses to start without the signing identity, the keychain and the update key.
-2. Add the Intel app to the update list. An Intel Mac asks the list for `darwin-x86_64`, and today the production build writes only `darwin-aarch64`. Until the list has an Intel entry, Check for updates on an Intel Mac says the list is not one Connect can read, and changes nothing.
-3. Sign `SHA256SUMS` with the release key, after every file in the release and `SHA256SUMS` itself are final. `scripts/install.sh` refuses a release with no `SHA256SUMS.sig`, or with one that the key in the script does not verify. In the folder that holds the final `SHA256SUMS`:
+```sh
+ENCLAVIS_UPDATER_MANIFEST_URL=https://<update host>/<folder>/latest.json scripts/cut-release.sh --dry-run
+ENCLAVIS_UPDATER_MANIFEST_URL=https://<update host>/<folder>/latest.json scripts/cut-release.sh
+```
 
-   ```sh
-   ssh-keygen -Y sign -f <release key file> -n connect-release@enclavis.io SHA256SUMS
-   printf 'enclavis-connect namespaces="connect-release@enclavis.io" %s\n' "$(cut -d ' ' -f 1,2 <release key file>.pub)" > allowed_signers
-   ssh-keygen -Y verify -f allowed_signers -I enclavis-connect -n connect-release@enclavis.io -s SHA256SUMS.sig < SHA256SUMS
-   gh release upload <tag> SHA256SUMS.sig --repo JulianMason/enclavis-connect
-   ```
+`--dry-run` does every step except the upload. The script takes the newest draft, or the draft tag you name. It asks for three passwords, each in the tool's own prompt: the signing keychain (security), the update key (tauri) and the release key (ssh-keygen). It never reads a password itself.
 
-   The release key is an Ed25519 SSH key that stays with the owner, made once with `ssh-keygen -t ed25519 -C enclavis-connect-release -f <release key file>` and a passphrase. Its public half is `RELEASE_KEY` in `scripts/install.sh`. Use the same key for every release.
-4. Publish the release, the npm packages and the Homebrew tap.
+The script:
+
+1. Checks that the folder is clean and at the draft's commit on `main`, that gh is signed in, that the key files exist, that the release key is `RELEASE_KEY` in `scripts/install.sh`, and that `ci.yml`, `linux.yml` and `windows.yml` passed for that commit.
+2. Downloads the draft into `~/.cache/enclavis-work/release/` and checks it against its `SHA256SUMS`.
+3. Builds the Mac app with `pnpm run release:c5`, which signs the app with the stable identity and signs the update file, then runs `pnpm run validate:c5`.
+4. Replaces the arm64 DMG, adds its `.sig` and `latest.json`, puts the new DMG hash in the Homebrew cask, and checks the update signature with Connect's own check.
+5. Writes `SHA256SUMS` again over the final files, signs it, and checks the signature with the key in `scripts/install.sh`.
+6. Serves the final files on 127.0.0.1 and runs `scripts/install.sh` against them with a scratch home and app folder. It stops when the installer refuses, or when the installed app lacks the release signature.
+7. Uploads the changed files, renames the draft, and reads the uploads back. It never publishes.
+
+At the end it prints the files, the one command that publishes the draft, and what is left: put `latest.json` and the arm64 DMG at the update address, publish the npm packages, and copy the cask and formula into the Homebrew tap.
+
+The keys live in `~/Library/Application Support/Enclavis Release`: `release-signing.keychain-db`, `updater.key` with `updater.key.pub`, and `install-signing.key` with `install-signing.key.pub`. The top of `scripts/cut-release.sh` names the variable that moves each one. The release key is an Ed25519 SSH key, made once with `ssh-keygen -t ed25519 -C enclavis-connect-release -f install-signing.key` and a passphrase. Its public half is `RELEASE_KEY` in `scripts/install.sh`. Use the same key for every release.
+
+### The update address
+
+Connect never follows a redirect, and it downloads an update only from the host that served `latest.json`. A GitHub release download answers with a redirect, so it cannot be the update address. `ENCLAVIS_UPDATER_MANIFEST_URL` must be an https address on a server that answers `latest.json` and the DMG directly. The DMG address defaults to the same folder, and `ENCLAVIS_UPDATER_ENDPOINT` changes it. The build puts the address of `latest.json` into the app, so every app built with it looks there for good.
+
+### Intel Macs
+
+An Intel Mac asks the update list for `darwin-x86_64`, and the list has only `darwin-aarch64`. The Intel DMG is the CI build: ad hoc signed, with no update address or update key inside. It installs the same way, but it cannot update itself. To close that, the Intel build must carry the update address and key, and the owner must sign it.
 
 ## Intel builds Connect fetches
 
