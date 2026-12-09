@@ -747,7 +747,8 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "enclavis_cancel_sign_in") return (await execute("/enclavis/cancel-sign-in", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_sign_out") return (await execute("/enclavis/sign-out", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_retry") return (await execute("/enclavis/retry", "{}")) ?? error(404, "not_found");
-  if (typed.kind === "enclavis_allow") return (await execute("/enclavis/allow", "{}")) ?? error(404, "not_found");
+  // Allow from the Connect window is the owner's yes, so Connect approves at once. Any other caller only asks, and the owner decides on the Enclavis page.
+  if (typed.kind === "enclavis_allow") return (await execute("/enclavis/allow", JSON.stringify({ window: seat }))) ?? error(404, "not_found");
   // Raising what a teammate may do, turning wake on and linking a folder take the Connect window; the owner says which.
   if (typed.kind === "enclavis_room_wake") return (await execute("/enclavis/room-wake", JSON.stringify({ change: typed.change, window: seat }))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify(Object.fromEntries(Object.entries(typed).filter(([key]) => key !== "kind"))))) ?? error(404, "not_found");

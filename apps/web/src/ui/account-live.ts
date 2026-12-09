@@ -137,14 +137,19 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
     setHeld({ base: account, snapshot });
   }, [transport, account]);
 
-  /** Asks Enclavis for every refused agent and opens the page where the owner allows them. */
-  const allow = useCallback(async (): Promise<void> => {
+  /** Allows every refused agent. True when Enclavis wants the owner on its page, which then opens; otherwise the account is read again so the note clears. */
+  const allow = useCallback(async (): Promise<boolean> => {
     if (transport === undefined) throw new Error("Connect is not running, so nothing was asked. Start Connect, then try again.");
     const result = await transport.action<{ readonly url: string | null }>({ schema: "connect.control.v1", actionId: "enclavis.allow", operation: "commit", input: {} });
-    if (result.url === null) return;
+    if (result.url === null) {
+      const snapshot = await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.account", operation: "query", input: {} });
+      setHeld({ base: account, snapshot });
+      return false;
+    }
     const page = allowPage(result.url, account?.signInOrigin);
     if (page === undefined) throw new Error("Enclavis sent back an address Connect does not trust, so nothing was opened. Try again. If it happens again, sign in to Enclavis again from Account.");
     await transport.openAuthorization(page);
+    return true;
   }, [transport, account]);
 
   const current = held !== null && held.base === account && held.snapshot.state === account?.state ? held.snapshot : account;

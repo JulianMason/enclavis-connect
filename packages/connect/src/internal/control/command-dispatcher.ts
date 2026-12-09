@@ -231,8 +231,11 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/enclavis/allow") {
       if (enclavis === undefined) return unavailable("enclavis_unavailable");
       const names = new Map((await agents.snapshot({})).agents.flatMap((agent) => agent.attachmentId === undefined ? [] : [[agent.attachmentId, agent.displayName] as const]));
-      try { return { status: 200, body: JSON.stringify({ schema: "EnclavisAllowV1", url: await enclavis.allowRefused((attachmentId) => names.get(attachmentId)) ?? null }) }; }
-      catch (error) { return { status: 502, body: JSON.stringify({ error: "enclavis_allow_failed", message: error instanceof Error ? error.message : "Enclavis did not answer." }) }; }
+      // Only the Connect window's own press approves; product-control says which caller this is, as it does for room wake.
+      const window = (JSON.parse(raw) as { window?: boolean }).window === true;
+      try { return { status: 200, body: JSON.stringify({ schema: "EnclavisAllowV1", url: await enclavis.allowRefused((attachmentId) => names.get(attachmentId), window) ?? null }) }; }
+      // hosted_refused is the code the window shows in the daemon's own words.
+      catch (error) { return { status: 502, body: JSON.stringify({ error: "hosted_refused", message: error instanceof Error ? error.message : "Enclavis did not answer." }) }; }
     }
     if (path === "/enclavis/cancel-sign-in") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); enclavis.cancelSignIn(); return accountAnswer(enclavis); }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return accountAnswer(enclavis); }
