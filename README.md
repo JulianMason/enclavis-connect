@@ -49,7 +49,7 @@ pnpm run release:preview   # needs a clean tracked tree; commit first
 
 `release:preview` writes the DMG, the CLI tarball, checksums and provenance to `artifacts/`. It is ad hoc signed.
 
-`release:c5` builds the public release. It signs the app with one stable self signed identity and signs the DMG with the updater key. It needs `ENCLAVIS_SIGNING_IDENTITY` (the certificate name), `ENCLAVIS_SIGNING_KEYCHAIN` (the path of an unlocked keychain that holds it), `ENCLAVIS_UPDATER_PRIVATE_KEY` (the path of the updater key file; put its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if it has one), `ENCLAVIS_UPDATER_PUBLIC_KEY`, `ENCLAVIS_UPDATER_ENDPOINT` and `ENCLAVIS_UPDATER_MANIFEST_URL`. Keep the identity and the updater key outside this repo, and use the same ones for every release: an update signed by any other certificate is refused. `pnpm run validate:c5` checks the result.
+`release:c5` builds the public release. It signs the app with one stable self signed identity and signs the DMG with the updater key. It needs `ENCLAVIS_SIGNING_KEYCHAIN` (the path of the keychain that holds the identity; it asks for the keychain password just before it signs, and `ENCLAVIS_SIGNING_IDENTITY` names the identity when the keychain holds more than one), `ENCLAVIS_UPDATER_PRIVATE_KEY` (the path of the updater key file; tauri asks for its password, or reads it from `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), `ENCLAVIS_UPDATER_PUBLIC_KEY`, `ENCLAVIS_UPDATER_ENDPOINT` and `ENCLAVIS_UPDATER_MANIFEST_URL`. Keep the identity and the updater key outside this repo, and use the same ones for every release: an update signed by any other certificate is refused. `pnpm run validate:c5` checks the result.
 
 To install the build:
 
