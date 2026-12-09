@@ -156,7 +156,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
   const refusalSaid = refusal ? refusalSays(refusal.code, refusedNames) : undefined;
   const allowNow = async () => {
     setAllowing(true); setSaid(null);
-    try { await allow(); setSaid({ where: "refusal", text: "Your browser is open on Enclavis. Allow it there and this clears on its own." }); }
+    try { if (await allow()) setSaid({ where: "refusal", text: "Your browser is open on Enclavis. Allow it there and this clears on its own." }); }
     catch (error) { setSaid({ where: "refusal", text: failed(error), warn: true }); } finally { setAllowing(false); }
   };
   const tryAgain = async () => {
@@ -203,8 +203,10 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
       ) : null}
       {inn && refusalSaid ? (
         <p className="acct-note warn" role="status">{ICONS["warn"]}<span><strong>{refusalSaid.title}.</strong> {refusalSaid.body}</span>
-          {live && refusal?.code === "hosted_grant_required" ? <button type="button" className="field-act" disabled={allowing} onClick={() => void allowNow()}>{allowing ? "Opening" : "Allow in Enclavis"}</button> : null}
-          {live ? <button type="button" className="field-act" disabled={retrying} onClick={() => void tryAgain()}>{retrying ? "Trying" : "Try again"}</button> : null}
+          {live ? <span className="note-fix">
+            {refusal?.code === "hosted_grant_required" ? <button type="button" className="field-act" disabled={allowing} onClick={() => void allowNow()}>{allowing ? "Allowing" : "Allow"}</button> : null}
+            <button type="button" className="field-act" disabled={retrying} onClick={() => void tryAgain()}>{retrying ? "Trying" : "Try again"}</button>
+          </span> : null}
         </p>
       ) : null}
       {inn && refusalSaid ? noteAt("refusal") : null}

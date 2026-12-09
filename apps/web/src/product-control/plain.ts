@@ -164,6 +164,6 @@ export const planRefusal = (reason: string, detail: string | undefined, packageP
 export const refusalSays = (code: string, names: string[] = []): { readonly title: string; readonly body: string } => {
   const them = names.length === 1 ? "it" : "them";
   return code === "hosted_grant_required"
-  ? { title: `${names.length > 0 ? listed(names) : "Your harnesses"} cannot use Enclavis yet`, body: `Your Enclavis models and tools stay off for ${them} until you allow ${them} in Enclavis. Everything else on ${THIS_MAC} and your room answers keep working.` }
+  ? { title: `${names.length > 0 ? listed(names) : "Your harnesses"} cannot use Enclavis yet`, body: `Allow ${them} to use your Enclavis models and tools. Everything else on ${THIS_MAC} keeps working.` }
   : { title: `Enclavis turned down a harness from ${THIS_MAC}`, body: `Select Try again. If it happens again, ask your Enclavis admin. Everything on ${THIS_MAC} keeps working.` };
 };

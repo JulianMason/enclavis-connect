@@ -14,6 +14,15 @@ import type { RoomWakeChangeV1 } from "./room-wake-project.js";
 import { startWebhookRoutes, type WebhookRoutes, type WebhookRoutesOptions } from "./webhook-routes.js";
 
 const allowAttempts = 5;
+// An approve Enclavis wants made on its own page, and a request that ended before the approve, which Connect asks for once more.
+const onPage = new Set(["route_missing", "insufficient_assurance", "connect_session_required", "missing_scope", "account_session_required", "commit_refused"]);
+const endedRequest = new Set(["request_stale", "request_expired", "request_declined", "request_ended", "request_not_found"]);
+/** The code of an Enclavis error answer, as `error.code`, `detail.code` or a bare `error`. */
+const errorCode = (body: unknown): string | undefined => {
+  const answer = typeof body === "object" && body !== null ? body as { error?: unknown; detail?: unknown } : {};
+  const code = [answer.error, answer.detail].map((part) => typeof part === "object" && part !== null ? (part as { code?: unknown }).code : undefined).find((part) => typeof part === "string") ?? answer.error;
+  return typeof code === "string" ? code : undefined;
+};
 const readTimeoutMs = 10_000; const lastGoodLimit = 32;
 // After Allow, Connect asks again on its own: every 5 seconds for 10 minutes, then every minute for a day, until the agent is allowed.
 const allowFastMs = 5_000; const allowSlowMs = 60_000; const allowFastFor = 10 * 60_000; const allowWatchFor = 24 * 60 * 60_000;
@@ -55,8 +64,9 @@ export interface EnclavisAuthorityAdapter {
   signOut(): Promise<void>;
   cancelSignIn(): void;
   retryRefused(): Promise<void>;
-  /** Asks Enclavis once per agent it refused for want of the owner's yes, and returns the page where the owner decides. Undefined when no agent waits. */
-  allowRefused(agentName: (attachmentId: string) => string | undefined): Promise<string | undefined>;
+  /** Asks Enclavis once per agent it refused for want of the owner's yes. From the Connect window that press is the yes, so Connect approves each ask too.
+   *  Returns the page where the owner decides the asks still open, or undefined when none is left. */
+  allowRefused(agentName: (attachmentId: string) => string | undefined, window: boolean): Promise<string | undefined>;
   /** Lets Enclavis chat use this Mac's tools while the owner allows it; a change waits for the owner. */
   startCatalogueServe(options: Omit<CatalogueServeOptions, "channel" | "accountReady">): void;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
@@ -173,30 +183,58 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     signOut: () => { lastGood.clear(); return channel.signOut(); },
     cancelSignIn: () => account.cancelSignIn(),
     retryRefused: () => channel.retryRefused(),
-    allowRefused: async (agentName) => {
+    allowRefused: async (agentName, window) => {
       const waiting = new Map(channel.refusedRegistrations("hosted_grant_required").map((registration) => [registration.attachmentId, registration]));
       if (waiting.size === 0) return undefined;
       const snapshot = account.snapshot(); const token = await account.accessToken();
       if (snapshot.state !== "ready" || snapshot.deployment === undefined || snapshot.signInOrigin === undefined || token === undefined) throw new Error("Sign in to Enclavis first.");
       const device = await deviceName(); const page = new URL("/connect/agents/allow", snapshot.signInOrigin);
-      // The installation identity goes in the body of an authenticated request, never in the page address.
-      for (const registration of waiting.values()) {
-        const name = agentName(registration.attachmentId);
-        const request = { url: `${snapshot.deployment}/v1/connect/hosted-agent-grants`, method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}`, "idempotency-key": randomUUID() }, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity, ...(name === undefined ? {} : { agent_name: name.slice(0, 255) }), ...(device === undefined ? {} : { device_name: device.slice(0, 255) }) }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 } as const;
-        // Enclavis answers 409 request_in_progress at once while another ask of the Account holds its lock, before it reads the key or the body, so the same request is sent again after a short wait.
-        let response = await sendOutbound(request); let parked: unknown;
+      const headers = { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}` };
+      // Enclavis answers 409 request_in_progress at once while another ask of the Account holds its lock, before it reads the key or the body, so the same request is sent again after a short wait.
+      const send = async (request: Parameters<typeof sendOutbound>[0]): Promise<{ readonly status: number; readonly body: unknown; readonly code: string | undefined }> => {
         for (let attempt = 1; ; attempt += 1) {
-          try { parked = JSON.parse(response.body); } catch { parked = undefined; }
-          const busy = response.status === 409 && (parked as { error?: { code?: unknown } } | null)?.error?.code === "request_in_progress";
-          if (!busy || attempt >= allowAttempts) break;
+          const response = await sendOutbound(request); let body: unknown;
+          try { body = JSON.parse(response.body); } catch { body = undefined; }
+          const code = errorCode(body);
+          if (response.status !== 409 || code !== "request_in_progress" || attempt >= allowAttempts) return { status: response.status, body, code };
           await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
-          response = await sendOutbound(request);
         }
-        const approvalId = response.status === 202 && typeof parked === "object" && parked !== null ? (parked as { approval_id?: unknown }).approval_id : undefined;
-        if (typeof approvalId !== "string" || approvalId.length === 0 || approvalId.length > 255) throw new Error(`Enclavis did not take the request (${response.status}).`);
-        page.searchParams.append("approval", approvalId);
+      };
+      // The installation identity goes in the body of an authenticated request, never in the page address.
+      const park = async (registration: RemoteAuthorityRegistrationV1): Promise<string> => {
+        const name = agentName(registration.attachmentId);
+        const { status, body } = await send({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants`, method: "POST", headers: { ...headers, "idempotency-key": randomUUID() }, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity, ...(name === undefined ? {} : { agent_name: name.slice(0, 255) }), ...(device === undefined ? {} : { device_name: device.slice(0, 255) }) }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 });
+        const approvalId = status === 202 && typeof body === "object" && body !== null ? (body as { approval_id?: unknown }).approval_id : undefined;
+        if (typeof approvalId !== "string" || approvalId.length === 0 || approvalId.length > 255) throw new Error(`Enclavis did not take the request (${status}).`);
+        return approvalId;
+      };
+      // The owner's press in the Connect window is the yes, so Connect approves the request it just made. A route an older Enclavis lacks answers with no code.
+      const approve = async (registration: RemoteAuthorityRegistrationV1, approvalId: string): Promise<string> => {
+        const answer = await send({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants/requests/${encodeURIComponent(approvalId)}/approve`, method: "POST", headers, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 }).catch(() => undefined);
+        if (answer === undefined) return "unreachable";
+        if (answer.status === 200 && (answer.body as { status?: unknown } | undefined)?.status === "allowed") return "allowed";
+        if ((answer.status === 404 || answer.status === 405) && answer.code !== "request_not_found") return "route_missing";
+        return answer.code ?? "refused";
+      };
+      // Only the window's own press approves. Any other caller, and an approve Enclavis wants made on its page, leaves the page.
+      let browser = !window; let allowed = 0; const left: string[] = [];
+      try {
+        for (const registration of waiting.values()) {
+          let approvalId = await park(registration);
+          if (browser) { left.push(approvalId); continue; }
+          let said = await approve(registration, approvalId);
+          if (endedRequest.has(said)) { approvalId = await park(registration); said = await approve(registration, approvalId); }
+          if (said === "allowed") { allowed += 1; continue; }
+          if (onPage.has(said)) { browser = true; left.push(approvalId); continue; }
+          if (said === "unreachable" || said === "catalogue_unavailable") throw new Error("Enclavis is not answering. Select Try again in a moment.");
+          throw new Error("Enclavis did not take the allow. Select Allow again. If it happens again, sign in to Enclavis again.");
+        }
+      } finally {
+        if (allowed > 0) await channel.retryRefused().catch(() => undefined);
+        if (allowed > 0 || left.length > 0) watchAllow();
       }
-      watchAllow();
+      if (left.length === 0) return undefined;
+      for (const approvalId of left) page.searchParams.append("approval", approvalId);
       return page.toString();
     },
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
