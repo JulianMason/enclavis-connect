@@ -24,8 +24,12 @@ export const createAgentSurfaceResolver = ({ database, modelOrigin, catalogue }:
 */
 return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | undefined> => {
   const models = listCatalogueModels(database);
-  // With no model on this computer, a ready Enclavis account's models stand in, first by id in byte order.
-  const hosted = models.length === 0 && requiresModel ? (await listHostedModels(catalogue)).items.map((item) => `enclavis/${item.address.operationKey}`).sort() : [];
+  // With no model on this computer, a ready Enclavis account's models stand in: the one the Account marks as its default,
+  // else the first by id in byte order. Two marked take the first of them by id in byte order.
+  const hostedItems = models.length === 0 && requiresModel ? (await listHostedModels(catalogue)).items : [];
+  const hostedId = (item: (typeof hostedItems)[number]): string => `enclavis/${item.address.operationKey}`;
+  const hosted = hostedItems.map(hostedId).sort();
+  const hostedPick = hostedItems.filter((item) => item.default === true).map(hostedId).sort()[0] ?? hosted[0];
   // An agent that needs a model cannot be attached before the owner adds one,
   // whatever else is missing, so that is the one thing it is told.
   if (models.length === 0 && requiresModel && hosted.length === 0) return "model_not_configured";
@@ -51,7 +55,7 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
     const connection = connections.get(candidate.connectionId);
     return connection !== undefined && connection.modelKey === undefined && connection.label === candidate.operationKey;
   });
-  const modelKey = (routed ?? named ?? [...connections.keys()].map((id) => models.find((candidate) => candidate.connectionId === id)).find((candidate) => candidate !== undefined))?.operationKey ?? hosted[0];
+  const modelKey = (routed ?? named ?? [...connections.keys()].map((id) => models.find((candidate) => candidate.connectionId === id)).find((candidate) => candidate !== undefined))?.operationKey ?? hostedPick;
   // Which model to use is the owner's question, so it is asked before anything
   // Connect can settle by itself, such as a tool list that is still loading.
   if (modelKey === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;

@@ -27,7 +27,8 @@ const decode = (value: string): Cursor | undefined => {
 };
 // An Enclavis tool's path names its authority first, so it never reads as a tool on this Mac.
 const remotePath = (item: ResourceSummaryV1): string => `enclavis.${toolPath(item)}`;
-const withPath = (item: ResourceSummaryV1): ResourceSummaryV1 => item.address.resourceKind === "tool" ? { ...item, path: remotePath(item) } : item;
+// Enclavis marks its default model with true; any other mark reads as none.
+const withPath = ({ default: mark, ...item }: ResourceSummaryV1): ResourceSummaryV1 => ({ ...item, ...(mark === true ? { default: true } : {}), ...(item.address.resourceKind === "tool" ? { path: remotePath(item) } : {}) });
 const ordered = (items: readonly ResourceSummaryV1[]): readonly ResourceSummaryV1[] => [...items].sort((a, b) => a.label.localeCompare(b.label) || a.address.authorityId.localeCompare(b.address.authorityId) || a.address.operationKey.localeCompare(b.address.operationKey));
 const collect = async (owner: Catalogue, query: Omit<SearchQueryV1, "cursor">): Promise<SearchPageV1> => {
   const items: ResourceSummaryV1[] = [];
