@@ -47,6 +47,8 @@ export interface RemoteChannel {
   onServe(handler: CatalogueServeHandlerV1): void;
   /** Answers each webhook call Enclavis forwards. The capability is asked for only once a handler is set. */
   onWebhook(handler: WebhookDeliveryHandlerV1): void;
+  /** Runs each time a socket becomes ready. */
+  onReady(handler: () => void): void;
 }
 /** Takes one WebhookDeliveryV1 Enclavis pushed; the handler sends its webhook.result itself. */
 export type WebhookDeliveryHandlerV1 = (payload: JsonV1) => Promise<void>;
@@ -146,6 +148,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let roomWake: RoomWakeChannelHandlerV1 | undefined;
   let serveHandler: CatalogueServeHandlerV1 | undefined;
   let webhookHandler: WebhookDeliveryHandlerV1 | undefined;
+  let readyHandler = (): void => undefined;
   // What Enclavis asked of this Mac and has not had answered. A closed socket ends each one; its answer is never sent.
   const serving = new Map<string, { readonly generation: number; readonly controller: AbortController }>();
   let capabilityTier = 0;
@@ -394,7 +397,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       const input = negotiated.has(invocationInputCapabilityV1) && object(handshake.invocationInput) ? handshake.invocationInput : undefined;
       limits = { maximumFrameBytes: Number.isSafeInteger(handshake.maximumFrameBytes) && Number(handshake.maximumFrameBytes) >= 16 * 1024 ? Number(handshake.maximumFrameBytes) : defaultFrameBytes, ...(input !== undefined && positive(input.maximumTotalBytes) && positive(input.maximumPieceBytes) && positive(input.maximumPendingInputs) ? { input: { maximumTotalBytes: input.maximumTotalBytes, maximumPieceBytes: input.maximumPieceBytes, maximumPendingInputs: input.maximumPendingInputs } } : {}) };
       // Once ready, the next connection asks for every tier again: Enclavis may have restarted with a newer release. The hour long hold only spans refusals with no ready connection between them.
-      await replayRegistrations(); await replayStreams(); state = "ready"; readyTier = capabilityTier; capabilityRetryAt = 0; startHeartbeat(); flush(); if (negotiated.has(roomWakeCapabilityV1)) roomWake?.ready();
+      await replayRegistrations(); await replayStreams(); state = "ready"; readyTier = capabilityTier; capabilityRetryAt = 0; startHeartbeat(); flush(); if (negotiated.has(roomWakeCapabilityV1)) roomWake?.ready(); readyHandler();
       for (const incoming of early.splice(0)) push(incoming);
     } catch (error) {
       if (actorGeneration === generation) {
@@ -478,6 +481,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     onRoomWake: (handler) => { roomWake = handler; if (state === "ready" && negotiated.has(roomWakeCapabilityV1)) handler.ready(); },
     onServe: (handler) => { serveHandler = handler; },
     onWebhook: (handler) => { webhookHandler = handler; },
+    onReady: (handler) => { readyHandler = handler; },
     reconnect: () => { socket?.close(1000, "signed in again"); },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); refused.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },

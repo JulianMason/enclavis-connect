@@ -1,5 +1,5 @@
 import { HARNESS_LEFT_TEXT, HARNESS_STOPPED_TEXT, refusalForPerson, STOPPED_TEXT } from "../../../../packages/connect/src/contracts/operation-label";
-import type { CanaryStopV1 } from "../../../../packages/connect/src/contracts/types";
+import type { CanaryStopV1, EnclavisHostedStopV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { listed } from "../data/say";
 import { MAC, THIS_MAC } from "../data/platform";
@@ -167,3 +167,8 @@ export const refusalSays = (code: string, names: string[] = []): { readonly titl
   ? { title: `${names.length > 0 ? listed(names) : "Your harnesses"} cannot use Enclavis yet`, body: `Allow ${them} to use your Enclavis models and tools. Everything else on ${THIS_MAC} keeps working.` }
   : { title: `Enclavis turned down a harness from ${THIS_MAC}`, body: `Select Try again. If it happens again, ask your Enclavis admin. Everything on ${THIS_MAC} keeps working.` };
 };
+
+export const hostedStopSays = (stop: EnclavisHostedStopV1): { readonly title: string; readonly body: string } => ({
+  title: "Enclavis still lets a detached harness in",
+  body: stop === "waiting" ? "Approve the stop in Enclavis to end it." : "Enclavis turned down the stop. Connect asks again when it reconnects. If it stays, ask your Enclavis admin.",
+});

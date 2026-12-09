@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { JsonV1, RemoteAuthorityArtifactReferenceV1, RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import type { Catalogue } from "../../../catalogue/index.js";
 import type { Connections } from "../../../connections/index.js";
-import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, EnclavisSignInChallengeV1, InvocationInspectRequestV1, InvocationInspectionV1, InvocationOutcomeV1, InvocationRequestV1, OwnerConfirmationV1, ResourceAddressV1, ResourceDescriptionV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../../../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, EnclavisHostedStopV1, EnclavisSignInChallengeV1, InvocationInspectRequestV1, InvocationInspectionV1, InvocationOutcomeV1, InvocationRequestV1, OwnerConfirmationV1, ResourceAddressV1, ResourceDescriptionV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../../../contracts/types.js";
 import { sendOutbound } from "../../upstream/http-request.js";
 import type { EnclavisAccountSession } from "./account-session.js";
 import { createRemoteChannel, RemoteRefusalError, type CatalogueServeHandlerV1, type RemoteChannel } from "./remote-channel.js";
@@ -23,7 +23,7 @@ const errorCode = (body: unknown): string | undefined => {
   const code = [answer.error, answer.detail].map((part) => typeof part === "object" && part !== null ? (part as { code?: unknown }).code : undefined).find((part) => typeof part === "string") ?? answer.error;
   return typeof code === "string" ? code : undefined;
 };
-const readTimeoutMs = 10_000; const lastGoodLimit = 32;
+const readTimeoutMs = 10_000; const lastGoodLimit = 32; const stopTimeoutMs = 10_000;
 // After Allow, Connect asks again on its own: every 5 seconds for 10 minutes, then every minute for a day, until the agent is allowed.
 const allowFastMs = 5_000; const allowSlowMs = 60_000; const allowFastFor = 10 * 60_000; const allowWatchFor = 24 * 60 * 60_000;
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => value !== null && !Array.isArray(value) && typeof value === "object";
@@ -75,13 +75,17 @@ export interface EnclavisAuthorityAdapter {
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
   startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady" | "principal">): void;
   changeRoomWake(change: RoomWakeChangeV1, window: boolean): Promise<string | undefined>;
+  /** Asks Enclavis to revoke each grant it holds for an agent this Mac no longer has. Never waits on Enclavis. */
+  stopDetached(): void;
   /** Takes webhook calls Enclavis forwards from public addresses. */
   startWebhooks(options: Omit<WebhookRoutesOptions, "channel" | "accountReady">): void;
   readonly webhookRoutes: WebhookRoutes;
   close(): Promise<void>;
 }
 
-export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string, deviceName: () => Promise<string | undefined> = async () => undefined, changed: () => void = () => undefined): EnclavisAuthorityAdapter => {
+export interface AttachedOnThisMacV1 { readonly installationIdentity: string; readonly attachmentIds: () => readonly string[] }
+
+export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string, deviceName: () => Promise<string | undefined> = async () => undefined, changed: () => void = () => undefined, attached: AttachedOnThisMacV1): EnclavisAuthorityAdapter => {
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
   const input = createRemoteInput(channel);
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
@@ -107,9 +111,53 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     allowWatch = setTimeout(() => { void channel.retryRefused().catch(() => undefined).then(() => watchAllow(since)); }, elapsed < allowFastFor ? allowFastMs : allowSlowMs);
     allowWatch.unref();
   };
+  // A grant outlives the agent it was for until Enclavis revokes it. Each start and each detach owe a pass over this installation's grants,
+  // and a pass that did not settle every one is asked again when the channel is next ready. The key is fixed per grant generation, so asking again
+  // replays the one request Enclavis already holds instead of parking a new one.
+  let stopOwed = true; let stopping = false; let hostedStop: EnclavisHostedStopV1 | undefined;
+  const outcomes = ["done", "unreachable", "waiting", "refused"] as const;
+  const revokeDetached = async ({ installationIdentity, attachmentIds }: AttachedOnThisMacV1): Promise<typeof outcomes[number]> => {
+    const snapshot = account.snapshot(); const token = await account.accessToken().catch(() => undefined);
+    if (snapshot.state !== "ready" || snapshot.deployment === undefined || token === undefined) return "unreachable";
+    const url = `${snapshot.deployment}/v1/connect/hosted-agent-grants`;
+    const headers = { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}` };
+    const listed = await sendOutbound({ url, method: "GET", headers, timeoutMs: stopTimeoutMs, overallTimeoutMs: stopTimeoutMs, maximumBytes: 1024 * 1024 }).catch(() => undefined);
+    let grants: unknown; try { grants = listed?.status === 200 ? (JSON.parse(listed.body) as { grants?: unknown }).grants : undefined; } catch { grants = undefined; }
+    if (!Array.isArray(grants)) { console.error(JSON.stringify({ event: "hosted_stop_unread", status: listed?.status ?? 0 })); return "unreachable"; }
+    const digest = createHash("sha256").update(installationIdentity.trim()).digest("hex"); const live = new Set(attachmentIds());
+    let worst: typeof outcomes[number] = "done";
+    for (const grant of grants as { readonly grant_id?: unknown; readonly generation?: unknown; readonly state?: unknown; readonly installation_identity_digest?: unknown; readonly public_attachment_id?: unknown }[]) {
+      if (grant?.state !== "active" || grant.installation_identity_digest !== digest || typeof grant.public_attachment_id !== "string" || live.has(grant.public_attachment_id) || typeof grant.grant_id !== "string" || !Number.isSafeInteger(grant.generation)) continue;
+      const answer = await sendOutbound({ url, method: "DELETE", headers: { ...headers, "idempotency-key": `connect-revoke-${grant.grant_id}-${String(grant.generation)}` }, body: JSON.stringify({ grant_id: grant.grant_id, generation: grant.generation }), timeoutMs: stopTimeoutMs, overallTimeoutMs: stopTimeoutMs, maximumBytes: 64 * 1024 }).catch(() => undefined);
+      let body: unknown; try { body = answer === undefined ? undefined : JSON.parse(answer.body); } catch { body = undefined; }
+      const code = errorCode(body);
+      // Gone or changed since it was read: there is nothing left of this generation to revoke.
+      if (answer?.status === 200 || code === "grant_not_found" || code === "generation_changed") continue;
+      console.error(JSON.stringify({ event: "hosted_stop_owed", status: answer?.status ?? 0, ...(code === undefined ? {} : { code: code.slice(0, 64) }) }));
+      const outcome = answer === undefined || answer.status === 401 || answer.status >= 500 ? "unreachable" : answer.status === 202 ? "waiting" : "refused";
+      if (outcomes.indexOf(outcome) > outcomes.indexOf(worst)) worst = outcome;
+    }
+    return worst;
+  };
+  const stopDetached = (): void => {
+    stopOwed = true;
+    if (stopping) return;
+    stopping = true;
+    void (async () => {
+      while (stopOwed && !shut) {
+        stopOwed = false;
+        const outcome = await revokeDetached(attached).catch(() => "unreachable" as const);
+        if (outcome !== "done") stopOwed = true;
+        const shown = outcome === "done" ? undefined : outcome === "unreachable" ? hostedStop : outcome;
+        if (shown !== hostedStop) { hostedStop = shown; changed(); }
+        if (outcome !== "done") break;
+      }
+    })().finally(() => { stopping = false; });
+  };
+  channel.onReady(() => { if (stopOwed) stopDetached(); });
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
   // Signing in again declares this Mac's agents for the new account without a restart.
-  account.onSignedIn(() => { unanswered.clear(); lastGood.clear(); webhooks?.signedIn(); channel.reconnect(); void synchronizeRegistrations().catch(() => undefined); });
+  account.onSignedIn(() => { unanswered.clear(); lastGood.clear(); stopOwed = true; webhooks?.signedIn(); channel.reconnect(); void synchronizeRegistrations().catch(() => undefined); });
   // A call Enclavis refuses because the owner has not allowed this agent, or stopped it, puts the agent back to waiting.
   const refusedCall = (attachmentId: unknown, terminal: JsonV1): void => {
     if (typeof attachmentId !== "string" || !object(terminal)) return;
@@ -178,9 +226,9 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     connections,
     accessToken: (forceRefresh) => account.accessToken(forceRefresh),
     catalogue,
-    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, ...(snapshot.state === "ready" && unanswered.size > 0 ? { state: "unavailable", reason: "enclavis_not_answering" } as const : {}), channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
+    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, ...(snapshot.state === "ready" && unanswered.size > 0 ? { state: "unavailable", reason: "enclavis_not_answering" } as const : {}), channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }), ...(snapshot.state === "ready" && hostedStop !== undefined ? { hostedStop } : {}) }; },
     beginSignIn: () => account.beginSignIn(),
-    signOut: () => { lastGood.clear(); return channel.signOut(); },
+    signOut: () => { lastGood.clear(); hostedStop = undefined; return channel.signOut(); },
     cancelSignIn: () => account.cancelSignIn(),
     retryRefused: () => channel.retryRefused(),
     allowRefused: async (agentName, window) => {
@@ -260,6 +308,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     changeRoomWake: async (change, window) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change, window),
     startCatalogueServe: (options) => { catalogueServe ??= startCatalogueServe({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
     startWebhooks: (options) => { webhooks ??= startWebhookRoutes({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); webhooksStarted(); },
+    stopDetached,
     webhookRoutes,
     close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); catalogueServe?.close(); webhooks?.close(); await channel.close(); await account.close(); },
   };
