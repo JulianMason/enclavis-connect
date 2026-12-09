@@ -26,16 +26,22 @@ interface AllowedModelChecksOptions {
 export const createAllowedModelChecks = ({ database, byId, installationFor, cachedAttachmentCredential, runCanaries, surfaceNow, now }: AllowedModelChecksOptions) =>
   async (attachmentId: string): Promise<void> => {
     const row = findAttachedById(database, attachmentId);
+    // Each early return says why in one line, so an acknowledgement that ran no check can be read from the log.
+    const skipped = (why: string, more: Record<string, unknown> = {}): void => { console.error(JSON.stringify({ event: "allowed_model_checks_skipped", ...(row === undefined ? {} : { agentId: row.agentId }), why, ...more })); };
     const adapter = row === undefined ? undefined : byId.get(row.agentId);
-    if (row === undefined || adapter === undefined || enclavisModelsState(row) === undefined || !attachmentUsable(database, row)) return;
+    if (row === undefined || adapter === undefined) return skipped("no_row");
+    if (enclavisModelsState(row) === undefined) return skipped("not_waiting");
+    if (!attachmentUsable(database, row)) return skipped("not_usable");
     const installation = await installationFor(adapter, false);
-    if ("reason" in installation || installation.binaryPath !== row.binaryPath || installation.configPath !== row.configPath) return;
+    if ("reason" in installation) return skipped("no_installation");
+    if (installation.binaryPath !== row.binaryPath || installation.configPath !== row.configPath) return skipped("installation_changed", { binary: installation.binaryPath !== row.binaryPath, config: installation.configPath !== row.configPath });
     // The same model and tool the attachment wrote, or nothing: a changed account is the owner's Repair.
     const surface = await surfaceNow(row.credentialToolKey !== undefined);
-    if (typeof surface !== "object" || surface.modelKey !== row.credentialModelKey || surface.toolKey !== row.credentialToolKey) return;
-    if (!adapter.holdsConnect(await adapter.readSource(installation).catch(() => undefined), surface.modelOrigin, row.generation)) return;
+    if (typeof surface !== "object") return skipped("no_surface", { surface: surface ?? "unsettled" });
+    if (surface.modelKey !== row.credentialModelKey || surface.toolKey !== row.credentialToolKey) return skipped("surface_changed", { model: surface.modelKey !== row.credentialModelKey, tool: surface.toolKey !== row.credentialToolKey, modelNow: surface.modelKey, modelAttached: row.credentialModelKey });
+    if (!adapter.holdsConnect(await adapter.readSource(installation).catch(() => undefined), surface.modelOrigin, row.generation)) return skipped("file_changed");
     const secret = await cachedAttachmentCredential(row.agentId, row.generation);
-    if (secret === undefined) return;
+    if (secret === undefined) return skipped("no_pass");
     const tally: CanaryTally = { model: "pending", tool: row.credentialToolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
     await runCanaries(adapter, row.agentId, installation, { ...surface, credentialLeaf: credentialLeafFor(adapter, row.generation) }, secret, tally, true).catch(() => undefined);
     const passed = tally.model === "pass" && (tally.tool === "pass" || tally.tool === "skipped");
