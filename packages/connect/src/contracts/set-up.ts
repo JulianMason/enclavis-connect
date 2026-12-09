@@ -106,12 +106,16 @@ const attachHarness = async (ask: ControlAsk, agent: Pick<AgentSummaryV1, "agent
   return agent.modelCapable && agent.toolsCapable && (first.reason === "tools_not_configured" || first.reason === "tools_not_eligible") ? changeAgent(ask, "attach_model", agent.agentId) : first;
 };
 
+/* The note is the tile's short sub line; the detail is the whole line, where the note is a short form of it. */
 const itemLine = (item: AgentImportItemV1, useEnvKeys: boolean): SetUpLineV1 => {
-  const note = item.askFirst ? `Key found: ${item.settingNames.join(", ")}`
-    : item.transport === "stdio" ? `Runs ${shortCommandLine(item)}`
-      : item.kind === "model" && item.heldBack !== undefined ? `At ${hostOf(item.url)}`
-        : item.models?.length ? item.models.join(", ") : item.agents.length ? `From ${item.agents.join(", ")}` : undefined;
-  const detail = item.transport === "stdio" ? `Runs ${commandLine(item)}${item.note === undefined ? "" : `. ${item.note}`}` : undefined;
+  const models = item.models ?? [];
+  const [note, detail] = item.askFirst ? ["Key found", `Key found: ${item.settingNames.join(", ")}`]
+    : item.transport === "stdio" ? [`Runs ${shortCommandLine(item)}`, `Runs ${commandLine(item)}${item.note === undefined ? "" : `. ${item.note}`}`]
+      : item.kind === "model" && item.heldBack !== undefined ? [`At ${hostOf(item.url)}`]
+        : models.length > 1 ? [`${models.length} models`, models.join(", ")]
+          : models.length ? [models[0]]
+            : item.agents.length > 1 ? [`From ${item.agents.length} harnesses`, `From ${item.agents.join(", ")}`]
+              : item.agents.length ? [`From ${item.agents[0]}`] : [];
   const base = { id: item.itemId, kind: item.kind, label: item.label, ...(note === undefined ? {} : { note }), ...(detail === undefined ? {} : { detail }) };
   if (item.status === "imported") return { ...base, state: "skipped", said: "Already in Connect." };
   if (item.status === "unsupported") return { ...base, state: "skipped", said: item.reason ?? "Connect cannot take this one." };
@@ -127,7 +131,7 @@ export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { reado
      A sign in the harness file says has run out is not offered: Connect refuses it, so it waits for the person. */
   const signIns = ((object(product?.connections)?.harnessSignIns ?? []) as readonly HarnessSignInV1[]).filter((item) => !models.some((model) => model.provider === item.provider))
     .map((item): SetUpLineV1 => ({ id: `sign-in:${item.source}`, kind: "model", label: `Use the sign in from ${item.harness}`, signIn: item,
-      ...item.expired ? { note: "Sign in ran out.", state: "needs_person", need: "fix", said: borrowedSentence(item.harness, "expired") } : { note: foundSignInLine(item), state: "todo", ...(item.ticked ? {} : { off: true as const }) } }));
+      ...item.expired ? { note: "Sign in ran out.", state: "needs_person", need: "fix", said: borrowedSentence(item.harness, "expired") } : { note: `${item.plan}${item.planLabel ? ` ${item.planLabel[0]!.toUpperCase()}${item.planLabel.slice(1)}` : ""} plan`, detail: foundSignInLine(item), state: "todo", ...(item.ticked ? {} : { off: true as const }) } }));
   const preview = await ask("agents.import_preview", "query", {}) as AgentImportPreviewV1;
   const harnesses = agents.filter((agent) => agent.installed && !agent.detecting && agent.supported !== false && agent.certified === true && agent.attachmentKind !== "external_mcp_client" && agent.attachmentKind !== "enclavis_chat" && !agent.needsDetach)
     .map((agent): SetUpLineV1 => ({ id: `harness:${agent.agentId}`, kind: "harness", label: agent.displayName, agentId: agent.agentId, ...(agent.attached ? { state: "skipped", said: "Already attached." } : { state: "todo" }) }));
