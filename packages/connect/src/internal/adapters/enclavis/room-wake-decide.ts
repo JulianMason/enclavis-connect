@@ -78,6 +78,7 @@ export const createRoomWakeDecide = (options: {
       const target = options.target(input.wakeId, input.decision);
       if (typeof target === "string") { finish(entry, "refused", { message: target }); return; }
       store(); tell(entry, input.requestId);
+      console.error(JSON.stringify({ event: "room_wake_decide_waiting", wakeId: entry.wakeId, decision: entry.decision }));
       entry.withdraw = options.ask(input.requestedByName, target.lines, (outcome) => {
         if (outcome !== "approved") { finish(entry, outcome); return; }
         // A change that works settles through decided() with what it did; one that is refused says why.
@@ -89,6 +90,8 @@ export const createRoomWakeDecide = (options: {
       const entry = wakeId === undefined ? undefined : waitingFor(wakeId);
       if (entry !== undefined) finish(entry, entry.decision === decision ? "done" : "refused", entry.decision === decision ? result : { message: refusal });
     },
+    /** What waits for the owner's Approve now. */
+    waiting: (): { readonly wakeId: string; readonly decision: Decision }[] => [...new Set(entries.values())].filter((entry) => entry.status === "waiting").map(({ wakeId, decision }) => ({ wakeId, decision })),
     /** Once Enclavis is back after a restart, what waited before is answered expired. */
     ready: (): void => {
       if (restarted.length === 0) return;
