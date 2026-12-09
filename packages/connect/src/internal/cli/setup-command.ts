@@ -12,7 +12,8 @@ const ANSWERS = (again: string): Readonly<Record<string, WindowSaysV1>> => ({
   declined: { said: "You declined in the Connect window, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
   expired: { said: "Nobody answered in the Connect window in time, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
   changed: { said: "Something on this computer changed after the ask, so Connect changed nothing.", fix: `Run ${again} to see the new list.` },
-  ended: { said: "The ask ended before Connect answered.", fix: `Run ${again} to ask once more.` },
+  ended: { said: "The ask ended before you answered, so Connect changed nothing.", fix: `Run ${again} to ask again.` },
+  stopped: { said: "Connect stopped while it set up.", fix: `Run ${again} to see what is left.` },
   app_closed: { said: "Connect asks for your yes in its window before it adds or attaches anything.", fix: `Open the Connect app on ${HERE}, then run ${again}.` },
   ask_open: { said: "Another program already waits for your yes in the Connect window.", fix: `Answer it in the Connect window, then run ${again}.` },
   cannot_name: { said: "Connect could not name every change for its window, so it did not ask.", fix: "Open Connect and press Set up on Home." },
@@ -29,16 +30,19 @@ const askWindow = async (useEnvKeys: boolean, answers: Readonly<Record<string, W
   try { askId = String((await requestControl("browser_access.change", "commit", { op: "ask", ...useEnvKeys ? { useEnvKeys } : {} }) as { askId?: unknown }).askId); }
   catch (error) { const code = /"error":"([a-z_]+)"/.exec(error instanceof Error ? error.message : "")?.[1]; return code === undefined ? undefined : answers[code]; }
   process.stderr.write("Waiting for Approve in the Connect window.\n");
-  for (let missed = 0; ;) {
+  for (let missed = 0, running = false; ;) {
     await pause(1500);
     let read: { asked?: unknown; result?: { error?: unknown } & SetUpResultV1 };
     try { read = await requestControl("browser_access.read", "query", { askId }) as typeof read; missed = 0; }
     catch (error) {
-      if (error instanceof Error && error.message.includes("HTTP 404")) return answers.ended;
+      // An ask lives only while Connect runs, so a restart ends it as surely as a 404 does.
+      const gone = running ? answers.stopped : answers.ended;
+      if (error instanceof Error && error.message.includes("HTTP 404")) return gone;
       // ponytail: three reads in a row with no answer end the wait; Connect is gone or restarting.
-      if ((missed += 1) >= 3) throw error;
+      if ((missed += 1) >= 3) return gone;
       continue;
     }
+    running = read.asked === "running";
     if (read.asked === "waiting" || read.asked === "running") continue;
     if (read.asked !== "done" || read.result === undefined) return answers[String(read.asked)] ?? answers.ended;
     if (typeof read.result.error === "string") throw new Error(read.result.error);
@@ -89,7 +93,7 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, agai
     changed: dryRun ? 0 : result.changed,
     setUp: lines.filter((line) => dryRun ? line.state === "todo" && !line.off : line.state === "done").map((line) => ({ ...of(line), said: dryRun ? (line.kind === "harness" ? "Would attach and test." : "Would add.") : line.said ?? "Done." })),
     skipped: [
-      ...lines.filter((line) => line.state === "skipped" || line.off && line.state === "todo" && line.heldBack === undefined).map((line) => ({ ...of(line), why: line.off ? `${line.note ?? "A key was found"}. Left off. Add --use-env-keys to use it.` : line.said ?? "Nothing to do." })),
+      ...lines.filter((line) => line.state === "skipped" || line.off && line.state === "todo" && line.heldBack === undefined).map((line) => ({ ...of(line), why: line.off ? `${(line.detail ?? line.note ?? "A key was found").replace(/\.$/, "")}. Left off. Add --use-env-keys to use it.` : line.said ?? "Nothing to do." })),
       ...lines.flatMap((line) => (line.skillsNotAdded ?? []).map((skill) => ({ kind: "skill", label: skill.label, why: `Not added to ${line.label}. ${skill.why}` }))),
     ],
     needsPerson: [...needs.values()],
