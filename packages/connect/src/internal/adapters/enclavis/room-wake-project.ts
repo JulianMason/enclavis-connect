@@ -102,9 +102,10 @@ const removeWorktree = async (checkout: Pick<RoomWakeCheckoutV1, "repo" | "workt
   await quiet(git(checkout.repo, ["worktree", "prune"]));
 };
 
-/** Ends a wake's worktree. A completed act or propose wake commits its changes on the branch; anything else keeps nothing. */
-export const finishCheckout = (checkout: RoomWakeCheckoutV1, link: RoomWakeLinkV1, keep: boolean, message: string): Promise<{ readonly settle: RoomWakeSettleProjectV1; readonly files: readonly string[]; readonly diff: string }> => locked(async () => {
-  let files: string[] = []; let resultCommit: string | null = null; let diff = "";
+/** Ends a wake's worktree. A completed act or propose wake commits its changes on the branch; anything else keeps nothing.
+ * The diff is cut at the limit; diffCut says so, and also when an act wake's diff could not be read, which never fails the wake. */
+export const finishCheckout = (checkout: RoomWakeCheckoutV1, link: RoomWakeLinkV1, keep: boolean, message: string): Promise<{ readonly settle: RoomWakeSettleProjectV1; readonly files: readonly string[]; readonly diff: string; readonly diffCut: boolean }> => locked(async () => {
+  let files: string[] = []; let resultCommit: string | null = null; let diff = ""; let diffCut = false;
   try {
     if (keep) {
       await inWorktree(checkout, ["add", "--all"]);
@@ -112,7 +113,8 @@ export const finishCheckout = (checkout: RoomWakeCheckoutV1, link: RoomWakeLinkV
       if (files.length > 0 && checkout.mode !== "ask") {
         await inWorktree(checkout, [...await identity(link), "commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", message]);
         resultCommit = (await inWorktree(checkout, ["rev-parse", "HEAD"])).trim();
-        if (checkout.mode === "propose") diff = (await inWorktree(checkout, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", checkout.startCommit, resultCommit])).slice(0, diffLimit);
+        const full = await inWorktree(checkout, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", checkout.startCommit, resultCommit]).catch((error: unknown) => { if (checkout.mode === "propose") throw error; return undefined; });
+        diff = (full ?? "").slice(0, diffLimit); diffCut = full === undefined || full.length > diffLimit;
       }
     }
   } finally {
@@ -120,7 +122,7 @@ export const finishCheckout = (checkout: RoomWakeCheckoutV1, link: RoomWakeLinkV
     if (resultCommit === null) await quiet(git(checkout.repo, ["branch", "-D", checkout.branch]));
     if (resultCommit === null && checkout.mode !== "act") await dropUnreachable(checkout.repo);
   }
-  return { settle: { startCommit: checkout.startCommit, resultCommit, branch: resultCommit === null ? null : checkout.branch, filesChanged: files.length, dirty: checkout.dirty }, files, diff };
+  return { settle: { startCommit: checkout.startCommit, resultCommit, branch: resultCommit === null ? null : checkout.branch, filesChanged: files.length, dirty: checkout.dirty }, files, diff, diffCut };
 });
 
 const hasBranch = (repo: string, branch: string): Promise<boolean> => git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);

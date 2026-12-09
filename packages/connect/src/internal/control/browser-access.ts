@@ -14,6 +14,9 @@
  * A program on this computer, such as `enclavis-connect setup`, asks the same way for the whole set up
  * plan at once (setup-ask.ts). The window shows the same prompt in Connect's own words, and on Approve
  * Connect itself commits exactly what it showed, once. The program only reads the answer.
+ *
+ * Enclavis asks the same way for the owner's decision on a room change (room-wake-decide.ts). The
+ * window shows who asked and Connect's own words for the change, and only Approve runs it.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -51,7 +54,7 @@ const linkMs = (): number => {
 const linkProves = (): boolean => connectEnvironment.headless() && !existsSync(join(dataDirectory(), "touch-id-on"));
 
 type Setup = { readonly actionId: string; readonly digest: string; readonly lines: readonly string[] };
-type Ask = Setup & { readonly askId: string; readonly asker: "tab" | "program"; at: number; state: "waiting" | "approved" | "declined" };
+type Ask = Setup & { readonly askId: string; readonly asker: "tab" | "program" | "room"; readonly who?: string; at: number; state: "waiting" | "approved" | "declined" };
 /** The set up plan a program asks for: Connect's own words for it, and what runs it again on Approve. */
 export type ProgramPlan = { readonly digest: string; readonly lines: readonly string[] };
 export type ProgramSetup<P extends ProgramPlan = ProgramPlan> = {
@@ -68,6 +71,7 @@ const plans = new Map<string, Map<string, Plan>>();
 const imports = new Map<string, Map<string, string>>();
 const refused = new Map<string, Setup>();
 const asks = new Map<string, Ask>();
+const roomAsks = new Map<string, Ask & { readonly answer: (outcome: "approved" | "declined") => void }>();
 /* ponytail: one program ask at a time, so the prompt the person reads is never swapped under their click. */
 let program: ProgramAsk | undefined;
 /** The program ask the window approved whose plan changed before it ran, so the window can say Connect changed nothing. */
@@ -151,7 +155,16 @@ export const recordBrowserChange = (database: DatabaseSync, raw: string, proof: 
 const json = (status: number, value: unknown): CommandResponse => ({ status, body: JSON.stringify(value) });
 const live = (ask: Ask, now: number): boolean => ask.state === "waiting" && ask.at + askMs > now;
 /** Every ask that waits for the window now, for the window's prompt and the notice that reaches a hidden window. */
-export const waitingAsks = (now = Date.now()): readonly Ask[] => [...asks.values(), ...program === undefined ? [] : [program]].filter((ask) => live(ask, now));
+export const waitingAsks = (now = Date.now()): readonly Ask[] => [...asks.values(), ...roomAsks.values(), ...program === undefined ? [] : [program]].filter((ask) => live(ask, now));
+
+/** Enclavis asks the window for one decision on a room change, named by who asked. The answer comes once: approved, declined, or expired after the time every ask has. The return withdraws it. */
+export const askForRoom = (who: string, lines: readonly string[], answer: (outcome: "approved" | "declined" | "expired") => void): (() => void) => {
+  const askId = randomBytes(12).toString("base64url");
+  const end = (outcome?: "approved" | "declined" | "expired"): void => { if (!roomAsks.delete(askId)) return; clearTimeout(timer); if (outcome !== undefined) answer(outcome); };
+  const timer = setTimeout(() => end("expired"), askMs); timer.unref();
+  roomAsks.set(askId, { actionId: "room", digest: "", lines, askId, asker: "room", who, at: Date.now(), state: "waiting", answer: end });
+  return () => end();
+};
 
 /* Where a program's ask stands. A settled answer is read once, then the ask is gone. */
 const programAnswer = (askId: unknown, now: number): CommandResponse => {
@@ -195,7 +208,7 @@ export const handleBrowserAccess = async (path: string, raw: string, session: st
   const tab = session?.startsWith("browser:") === true ? session.slice("browser:".length) : undefined;
   const now = Date.now();
   if (path === "/governance/browser-access") {
-    if (window === true) return json(200, { schema: "BrowserAccessV1", asks: waitingAsks(now).map((ask) => ({ askId: ask.askId, asker: ask.asker, lines: ask.lines, at: new Date(ask.at).toISOString(), expiresAt: new Date(ask.at + askMs).toISOString() })), ...changedAsk === undefined ? {} : { changed: changedAsk } });
+    if (window === true) return json(200, { schema: "BrowserAccessV1", asks: waitingAsks(now).map((ask) => ({ askId: ask.askId, asker: ask.asker, ...ask.who === undefined ? {} : { who: ask.who }, lines: ask.lines, at: new Date(ask.at).toISOString(), expiresAt: new Date(ask.at + askMs).toISOString() })), ...changedAsk === undefined ? {} : { changed: changedAsk } });
     if (tab === undefined) return input.askId === undefined ? json(403, { error: "connect_window_required" }) : programAnswer(input.askId, now);
     const until = linkProves() ? linked.get(tab) ?? 0 : 0;
     const ask = asks.get(tab);
@@ -217,5 +230,6 @@ export const handleBrowserAccess = async (path: string, raw: string, session: st
   // The tab has five minutes from the Approve to send its change; a program's change runs now.
   ask.at = now;
   if (ask === program && ask.state === "approved") runApproved(setup, program);
+  roomAsks.get(ask.askId)?.answer(ask.state);
   return json(200, { schema: "BrowserAccessV1", asks: [] });
 };

@@ -2,11 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLandedCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeWorksCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
+import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLandedCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeWorksCapabilityV1, roomWakeDecideCapabilityV1, roomWakeDiffCapabilityV1, type JsonV1, type RoomWakeDecidedV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeStageV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { BackgroundClock } from "../../background-clock.js";
 import type { RemoteChannel } from "./remote-channel.js";
+import { createRoomWakeDecide, type RoomWakeAskV1, type RoomWakeDecideStoredV1 } from "./room-wake-decide.js";
 import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, raisesLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, teammatesNeedChoice, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
 import { commitMessage, decideProposal, finishCheckout, landChange, linkFolder, prepareCheckout, roomWakeProjectId, sweepCheckouts, undoLanding, type RoomWakeChangeV1, type RoomWakeCheckoutV1, type RoomWakeLinkV1, type RoomWakeProposalV1 } from "./room-wake-project.js";
 
@@ -113,15 +114,15 @@ const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
-export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined>; readonly paused?: () => boolean; readonly removed?: (projectId: string) => string | undefined }): RoomWakeOwner => {
+export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined>; readonly paused?: () => boolean; readonly removed?: (projectId: string) => string | undefined; readonly ask: RoomWakeAskV1 }): RoomWakeOwner => {
   const { channel, root } = options;
   const statePath = join(root, "state.json");
   const timeoutMs = Math.min(roomWakeLimitsV1.timeoutMs, Number(process.env.ENCLAVIS_CONNECT_ROOM_WAKE_TIMEOUT_MS) || roomWakeLimitsV1.timeoutMs);
-  const state: { enabled: Record<string, boolean>; levels: Record<string, RoomWakeAgentLevelsV1>; links: Record<string, { readonly name: string; readonly folder: string }>; proposals: RoomWakeProposalV1[]; wakes: WakeRecord[]; outcomes: Outcome[]; landings: EnclavisRoomWakeLandingV1[] } = (() => {
+  const state: { enabled: Record<string, boolean>; levels: Record<string, RoomWakeAgentLevelsV1>; links: Record<string, { readonly name: string; readonly folder: string }>; proposals: RoomWakeProposalV1[]; wakes: WakeRecord[]; outcomes: Outcome[]; landings: EnclavisRoomWakeLandingV1[]; decides: RoomWakeDecideStoredV1[] } = (() => {
     const map = <T>(value: unknown): Record<string, T> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, T> : {};
     const list = <T>(value: unknown): T[] => Array.isArray(value) ? value as T[] : [];
-    try { const value = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>; return { enabled: map(value.enabled), levels: readLevels(value), links: map(value.links), proposals: list(value.proposals), wakes: list(value.wakes), outcomes: list(value.outcomes), landings: list(value.landings) }; }
-    catch { return { enabled: {}, levels: {}, links: {}, proposals: [], wakes: [], outcomes: [], landings: [] }; }
+    try { const value = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>; return { enabled: map(value.enabled), levels: readLevels(value), links: map(value.links), proposals: list(value.proposals), wakes: list(value.wakes), outcomes: list(value.outcomes), landings: list(value.landings), decides: list(value.decides) }; }
+    catch { return { enabled: {}, levels: {}, links: {}, proposals: [], wakes: [], outcomes: [], landings: [], decides: [] }; }
   })();
   const save = (): void => { mkdirSync(root, { recursive: true, mode: 0o700 }); const temporary = `${statePath}.${randomBytes(12).toString("hex")}.tmp`; try { writeFileSync(temporary, JSON.stringify({ version: roomWakeStateVersion, ...state }), { mode: 0o600, flag: "wx" }); renameSync(temporary, statePath); } catch (error) { rmSync(temporary, { force: true }); throw error; } };
   // A decision report saved before the age limit existed starts its 7 days now, once.
@@ -169,7 +170,7 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
   const nameOf = (agentKey: string): string => agents.find((agent) => agent.agentKey === agentKey)?.displayName ?? agentKey;
 
   // Enclavis answers these, the report and the levels acknowledgement at once, so they go ahead of slow catalogue and snapshot reads here too.
-  const exchange = async (kind: "wake.claim" | "wake.output" | "wake.settle", payload: JsonV1): Promise<JsonV1> => {
+  const exchange = async (kind: "wake.claim" | "wake.output" | "wake.settle" | "wake.decided", payload: JsonV1): Promise<JsonV1> => {
     for (let attempt = 0; ; attempt += 1) {
       try { return await channel.request(kind, payload, undefined, true); }
       catch (error) { if (closed || attempt >= 20) throw error; await delay(2_000); }
@@ -241,6 +242,33 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
     if (code !== undefined && status !== "cancelled") console.error(JSON.stringify({ event: "room_wake_settle_refused", code }));
     write({ ...wake, status: cancelled.delete(wake.wakeId) ? "cancelled" : status, endedAt: new Date().toISOString(), ...(message === undefined ? {} : { message }) });
   };
+
+  const noLongerWaiting = "That proposal is no longer waiting.";
+  const alreadyUndone = "That change was already undone or is no longer listed.";
+  const askLines = (verb: string, agentKey: string, projectName: string, request: string | undefined, files: number | undefined): string[] => [`${verb} the change ${nameOf(agentKey)} made to ${projectName}`, ...(request ? [`\u201c${request}\u201d`] : []), ...(files === undefined ? [] : [`${files} ${files === 1 ? "file" : "files"} changed`])];
+  // Answers go one at a time and in order, and only to a server that opted in.
+  let decidedSent: Promise<void> = Promise.resolve();
+  const sendDecided = async (answer: RoomWakeDecidedV1): Promise<void> => {
+    for (let attempt = 0; attempt < 20 && !closed; attempt += 1) {
+      if (channel.negotiated(roomWakeDecideCapabilityV1)) { try { await exchange("wake.decided", { ...answer }); return; } catch { if (closed) return; } }
+      await delay(2_000);
+    }
+  };
+  const decide = createRoomWakeDecide({
+    send: (answer) => { decidedSent = decidedSent.then(() => sendDecided(answer)); },
+    ask: options.ask,
+    stored: state.decides,
+    store: (waiting) => { state.decides = waiting; save(); },
+    apply: (change) => applyChange(change, true),
+    target: (wakeId, decision) => {
+      if (decision === "undo") {
+        const landing = state.landings.find((item) => item.wakeId === wakeId);
+        return landing === undefined || landing.undone !== undefined ? alreadyUndone : { change: { landingId: landing.landingId, undo: true }, lines: askLines("Undo", landing.agentKey, landing.projectName, landing.request, landing.filesChanged) };
+      }
+      const proposal = state.proposals.find((item) => item.wakeId === wakeId);
+      return proposal === undefined ? noLongerWaiting : { change: { proposalId: proposal.proposalId, decision }, lines: askLines(decision === "accept" ? "Accept" : "Discard", proposal.agentKey, proposal.projectName, proposal.request, proposal.files.length) };
+    },
+  });
 
   const serve = async (wakeId: string, agentKey: string): Promise<void> => {
     let wake: WakeRecord = { wakeId, agentKey, status: "claiming", startedAt: new Date().toISOString() };
@@ -335,24 +363,30 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       : result.status === "signed_out" ? ["failed", own ? `${name} could not sign in on this Mac. Sign in to ${name} itself, then ask again.` : signedOutSay(agentKey, name)]
       : result.status === "failed" ? ["failed", `${name} stopped with an error${result.code === null ? "" : ` (exit code ${result.code})`}.`]
       : total === 0 ? ["failed", `${name} finished without an answer.`] : ["completed"];
-    const asked = job.prompt.split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+    const firstLine = job.prompt.split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+    const asked = firstLine.length > 160 ? `${firstLine.slice(0, 157)}...` : firstLine;
     if (checkout === undefined || link === undefined) return settle(wake, status, message);
     const done = await finishCheckout(checkout, link, status === "completed", commitMessage(wake.requestedBy ?? "", link.name, job.prompt)).catch(() => undefined);
     if (status !== "completed") return settle(wake, status, message);
     if (done === undefined) return settle(wake, "failed", `${name} finished, but its changes to ${link.name} could not be saved.`);
     const resultCommit = done.settle.resultCommit;
-    if (resultCommit === null) return settle(wake, "completed", undefined, done.settle);
+    // A server that opted in also hears the change itself and the id Connect keeps it under, once that id is saved.
+    const withDiff = (project: RoomWakeSettleProjectV1, id?: { readonly proposalId: string } | { readonly landingId: string }): RoomWakeSettleProjectV1 => channel.negotiated(roomWakeDiffCapabilityV1) ? { ...project, files: done.files.slice(0, 500), diff: done.diff, diffCut: done.diffCut, ...id } : project;
+    if (resultCommit === null) return settle(wake, "completed", undefined, withDiff(done.settle));
     const by = wake.requestedBy || "a teammate";
     // An Enclavis that hears project.landed tells the room the change landed by itself; an older one only knows a proposal and its Accept.
     const tellsLanded = channel.negotiated(roomWakeLandedCapabilityV1);
     const landed = checkout.mode === "propose" && level.finish === "ask" ? undefined
       : await landChange(root, link, { branch: checkout.branch, fromClone: checkout.mode === "propose", merge: level.finish === "merge", message: `Merge room request from ${by} in ${link.name}` });
+    let id: { readonly proposalId: string } | { readonly landingId: string };
     if (landed === undefined || "failed" in landed) {
       if (landed !== undefined) console.error(JSON.stringify({ event: "room_wake_land_failed", wakeId, message: landed.failed }));
-      state.proposals = [...state.proposals, { proposalId: randomUUID(), agentKey, projectId: link.projectId, projectName: link.name, requestedBy: wake.requestedBy ?? "", branch: checkout.branch, startCommit: checkout.startCommit, resultCommit, files: done.files.slice(0, 500), diff: done.diff, createdAt: new Date().toISOString(), wakeId, request: asked.length > 160 ? `${asked.slice(0, 157)}...` : asked, ...(level.own ? { own: true } : {}) }]; save();
+      id = { proposalId: randomUUID() };
+      state.proposals = [...state.proposals, { proposalId: id.proposalId, agentKey, projectId: link.projectId, projectName: link.name, requestedBy: wake.requestedBy ?? "", branch: checkout.branch, startCommit: checkout.startCommit, resultCommit, files: done.files.slice(0, 500), diff: done.diff, createdAt: new Date().toISOString(), wakeId, request: asked, ...(level.own ? { own: true } : {}) }]; save();
       send(`\n\nThe change waits in Enclavis Connect for the owner to accept it.`);
     } else {
-      const landing: EnclavisRoomWakeLandingV1 = { landingId: randomUUID(), wakeId, agentKey, projectId: link.projectId, projectName: link.name, requestedBy: wake.requestedBy ?? "", ...(accountId === undefined ? {} : { accountId }), own: level.own, work: level.work, finish: level.finish, result: landed.mergeCommit === undefined ? "branch" : "merged", branch: checkout.branch, ...(landed.into === undefined ? {} : { into: landed.into }), ...(landed.mergeCommit === undefined ? {} : { mergeCommit: landed.mergeCommit }), resultCommit, ...(landed.fellBack === undefined ? {} : { fellBack: landed.fellBack }), at: new Date().toISOString() };
+      const landing: EnclavisRoomWakeLandingV1 = { landingId: randomUUID(), wakeId, agentKey, projectId: link.projectId, projectName: link.name, requestedBy: wake.requestedBy ?? "", ...(accountId === undefined ? {} : { accountId }), own: level.own, work: level.work, finish: level.finish, result: landed.mergeCommit === undefined ? "branch" : "merged", branch: checkout.branch, ...(landed.into === undefined ? {} : { into: landed.into }), ...(landed.mergeCommit === undefined ? {} : { mergeCommit: landed.mergeCommit }), resultCommit, ...(landed.fellBack === undefined ? {} : { fellBack: landed.fellBack }), at: new Date().toISOString(), request: asked, filesChanged: done.files.length };
+      id = { landingId: landing.landingId };
       state.landings = [...state.landings, landing].slice(-keptWakes); save();
       console.error(JSON.stringify({ event: "room_wake_landed", landingId: landing.landingId, wakeId, agentKey, projectId: link.projectId, requestedBy: landing.requestedBy, accountId: accountId ?? null, own: level.own, work: level.work, finish: level.finish, result: landing.result, branch: landing.branch, into: landing.into ?? null, fellBack: landing.fellBack ?? null }));
       if (tellsLanded) { if (landing.fellBack !== undefined) send(`\n\nIt was not merged because ${landing.fellBack}.`); }
@@ -360,7 +394,7 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
     }
     await outputs;
     const told = tellsLanded && landed !== undefined && !("failed" in landed) && channel.negotiated(roomWakeLandedCapabilityV1);
-    await settle(wake, "completed", undefined, told ? { ...done.settle, landed: { result: landed.mergeCommit === undefined ? "branch" as const : "merged" as const, into: landed.into ?? null } } : done.settle);
+    await settle(wake, "completed", undefined, withDiff(told ? { ...done.settle, landed: { result: landed.mergeCommit === undefined ? "branch" as const : "merged" as const, into: landed.into ?? null } } : done.settle, id));
     // To an older Enclavis, an automatic accept tells the room exactly what a click on Accept would.
     if (!told && landed !== undefined && !("failed" in landed) && checkout.mode === "propose") { queueOutcome(wakeId, "accepted", done.files.length); save(); void sendOutcomes().catch(() => undefined); }
   };
@@ -398,12 +432,13 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       state.landings = state.landings.map((item) => item.landingId === change.landingId ? { ...item, seen: true } : item);
     } else if ("landingId" in change) {
       const landing = state.landings.find((item) => item.landingId === change.landingId);
-      if (landing === undefined || landing.undone !== undefined) return "That change was already undone or is no longer listed.";
+      if (landing === undefined || landing.undone !== undefined) return alreadyUndone;
       const link = linkOf(landing.projectId);
       if (link === undefined) return `${landing.projectName} is no longer linked to a folder on this Mac.`;
       const undone = await undoLanding(link, landing);
       if ("refused" in undone) return undone.refused;
       state.landings = state.landings.map((item) => item.landingId === landing.landingId ? { ...item, undone: undone.undone } : item);
+      decide.decided(landing.wakeId, "undo", { undone: undone.undone }, alreadyUndone);
       console.error(JSON.stringify({ event: "room_wake_landing_undone", landingId: landing.landingId, wakeId: landing.wakeId, undone: undone.undone }));
     } else if ("folder" in change) {
       if (change.folder !== null && !window) return "connect_window_required";
@@ -418,12 +453,13 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       }
     } else {
       const proposal = state.proposals.find((candidate) => candidate.proposalId === change.proposalId);
-      if (proposal === undefined) return "That proposal is no longer waiting.";
+      if (proposal === undefined) return noLongerWaiting;
       const refused = await decideProposal(root, proposal, linkOf(proposal.projectId), change.decision === "accept");
       if (refused !== undefined) return refused;
       state.proposals = state.proposals.filter((candidate) => candidate.proposalId !== proposal.proposalId);
       const accepted = change.decision === "accept";
       if (proposal.wakeId !== undefined && proposal.own !== true) queueOutcome(proposal.wakeId, accepted ? "accepted" : "discarded", proposal.files.length);
+      decide.decided(proposal.wakeId, change.decision, accepted ? { filesChanged: proposal.files.length } : {}, noLongerWaiting);
     }
     save();
     void sendOutcomes().catch(() => undefined);
@@ -467,7 +503,7 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
     if (changed && options.accountReady() && channel.negotiated(roomWakeCapabilityV1)) reportSoon();
   };
   channel.onRoomWake({
-    ready: () => { reported = undefined; void options.deviceName().catch(() => undefined).then((name) => { device = name; }).then(listProjects).catch(() => undefined).then(() => report(true)).then(settleOrphans).catch(() => undefined).then(sendOutcomes).catch(() => undefined); },
+    ready: () => { reported = undefined; void options.deviceName().catch(() => undefined).then((name) => { device = name; }).then(listProjects).catch(() => undefined).then(() => report(true)).then(settleOrphans).catch(() => undefined).then(sendOutcomes).catch(() => undefined).then(() => { if (channel.negotiated(roomWakeDecideCapabilityV1)) decide.ready(); }); },
     offer: (payload) => {
       if (closed || !object(payload) || payload.schema !== "RoomWakeOfferV1" || typeof payload.wakeId !== "string" || typeof payload.agentKey !== "string") return;
       if (recordFor(payload.wakeId) !== undefined) return;
@@ -477,12 +513,13 @@ export const createRoomWakeOwner = (options: { readonly clock: BackgroundClock; 
       if (closed || !object(payload) || payload.schema !== "RoomWakeCancelV1" || typeof payload.wakeId !== "string") return;
       // A cancel that lands after the run already left a change waiting takes the change back too.
       const proposal = state.proposals.find((item) => item.wakeId === payload.wakeId);
-      if (proposal !== undefined) void decideProposal(root, proposal, linkOf(proposal.projectId), false).then((refused) => { if (refused === undefined) { state.proposals = state.proposals.filter((item) => item !== proposal); save(); } }).catch(() => undefined);
+      if (proposal !== undefined) void decideProposal(root, proposal, linkOf(proposal.projectId), false).then((refused) => { if (refused === undefined) { state.proposals = state.proposals.filter((item) => item !== proposal); save(); decide.decided(proposal.wakeId, "discard", {}, noLongerWaiting); } }).catch(() => undefined);
       const wake = recordFor(payload.wakeId);
       if (wake === undefined || (wake.status !== "claiming" && wake.status !== "running")) return;
       cancelled.add(payload.wakeId); runningWakes.get(payload.wakeId)?.abort();
     },
     lower: (payload) => { if (!closed) lower(payload); },
+    decide: (payload) => { if (!closed) decide.receive(payload); },
   });
   options.clock.every({ name: "room_wake_tick_failed", everyMs: pollMs, now: true, quiet: true, run: tick });
 

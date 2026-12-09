@@ -16,7 +16,7 @@ type AccessV1 = {
   readonly app?: boolean;
   readonly leftMs?: number;
   readonly asked?: "waiting" | "approved" | "declined";
-  readonly asks?: readonly { readonly askId: string; readonly asker?: "tab" | "program"; readonly lines: readonly string[]; readonly expiresAt: string }[];
+  readonly asks?: readonly { readonly askId: string; readonly asker?: "tab" | "program" | "room"; readonly who?: string; readonly lines: readonly string[]; readonly expiresAt: string }[];
   /** A program ask the window approved whose plan changed before it ran. */
   readonly changed?: string;
 };
@@ -26,10 +26,10 @@ const read = (transport: Transport) => transport.action<AccessV1>({ schema: "con
 const change = (transport: Transport, input: Record<string, string>) => transport.action<AccessV1>({ schema: "connect.control.v1", actionId: "browser_access.change", operation: "commit", input });
 const ARMED_MS = 1000;
 const pause = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
-/** What the ask will do, in Connect's own words from the plan it names, one line each, then Decline and the one ink Approve on one equal track. Only who asks differs. */
+/** What the ask will do, in Connect's own words from the plan it names, one line each, then Decline and the one ink Approve on one equal track. Only who asks, and from where, differs. */
 const asking = (who: string, lines: readonly string[], answer: (op: "approve" | "decline") => void) => (
   <>
-    {lines.length === 1 ? `${who} on ${THIS_MAC} asks to ${lines[0]!.charAt(0).toLowerCase()}${lines[0]!.slice(1)}.` : `${who} on ${THIS_MAC} asks to:`}
+    {lines.length === 1 ? `${who} asks to ${lines[0]!.charAt(0).toLowerCase()}${lines[0]!.slice(1)}.` : `${who} asks to:`}
     {lines.length === 1 ? null : lines.map((line) => <span className="toast-line" key={line}>{line}</span>)}
     <span className="ask-acts">
       <button type="button" data-button className="pill toast-act" onClick={() => answer("decline")}>Decline</button>
@@ -92,12 +92,13 @@ export function BrowserAccess({ on }: { on: boolean }) {
     // Asks this window answered, so a read that left before the answer cannot show one again.
     const answered = new Set<string>();
     let stopped = false;
-    const answer = (askId: string, program: boolean, op: "approve" | "decline") => {
+    const answer = (askId: string, asker: "tab" | "program" | "room" | undefined, op: "approve" | "decline") => {
+      const program = asker === "program";
       if (shown?.askId === askId) shown = undefined;
       answered.add(askId);
       if (program && op === "approve") approved.add(askId);
       toast.dismiss(askId);
-      void change(transport, { op, askId }).catch(() => toast(program ? "That ask has ended. The program can ask again." : "That ask has ended. The tab can ask again."));
+      void change(transport, { op, askId }).catch(() => toast(program ? "That ask has ended. The program can ask again." : asker === "room" ? "That ask has ended." : "That ask has ended. The tab can ask again."));
     };
     void (async () => {
       while (!stopped) {
@@ -113,10 +114,10 @@ export function BrowserAccess({ on }: { on: boolean }) {
         const next = shown === undefined ? [...asks ?? []].filter((ask) => ask.lines.length > 0 && !answered.has(ask.askId)).sort((left, right) => Date.parse(left.expiresAt) - Date.parse(right.expiresAt))[0] : undefined;
         if (next !== undefined) {
           shown = { askId: next.askId, expiresAt: Date.parse(next.expiresAt) };
-          const program = next.asker === "program";
+          const where = next.asker === "room" ? `${next.who ?? "Someone"} in Enclavis` : `${next.asker === "program" ? "A program" : "A browser tab"} on ${THIS_MAC}`;
           // A press meant for what was there before lands on Approve of a new ask, so Approve waits a moment first.
           const from = Date.now();
-          toast(asking(program ? "A program" : "A browser tab", next.lines, (op) => { if (op === "decline" || Date.now() - from >= ARMED_MS) answer(next.askId, program, op); }), { id: next.askId, duration: Infinity });
+          toast(asking(where, next.lines, (op) => { if (op === "decline" || Date.now() - from >= ARMED_MS) answer(next.askId, next.asker, op); }), { id: next.askId, duration: Infinity });
         }
         await pause(2000);
       }
