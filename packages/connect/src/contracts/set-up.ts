@@ -41,7 +41,7 @@ export interface SetUpResultV1 {
   /** How many lines this run set up. Zero on a second run. */
   readonly changed: number;
 }
-export interface AgentChangeV1 { readonly state: "done" | "pending" | "needs_person" | "failed"; readonly modelUntested?: true; readonly said?: string; readonly reason?: string; readonly need?: SetUpNeedV1; readonly url?: string; readonly skillsNotAdded?: readonly SetUpSkillNotAddedV1[] }
+export interface AgentChangeV1 { readonly state: "done" | "pending" | "needs_person" | "failed"; readonly modelUntested?: true; readonly said?: string; readonly reason?: string; readonly need?: SetUpNeedV1; readonly url?: string; readonly skillsNotAdded?: readonly SetUpSkillNotAddedV1[]; /** The keychain state that stopped the change, when it did. */ readonly keychain?: string; /** Attached for models only, because the keychain stopped its tools. */ readonly toolsNeedKeychain?: true }
 
 const object = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : undefined;
@@ -92,7 +92,7 @@ const planned = async (ask: ControlAsk, actionId: string, input: Record<string, 
       const reason = text(result?.reason) ?? status;
       if (REPLAN.includes(reason) && attempt === 0) continue;
       if (reason === "owner_denied" || WORDS[reason]) return refusal(result, reason);
-      return { state: "failed", reason, said: text(result?.detail) ?? (status === "rolled_back" ? "The test after attaching failed, so Connect put the harness back as it was." : "Connect could not finish this. Try again.") };
+      return { state: "failed", reason, ...(text(result?.keychain) ? { keychain: text(result?.keychain) } : {}), said: text(result?.detail) ?? (status === "rolled_back" ? "The test after attaching failed, so Connect put the harness back as it was." : "Connect could not finish this. Try again.") };
     }
   } catch (error) { return thrown(error); }
 };
@@ -101,10 +101,16 @@ export const changeAgent = (ask: ControlAsk, kind: "attach" | "attach_model" | "
 export const addFoundSignIn = (ask: ControlAsk, item: HarnessSignInV1): Promise<AgentChangeV1> =>
   planned(ask, "connections.add", { kind: "add_model", authorityId: "local", provider: item.provider, endpoint: item.endpoint, credential: { kind: "harness_sign_in", source: item.source } });
 
-/* Model and tools when the harness takes both; model only when it has no tools yet to take. */
+/* Model and tools when the harness takes both; model only when it has no tools yet to take,
+   or when only a missing keychain stops its tools. A locked keychain is unlocked, so it stays a refusal,
+   and so does a models only attach that needs the keychain too. */
 const attachHarness = async (ask: ControlAsk, agent: Pick<AgentSummaryV1, "agentId" | "modelCapable" | "toolsCapable">): Promise<AgentChangeV1> => {
   const first = await changeAgent(ask, agent.modelCapable && !agent.toolsCapable ? "attach_model" : "attach", agent.agentId);
-  return agent.modelCapable && agent.toolsCapable && (first.reason === "tools_not_configured" || first.reason === "tools_not_eligible") ? changeAgent(ask, "attach_model", agent.agentId) : first;
+  if (!agent.modelCapable || !agent.toolsCapable) return first;
+  if (first.reason === "tools_not_configured" || first.reason === "tools_not_eligible") return changeAgent(ask, "attach_model", agent.agentId);
+  if (first.keychain !== "missing") return first;
+  const models = await changeAgent(ask, "attach_model", agent.agentId);
+  return models.state === "done" ? { ...models, toolsNeedKeychain: true } : first;
 };
 
 /* The note is the tile's short sub line; the detail is the whole line, where the note is a short form of it. */
@@ -192,7 +198,8 @@ export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: Re
     const change = await attachHarness(ask, agent);
     /* A harness that takes models but had none tested was attached to an Enclavis model, which waits for Allow. */
     const allow = change.modelUntested === true && agent.modelCapable;
-    settle(line, change.state === "done" ? { ...change, ...allow ? { said: "Attached. Allow it in Connect to use your Enclavis models.", need: "allow" as const } : { said: "Attached and tested." } } : change);
+    const done = change.toolsNeedKeychain ? `Attached for models.${allow ? " Allow it in Connect to use your Enclavis models." : ""} ${line.label} needs a keychain for Connect's tools.` : allow ? "Attached. Allow it in Connect to use your Enclavis models." : "Attached and tested.";
+    settle(line, change.state === "done" ? { ...change, said: done, ...allow ? { need: "allow" as const } : {} } : change);
   }));
   await bring(["skill", "plugin"]);
   const all = [...lines.values()];
