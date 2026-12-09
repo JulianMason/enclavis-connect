@@ -14,10 +14,12 @@ const faceOf = (line: SetUpLineV1): Parameters<typeof Face>[0]["item"] => {
   return { icon: line.kind === "server" ? "connections" : "skills" };
 };
 
+const MODELS_ONLY = "Attached for models";
 /* What the tile says after the press, in the words the old card used. */
 const word = (line: SetUpLineV1): string | undefined => {
   if (line.state === "working") return "Working";
-  if (line.state === "done") return line.kind === "harness" ? "Attached" : "Added";
+  /* A harness the keychain kept to models only says so, and its whole line is the tile's title. */
+  if (line.state === "done") return line.kind === "harness" ? line.said?.startsWith(MODELS_ONLY) ? MODELS_ONLY : "Attached" : "Added";
   if (line.state === "skipped") return line.said?.startsWith("Already") ? line.kind === "harness" ? "Attached" : "In Connect" : "Not supported";
   if (line.state === "failed") return "Failed";
   /* A found sign in that ran out says so in its own note. */
@@ -66,7 +68,7 @@ export function FoundTile({ line, on, running, onFlip }: { line: SetUpLineV1; on
       : line.state === "skipped" && !kept ? null
         : <span className="check" data-state={on || kept ? "checked" : "unchecked"} aria-hidden="true">{on || kept ? TICK : null}</span>;
   const name = line.signIn ? `${line.signIn.harness} sign in` : line.label;
-  return <Tile face={faceOf(line)} name={name} sub={said ?? about(line)} detail={said === undefined ? line.detail : undefined} mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
+  return <Tile face={faceOf(line)} name={name} sub={said ?? about(line)} detail={said === undefined ? line.detail : said === MODELS_ONLY ? line.said : undefined} mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
 }
 
 /** A popular choice on an empty Mac: it opens the add flow Connect already has for it. */

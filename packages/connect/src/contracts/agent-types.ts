@@ -209,7 +209,7 @@ export type RunningHarnessV1 = "kept_working" | "restart_required";
 /** What stopped a check before the harness could call Connect, so the model or tool was never called. */
 export type CanaryStopV1 = "runtime_missing" | "setup_failed" | "harness_wont_start";
 export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string; readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }>; readonly canaryStop?: Readonly<{ readonly model?: CanaryStopV1; readonly tool?: CanaryStopV1 }> }
-export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
+export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string; /** Set when the keychain stopped the change: the state Connect found it in. */ readonly keychain?: "missing" | "locked" | "unchecked" }
 export interface AcquiredAgentResultV1 {
   readonly schema: "AgentResultV1";
   readonly status: "acquired";

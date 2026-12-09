@@ -240,7 +240,7 @@ const keychainCause = (displayName: string, state: KeychainState): string => {
       : ["Connect could not check your keychain", "Restart Connect."];
   return `Connect did not change ${displayName}, because ${cause}. This change uses sign ins kept there, so macOS would interrupt it with a dialog. ${fix} Then try again.`;
 };
-const keychainRefused = (planId: string, displayName: string, state: KeychainState): AgentResultV1 => rejectedResult(planId, "apply_failed", keychainCause(displayName, state));
+const keychainRefused = (planId: string, displayName: string, state: Exclude<KeychainState, "ready">): AgentResultV1 => ({ schema: "AgentResultV1", planId, status: "rejected", reason: "apply_failed", detail: keychainCause(displayName, state), keychain: state });
 
 /** Connect keeps a harness pass in the keychain only on a Mac with its window; a headless Connect keeps it in its sealed file. A harness that opens the keychain itself still does. */
 export const passesInKeychain = (): boolean => !connectEnvironment.noMacDesktop();
@@ -264,7 +264,7 @@ const applyFailureOf = (error: unknown): AttachmentApplyFailure =>
 const applyFailureDetail = (displayName: string, failure: AttachmentApplyFailure): string | undefined => failure.kind === "keychain" ? keychainCause(displayName, failure.keychain) : failure.detail;
 
 /** The answer for an apply that stopped before any test ran, the same live and when its row is replayed. */
-const applyFailureResult = (planId: string, displayName: string, failure: AttachmentApplyFailure): AgentResultV1 => rejectedResult(planId, "apply_failed", applyFailureDetail(displayName, failure));
+const applyFailureResult = (planId: string, displayName: string, failure: AttachmentApplyFailure): AgentResultV1 => failure.kind === "keychain" ? keychainRefused(planId, displayName, failure.keychain) : rejectedResult(planId, "apply_failed", failure.detail);
 
 /** A failed apply: the keychain answer when the keychain stopped it, otherwise the plain failure. */
 const failedApply = (planId: string, displayName: string, error: unknown): AgentResultV1 => applyFailureResult(planId, displayName, applyFailureOf(error));
