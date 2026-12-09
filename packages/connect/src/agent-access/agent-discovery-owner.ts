@@ -7,7 +7,7 @@ import { projectionChanged } from "../internal/persistence/projection-changes.js
 import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
 import { attachmentCredentialEffectDigest, packagedHelperCommand, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { requireUsableKeychain } from "../internal/credentials/keychain-state.js";
-import { binaryIdentity, sourceDigest, untilStopped } from "./agent-access-primitives.js";
+import { binaryIdentity, opensKeychain, sourceDigest, untilStopped } from "./agent-access-primitives.js";
 
 interface AgentDiscoveryOwnerOptions {
   readonly database: DatabaseSync;
@@ -145,7 +145,7 @@ const reconcileAttachment = async (row: AttachmentRow, stopping?: AbortSignal): 
   if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
   // This pass runs on its own, so it must never make macOS ask for a keychain.
   // While the keychain cannot be used, row and file stay as they are and a later pass tries again.
-  if (adapter.opensKeychain === true) { try { await untilStopped(requireUsableKeychain(), stopping); } catch { return false; } }
+  if (opensKeychain(adapter, installation, migrated, source)) { try { await untilStopped(requireUsableKeychain(), stopping); } catch { return false; } }
   // From here the row and the file change together, so a stop that came first leaves both as they are, and a later one waits for this row.
   if (stopping?.aborted === true) return false;
   const staged = { ...row, managedDigest: sourceDigest(migrated) };

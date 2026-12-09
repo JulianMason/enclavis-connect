@@ -326,8 +326,11 @@ export interface AgentAdapter {
    * harness's documented command. True only when one was running and no longer answers.
    */
   stopBackgroundServer?(installation: AgentInstallationV1): Promise<boolean>;
-  /** Its binary may open the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow. */
-  readonly opensKeychain?: true;
+  /**
+   * Its binary may open the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow.
+   * A function answers for one change: the bytes Connect writes (undefined removes the file) over the file there now.
+   */
+  readonly opensKeychain?: true | ((installation: AgentInstallationV1, bytes: string | undefined, source: string | undefined) => boolean);
   /** Omitted means the historical model-and-tools contract. */
   readonly capabilities?: AgentCapabilitiesV1;
   /** Whether this harness opens in the Harness Orchestration Pane, and how. */

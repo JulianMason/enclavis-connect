@@ -69,7 +69,7 @@ import { applySignedInApp } from "./signed-in-app-access.js";
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, changedWhileChecking, changedWhileDetaching, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, applyFailureOf, failedApply, keychainRefusal, passesInKeychain, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, untilStopped, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, changedWhileDetaching, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, applyFailureOf, failedApply, keychainRefusal, opensKeychain, passesInKeychain, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, untilStopped, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -446,7 +446,7 @@ export const createLocalAgentAccess = ({
               // A stored pass is removed with the lines, so a keychain that cannot remove it stops the detach before anything changes.
               // The row's verifier is the durable sign of that pass; an agent with none needs the keychain only if it opens it itself.
               const holdsSecret = credentials !== undefined && live.verifierDigest !== undefined;
-              const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || holdsSecret && passesInKeychain()); if (keychainBlocked !== undefined) return keychainBlocked;
+              const keychainBlocked = await keychainRefusal(planId, installation.displayName, opensKeychain(adapter, installation, plan.bytes, source) || holdsSecret && passesInKeychain()); if (keychainBlocked !== undefined) return keychainBlocked;
               try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
               catch (error) { return failedApply(planId, installation.displayName, error); }
               // The file is read back and the record moves in one transaction, so
@@ -489,7 +489,7 @@ export const createLocalAgentAccess = ({
             const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
             if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
             // A repair that keeps its pass writes no pass and uses the one its plan just read, so only an agent that opens the keychain needs it.
-            const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (!keepsPass && credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined && passesInKeychain()));
+            const keychainBlocked = await keychainRefusal(planId, installation.displayName, opensKeychain(adapter, installation, plan.bytes, source) || (!keepsPass && credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined && passesInKeychain()));
             if (keychainBlocked !== undefined) return keychainBlocked;
             if (keepsPass && live !== undefined) { verifyDatabaseIdentity(); return await repairInPlace(adapter, plan, planId, live, source, at); }
 
