@@ -426,6 +426,8 @@ export interface ResourceSummaryV1 {
   readonly path?: string;
   /** Set only on the page Enclavis chat gets: whether the tool only reads or makes a change. No mark means read. */
   readonly effect?: "read" | "change";
+  /** Set only on the Enclavis model the Account saved as its default. No mark means not the default. */
+  readonly default?: true;
 }
 
 export interface EmptySearchPageV1 {
