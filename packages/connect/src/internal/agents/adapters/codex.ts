@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentRepairNeedV1 } from "../../../contracts/types.js";
 import { requireUsableKeychain } from "../../credentials/keychain-state.js";
@@ -298,6 +298,19 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // plan names it, whenever Connect writes the helper.
   const writesHelper = (bytes: string | undefined): bytes is string => bytes !== undefined && tomlValueAt(bytes, helperKey) !== undefined;
 
+  // The logout always tries the keychain first (rmcp-client oauth.rs, 0.172.0).
+  // Without it, Codex keeps both its sign ins in files only when the file it
+  // reads after this change says "file" for both, in so many words. An admin
+  // requirements file or managed profile can override that file, so then
+  // Connect cannot tell and treats the change as one that opens the keychain.
+  const adminManaged = (): boolean => {
+    try { return ["/etc/codex/requirements.toml", "/etc/codex/managed_config.toml", "/Library/Managed Preferences/com.openai.codex.plist", join("/Library/Managed Preferences", userInfo().username, "com.openai.codex.plist")].some((path) => existsSync(path)); }
+    catch { return true; }
+  };
+  const opensKeychain = (_installation: AgentInstallationV1, bytes: string | undefined): boolean =>
+    bytes === undefined || tomlValueAt(bytes, helperKey) !== undefined
+    || tomlValueAt(bytes, "mcp_oauth_credentials_store") !== '"file"' || tomlValueAt(bytes, "cli_auth_credentials_store") !== '"file"'
+    || adminManaged();
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
@@ -510,5 +523,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return await daemon("version") === undefined;
   };
 
-  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary, stopBackgroundServer };
+  return { agentId, displayName, opensKeychain, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary, stopBackgroundServer };
 };

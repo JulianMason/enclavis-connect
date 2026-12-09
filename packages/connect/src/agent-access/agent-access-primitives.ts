@@ -245,6 +245,10 @@ const keychainRefused = (planId: string, displayName: string, state: KeychainSta
 /** Connect keeps a harness pass in the keychain only on a Mac with its window; a headless Connect keeps it in its sealed file. A harness that opens the keychain itself still does. */
 export const passesInKeychain = (): boolean => !connectEnvironment.noMacDesktop();
 
+/** Whether the agent's own binary may open the keychain for this change: bytes Connect writes over the source there now. */
+export const opensKeychain = (adapter: AgentAdapter, installation: AgentInstallationV1, bytes: string | undefined, source: string | undefined): boolean =>
+  typeof adapter.opensKeychain === "function" ? adapter.opensKeychain(installation, bytes, source) : adapter.opensKeychain === true;
+
 /** The keychain answer when an apply that uses the keychain cannot use it now; nothing when it can or when the apply does not use it. */
 const keychainRefusal = async (planId: string, displayName: string, usesKeychain: boolean): Promise<AgentResultV1 | undefined> => {
   if (!usesKeychain) return undefined;
