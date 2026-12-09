@@ -28,6 +28,7 @@ import {
   retryLater,
   sendArtifact,
   failure,
+  refuse,
   providerFailure,
   spokeOn,
   countsTokensOnly,
@@ -192,23 +193,20 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       return offered === undefined ? undefined : connectedRow(offered.connectionId, offered.connectionGeneration);
     })() : undefined;
     if (way === "off" || route === undefined && connection === undefined) {
-      send(
-        response,
-        way === "off" ? 403 : 404,
-        way === "off" ? failure(modelSwitchedOffText, "model_disabled") : failure(unknownModelText(database, requestedModel, projectId), "unknown_model"),
-      );
+      if (way === "off") refuse(response, modelSwitchedOffText, "model_disabled");
+      else refuse(response, unknownModelText(database, requestedModel, projectId), "unknown_model");
       return;
     }
     if (model !== requestedModel) asked = withUpstreamModel(path, asked, model) as WireObject;
     if (counted && connection === undefined) {
-      send(response, 404, failure(unknownModelText(database, requestedModel, projectId), "unknown_model"));
+      refuse(response, unknownModelText(database, requestedModel, projectId), "unknown_model");
       return;
     }
     // A project only narrows: the owner's own route, and each model connection behind it, may be kept to named projects.
     const here = (target: { readonly connectionId: string }): boolean => availableIn(database, "model_connection", target.connectionId, projectId);
     const routeHere = route === undefined || route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId);
     if (!routeHere || (counted ? !here(connection!) : !route!.targets.some(here))) {
-      send(response, 403, failure(projectRefusal(database, projectId), "project_scope"));
+      refuse(response, projectRefusal(database, projectId), "project_scope");
       return;
     }
     // A native Gemini call to a model no Gemini connection serves is asked as Chat and answered as Gemini.
@@ -524,7 +522,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } else if (outcome.status === "failed" && !response.headersSent && refusedDialect !== undefined) {
         send(response, 400, failure(refusedDialect, "unsupported_model_dialect"));
       } else if (outcome.status === "failed" && !response.headersSent && closedSignIn !== undefined) {
-        send(response, 403, failure(closedSignIn, "sign_in_unavailable"));
+        refuse(response, closedSignIn, "sign_in_unavailable");
       } else if (outcome.status === "failed" && !response.headersSent) {
         const settled = currentModelAttempt(database, outcome.invocationId);
         const rest = settled?.providerStatus === undefined || settled.providerStatus === 429 ? soonestRest(route!.targets.filter(here)) : undefined;

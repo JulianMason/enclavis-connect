@@ -156,7 +156,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
     }
     // A plan the owner must turn on in Trust is refused at the call too, so turning it off stops a connection already signed in.
     const closed = closedSignIn(database, planOf(connection));
-    if (closed !== undefined) throw new EndpointRefusal(403, `${closed.cause} ${closed.fix}`, "sign_in_unavailable", "not_sent");
+    if (closed !== undefined) throw new EndpointRefusal(400, `${closed.cause} ${closed.fix}`, "sign_in_unavailable", "not_sent");
     const antigravity = planOf(connection) === OAUTH_SUBSCRIPTIONS.antigravity;
     if (antigravity && !/:(?:stream)?[gG]enerateContent$/.test(call.path)) throw new EndpointRefusal(400, "Antigravity has no way to count tokens before a call, so Connect did not send it.", "unsupported_model_dialect", "not_sent");
     // The pass is read again here, immediately before the owner's key is. A

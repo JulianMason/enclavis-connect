@@ -151,6 +151,8 @@ const sendArtifact = (response: ServerResponse, artifacts: ArtifactStore | undef
 };
 
 const failure = (message: string, type: string): OwnFailure => new OwnFailure({ message, type });
+// Harnesses retry a 403, 404 and most other 4xx but stop at a 400, so a final refusal the owner must fix answers 400.
+const refuse = (response: ServerResponse, message: string, type: string): void => send(response, 400, failure(message, type));
 
 const anthropicErrorTypes: Readonly<Record<number, string>> = { 400: "invalid_request_error", 401: "authentication_error", 402: "billing_error", 403: "permission_error", 404: "not_found_error", 409: "conflict_error", 413: "request_too_large", 429: "rate_limit_error", 500: "api_error", 504: "timeout_error", 529: "overloaded_error" };
 const geminiErrorStatuses: Readonly<Record<number, string>> = { 400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED", 404: "NOT_FOUND", 409: "ABORTED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE", 504: "DEADLINE_EXCEEDED" };
@@ -383,6 +385,7 @@ export {
   sendRaw,
   sendArtifact,
   failure,
+  refuse,
   providerFailure,
   spokeOn,
   bearer,
