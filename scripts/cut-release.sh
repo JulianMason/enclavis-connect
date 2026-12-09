@@ -106,7 +106,7 @@ old_sha="$(shasum -a 256 "$files/$dmg" | cut -d ' ' -f 1)"
 
 # 3. Build and sign the Mac app and its update through the production path.
 say "Building the signed Mac app. This takes about 15 minutes."
-say "security asks for the signing keychain password, and tauri asks for the update key password."
+say "Near the end it stops twice to ask for a password: first the signing keychain, then the update key. Each prompt names its key first."
 pnpm install --frozen-lockfile
 pnpm run sources:fetch
 ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_UPDATER_PRIVATE_KEY="$updater_key" \
@@ -146,7 +146,7 @@ say "The update signature verifies with Connect's own check."
 mv "$work/SHA256SUMS" "$files/SHA256SUMS"
 (cd "$files" && shasum -a 256 -c --quiet SHA256SUMS) || stop "The new SHA256SUMS does not match the files."
 rm -f "$files/SHA256SUMS.sig"
-say "ssh-keygen asks for the release key passphrase."
+say "Type the passphrase of the release key $install_key at the prompt below."
 ssh-keygen -Y sign -q -f "$install_key" -n "$namespace" "$files/SHA256SUMS"
 printf 'enclavis-connect namespaces="%s" %s\n' "$namespace" "$embedded" >"$work/allowed_signers"
 ssh-keygen -Y verify -f "$work/allowed_signers" -I enclavis-connect -n "$namespace" \

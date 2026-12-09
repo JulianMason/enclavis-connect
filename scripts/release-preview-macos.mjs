@@ -106,6 +106,7 @@ const signWithStableIdentity = () => {
     const searched = execFileSync("security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...process.env, ...env } });
     if (!searched.includes(keychain)) throw new Error("the signing keychain could not be put on the signing search list");
     // codesign words its own default requirement as "certificate leaf" or "certificate root" by itself, so each item names its signer explicitly.
+    console.log(`\nType the password of the signing keychain ${keychain} at the prompt below.`);
     run("security", ["unlock-keychain", keychain], { env });
     const listed = [...execFileSync("security", ["find-identity", "-p", "codesigning", keychain], { encoding: "utf8", env: { ...process.env, ...env } }).matchAll(/^\s*\d+\) ([0-9A-F]{40}) "(.*)"/gm)];
     signingIdentity ??= new Set(listed.map((match) => match[2])).size === 1 ? listed[0][2] : undefined;
@@ -243,6 +244,7 @@ writeFileSync(provenance, `${JSON.stringify({ schema: "ConnectReleaseProvenanceV
 if (production) {
   const updaterSignaturePath = `${previewDmg}.sig`;
   // An empty password would stop tauri from asking, so the password is passed only when one is set. Otherwise tauri asks for it in the terminal.
+  if (process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === undefined) console.log(`\nType the password of the update key ${process.env.ENCLAVIS_UPDATER_PRIVATE_KEY} at the Password prompt below. tauri first prints "Signing without password." and then asks for it.`);
   run("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "signer", "sign", previewDmg, "--private-key-path", process.env.ENCLAVIS_UPDATER_PRIVATE_KEY], { env: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === undefined ? {} : { TAURI_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD } });
   if (!existsSync(updaterSignaturePath)) throw new Error("production updater signing did not produce the expected .sig artifact");
   const sbom = { schema: "ConnectSbomV1", format: "SPDX-2.3", release_line: version, source_commit: sourceCommit, package_lock_sha256: fileHash(join(root, "pnpm-lock.yaml")), rust_license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), packages: [{ name: "enclavis-connect", version, license: "MIT" }, { name: "node", version: "24.19.0", license: "MIT" }] };
