@@ -55,6 +55,8 @@ done
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || stop "Run this on a Mac with Apple silicon. The signed build is for arm64."
 [ "$(node --version)" = v24.19.0 ] || stop "This needs Node 24.19.0, and node --version says $(node --version)."
 version="$(node -p 'require("./packages/connect/package.json").version')"
+page_version="$(sed -n 's/^[[:space:]]*version: "\([^"]*\)",$/\1/p' docs/site/download/index.html)"
+[ "$page_version" = "$version" ] || stop "docs/site/download/index.html names version $page_version. Set it to $version."
 dmg="Enclavis-Connect-$version-macos-arm64.dmg"
 
 case "$manifest_url" in
