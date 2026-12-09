@@ -49,6 +49,8 @@ export interface RemoteChannel {
   onWebhook(handler: WebhookDeliveryHandlerV1): void;
   /** Runs each time a socket becomes ready. */
   onReady(handler: () => void): void;
+  /** Runs each time Enclavis acknowledges one attachment's registration. */
+  onAcknowledged(handler: (attachmentId: string) => void): void;
 }
 /** Takes one WebhookDeliveryV1 Enclavis pushed; the handler sends its webhook.result itself. */
 export type WebhookDeliveryHandlerV1 = (payload: JsonV1) => Promise<void>;
@@ -149,6 +151,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let serveHandler: CatalogueServeHandlerV1 | undefined;
   let webhookHandler: WebhookDeliveryHandlerV1 | undefined;
   let readyHandler = (): void => undefined;
+  let acknowledgedHandler = (_attachmentId: string): void => undefined;
   // What Enclavis asked of this Mac and has not had answered. A closed socket ends each one; its answer is never sent.
   const serving = new Map<string, { readonly generation: number; readonly controller: AbortController }>();
   let capabilityTier = 0;
@@ -222,6 +225,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     try {
       await declareRegistration(registration); refused.delete(key);
       console.error(JSON.stringify({ event: "remote_registration_acknowledged", refused: refused.size }));
+      acknowledgedHandler(registration.attachmentId);
       return true;
     }
     catch (error) {
@@ -482,6 +486,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     onServe: (handler) => { serveHandler = handler; },
     onWebhook: (handler) => { webhookHandler = handler; },
     onReady: (handler) => { readyHandler = handler; },
+    onAcknowledged: (handler) => { acknowledgedHandler = handler; },
     reconnect: () => { socket?.close(1000, "signed in again"); },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); refused.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },

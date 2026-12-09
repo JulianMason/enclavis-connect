@@ -47,6 +47,8 @@ export interface AgentAccess {
   roomWakeInstallation?(agentId: string): { readonly displayName: string; readonly binaryPath: string; readonly binaryVersion: string } | undefined;
   /** The harness's live, checked attachment to Connect, which a wake below full access passes itself because it skips the owner's config. */
   roomWakeConnect?(agentId: string): Promise<import("./channel-wake.js").RoomWakeConnectV1 | undefined>;
+  /** Runs the checks an attachment to an Enclavis model waits for, once, now that Enclavis acknowledged it. */
+  checkAllowedModel?(attachmentId: string): Promise<void>;
   channelWake?(request: { readonly agentId: string; readonly attachmentGeneration: number; readonly toolkitId: string; readonly message: string; readonly idempotencyKey: string; /** Where it starts. Without one it starts in the home folder. */ readonly cwd?: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }>;
 }
 

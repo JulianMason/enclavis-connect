@@ -35,6 +35,7 @@ import {
 } from "../internal/persistence/attachment-store.js";
 import { appliedVerification, createAttachmentCanaries, fileAfterCanaries, restoreOwed, type CanaryTally } from "./attachment-canaries.js";
 import { afterPassChanged, createRepairInPlace } from "./running-harness.js";
+import { createAllowedModelChecks } from "./allowed-model-checks.js";
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
@@ -201,6 +202,7 @@ export const createLocalAgentAccess = ({
 
   const runCanaries = createAttachmentCanaries({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs });
   const repairInPlace = createRepairInPlace({ database, credentials, modelOrigin, runCanaries, attachmentCredentials, capabilities });
+  const allowedModelChecks = createAllowedModelChecks({ database, byId, installationFor, cachedAttachmentCredential, runCanaries, surfaceNow, now });
 
   const planned = createAgentPlanner({ database, modelOrigin, credentials, toolkits, byId, installationFor, capabilities, surfaceNow });
 
@@ -258,6 +260,7 @@ export const createLocalAgentAccess = ({
       } catch { return undefined; }
     },
 
+    checkAllowedModel: (attachmentId) => serialize(() => allowedModelChecks(attachmentId)),
     channelWake: (request) => wakeCurrentCertifiedAgent({ database, attachmentLeaf, grants, ...request }),
     roomWakeInstallation: (agentId) => { const found = discoveries.get(agentId); return found?.status === "ready" ? found.installation : undefined; },
     // The same provider, model and helper attach writes, read from Connect's own state, never from the owner's file.

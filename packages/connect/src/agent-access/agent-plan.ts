@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentCommandV1, PlanRejectReasonV1 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
-import type { AgentInstallationV1, ConnectLeftoversV1 } from "../internal/agents/agent-adapter.js";
+import type { AgentAdapter, AgentInstallationV1, ConnectLeftoversV1 } from "../internal/agents/agent-adapter.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { externalMcpAgentId, externalMcpDisplayName, externalMcpMarker, isExternalMcpAttachment, signedInAppClientId } from "../internal/agents/external-mcp-client.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
@@ -45,6 +45,9 @@ const clearedLeftovers = (leftovers: ConnectLeftoversV1, configPath: string): { 
  */
 const earlierCopy = (live: { readonly restoreBytes: string | undefined; readonly restoreDigest: string }): { readonly bytes: string | undefined } | undefined =>
   live.restoreBytes !== undefined || live.restoreDigest === sourceDigest(undefined) ? { bytes: live.restoreBytes } : undefined;
+/** The program and arguments a harness runs for its pass at one generation. */
+export const credentialLeafFor = (adapter: AgentAdapter, generation: number) => adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(generation), "--socket", controlSocketPath()] };
+
 interface AgentPlannerOptions extends Pick<AgentDiscoveryOwner, "byId" | "installationFor" | "capabilities"> {
   readonly database: DatabaseSync;
   readonly modelOrigin: () => string;
@@ -243,7 +246,6 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     // A harness runs Connect's own installed program to fetch its pass. A
     // Connect started from anywhere else has no such program to name.
     if (adapter.attachmentCredentialLeaf?.command === "") return { reason: "unsupported_in_c0", detail: "This Connect is not running from its installed place, so a harness has no Connect program to run for its pass. Start Connect from the Connect app." };
-    const credentialLeafFor = (generation: number) => adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(generation), "--socket", controlSocketPath()] };
     // A repair whose pass still opens, for the same toolkit, model and tool,
     // keeps that pass and its generation. A harness already running holds the
     // helper's arguments it read at start, and they then stay true. A harness
@@ -255,7 +257,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       && selectedToolkitId === live.toolkitId && surface.modelKey === live.credentialModelKey && surface.toolKey === live.credentialToolKey
       && await readAttachmentCredential(credentials, live.attachmentId, live.generation, live.verifierDigest) !== undefined;
     const generation = keepsPass ? live!.generation : shared.nextGeneration;
-    const credentialLeaf = credentialLeafFor(generation);
+    const credentialLeaf = credentialLeafFor(adapter, generation);
     const plannedSurface = { ...surface, credentialLeaf };
     let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface, live?.generation);
     if (fragment === undefined) {
@@ -271,7 +273,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       // A restart deliberately leaves an accepted attachment alone. An owner
       // can explicitly repair it when the current deterministic projection no
       // longer matches the exact bytes Connect recorded as its own.
-      const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(live!.generation) }, live!.generation);
+      const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(adapter, live!.generation) }, live!.generation);
       // Lines that already match still need writing again when the agent keeps a sign in that Repair must clear,
       // or when an earlier repair ended with lines nothing checked.
       if (current === undefined || (command.kind !== "repair" || command.newPass !== true) && (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined)) return { reason: "conflict" };

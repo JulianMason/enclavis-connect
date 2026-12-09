@@ -284,6 +284,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       credentials,
       toolkits,
     });
+    enclavis?.onAcknowledged((attachmentId) => { void agentAccess.checkAllowedModel?.(attachmentId).catch(() => undefined); });
     const channels: ChannelDelivery = createLocalChannelDelivery({
       database: database.database,
       agents: agentAccess,

@@ -135,9 +135,15 @@ export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { reado
     .map((item): SetUpLineV1 => ({ id: `sign-in:${item.source}`, kind: "model", label: `Use the sign in from ${item.harness}`, signIn: item,
       ...item.expired ? { note: "Sign in ran out.", state: "needs_person", need: "fix", said: borrowedSentence(item.harness, "expired") } : { note: `${item.plan}${item.planLabel ? ` ${item.planLabel[0]!.toUpperCase()}${item.planLabel.slice(1)}` : ""} plan`, detail: foundSignInLine(item), state: "todo", ...(item.ticked ? {} : { off: true as const }) } }));
   const preview = await ask("agents.import_preview", "query", {}) as AgentImportPreviewV1;
-  const harnesses = agents.filter((agent) => agent.installed && !agent.detecting && agent.supported !== false && agent.certified === true && agent.attachmentKind !== "external_mcp_client" && agent.attachmentKind !== "enclavis_chat" && !agent.needsDetach)
-    .map((agent): SetUpLineV1 => ({ id: `harness:${agent.agentId}`, kind: "harness", label: agent.displayName, agentId: agent.agentId, ...(agent.attached ? { state: "skipped", said: "Already attached." } : { state: "todo" }) }));
   const items = (preview.items ?? []).filter((item) => !(item.kind === "model" && item.status === "new" && signIns.some((line) => line.signIn!.provider === item.label))).map((item) => itemLine(item, useEnvKeys));
+  /* With no model of its own to add, a harness attaches to the Enclavis models, which wait for the owner's Allow. */
+  const hostedOnly = models.length === 0 && hosted && ![...signIns, ...items].some((line) => line.kind === "model" && line.state === "todo" && !line.off);
+  const harnesses = agents.filter((agent) => agent.installed && !agent.detecting && agent.supported !== false && agent.certified === true && agent.attachmentKind !== "external_mcp_client" && agent.attachmentKind !== "enclavis_chat" && !agent.needsDetach)
+    .map((agent): SetUpLineV1 => ({ id: `harness:${agent.agentId}`, kind: "harness", label: agent.displayName, agentId: agent.agentId,
+      ...!agent.attached ? { state: "todo", ...hostedOnly && agent.modelCapable !== false ? { need: "allow" as const } : {} }
+        : agent.enclavisModels === "waiting" ? { state: "skipped", said: "Already attached. Allow it in Connect to use your Enclavis models.", need: "allow" as const }
+        : agent.enclavisModels === "failed" ? { state: "skipped", said: "Already attached. Its test with your Enclavis models failed, so it cannot run yet. Connect tests again when it next connects to Enclavis." }
+        : { state: "skipped", said: "Already attached." } }));
   const order = ["model", "harness", "server", "skill", "plugin"];
   const lines = [...signIns, ...harnesses, ...items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !hosted && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off), changed: 0 };
@@ -150,7 +156,7 @@ export const picksOf = (found: SetUpResultV1): Set<string> => new Set(found.line
 export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: ReadonlySet<string> = picksOf(found), onLine: (line: SetUpLineV1) => void = () => {}): Promise<SetUpResultV1> => {
   const lines = new Map(found.lines.map((line) => [line.id, line]));
   const put = (line: SetUpLineV1) => { lines.set(line.id, line); onLine(line); };
-  const settle = (line: SetUpLineV1, change: AgentChangeV1) => put({ ...line, state: change.state === "pending" ? "needs_person" : change.state, ...(change.said ? { said: change.said } : {}), ...(change.reason ? { reason: change.reason } : {}), ...(change.state === "pending" ? { need: "fix" as const } : change.need ? { need: change.need } : {}), ...(change.skillsNotAdded ? { skillsNotAdded: change.skillsNotAdded } : {}) });
+  const settle = (line: SetUpLineV1, change: AgentChangeV1) => put({ ...line, state: change.state === "pending" ? "needs_person" : change.state, ...(change.said ? { said: change.said } : {}), ...(change.reason ? { reason: change.reason } : {}), need: change.state === "pending" ? "fix" : change.need, ...(change.skillsNotAdded ? { skillsNotAdded: change.skillsNotAdded } : {}) });
   const todo = (kinds: readonly string[]) => [...lines.values()].filter((line) => line.state !== "done" && line.state !== "skipped" && picked.has(line.id) && kinds.includes(line.kind));
   const bring = async (kinds: readonly string[]) => {
     const batch = todo(kinds).filter((line) => line.signIn === undefined);
