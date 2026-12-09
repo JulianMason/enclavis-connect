@@ -12,7 +12,7 @@ import { canonicalTargetPath } from "../internal/agents/package-projection.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import { findLiveAttachment, lastAttachmentGeneration, liveAttachments } from "../internal/persistence/attachment-store.js";
-import { attachmentRepairRequired } from "../internal/persistence/attachment-repair-store.js";
+import { attachmentRepairRequired, enclavisModelsState } from "../internal/persistence/attachment-repair-store.js";
 import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
 import { compareVersions } from "../internal/update/update-verify.js";
 import { nativeProjectionHome } from "./agent-access-primitives.js";
@@ -174,7 +174,8 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
           : { ...summary, acquisition: { kind: "vendor_managed_acquisition", officialUrl: availableAcquisition.officialUrl, journeyUrl: availableAcquisition.vendorJourneyUrl, journey: availableAcquisition.journey, detection: availableAcquisition.detection } };
       }
       if (detecting) summary = { ...summary, detecting: true };
-      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools", ...(row?.modelCanary === "skipped" && row.credentialModelKey?.startsWith("enclavis/") === true ? { enclavisModels: row.canaryDetail === undefined ? "waiting" as const : "failed" as const } : {}) };
+      const enclavisModels = row === undefined ? undefined : enclavisModelsState(row);
+      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools", ...(enclavisModels === undefined ? {} : { enclavisModels }) };
       const projectedSkills = skillProjections.get(adapter.agentId);
       if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
       const kept = keptSkillCopies.get(adapter.agentId);

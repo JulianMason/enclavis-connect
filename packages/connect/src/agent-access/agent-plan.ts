@@ -242,7 +242,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     if (surface === "model_selection_required" || surface === "model_not_configured" || surface === "tools_not_configured" || surface === "tools_not_eligible") return { reason: surface };
     if (surface === undefined) return { reason: "conflict" };
     // Enclavis grants a model to a harness's own pass, so one without a pass has no model to use.
-    if (surface.modelKey.startsWith("enclavis/") && (adapter.attachmentCredentialLeaf === undefined || credentials === undefined)) return { reason: "model_not_configured" };
+    if (surface.hostedModel === true && (adapter.attachmentCredentialLeaf === undefined || credentials === undefined)) return { reason: "model_not_configured" };
     // A harness runs Connect's own installed program to fetch its pass. A
     // Connect started from anywhere else has no such program to name.
     if (adapter.attachmentCredentialLeaf?.command === "") return { reason: "unsupported_in_c0", detail: "This Connect is not running from its installed place, so a harness has no Connect program to run for its pass. Start Connect from the Connect app." };

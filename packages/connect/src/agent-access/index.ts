@@ -16,6 +16,8 @@ import type {
 export interface AgentAccess {
   attachmentLeaf?(agentId: string, cwd?: string, supplied?: readonly string[]): Promise<AgentAttachmentLeafV1 | undefined>;
   isAttached(agentId: string): Promise<boolean>;
+  /** Where an attachment to Enclavis models stands before its model check passes, so a refused launch can say why. */
+  enclavisModels?(agentId: string): "waiting" | "failed" | undefined;
   snapshot(query: AgentQueryV1): Promise<AgentSnapshotV1>;
   /** `session` names the owner session asking. Its newer plan for the same action on the same
    *  harness withdraws its older open one, so a replaced or closed sheet cannot be confirmed later. */

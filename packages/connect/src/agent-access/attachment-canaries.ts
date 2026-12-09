@@ -52,7 +52,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
     };
     // An Enclavis model answers this harness only after the owner presses Allow, which is never part of attaching.
     // The tool check needs that model too, so both wait and neither is called tested.
-    if (!allowed && surface.modelKey.startsWith("enclavis/")) { tally.model = "skipped"; if (surface.toolKey !== undefined) tally.tool = "skipped"; return; }
+    if (!allowed && surface.hostedModel === true) { tally.model = "skipped"; if (surface.toolKey !== undefined) tally.tool = "skipped"; return; }
     if (capabilities(adapter).model) {
       const proof = await prove("model", surface.modelKey);
       tally.model = proof.outcome;

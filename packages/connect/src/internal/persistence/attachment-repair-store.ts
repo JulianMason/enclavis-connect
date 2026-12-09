@@ -84,9 +84,16 @@ export const attachmentRepairRequired = (db: DatabaseSync, attachmentId: string,
  * needed or wait for Allow on its Enclavis model, and no repair at its generation ended with a file nobody checked.
  * Every pass delivery, launch and attached status asks this one question.
  */
-export const attachmentUsable = (db: DatabaseSync, row: Pick<AttachmentRow, "attachmentId" | "generation" | "lifecycleState" | "modelCanary" | "toolCanary" | "credentialModelKey">): boolean =>
+export const attachmentUsable = (db: DatabaseSync, row: Pick<AttachmentRow, "attachmentId" | "generation" | "lifecycleState" | "modelCanary" | "toolCanary" | "credentialModelKey" | "canaryDetail">): boolean =>
   row.lifecycleState === "attached"
-  && (row.modelCanary === "pass" || row.toolCanary === "pass" || row.credentialModelKey?.startsWith("enclavis/") === true)
+  && (row.modelCanary === "pass" || row.toolCanary === "pass" || enclavisModelsState(row) !== undefined)
   && (row.modelCanary === "pass" || row.modelCanary === "skipped")
   && (row.toolCanary === "pass" || row.toolCanary === "skipped")
   && !attachmentRepairRequired(db, row.attachmentId, row.generation);
+
+/**
+ * Where an attachment to Enclavis models stands before its model check passes: waiting for the owner's Allow, or failed after it.
+ * Such an attachment skips both checks until Allow, and its stored key is the hosted name the resolver gave its model.
+ */
+export const enclavisModelsState = (row: Pick<AttachmentRow, "modelCanary" | "toolCanary" | "credentialModelKey" | "canaryDetail">): "waiting" | "failed" | undefined =>
+  row.modelCanary === "skipped" && row.toolCanary === "skipped" && row.credentialModelKey?.startsWith("enclavis/") === true ? row.canaryDetail === undefined ? "waiting" : "failed" : undefined;
