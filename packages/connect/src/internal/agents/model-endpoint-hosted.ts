@@ -10,7 +10,7 @@ import { allowedContentType } from "./egress-guard.js";
 import { isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 import { openAttemptMs } from "../upstream/http-request.js";
 import { allowStep } from "../control/control-client.js";
-import { EndpointRefusal, failure, headers, maximumStreamBytes, send, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, failure, headers, maximumStreamBytes, refuse, send, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal } from "./model-endpoint-primitives.js";
 
 /** Every Enclavis model the catalogue lists, paged in full. None while the account is not ready. */
 export const listHostedModels = async (catalogue: Pick<Catalogue, "search"> | undefined) => {
@@ -59,7 +59,7 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
   };
 
   const relayHostedModel = async (response: ServerResponse, principal: AuthenticatedPrincipal, requestPath: string, search: string, asked: WireObject, modelId: string, token: string | undefined, idempotencyKey: string, signal: AbortSignal): Promise<void> => {
-    if (enclavis === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
+    if (enclavis === undefined) { refuse(response, "No hosted model of that name.", "unknown_model"); return; }
     // Until Enclavis answers a step of the call, a silent or unreachable line gets the open clock.
     // Once it has, a quiet gap gets the rule other upstreams have. Either ends the wait, as the caller leaving does.
     const ending = new AbortController();
@@ -71,7 +71,7 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
     if (signal.aborted) end(); else signal.addEventListener("abort", end, { once: true });
     try {
       const hosted = await Promise.race([hostedModelNamed(modelId), ended]);
-      if (hosted === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
+      if (hosted === undefined) { refuse(response, "No hosted model of that name.", "unknown_model"); return; }
       heard(openAttemptMs);
       const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
       const body = JSON.stringify({ ...asked, model: hosted.item.address.operationKey });

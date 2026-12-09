@@ -20,7 +20,7 @@ import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, readBytes, retryLater, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, readBytes, retryLater, refuse, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
 import { createMcpDoor } from "./model-endpoint-mcp.js";
@@ -114,12 +114,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
-      if (principal.kind === "token" && !isMcpRequest) { send(response, 403, failure("A harness token reaches Connect's tools only. Models stay with the harness's own attachment.", "invalid_scope")); return; }
+      if (principal.kind === "token" && !isMcpRequest) { refuse(response, "A harness token reaches Connect's tools only. Models stay with the harness's own attachment.", "invalid_scope"); return; }
       // While the owner has Connect paused, or has just detached this harness, it gets the reason and nothing else.
       const stopped = connectPaused(database) ? { text: PAUSED_TEXT, code: "connect_paused" } : principal.agentId !== undefined && isHeld(database, "harness", principal.agentId) ? { text: "This harness was detached from Connect.", code: "harness_detached" } : undefined;
       // Listing models runs nothing, and Codex drops the body of a refused model list, so a paused harness still lists them and hears the pause on its first real call.
       const listsModels = request.method === "GET" && (path === "/v1/models" || path === "/v1beta/models");
-      if (stopped !== undefined && !isMcpRequest && !(listsModels && stopped.code === "connect_paused")) { send(response, 403, failure(stopped.text, stopped.code)); return; }
+      if (stopped !== undefined && !isMcpRequest && !(listsModels && stopped.code === "connect_paused")) { refuse(response, stopped.text, stopped.code); return; }
 
       const artifact = /^\/artifacts\/([0-9a-f-]{36})$/.exec(path);
       if (artifact !== null && request.method === "GET") {
@@ -150,11 +150,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const requestedModel = /^\/(?:v1\/|v1beta\/)?models\/([^/:]+)$/.exec(path);
       if (requestedModel !== null && request.method === "GET") {
         let modelId: string;
-        try { modelId = decodeURIComponent(requestedModel[1]); } catch { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
+        try { modelId = decodeURIComponent(requestedModel[1]); } catch { refuse(response, "That model is not available through Connect.", "unknown_model"); return; }
         const hosted = await hostedModelNamed(modelId);
         if (hosted !== undefined) { send(response, 200, { id: modelId, object: "model", owned_by: "enclavis", name: hosted.item.label }); return; }
         const model = modelsHere().find((entry) => entry.operationKey === modelId);
-        if (model === undefined) { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
+        if (model === undefined) { refuse(response, "That model is not available through Connect.", "unknown_model"); return; }
         send(response, 200, path.startsWith("/v1beta/") ? { name: `models/${model.operationKey}`, displayName: model.operationKey, supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"] } : { id: model.operationKey, object: "model", owned_by: "enclavis-connect", name: model.operationKey });
         return;
       }
