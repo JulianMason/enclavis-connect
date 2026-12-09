@@ -348,8 +348,12 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     }
     if (incoming.kind === "wake.offer" || incoming.kind === "levels.lower") { if (state === "ready") push(incoming); else if (early.length < maximumEarlyPushes) early.push(incoming); return; }
     if (incoming.kind === "wake.cancel") { roomWake?.cancel(incoming.payload); return; }
-    // A decide this socket never agreed to is dropped unread.
-    if (incoming.kind === "wake.decide") { if (state === "ready" && negotiated.has(roomWakeDecideCapabilityV1)) roomWake?.decide(incoming.payload); return; }
+    // A decide this socket never agreed to is dropped unread, with one line saying why.
+    if (incoming.kind === "wake.decide") {
+      const why = state !== "ready" ? "not_ready" : !negotiated.has(roomWakeDecideCapabilityV1) ? "not_negotiated" : roomWake === undefined ? "no_handler" : undefined;
+      if (why === undefined) roomWake?.decide(incoming.payload); else console.error(JSON.stringify({ event: "room_wake_decide_ignored", why }));
+      return;
+    }
     if (serveKinds.has(incoming.kind)) {
       // An ask this socket never agreed to, or one with no request to answer, breaks the protocol.
       if (!negotiated.has(catalogueServeCapabilityV1) || serveHandler === undefined || incoming.requestId === undefined || serving.has(incoming.requestId)) { socket?.close(1002, "unexpected catalogue serve frame"); return; }
