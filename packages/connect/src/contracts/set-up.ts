@@ -2,7 +2,7 @@
    The Home card and `enclavis-connect setup` both run these two functions, so they cannot drift.
    Every step goes through the same guarded control actions a person's own press uses:
    a step that needs the Connect window or Touch ID comes back as needs_person, never as done. */
-import { commandLine, hostOf, shortCommandLine, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "./agent-imports.js";
+import { commandLine, hostOf, shortCommandLine, type AgentImportItemV1, type AgentImportNamedV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "./agent-imports.js";
 import type { AgentSummaryV1 } from "./agent-types.js";
 import { borrowedSentence, foundSignInLine } from "./harness-sign-in-policy.js";
 import type { HarnessSignInV1 } from "./types.js";
@@ -57,7 +57,8 @@ const WORDS: Readonly<Record<string, readonly [string, SetUpNeedV1]>> = {
   already_connected: ["This plan already has a sign in in Connect.", "fix"],
 };
 /* An import names its refusal by code; a sentence from the core passes as it is. */
-const importSaid = (line: SetUpLineV1, reason: string): string => reason === "conflict" && line.kind === "skill" ? "Attach a harness that can use skills first."
+const importSaid = (line: SetUpLineV1, reason: string): string => reason === "source_changed" ? "It changed after Connect found it, so it was not added. Set up again."
+  : reason === "conflict" && line.kind === "skill" ? "Attach a harness that can use skills first."
   : reason === "verification_failed" && line.kind === "model" ? "Connect could not make a test call to this provider. Check the key and the network."
     : reason === "verification_failed" ? "Connect could not start this tool server. Check that it runs on this computer."
       : reason === "conflict" ? "Something else is changing this. Wait a moment."
@@ -157,10 +158,12 @@ export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: Re
       part.forEach((line) => put({ ...line, state: "working" }));
       try {
         const result = await ask("agents.import", "commit", { itemIds: part.map((line) => line.id) }) as AgentImportResultV1;
+        // By item id only: two items can share a label, and a line the answer does not name was not added.
+        const named = (list: readonly AgentImportNamedV1[] | undefined, line: SetUpLineV1) => list?.some((one) => one.itemId === line.id) === true;
         for (const line of part) {
-          const failed = result.failed?.find((miss) => miss.label === line.label);
-          if (failed) settle(line, { state: "needs_person", reason: failed.reason, said: importSaid(line, failed.reason), need: "fix" });
-          else put({ ...line, ...result.skipped?.includes(line.label) ? { state: "skipped", said: "Already in Connect." } : { state: "done", said: "Added." } });
+          if (named(result.imported, line)) put({ ...line, state: "done", said: "Added." });
+          else if (named(result.skipped, line)) put({ ...line, state: "skipped", said: "Already in Connect." });
+          else { const reason = result.failed?.find((miss) => miss.itemId === line.id)?.reason ?? "source_changed"; settle(line, { state: "needs_person", reason, said: importSaid(line, reason), need: "fix" }); }
         }
       } catch (error) { part.forEach((line) => settle(line, thrown(error))); }
     }
