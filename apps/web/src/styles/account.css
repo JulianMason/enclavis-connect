@@ -33,6 +33,11 @@
 
 .acct-say { margin: 0 0 var(--space-16); font-size: var(--text-body); line-height: 1.6; color: var(--ink3); max-width: 60ch; white-space: pre-line; }
 .fields + .acct-stays { margin-top: var(--space-16); }
+/* The rows share one set of tracks, so labels, values and actions line up,
+   and every action takes the width of the widest one. */
+.acct .fields { display: grid; grid-template-columns: 148px minmax(0, 1fr) max-content; column-gap: var(--space-16); }
+.acct .fields > div { grid-column: 1 / -1; grid-template-columns: subgrid; }
+:is(.app-shell, .sheet) .acct .fields > div > button.field-act { justify-self: stretch; inline-size: auto; }
 .acct-face .icon { width: 17px; height: 17px; }
 
 /* Who stands behind a thing, where that is not you. Small enough to sit
