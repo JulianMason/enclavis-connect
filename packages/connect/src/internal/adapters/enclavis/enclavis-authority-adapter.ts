@@ -14,6 +14,9 @@ import type { RoomWakeChangeV1 } from "./room-wake-project.js";
 import { startWebhookRoutes, type WebhookRoutes, type WebhookRoutesOptions } from "./webhook-routes.js";
 
 const allowAttempts = 5;
+// A cold Enclavis took 18 seconds to park a request, so each allow call may take a minute. The whole press ends well inside the window's own seven minute wait.
+const allowCallMs = 60_000; const allowPressMs = 5 * 60_000;
+const notAnswering = "Enclavis is not answering. Select Try again in a moment.";
 // An approve Enclavis wants made on its own page, and a request that ended before the approve, which Connect asks for once more.
 const onPage = new Set(["route_missing", "insufficient_assurance", "connect_session_required", "missing_scope", "account_session_required", "commit_refused"]);
 const endedRequest = new Set(["request_stale", "request_expired", "request_declined", "request_ended", "request_not_found"]);
@@ -102,6 +105,9 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   const starting = "Connect is still starting on this Mac. Try again shortly.";
   const webhookRoutes: WebhookRoutes = { unavailable: () => webhooks === undefined ? starting : webhooks.unavailable(), create: async (label, provider) => webhooks === undefined ? starting : webhooks.create(label, provider), remove: async (routeId) => webhooks === undefined ? starting : webhooks.remove(routeId) };
   const unanswered = new Set<string>();
+  // A park that got no answer may have been parked all the same. The next park for that agent sends the same key, so Enclavis answers with
+  // that request instead of parking another. Any answer ends the key: Enclavis keeps a key's first outcome for good, even once its request has ended.
+  const parkKeys = new Map<string, string>();
   const lastGood = new Map<string, JsonV1>();
   let allowWatch: NodeJS.Timeout | undefined; let shut = false;
   const watchAllow = (since = Date.now()): void => {
@@ -234,32 +240,42 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     allowRefused: async (agentName, window) => {
       const waiting = new Map(channel.refusedRegistrations("hosted_grant_required").map((registration) => [registration.attachmentId, registration]));
       if (waiting.size === 0) return undefined;
-      const snapshot = account.snapshot(); const token = await account.accessToken();
+      const token = await account.accessToken(); const snapshot = account.snapshot();
+      if (snapshot.state === "ready" && token === undefined) throw new Error(notAnswering);
       if (snapshot.state !== "ready" || snapshot.deployment === undefined || snapshot.signInOrigin === undefined || token === undefined) throw new Error("Sign in to Enclavis first.");
       const device = await deviceName(); const page = new URL("/connect/agents/allow", snapshot.signInOrigin);
       const headers = { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}` };
       // Enclavis answers 409 request_in_progress at once while another ask of the Account holds its lock, before it reads the key or the body, so the same request is sent again after a short wait.
-      const send = async (request: Parameters<typeof sendOutbound>[0]): Promise<{ readonly status: number; readonly body: unknown; readonly code: string | undefined }> => {
+      const until = Date.now() + allowPressMs;
+      const send = async (request: Omit<Parameters<typeof sendOutbound>[0], "timeoutMs">): Promise<{ readonly status: number; readonly body: unknown; readonly code: string | undefined }> => {
         for (let attempt = 1; ; attempt += 1) {
-          const response = await sendOutbound(request); let body: unknown;
+          const waitMs = Math.max(1, Math.min(allowCallMs, until - Date.now()));
+          const response = await sendOutbound({ ...request, timeoutMs: waitMs, overallTimeoutMs: waitMs }); let body: unknown;
           try { body = JSON.parse(response.body); } catch { body = undefined; }
           const code = errorCode(body);
           if (response.status !== 409 || code !== "request_in_progress" || attempt >= allowAttempts) return { status: response.status, body, code };
           await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
         }
       };
+      // No answer, a failed server or another ask still running leaves what Enclavis did unknown; any other answer settles it.
+      const settled = (answer: Awaited<ReturnType<typeof send>> | undefined): answer is Awaited<ReturnType<typeof send>> => answer !== undefined && answer.status < 500 && answer.code !== "request_in_progress";
       // The installation identity goes in the body of an authenticated request, never in the page address.
       const park = async (registration: RemoteAuthorityRegistrationV1): Promise<string> => {
-        const name = agentName(registration.attachmentId);
-        const { status, body } = await send({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants`, method: "POST", headers: { ...headers, "idempotency-key": randomUUID() }, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity, ...(name === undefined ? {} : { agent_name: name.slice(0, 255) }), ...(device === undefined ? {} : { device_name: device.slice(0, 255) }) }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 });
-        const approvalId = status === 202 && typeof body === "object" && body !== null ? (body as { approval_id?: unknown }).approval_id : undefined;
-        if (typeof approvalId !== "string" || approvalId.length === 0 || approvalId.length > 255) throw new Error(`Enclavis did not take the request (${status}).`);
-        return approvalId;
+        const name = agentName(registration.attachmentId); const kept = parkKeys.get(registration.attachmentId); const key = kept ?? randomUUID();
+        parkKeys.set(registration.attachmentId, key);
+        const answer = await send({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants`, method: "POST", headers: { ...headers, "idempotency-key": key }, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity, ...(name === undefined ? {} : { agent_name: name.slice(0, 255) }), ...(device === undefined ? {} : { device_name: device.slice(0, 255) }) }), maximumBytes: 64 * 1024 }).catch(() => undefined);
+        if (!settled(answer)) throw new Error(notAnswering);
+        parkKeys.delete(registration.attachmentId);
+        const approvalId = answer.status === 202 && typeof answer.body === "object" && answer.body !== null ? (answer.body as { approval_id?: unknown }).approval_id : undefined;
+        if (typeof approvalId === "string" && approvalId.length > 0 && approvalId.length <= 255) return approvalId;
+        // The kept key named a request that has since ended or changed, so a new key asks again.
+        if (kept !== undefined) return park(registration);
+        throw new Error("Enclavis did not take the request. Select Allow again.");
       };
       // The owner's press in the Connect window is the yes, so Connect approves the request it just made. A route an older Enclavis lacks answers with no code.
       const approve = async (registration: RemoteAuthorityRegistrationV1, approvalId: string): Promise<string> => {
-        const answer = await send({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants/requests/${encodeURIComponent(approvalId)}/approve`, method: "POST", headers, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 }).catch(() => undefined);
-        if (answer === undefined) return "unreachable";
+        const answer = await send({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants/requests/${encodeURIComponent(approvalId)}/approve`, method: "POST", headers, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity }), maximumBytes: 64 * 1024 }).catch(() => undefined);
+        if (!settled(answer)) return "unreachable";
         if (answer.status === 200 && (answer.body as { status?: unknown } | undefined)?.status === "allowed") return "allowed";
         if ((answer.status === 404 || answer.status === 405) && answer.code !== "request_not_found") return "route_missing";
         return answer.code ?? "refused";
@@ -274,7 +290,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
           if (endedRequest.has(said)) { approvalId = await park(registration); said = await approve(registration, approvalId); }
           if (said === "allowed") { allowed += 1; continue; }
           if (onPage.has(said)) { browser = true; left.push(approvalId); continue; }
-          if (said === "unreachable" || said === "catalogue_unavailable") throw new Error("Enclavis is not answering. Select Try again in a moment.");
+          if (said === "unreachable") throw new Error(notAnswering);
           throw new Error("Enclavis did not take the allow. Select Allow again. If it happens again, sign in to Enclavis again.");
         }
       } finally {

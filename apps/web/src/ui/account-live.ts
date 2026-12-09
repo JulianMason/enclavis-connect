@@ -143,7 +143,8 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
     const result = await transport.action<{ readonly url: string | null }>({ schema: "connect.control.v1", actionId: "enclavis.allow", operation: "commit", input: {} });
     if (result.url === null) {
       const snapshot = await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.account", operation: "query", input: {} });
-      setHeld({ base: account, snapshot });
+      // A slow allow outlives the copy of the account it started from, so the answer replaces the copy shown now.
+      setHeld({ base: base.current, snapshot });
       return false;
     }
     const page = allowPage(result.url, account?.signInOrigin);
