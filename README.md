@@ -24,7 +24,7 @@ Your agent asks Connect for the whole set up at once. Connect shows you one prom
 
 ## Install
 
-Connect runs on Apple Silicon Macs with macOS 14 or later. You download it from the Enclavis website as a DMG. Enclavis signs it with its own certificate. Apple does not notarize it, so you allow it once in System Settings the first time. The npm package is not published yet.
+Connect runs on Apple Silicon and Intel Macs with macOS 14 or later. You download it from the Enclavis website as a DMG. Enclavis signs it with its own certificate. Apple does not notarize it, so you allow it once in System Settings the first time. The npm package is not published yet.
 
 1. Download the DMG. Check its SHA-256 with `shasum -a 256` against the checksum on the download page.
 2. Open the DMG and drag Enclavis Connect to Applications.

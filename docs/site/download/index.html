@@ -220,8 +220,10 @@ a:hover { text-decoration-color: currentColor; }
     $("#mac-chip").textContent = intel ? "Intel" : "Apple silicon";
     $("#mac-other-chip").textContent = intel ? "Apple silicon" : "Intel";
   };
-  setChip("arm64");
-  if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+  // The Connect site links here with #mac, #intel, #linux or #windows to pick the file.
+  const wanted = location.hash.slice(1);
+  setChip(wanted === "intel" ? "x64" : "arm64");
+  if (!wanted && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
     navigator.userAgentData.getHighEntropyValues(["architecture"])
       .then((v) => { if (v.architecture === "x86") setChip("x64"); }).catch(() => {});
   }
@@ -246,7 +248,7 @@ a:hover { text-decoration-color: currentColor; }
     });
   };
   $$("[data-show]").forEach((b) => b.addEventListener("click", () => show(b.dataset.show)));
-  show(detected);
+  show(wanted === "intel" ? "mac" : ["mac", "linux", "windows"].includes(wanted) ? wanted : detected);
 
   $$("[data-copy]").forEach((button) => button.addEventListener("click", async () => {
     const text = button.parentElement.querySelector("code").textContent;
