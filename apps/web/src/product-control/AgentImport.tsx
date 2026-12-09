@@ -44,9 +44,9 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
       const result = await transport.action<AgentImportResultV1>({ schema: "connect.control.v1", actionId: "agents.import", operation: "commit", input: { itemIds: [...chosen] } });
       await refresh();
       if (result.failed.length === 0) { onDone(); return; }
-      const skill = (label: string) => preview?.items.find((item) => item.label === label)?.kind === "skill";
-      const why = (label: string, reason: string) => reason === "conflict" && skill(label) ? "Attach a harness that can use skills, then import it again." : plain(reason);
-      setMessage([`Imported ${result.imported.length}.`, ...result.failed.map((item) => `${item.label} was not imported. ${why(item.label, item.reason)}`)].join(" "));
+      const skill = (itemId: string) => preview?.items.find((item) => item.itemId === itemId)?.kind === "skill";
+      const why = (itemId: string, reason: string) => reason === "conflict" && skill(itemId) ? "Attach a harness that can use skills, then import it again." : plain(reason);
+      setMessage([`Imported ${result.imported.length}.`, ...result.failed.map((item) => `${item.label} was not imported. ${why(item.itemId, item.reason)}`)].join(" "));
       await load();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Connect did not answer, so it may not have imported these. Close this and open Import again to see what came in."); }
   };

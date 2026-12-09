@@ -6,7 +6,7 @@ import { load } from "js-yaml";
 import JSON5 from "json5";
 import type { BrowserSetup } from "../browser/browser-setup.js";
 import type { Connections } from "../../connections/index.js";
-import { hostOf, type AgentImportItemV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "../../contracts/agent-imports.js";
+import { hostOf, type AgentImportItemV1, type AgentImportNamedV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "../../contracts/agent-imports.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { Packages } from "../../packages/index.js";
 import { fetchesUnpinned, fileSha256, parseStdioSource, scriptPin, stdioSource, UNPINNED_NOTE } from "../upstream/stdio-source.js";
@@ -207,22 +207,25 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
     },
     apply: async (itemIds, confirmationContext) => {
       const { found, imported } = await discover();
-      const result = { imported: [] as string[], skipped: [] as string[], failed: [] as Array<{ label: string; reason: string }> };
+      const result = { imported: [] as AgentImportNamedV1[], skipped: [] as AgentImportNamedV1[], failed: [] as Array<AgentImportNamedV1 & { reason: string }> };
       const confirm = (plan: { readonly planId: string; readonly planDigest: string }) => createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext, confirmedAt: new Date().toISOString() });
       for (const itemId of new Set(itemIds)) {
         const candidate = found.get(itemId);
-        if (candidate === undefined || shown(candidate, imported).status !== "new") { result.skipped.push(candidate?.item.label ?? "an item that is no longer there"); continue; }
+        // An id this read does not hold was listed before its item changed or Connect restarted.
+        if (candidate === undefined) { result.failed.push({ itemId, label: "An item Connect listed", reason: "source_changed" }); continue; }
         const { item } = candidate;
+        const named = { itemId, label: item.label };
+        if (shown(candidate, imported).status !== "new") { result.skipped.push(named); continue; }
         // An import applies each plan the moment it prepares it, so no sheet stays open to be replaced: these plans take no session.
         try {
           if (candidate.model !== undefined) {
             const { model } = candidate;
             const key = keyOf(model);
-            if (model.keyName !== undefined && key === undefined) { result.failed.push({ label: item.label, reason: `${model.keyName} is no longer set where Connect runs. Add the key by hand instead.` }); continue; }
+            if (model.keyName !== undefined && key === undefined) { result.failed.push({ ...named, reason: `${model.keyName} is no longer set where Connect runs. Add the key by hand instead.` }); continue; }
             const plan = await connections.prepare({ kind: "add_model", authorityId: "local", provider: model.provider, endpoint: model.endpoint, label: model.label, ...(model.wireProfile === undefined ? {} : { wireProfile: model.wireProfile }), credential: key === undefined ? { kind: "none" } : { kind: "api_key", value: key } }, undefined);
-            if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
+            if (plan.status !== "ready") { result.failed.push({ ...named, reason: plan.reason }); continue; }
             const applied = await connections.apply(plan.planId, confirm(plan));
-            if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: "reason" in applied ? String(applied.reason) : applied.status });
+            if (applied.status === "applied") result.imported.push(named); else result.failed.push({ ...named, reason: "reason" in applied ? String(applied.reason) : applied.status });
             continue;
           }
           if (item.kind === "server") {
@@ -230,21 +233,21 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
             const source = item.transport === "stdio" ? stdioSource({ command: item.command!, args: item.args ?? [], sha256: await fileSha256(item.command!), ...(script === undefined ? {} : { script }) }) : item.url!;
             const secret = item.transport === "stdio" ? (Object.keys(candidate.env).length === 0 ? undefined : JSON.stringify(candidate.env)) : candidate.bearer;
             const plan = await connections.prepare({ kind: "add_tool_source", authorityId: "local", protocol: "mcp", source, label: item.label, credential: secret === undefined ? { kind: "none" } : { kind: "api_key", value: secret } }, undefined);
-            if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
+            if (plan.status !== "ready") { result.failed.push({ ...named, reason: plan.reason }); continue; }
             const applied = await connections.apply(plan.planId, confirm(plan));
-            if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: "reason" in applied ? String(applied.reason) : applied.status });
+            if (applied.status === "applied") result.imported.push(named); else result.failed.push({ ...named, reason: "reason" in applied ? String(applied.reason) : applied.status });
             continue;
           }
-          if (packages === undefined) { result.failed.push({ label: item.label, reason: "packages_unavailable" }); continue; }
+          if (packages === undefined) { result.failed.push({ ...named, reason: "packages_unavailable" }); continue; }
           const locator = `file://${candidate.root!}`;
           const plan = await packages.prepare({ kind: "install", source: item.kind === "skill" ? { kind: "local_directory", rootPath: candidate.root!, locator } : { kind: "claude_plugin_directory", rootPath: candidate.root!, locator }, label: item.label, license: "unknown", desiredState: "enabled" }, undefined);
-          if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
+          if (plan.status !== "ready") { result.failed.push({ ...named, reason: plan.reason }); continue; }
           // The plan copied the folder as it is now, so a folder that changed since the list is left.
-          if (pinnedId([item.kind, candidate.root!], treeDigest(candidate.root!)) !== itemId) { result.failed.push({ label: item.label, reason: "Its files changed after Connect listed it. Open Import again to see it as it is now." }); continue; }
+          if (pinnedId([item.kind, candidate.root!], treeDigest(candidate.root!)) !== itemId) { result.failed.push({ ...named, reason: "Its files changed after Connect listed it. Open Import again to see it as it is now." }); continue; }
           const applied = await packages.apply(plan.planId, confirm(plan));
-          if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: applied.status === "rejected" ? applied.reason : "apply_failed" });
+          if (applied.status === "applied") result.imported.push(named); else result.failed.push({ ...named, reason: applied.status === "rejected" ? applied.reason : "apply_failed" });
         } catch (error) {
-          result.failed.push({ label: item.label, reason: error instanceof Error ? error.message : "import_failed" });
+          result.failed.push({ ...named, reason: error instanceof Error ? error.message : "import_failed" });
         }
       }
       return { schema: "AgentImportResultV1", ...result };
