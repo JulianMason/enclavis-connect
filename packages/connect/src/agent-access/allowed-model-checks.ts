@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { findAttachedById, recordAllowedChecks } from "../internal/persistence/attachment-store.js";
-import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
+import { attachmentUsable, enclavisModelsState } from "../internal/persistence/attachment-repair-store.js";
 import { credentialLeafFor } from "./agent-plan.js";
 import type { CanaryTally, createAttachmentCanaries } from "./attachment-canaries.js";
 import type { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
@@ -27,7 +27,7 @@ export const createAllowedModelChecks = ({ database, byId, installationFor, cach
   async (attachmentId: string): Promise<void> => {
     const row = findAttachedById(database, attachmentId);
     const adapter = row === undefined ? undefined : byId.get(row.agentId);
-    if (row === undefined || adapter === undefined || row.modelCanary !== "skipped" || row.credentialModelKey?.startsWith("enclavis/") !== true || !attachmentUsable(database, row)) return;
+    if (row === undefined || adapter === undefined || enclavisModelsState(row) === undefined || !attachmentUsable(database, row)) return;
     const installation = await installationFor(adapter, false);
     if ("reason" in installation || installation.binaryPath !== row.binaryPath || installation.configPath !== row.configPath) return;
     // The same model and tool the attachment wrote, or nothing: a changed account is the owner's Repair.

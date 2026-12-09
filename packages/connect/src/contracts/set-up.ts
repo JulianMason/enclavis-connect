@@ -128,7 +128,8 @@ export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { reado
   const product = object(object(await ask("product.status", "query", {}))?.product);
   const agents = (object(product?.agentAccess)?.agents ?? []) as readonly AgentSummaryV1[];
   const models = (object(product?.connections)?.models ?? []) as readonly { readonly provider?: unknown }[];
-  const hosted = ((object(product?.catalogue)?.models ?? []) as readonly { readonly address?: { readonly authorityId?: unknown } }[]).some((model) => model.address?.authorityId === "enclavis");
+  /* The same waiting search the attach takes, so setup and the attach agree. The status snapshot never waits on Enclavis, so just after sign in it can show no models. */
+  const hosted = models.length === 0 && ((object(await ask("catalogue.search", "query", { resourceKind: "model" }).catch(() => undefined))?.items ?? []) as readonly { readonly address?: { readonly authorityId?: unknown } }[]).some((model) => model.address?.authorityId === "enclavis");
   /* One source per provider: one already in Connect wins, then a harness's sign in, then a key from the environment.
      A sign in the harness file says has run out is not offered: Connect refuses it, so it waits for the person. */
   const signIns = ((object(product?.connections)?.harnessSignIns ?? []) as readonly HarnessSignInV1[]).filter((item) => !models.some((model) => model.provider === item.provider))

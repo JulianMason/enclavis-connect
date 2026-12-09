@@ -3,7 +3,7 @@ import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { controlPipeOf } from "../lifecycle/windows-host.js";
-import { defaultSocketPath } from "../lifecycle/connect-environment.js";
+import { connectEnvironment, defaultSocketPath } from "../lifecycle/connect-environment.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import { agentDisplayName, launchLeafIsSound } from "../agents/agent-adapter.js";
@@ -145,10 +145,16 @@ export interface AgentGrantV1 {
  * There are few reasons and each has one plain cause, so the owner is told the
  * cause rather than a status code they would have to look up.
  */
+/** The one step that gives a harness its Enclavis models: the owner's Allow. */
+export const allowCommand = "enclavis-connect control enclavis.allow commit '{}' --confirm";
+export const allowStep = (): string => connectEnvironment.noMacDesktop() ? `Run ${allowCommand}` : "Open Connect, then Account, then Allow.";
+
 const refusal = (status: number, body: string): Error => {
   const reason = ((): unknown => { try { return (JSON.parse(body) as { error?: unknown }).error; } catch { return undefined; } })();
   if (reason === "unknown_agent") return new Error("connectd does not know a harness by that name");
   if (reason === "agent_not_attached") return new Error("that harness is not attached, so there is no pass for it");
+  if (reason === "enclavis_allow_needed") return new Error(`that harness waits for your Allow to use your Enclavis models. ${allowStep()}`);
+  if (reason === "enclavis_test_failed") return new Error("that harness failed its test with your Enclavis models, so it cannot run yet. Connect tests it again when it next connects to Enclavis.");
   if (reason === "too_many_launchers") return new Error("connectd is holding as many launcher passes as it can");
   return new Error(`connectd returned HTTP ${status}`);
 };

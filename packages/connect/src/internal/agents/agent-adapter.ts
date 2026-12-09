@@ -113,6 +113,8 @@ export interface ConnectSurfaceV1 {
   readonly modelKey: string;
   /** Every model on in Connect. An agent that can hold a list is given all of them. */
   readonly modelKeys?: readonly string[];
+  /** The models come from the owner's Enclavis account, so they answer this harness only after the owner's Allow. */
+  readonly hostedModel?: true;
   readonly credentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
   /**
    * The tool half is absent for a model-first attachment.  An owner can put a

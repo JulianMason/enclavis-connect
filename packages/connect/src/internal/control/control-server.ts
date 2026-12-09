@@ -225,7 +225,10 @@ export const startControlServer = async ({
     let supplied: readonly string[] = [];
     try { const value: unknown = JSON.parse(parsed.searchParams.get("args") ?? "[]"); if (!Array.isArray(value) || value.length > 128 || value.some((entry) => typeof entry !== "string" || entry.length > 4096)) return { error: "invalid_launch_arguments" }; supplied = value; } catch { return { error: "invalid_launch_arguments" }; }
     const launch = await agents.attachmentLeaf?.(named, undefined, supplied);
-    return launch === undefined ? { error: "agent_not_attached" } : { agentId: named, revokedBefore, launch };
+    if (launch !== undefined) return { agentId: named, revokedBefore, launch };
+    // An attachment to Enclavis models that waits on Allow, or failed its test after it, says so rather than not attached.
+    const waiting = agents.enclavisModels?.(named);
+    return { error: waiting === "waiting" ? "enclavis_allow_needed" : waiting === "failed" ? "enclavis_test_failed" : "agent_not_attached" };
   };
   /**
    * Whether the owner detached this agent while its pass was being worked out.

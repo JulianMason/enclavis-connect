@@ -39,7 +39,7 @@ import { createAllowedModelChecks } from "./allowed-model-checks.js";
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
-import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
+import { attachmentUsable, enclavisModelsState } from "../internal/persistence/attachment-repair-store.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import { createAcquisitionPlans, type HeldAgentPlan } from "./acquisition-plans.js";
@@ -276,6 +276,8 @@ export const createLocalAgentAccess = ({
     observeExternalMcpHandshake: async (attachmentId, generation, stage) => serialize(() => externalMcp.observeHandshake(attachmentId, generation, stage)),
 
     readAttachmentCredential: async (agentId, generation) => agentId === externalMcpAgentId ? externalMcp.readCredential(generation) : cachedAttachmentCredential(agentId, generation),
+
+    enclavisModels: (agentId: string) => { const row = findLiveAttachment(database, agentId); return row !== undefined && attachmentUsable(database, row) ? enclavisModelsState(row) : undefined; },
 
     isAttached: async (agentId: string): Promise<boolean> => {
       if (agentId === externalMcpAgentId) return externalMcp.isAttached();
