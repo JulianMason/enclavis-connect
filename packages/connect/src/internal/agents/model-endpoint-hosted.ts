@@ -39,6 +39,8 @@ const hostedErrorWords = new Map([
   ["hosted_model_dispatch_failed", unreachableModel],
 ]);
 const hostedErrorSaid = (code: string): string => code === "hosted_grant_required" ? `Enclavis waits for your Allow. ${allowStep()}` : hostedErrorWords.get(code) ?? "Enclavis could not finish this model call.";
+// Harnesses retry a 403 and most other 4xx, but stop at a 400, so a final hosted refusal reaches them as 400.
+const hostedErrorStatus = (status: number, code: string): number => status >= 400 && status < 500 && status !== 429 && (code === "hosted_grant_required" || hostedErrorWords.has(code)) ? 400 : status;
 /** The code in an Enclavis {"error": code} body, or nothing when the body is any other shape. */
 const hostedErrorCode = (body: Buffer): string | undefined => {
   let error: WireValue | undefined;
@@ -94,6 +96,7 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
         response.write(bytes);
       }, ending.signal, () => heard()).catch((error: unknown) => {
         if (!(error instanceof RemoteRefusalError)) throw error;
+        if (error.code === "hosted_grant_required") throw new EndpointRefusal(hostedErrorStatus(403, error.code), hostedErrorSaid(error.code), error.code, "not_sent");
         const status = error.code === "input_too_large" ? 413 : error.code === "input_busy" ? 503 : 502;
         throw new EndpointRefusal(status, error.message, status === 413 ? "invalid_request" : "upstream_unavailable", "not_sent");
       })]);
@@ -102,9 +105,9 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
       const status = terminal.status;
       const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);
       if (terminalBody.byteLength + streamedBytes > maximumStreamBytes) throw new Error("Hosted model answer exceeded its bound");
-      // Enclavis names a failed call with {"error": code}; the harness gets the same status, owner words and the code.
+      // Enclavis names a failed call with {"error": code}; the harness gets owner words, the code and the status hostedErrorStatus picks.
       const code = !started && status >= 400 ? hostedErrorCode(terminalBody) : undefined;
-      if (code !== undefined) { send(response, status, failure(hostedErrorSaid(code), code)); return; }
+      if (code !== undefined) { send(response, hostedErrorStatus(status, code), failure(hostedErrorSaid(code), code)); return; }
       if (!started) {
         const contentType = isWireText(terminal.contentType) && allowedContentType(terminal.contentType) !== undefined ? terminal.contentType : "application/json";
         response.writeHead(status, { ...headers, "content-type": contentType, "content-length": terminalBody.byteLength });

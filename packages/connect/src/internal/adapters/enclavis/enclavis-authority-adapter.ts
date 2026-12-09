@@ -305,9 +305,12 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     },
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
     streamModel: async (payload, onEvent, signal, heard) => {
+      const attachmentId = object(payload) && object(payload.identity) ? payload.identity.attachmentId : undefined;
+      // An agent Enclavis refused waits for Allow here, so its calls never reach Enclavis until Allow declares it again.
+      if (channel.refusedRegistrations("hosted_grant_required").some((registration) => registration.attachmentId === attachmentId)) throw new RemoteRefusalError("hosted_grant_required", "Enclavis waits for your Allow.");
       try {
         await synchronizeRegistrations(); const { terminal } = await input.startModel(payload, onEvent, signal, heard);
-        refusedCall(object(payload) && object(payload.identity) ? payload.identity.attachmentId : undefined, terminal); return terminal;
+        refusedCall(attachmentId, terminal); return terminal;
       }
       catch (error) {
         // A refusal is an answer: Enclavis started nothing, so there is nothing to reconcile.
