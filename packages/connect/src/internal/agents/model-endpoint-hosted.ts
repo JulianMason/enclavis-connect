@@ -94,6 +94,7 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
         response.write(bytes);
       }, ending.signal, () => heard()).catch((error: unknown) => {
         if (!(error instanceof RemoteRefusalError)) throw error;
+        if (error.code === "hosted_grant_required") throw new EndpointRefusal(403, hostedErrorSaid(error.code), error.code, "not_sent");
         const status = error.code === "input_too_large" ? 413 : error.code === "input_busy" ? 503 : 502;
         throw new EndpointRefusal(status, error.message, status === 413 ? "invalid_request" : "upstream_unavailable", "not_sent");
       })]);
