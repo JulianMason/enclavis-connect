@@ -253,7 +253,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);
-      const adapter = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName, () => projectionChanged(database.database));
+      const adapter = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName, () => projectionChanged(database.database), { installationIdentity: database.installationIdentity, attachmentIds: () => liveAttachments(database.database).map((row) => row.attachmentId) });
       enclavis = adapter;
       lifetime.own("Enclavis account", () => adapter.close());
     }
@@ -309,6 +309,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
         const failed = result.status === "rolled_back" || result.status === "rejected" && ["verification_failed", "apply_failed", "source_refused"].includes(result.reason);
         if (failed && command !== undefined && command.kind !== "detach") noteFault("harness", `harness:${command.agentId}`, Object.assign(new Error("detail" in result && result.detail !== undefined ? result.detail : `The ${command.kind} ended ${result.status} (${result.reason}).`), { name: `Harness_${command.kind}_${result.reason}` }), { reproduce: [`Run ${command.kind} for ${command.agentId} from the Connect window.`] });
         if (command?.agentId === "opencode" && (result.status === "applied" || result.status === "updated")) await herdr.settleOpenCode(command.kind === "repair").catch(() => undefined);
+        if (result.status === "detached") enclavis?.stopDetached();
         return result;
       }) as AgentAccess["apply"],
     };

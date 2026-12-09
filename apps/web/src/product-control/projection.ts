@@ -4,7 +4,7 @@ import { agentFace } from "../data/agents";
 import { agentHurt, onThisMac } from "../data/agent-state";
 import { keychainSaid } from "./keychain";
 import { packageBusy, packageOn, packageTrouble } from "./package-truth";
-import { plain, refusalSays } from "./plain";
+import { hostedStopSays, plain, refusalSays } from "./plain";
 import { operationName, plainToolNames, policyFor } from "./tool-words";
 import { toolWords, type RunFixV1 } from "../../../../packages/connect/src/contracts/operation-label";
 import { BROWSE_BINARY_SHA256S } from "../../../../packages/connect/src/contracts/browser-setup";
@@ -531,6 +531,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   for (const landing of product.enclavisAccount.roomWake?.landings ?? []) if (landing.fellBack !== undefined && landing.seen !== true && landing.undone === undefined) add(`room-wake-landing-${landing.landingId}`, `A change to ${landing.projectName} was not merged`, "Added as a new branch", "Waiting", "account");
   const refusal = product.enclavisAccount.state === "ready" ? product.enclavisAccount.channel?.refusal : undefined;
   if (refusal) { const says = refusalSays(refusal.code, product.agentAccess.agents.filter((item) => refusal.attachmentIds.includes(item.attachmentId ?? "")).map((item) => item.displayName)); add("enclavis-refused", says.title, says.body, "Degraded", "account"); }
+  const stop = product.enclavisAccount.state === "ready" ? product.enclavisAccount.hostedStop : undefined;
+  if (stop) { const says = hostedStopSays(stop); add("enclavis-stop", says.title, says.body, "Degraded", "account"); }
   /* On a new install the first useful step comes before the pane: a model, then a harness already on this Mac. */
   const found = product.agentAccess.agents.filter((item) => item.installed && !item.attached);
   if (product.connections.models.length + product.enclavisConnections.models.length === 0) items.push({ id: "first-model", title: "Add a model", body: "Nothing can answer yet", level: "Waiting", act: "Add", to: { open: "models" }, icon: "models" });

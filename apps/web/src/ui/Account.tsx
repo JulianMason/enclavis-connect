@@ -8,7 +8,7 @@ import { CopyName } from "./Note";
 import { AgentLevels, Landings } from "./RoomWakeLevels";
 import { AgentRows, FolderRows, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
-import { refusalSays } from "../product-control/plain";
+import { hostedStopSays, refusalSays } from "../product-control/plain";
 import { useHolds } from "../product-control/Holds";
 import { THIS_MAC } from "../data/platform";
 
@@ -154,6 +154,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
   const refusal = account?.state === "ready" ? account.channel?.refusal : undefined;
   const refusedNames = [...new Set(world.agents.marks.filter((mark) => refusal?.attachmentIds.includes(mark.agentControl?.attachmentId ?? "")).map((mark) => mark.name))];
   const refusalSaid = refusal ? refusalSays(refusal.code, refusedNames) : undefined;
+  const stopSaid = account?.state === "ready" && account.hostedStop ? hostedStopSays(account.hostedStop) : undefined;
   const allowNow = async () => {
     setAllowing(true); setSaid(null);
     try { if (await allow()) setSaid({ where: "refusal", text: "Your browser is open on Enclavis. Allow it there and this clears on its own." }); }
@@ -210,6 +211,7 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
         </p>
       ) : null}
       {inn && refusalSaid ? noteAt("refusal") : null}
+      {inn && stopSaid ? <p className="acct-note warn" role="status">{ICONS["warn"]}<span><strong>{stopSaid.title}.</strong> {stopSaid.body}</span></p> : null}
       {inn && lost ? <p className="acct-note warn" role="alert">{ICONS["warn"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
 
       <div className="scroll">
