@@ -7,8 +7,9 @@ import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-aut
 import { RemoteRefusalError } from "../adapters/enclavis/remote-channel.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { allowedContentType } from "./egress-guard.js";
-import { isWireNumber, isWireObject, isWireText, type WireObject } from "./wire-value.js";
+import { isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 import { openAttemptMs } from "../upstream/http-request.js";
+import { allowStep } from "../control/control-client.js";
 import { EndpointRefusal, failure, headers, maximumStreamBytes, send, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal } from "./model-endpoint-primitives.js";
 
 /** Every Enclavis model the catalogue lists, paged in full. None while the account is not ready. */
@@ -27,6 +28,22 @@ export const listHostedModels = async (catalogue: Pick<Catalogue, "search"> | un
     cursors.add(page.nextCursor); cursor = page.nextCursor;
   }
   return { revision, items };
+};
+
+const unreachableModel = "Enclavis could not reach the model. Try again.";
+const hostedErrorWords = new Map([
+  ["hosted_model_request_invalid", "Enclavis did not accept this request."],
+  ["hosted_model_refused", "Enclavis refused this model call."],
+  ["hosted_model_rate_limited", "Enclavis is rate limiting this account. Try again soon."],
+  ["hosted_model_unavailable", unreachableModel],
+  ["hosted_model_dispatch_failed", unreachableModel],
+]);
+const hostedErrorSaid = (code: string): string => code === "hosted_grant_required" ? `Enclavis waits for your Allow. ${allowStep()}` : hostedErrorWords.get(code) ?? "Enclavis could not finish this model call.";
+/** The code in an Enclavis {"error": code} body, or nothing when the body is any other shape. */
+const hostedErrorCode = (body: Buffer): string | undefined => {
+  let error: WireValue | undefined;
+  try { error = parseWireObject(JSON.parse(body.toString("utf8")))?.error; } catch { return undefined; }
+  return isWireText(error) && /^[a-z0-9_]{1,64}$/.test(error) ? error : undefined;
 };
 
 export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | undefined, witness: EndpointWitness | undefined) => {
@@ -85,6 +102,9 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
       const status = terminal.status;
       const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);
       if (terminalBody.byteLength + streamedBytes > maximumStreamBytes) throw new Error("Hosted model answer exceeded its bound");
+      // Enclavis names a failed call with {"error": code}; the harness gets the same status, owner words and the code.
+      const code = !started && status >= 400 ? hostedErrorCode(terminalBody) : undefined;
+      if (code !== undefined) { send(response, status, failure(hostedErrorSaid(code), code)); return; }
       if (!started) {
         const contentType = isWireText(terminal.contentType) && allowedContentType(terminal.contentType) !== undefined ? terminal.contentType : "application/json";
         response.writeHead(status, { ...headers, "content-type": contentType, "content-length": terminalBody.byteLength });

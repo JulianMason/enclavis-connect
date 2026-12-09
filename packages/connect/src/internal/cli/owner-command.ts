@@ -189,6 +189,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
             process.stdout.write(link === undefined ? `${name} is not linked to a folder on this Mac.\n` : `Linked ${name} to ${link.folder}\n`);
           }
           if (verb === "status") process.stdout.write(wake.projects.length === 0 ? "Projects you can open: none\n" : `Projects you can open:\n${wake.projects.map((project) => `  ${project.name} (id ${project.projectId}): ${linked(project.projectId)}`).join("\n")}\n`);
+          const waits = wake.decides ?? [];
+          if (verb === "status" && waits.length > 0) process.stdout.write(`${waits.length} ${waits.length === 1 ? "decision waits" : "decisions wait"} for your approval in Connect:\n${waits.map((item) => `  ${item.decision[0]!.toUpperCase()}${item.decision.slice(1)} the change to ${item.projectName ?? "a Project"}`).join("\n")}\n`);
           process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
         }
       } catch (error) {
