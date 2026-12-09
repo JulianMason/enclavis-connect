@@ -61,8 +61,9 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
   // a federated token rather than the local database revision. Ask that exact
   // owner for a current token before selecting the local canary candidate.
   const toolPage = withTools && catalogue !== undefined ? await catalogue.search({ resourceKind: "tool" }) : undefined;
-  // A settled list with nothing in it is the owner's to fix: add a tool.
-  if (toolPage?.status === "ready" && toolPage.total < 1) return "tools_not_configured";
+  // A settled list with nothing in it is the owner's to fix: add a tool. "empty" is settled too:
+  // no catalogue on either side. A degraded or changed page with nothing in it is still a wait.
+  if (toolPage?.status === "empty" || toolPage?.status === "ready" && toolPage.total < 1) return "tools_not_configured";
   if (toolPage !== undefined && ((toolPage.status !== "ready" && toolPage.status !== "degraded") || toolPage.total < 1 || !Number.isSafeInteger(toolPage.authorityRevision) || toolPage.authorityRevision < 1)) return undefined;
   const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
   // Tools exist, but none can be tried without details only the owner has.
