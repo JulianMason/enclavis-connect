@@ -84,6 +84,8 @@ const report = (result: SetUpResultV1, dryRun: boolean, confirmed: boolean, agai
     }
     else need(`fix:${line.id}`, `${line.label}: ${line.said ?? "Connect could not do this by itself."}`, line.kind === "harness" ? `Open Connect, then Harnesses, then ${line.label}.` : "Then run enclavis-connect setup again.", line.label);
   }
+  const allow = "enclavis-connect control enclavis.allow commit '{}' --confirm";
+  for (const line of lines.filter((one) => one.state === "done" && one.need === "allow")) need("allow", "Your harnesses cannot use Enclavis yet.", connectEnvironment.noMacDesktop() ? `Run ${allow}` : "Open Connect, then Account, then Allow.", line.label, connectEnvironment.noMacDesktop() ? allow : undefined);
   /* Held back lines are never in the plan: only the person can pick them, in the app. */
   for (const line of lines.filter((one) => one.state === "todo" && one.heldBack !== undefined)) need(`held:${line.heldBack}`, line.heldBack!, "Open Connect, then Harnesses, then Import from harnesses, and pick it there.", line.label);
   const of = (line: SetUpLineV1) => ({ kind: line.kind, label: line.label });

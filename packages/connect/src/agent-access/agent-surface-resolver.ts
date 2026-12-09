@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Catalogue } from "../catalogue/index.js";
 import { connectTokenEnvName, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { listHostedModels } from "../internal/agents/model-endpoint-hosted.js";
 import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
 import { findCanaryTool, listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
@@ -23,9 +24,11 @@ export const createAgentSurfaceResolver = ({ database, modelOrigin, catalogue }:
 */
 return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | undefined> => {
   const models = listCatalogueModels(database);
+  // With no model on this computer, a ready Enclavis account's models stand in, first by id in byte order.
+  const hosted = models.length === 0 && requiresModel ? (await listHostedModels(catalogue)).items.map((item) => `enclavis/${item.address.operationKey}`).sort() : [];
   // An agent that needs a model cannot be attached before the owner adds one,
   // whatever else is missing, so that is the one thing it is told.
-  if (models.length === 0 && requiresModel) return "model_not_configured";
+  if (models.length === 0 && requiresModel && hosted.length === 0) return "model_not_configured";
   const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
   const route = readDefaultModelRoute(database);
   const routed = route === undefined ? undefined : models.find((candidate) => candidate.connectionId === route.connectionId && candidate.connectionGeneration === route.connectionGeneration && candidate.operationKey === route.modelKey);
@@ -48,10 +51,10 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
     const connection = connections.get(candidate.connectionId);
     return connection !== undefined && connection.modelKey === undefined && connection.label === candidate.operationKey;
   });
-  const model = routed ?? named ?? [...connections.keys()].map((id) => models.find((candidate) => candidate.connectionId === id)).find((candidate) => candidate !== undefined);
+  const modelKey = (routed ?? named ?? [...connections.keys()].map((id) => models.find((candidate) => candidate.connectionId === id)).find((candidate) => candidate !== undefined))?.operationKey ?? hosted[0];
   // Which model to use is the owner's question, so it is asked before anything
   // Connect can settle by itself, such as a tool list that is still loading.
-  if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
+  if (modelKey === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
   // The agent calls Connect's stable `invoke`; the source operation stays an
   // address argument, so catalogue breadth never changes its MCP vocabulary.
   // The public MCP endpoint invokes the composed catalogue, whose revision is
@@ -68,10 +71,10 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
   const origin = modelOrigin();
   if (origin.length === 0) return undefined;
   const catalogueRevision = toolPage?.authorityRevision ?? currentAuthorityRevision(database);
-  const modelKeys = [...new Set(models.map((candidate) => candidate.operationKey))].sort();
-  if (model === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
-  if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, modelKeys };
-  return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, modelKeys, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+  const modelKeys = hosted.length > 0 ? hosted : [...new Set(models.map((candidate) => candidate.operationKey))].sort();
+  if (modelKey === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+  if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey, modelKeys };
+  return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey, modelKeys, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
 };
 
 };

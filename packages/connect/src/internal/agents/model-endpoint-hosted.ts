@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
+import type { Catalogue } from "../../catalogue/index.js";
 import type { ResourceSummaryV1 } from "../../contracts/types.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import { RemoteRefusalError } from "../adapters/enclavis/remote-channel.js";
@@ -10,23 +11,26 @@ import { isWireNumber, isWireObject, isWireText, type WireObject } from "./wire-
 import { openAttemptMs } from "../upstream/http-request.js";
 import { EndpointRefusal, failure, headers, maximumStreamBytes, send, streamIdleMs, upstreamTimeoutMs, type AuthenticatedPrincipal } from "./model-endpoint-primitives.js";
 
+/** Every Enclavis model the catalogue lists, paged in full. None while the account is not ready. */
+export const listHostedModels = async (catalogue: Pick<Catalogue, "search"> | undefined) => {
+  if (catalogue === undefined) return { revision: 0, items: [] as const };
+  const items: ResourceSummaryV1[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  let revision = 0;
+  while (items.length < 10_000) {
+    const page = await catalogue.search({ resourceKind: "model", ...(cursor === undefined ? {} : { cursor }) });
+    if (page.status === "catalogue_changed" || revision !== 0 && page.authorityRevision !== revision) return { revision: page.authorityRevision, items: [] as readonly ResourceSummaryV1[] };
+    revision = page.authorityRevision;
+    items.push(...page.items.filter((item) => item.address.authorityId === "enclavis"));
+    if (page.nextCursor === null || cursors.has(page.nextCursor)) break;
+    cursors.add(page.nextCursor); cursor = page.nextCursor;
+  }
+  return { revision, items };
+};
+
 export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | undefined, witness: EndpointWitness | undefined) => {
-  const hostedModels = async () => {
-    if (enclavis === undefined) return { revision: 0, items: [] as const };
-    const items: ResourceSummaryV1[] = [];
-    const cursors = new Set<string>();
-    let cursor: string | undefined;
-    let revision = 0;
-    while (items.length < 10_000) {
-      const page = await enclavis.catalogue.search({ resourceKind: "model", ...(cursor === undefined ? {} : { cursor }) });
-      if (page.status === "catalogue_changed" || revision !== 0 && page.authorityRevision !== revision) return { revision: page.authorityRevision, items: [] as readonly ResourceSummaryV1[] };
-      revision = page.authorityRevision;
-      items.push(...page.items.filter((item) => item.address.authorityId === "enclavis"));
-      if (page.nextCursor === null || cursors.has(page.nextCursor)) break;
-      cursors.add(page.nextCursor); cursor = page.nextCursor;
-    }
-    return { revision, items };
-  };
+  const hostedModels = () => listHostedModels(enclavis?.catalogue);
   const hostedModelNamed = async (modelId: string) => {
     const requested = modelId.startsWith("enclavis/") ? modelId.slice("enclavis/".length) : undefined;
     if (requested === undefined) return undefined;
@@ -87,7 +91,7 @@ export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | unde
       }
       if (terminalBody.byteLength > 0) response.write(terminalBody);
       response.end();
-      witness?.saw(token, "model", modelId);
+      if (status >= 200 && status < 300) witness?.saw(token, "model", modelId);
     } finally { clearTimeout(clock); signal.removeEventListener("abort", end); }
   };
 
