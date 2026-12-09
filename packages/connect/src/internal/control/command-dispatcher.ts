@@ -49,7 +49,8 @@ import { rememberedPort, rememberPort } from "../agents/loopback-address.js";
 import { connectAgentAddressFile } from "../lifecycle/data-directory.js";
 import { controlSocketPath } from "./control-client.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
-import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import { withoutWaitingOnEnclavis, type EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import { hostedImpact } from "../projection/product-projection.js";
 import { EnclavisSigningOutError } from "../adapters/enclavis/account-session.js";
 import { parseRoomWakeChange } from "../adapters/enclavis/room-wake-project.js";
 import type { AppUpdater } from "../update/app-updater.js";
@@ -138,6 +139,11 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     return JSON.parse(answer.body) as unknown;
   }, attachSkills?.skillsFor ?? (async () => []));
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
+  /* Every account answer says what Enclavis adds to this Mac, as the status does, so no reader sees those counts drop. Read first, as the status reads it, and without waiting on Enclavis. */
+  const accountAnswer = async (adapter: EnclavisAuthorityAdapter): Promise<CommandResponse> => {
+    const impact = hostedImpact(await withoutWaitingOnEnclavis(() => connections.snapshot({ authorityId: "enclavis" })));
+    return { status: 200, body: JSON.stringify({ ...adapter.accountSnapshot(), hostedImpact: impact }) };
+  };
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
     if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredVia(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
@@ -207,7 +213,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/agent-imports/apply") { if (imports === undefined) return unavailable("imports_unavailable"); const result = await imports.apply((JSON.parse(raw) as { itemIds: string[] }).itemIds, source); await registrationsChanged?.(); return { status: 200, body: JSON.stringify(result) }; }
     if (path === "/apps/open") return await handleMcpAppOpen(apps, raw);
     if (path === "/apps/read") return await handleMcpAppRead(apps, raw);
-    if (path === "/enclavis/account") return enclavis === undefined ? unavailable("enclavis_unavailable") : { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) };
+    if (path === "/enclavis/account") return enclavis === undefined ? unavailable("enclavis_unavailable") : accountAnswer(enclavis);
     if (path === "/enclavis/sign-in") {
       if (enclavis === undefined) return unavailable("enclavis_unavailable");
       try { return { status: 200, body: JSON.stringify(await enclavis.beginSignIn()) }; }
@@ -219,17 +225,17 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       const change = parseRoomWakeChange(asked.change);
       const refused = change === undefined ? "That change is not one Connect understands." : await enclavis.changeRoomWake(change, asked.window === true);
       if (refused === "connect_window_required") return { status: 403, body: JSON.stringify({ error: refused }) };
-      return refused === undefined ? { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) } : { status: 422, body: JSON.stringify({ error: "room_wake_refused", message: refused }) };
+      return refused === undefined ? accountAnswer(enclavis) : { status: 422, body: JSON.stringify({ error: "room_wake_refused", message: refused }) };
     }
-    if (path === "/enclavis/retry") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.retryRefused(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
+    if (path === "/enclavis/retry") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.retryRefused(); return accountAnswer(enclavis); }
     if (path === "/enclavis/allow") {
       if (enclavis === undefined) return unavailable("enclavis_unavailable");
       const names = new Map((await agents.snapshot({})).agents.flatMap((agent) => agent.attachmentId === undefined ? [] : [[agent.attachmentId, agent.displayName] as const]));
       try { return { status: 200, body: JSON.stringify({ schema: "EnclavisAllowV1", url: await enclavis.allowRefused((attachmentId) => names.get(attachmentId)) ?? null }) }; }
       catch (error) { return { status: 502, body: JSON.stringify({ error: "enclavis_allow_failed", message: error instanceof Error ? error.message : "Enclavis did not answer." }) }; }
     }
-    if (path === "/enclavis/cancel-sign-in") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); enclavis.cancelSignIn(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
-    if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
+    if (path === "/enclavis/cancel-sign-in") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); enclavis.cancelSignIn(); return accountAnswer(enclavis); }
+    if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return accountAnswer(enclavis); }
     if (path === "/agents/start-in-terminal") { const { agentId } = JSON.parse(raw) as { agentId: string }; const attached = (await agents.snapshot({})).agents.some((agent) => agent.agentId === agentId && agent.attached); return { status: 200, body: JSON.stringify(await startInTerminal(agentId, attached)) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);

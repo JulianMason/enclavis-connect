@@ -65,7 +65,7 @@ const catalogueSnapshot = (models: ProductControlCatalogueSearchPageV1, tools: P
   };
 };
 
-const hostedImpact = (snapshot: ProductProjectionV1["enclavisConnections"]): EnclavisHostedImpactV1 => {
+export const hostedImpact = (snapshot: ProductProjectionV1["enclavisConnections"]): EnclavisHostedImpactV1 => {
   const models = snapshot.models.map((model) => ({
     connectionId: model.connectionId,
     label: model.label,
