@@ -174,7 +174,7 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
           : { ...summary, acquisition: { kind: "vendor_managed_acquisition", officialUrl: availableAcquisition.officialUrl, journeyUrl: availableAcquisition.vendorJourneyUrl, journey: availableAcquisition.journey, detection: availableAcquisition.detection } };
       }
       if (detecting) summary = { ...summary, detecting: true };
-      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools" };
+      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools", ...(row?.modelCanary === "skipped" && row.credentialModelKey?.startsWith("enclavis/") === true ? { enclavisModels: row.canaryDetail === undefined ? "waiting" as const : "failed" as const } : {}) };
       const projectedSkills = skillProjections.get(adapter.agentId);
       if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
       const kept = keptSkillCopies.get(adapter.agentId);

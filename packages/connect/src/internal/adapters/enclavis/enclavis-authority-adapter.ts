@@ -80,6 +80,8 @@ export interface EnclavisAuthorityAdapter {
   changeRoomWake(change: RoomWakeChangeV1, window: boolean): Promise<string | undefined>;
   /** Asks Enclavis to revoke each grant it holds for an agent this Mac no longer has. Never waits on Enclavis. */
   stopDetached(): void;
+  /** Runs each time Enclavis acknowledges one attachment's registration, which it does only once the owner has allowed it. */
+  onAcknowledged(handler: (attachmentId: string) => void): void;
   /** Takes webhook calls Enclavis forwards from public addresses. */
   startWebhooks(options: Omit<WebhookRoutesOptions, "channel" | "accountReady">): void;
   readonly webhookRoutes: WebhookRoutes;
@@ -325,6 +327,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     startCatalogueServe: (options) => { catalogueServe ??= startCatalogueServe({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
     startWebhooks: (options) => { webhooks ??= startWebhookRoutes({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); webhooksStarted(); },
     stopDetached,
+    onAcknowledged: (handler) => channel.onAcknowledged(handler),
     webhookRoutes,
     close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); catalogueServe?.close(); webhooks?.close(); await channel.close(); await account.close(); },
   };

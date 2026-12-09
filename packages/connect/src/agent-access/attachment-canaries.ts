@@ -32,7 +32,7 @@ interface AttachmentCanaryOptions {
  * the attachment's pass or, for an agent with none, a pass for each check.
  */
 export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs }: AttachmentCanaryOptions) =>
-  async (adapter: AgentAdapter, agentId: string, installation: AgentInstallationV1, surface: ConnectSurfaceV1, attachmentSecret: string | undefined, tally: CanaryTally): Promise<void> => {
+  async (adapter: AgentAdapter, agentId: string, installation: AgentInstallationV1, surface: ConnectSurfaceV1, attachmentSecret: string | undefined, tally: CanaryTally, allowed = false): Promise<void> => {
     // One pass for each check, never one pass for both.
     //
     // A pass is minted here and never written to a file: the agent reads
@@ -50,6 +50,9 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
       try { return await proves(adapter, { installation, surface: proofSurface, grantToken: authority, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
       finally { witness.forget(authority); if (legacy !== undefined) grants.revoke(legacy.token); }
     };
+    // An Enclavis model answers this harness only after the owner presses Allow, which is never part of attaching.
+    // The tool check needs that model too, so both wait and neither is called tested.
+    if (!allowed && surface.modelKey.startsWith("enclavis/")) { tally.model = "skipped"; if (surface.toolKey !== undefined) tally.tool = "skipped"; return; }
     if (capabilities(adapter).model) {
       const proof = await prove("model", surface.modelKey);
       tally.model = proof.outcome;

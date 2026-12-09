@@ -9,8 +9,8 @@ import type { HarnessSignInV1 } from "./types.js";
 
 export type ControlAsk = (actionId: string, operation: "query" | "prepare" | "commit", input: Record<string, unknown>) => Promise<unknown>;
 export type SetUpStateV1 = "todo" | "working" | "done" | "skipped" | "needs_person" | "failed";
-/** What the person does next: give a yes in the window, add a model, or fix the cause the line names. */
-export type SetUpNeedV1 = "window" | "model" | "fix";
+/** What the person does next: give a yes in the window, add a model, fix the cause the line names, or Allow a harness its Enclavis models. */
+export type SetUpNeedV1 = "window" | "model" | "fix" | "allow";
 export interface SetUpLineV1 {
   readonly id: string;
   readonly kind: "model" | "harness" | "server" | "skill" | "plugin";
@@ -41,7 +41,7 @@ export interface SetUpResultV1 {
   /** How many lines this run set up. Zero on a second run. */
   readonly changed: number;
 }
-export interface AgentChangeV1 { readonly state: "done" | "pending" | "needs_person" | "failed"; readonly said?: string; readonly reason?: string; readonly need?: SetUpNeedV1; readonly url?: string; readonly skillsNotAdded?: readonly SetUpSkillNotAddedV1[] }
+export interface AgentChangeV1 { readonly state: "done" | "pending" | "needs_person" | "failed"; readonly modelUntested?: true; readonly said?: string; readonly reason?: string; readonly need?: SetUpNeedV1; readonly url?: string; readonly skillsNotAdded?: readonly SetUpSkillNotAddedV1[] }
 
 const object = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : undefined;
@@ -86,7 +86,7 @@ const planned = async (ask: ControlAsk, actionId: string, input: Record<string, 
       if (DONE.includes(status)) {
         const missed = (Array.isArray(result?.skillsAdded) ? result.skillsAdded : []).map(object).filter((skill) => skill?.status === "not_added")
           .map((skill): SetUpSkillNotAddedV1 => ({ label: text(skill!.label) ?? "A Skill", why: text(skill!.detail) ?? "Connect did not say why." }));
-        return { state: "done", ...(missed.length ? { skillsNotAdded: missed } : {}) };
+        return { state: "done", ...(object(result?.verification)?.modelCanary === "not_configured" ? { modelUntested: true as const } : {}), ...(missed.length ? { skillsNotAdded: missed } : {}) };
       }
       if (status === "vendor_acquisition_pending") return { state: "pending", url: text(result?.vendorJourneyUrl), said: text(result?.detection) ?? "Finish the install in your browser, then come back to Connect." };
       const reason = text(result?.reason) ?? status;
@@ -128,18 +128,25 @@ export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { reado
   const product = object(object(await ask("product.status", "query", {}))?.product);
   const agents = (object(product?.agentAccess)?.agents ?? []) as readonly AgentSummaryV1[];
   const models = (object(product?.connections)?.models ?? []) as readonly { readonly provider?: unknown }[];
+  const hosted = ((object(product?.catalogue)?.models ?? []) as readonly { readonly address?: { readonly authorityId?: unknown } }[]).some((model) => model.address?.authorityId === "enclavis");
   /* One source per provider: one already in Connect wins, then a harness's sign in, then a key from the environment.
      A sign in the harness file says has run out is not offered: Connect refuses it, so it waits for the person. */
   const signIns = ((object(product?.connections)?.harnessSignIns ?? []) as readonly HarnessSignInV1[]).filter((item) => !models.some((model) => model.provider === item.provider))
     .map((item): SetUpLineV1 => ({ id: `sign-in:${item.source}`, kind: "model", label: `Use the sign in from ${item.harness}`, signIn: item,
       ...item.expired ? { note: "Sign in ran out.", state: "needs_person", need: "fix", said: borrowedSentence(item.harness, "expired") } : { note: `${item.plan}${item.planLabel ? ` ${item.planLabel[0]!.toUpperCase()}${item.planLabel.slice(1)}` : ""} plan`, detail: foundSignInLine(item), state: "todo", ...(item.ticked ? {} : { off: true as const }) } }));
   const preview = await ask("agents.import_preview", "query", {}) as AgentImportPreviewV1;
-  const harnesses = agents.filter((agent) => agent.installed && !agent.detecting && agent.supported !== false && agent.certified === true && agent.attachmentKind !== "external_mcp_client" && agent.attachmentKind !== "enclavis_chat" && !agent.needsDetach)
-    .map((agent): SetUpLineV1 => ({ id: `harness:${agent.agentId}`, kind: "harness", label: agent.displayName, agentId: agent.agentId, ...(agent.attached ? { state: "skipped", said: "Already attached." } : { state: "todo" }) }));
   const items = (preview.items ?? []).filter((item) => !(item.kind === "model" && item.status === "new" && signIns.some((line) => line.signIn!.provider === item.label))).map((item) => itemLine(item, useEnvKeys));
+  /* With no model of its own to add, a harness attaches to the Enclavis models, which wait for the owner's Allow. */
+  const hostedOnly = models.length === 0 && hosted && ![...signIns, ...items].some((line) => line.kind === "model" && line.state === "todo" && !line.off);
+  const harnesses = agents.filter((agent) => agent.installed && !agent.detecting && agent.supported !== false && agent.certified === true && agent.attachmentKind !== "external_mcp_client" && agent.attachmentKind !== "enclavis_chat" && !agent.needsDetach)
+    .map((agent): SetUpLineV1 => ({ id: `harness:${agent.agentId}`, kind: "harness", label: agent.displayName, agentId: agent.agentId,
+      ...!agent.attached ? { state: "todo", ...hostedOnly && agent.modelCapable !== false ? { need: "allow" as const } : {} }
+        : agent.enclavisModels === "waiting" ? { state: "skipped", said: "Already attached. Allow it in Connect to use your Enclavis models.", need: "allow" as const }
+        : agent.enclavisModels === "failed" ? { state: "skipped", said: "Already attached. Its test with your Enclavis models failed, so it cannot run yet. Connect tests again when it next connects to Enclavis." }
+        : { state: "skipped", said: "Already attached." } }));
   const order = ["model", "harness", "server", "skill", "plugin"];
   const lines = [...signIns, ...harnesses, ...items].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-  return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off), changed: 0 };
+  return { schema: "SetUpResultV1", lines, needsModel: models.length === 0 && !hosted && !lines.some((line) => line.kind === "model" && line.state === "todo" && !line.off), changed: 0 };
 };
 
 /** What Set up takes when the person picks nothing by hand: every new line that is not held back. */
@@ -149,7 +156,7 @@ export const picksOf = (found: SetUpResultV1): Set<string> => new Set(found.line
 export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: ReadonlySet<string> = picksOf(found), onLine: (line: SetUpLineV1) => void = () => {}): Promise<SetUpResultV1> => {
   const lines = new Map(found.lines.map((line) => [line.id, line]));
   const put = (line: SetUpLineV1) => { lines.set(line.id, line); onLine(line); };
-  const settle = (line: SetUpLineV1, change: AgentChangeV1) => put({ ...line, state: change.state === "pending" ? "needs_person" : change.state, ...(change.said ? { said: change.said } : {}), ...(change.reason ? { reason: change.reason } : {}), ...(change.state === "pending" ? { need: "fix" as const } : change.need ? { need: change.need } : {}), ...(change.skillsNotAdded ? { skillsNotAdded: change.skillsNotAdded } : {}) });
+  const settle = (line: SetUpLineV1, change: AgentChangeV1) => put({ ...line, state: change.state === "pending" ? "needs_person" : change.state, ...(change.said ? { said: change.said } : {}), ...(change.reason ? { reason: change.reason } : {}), need: change.state === "pending" ? "fix" : change.need, ...(change.skillsNotAdded ? { skillsNotAdded: change.skillsNotAdded } : {}) });
   const todo = (kinds: readonly string[]) => [...lines.values()].filter((line) => line.state !== "done" && line.state !== "skipped" && picked.has(line.id) && kinds.includes(line.kind));
   const bring = async (kinds: readonly string[]) => {
     const batch = todo(kinds).filter((line) => line.signIn === undefined);
@@ -182,7 +189,9 @@ export const runSetUp = async (ask: ControlAsk, found: SetUpResultV1, picked: Re
     put({ ...line, state: "working" });
     const agent = agents.find((one) => one.agentId === line.agentId) ?? { agentId: line.agentId!, modelCapable: true, toolsCapable: true };
     const change = await attachHarness(ask, agent);
-    settle(line, change.state === "done" ? { ...change, said: "Attached and tested." } : change);
+    /* A harness that takes models but had none tested was attached to an Enclavis model, which waits for Allow. */
+    const allow = change.modelUntested === true && agent.modelCapable;
+    settle(line, change.state === "done" ? { ...change, ...allow ? { said: "Attached. Allow it in Connect to use your Enclavis models.", need: "allow" as const } : { said: "Attached and tested." } } : change);
   }));
   await bring(["skill", "plugin"]);
   const all = [...lines.values()];

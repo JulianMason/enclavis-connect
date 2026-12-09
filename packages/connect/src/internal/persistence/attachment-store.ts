@@ -302,6 +302,15 @@ export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, man
   return changed;
 };
 
+/** Records the checks an Enclavis model waited for until the owner's Allow, on the attached row they ran for. A pass
+ * records both checks it ran; a failure leaves them waiting and keeps why, so the harness stays attached and untested. */
+export const recordAllowedChecks = (db: DatabaseSync, row: AttachmentRow, tool: "pass" | "skipped", failed: AttachmentRow["canaryDetail"] | undefined, at: string): void => {
+  const changes = failed === undefined
+    ? db.prepare("UPDATE attachments SET model_canary = 'pass', tool_canary = ?, canary_detail = NULL, updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND model_canary = 'skipped'").run(tool, at, row.attachmentId, row.generation).changes
+    : db.prepare("UPDATE attachments SET canary_detail = ?, updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND model_canary = 'skipped'").run(JSON.stringify(Object.fromEntries(Object.entries(failed).map(([kind, text]) => [kind, text.slice(0, canaryDetailLimit)]))), at, row.attachmentId, row.generation).changes;
+  if (Number(changes) === 1) projectionChanged(db);
+};
+
 /** Records the version an attached agent now reports after it updated itself
  * in place, only while the row is still attached at the generation it was
  * read with. No digest holds the version, so nothing else moves. */

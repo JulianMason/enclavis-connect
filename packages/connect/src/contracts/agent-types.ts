@@ -67,6 +67,8 @@ export interface AgentSummaryV1 {
   /** False means this is an MCP-only attachment and no model route was claimed. */
   readonly modelAttached?: boolean;
   readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only";
+  /** Present while an attachment to Enclavis models is not tested yet: waiting for the owner's Allow, or its test after Allow failed. */
+  readonly enclavisModels?: "waiting" | "failed";
   /** AgentAccess-owned native Skill projections. Package bytes and manifest
    *  truth remain with Packages; these rows contain only target receipts. */
   readonly skillProjections?: readonly AgentSkillProjectionV1[];

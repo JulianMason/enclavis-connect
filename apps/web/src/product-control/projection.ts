@@ -387,6 +387,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
       ...(item.signsIn ? [["Signed in", signedInWhen(item.signsIn.at)] as Field] : []),
+      ...(item.enclavisModels ? [["Enclavis models", item.enclavisModels === "waiting" ? "Waiting for Allow in Account. It cannot run until then." : "The test after Allow failed, so it cannot run yet. Connect tests again when it next connects to Enclavis."] as Field] : []),
       ...(access ? [["Tool access", accessWords(access, "No connection yet"), "Change"] as Field] : []),
     ),
   };
