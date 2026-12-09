@@ -155,7 +155,7 @@ ssh-keygen -Y verify -f "$work/allowed_signers" -I enclavis-connect -n "$namespa
 # 6. Run the real installer against the final files on 127.0.0.1, with a scratch home and app folder.
 check="$(mktemp -d "$work/install-check.XXXXXX")"
 server=""
-cleanup() { if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi; rm -rf "$check"; }
+cleanup() { if [ -n "$server" ]; then kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; fi; rm -rf "$check"; }
 trap cleanup EXIT
 node -e '
   const http = require("node:http"), fs = require("node:fs"), path = require("node:path");
