@@ -37,7 +37,7 @@ See `docs/release/install.md` for the full steps.
 
 ## Build
 
-Use an Apple Silicon Mac with official Node 24.19.0, pnpm 10.33.0 and Rust from rustup first on `PATH`. An nvm shell `node` function shadows `PATH`, so run `unset -f node npm npx` first.
+Use an Apple Silicon Mac with official Node 24.24.0, pnpm 10.33.0 and Rust from rustup first on `PATH`. An nvm shell `node` function shadows `PATH`, so run `unset -f node npm npx` first.
 
 ```sh
 cargo fetch --manifest-path apps/desktop/src-tauri/Cargo.toml --locked

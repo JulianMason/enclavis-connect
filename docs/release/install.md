@@ -281,7 +281,7 @@ Then run `systemctl daemon-reload` and `systemctl enable --now enclavis-relay`. 
 
 ## CLI tarball
 
-The npm package is not published yet. The release build produces a local tarball. On a Mac with Apple silicon and Node 24.19.x, install it from a repo checkout after `pnpm run release:preview`:
+The npm package is not published yet. The release build produces a local tarball. On a Mac with Apple silicon and Node 24.24.x, install it from a repo checkout after `pnpm run release:preview`:
 
 ```sh
 npm install -g ./artifacts/enclavis-connect-<version>.tgz
