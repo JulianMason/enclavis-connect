@@ -25,7 +25,7 @@ export interface NoticesReadV1 { readonly schema: "NoticesReadV1"; readonly noti
  */
 export const readNotices = (db: DatabaseSync, authorizations: readonly PendingConnectionAuthorizationV1[], hosted: readonly PendingInvocationApprovalV1[] = []): NoticesReadV1 => {
   const notices: NoticeV1[] = [];
-  if (trustOn(db, "notify_approvals")) for (const approval of [...withApprovalCards(db, listPendingInvocationApprovals(db)), ...hosted]) {
+  if (trustOn(db, "notify_approvals")) for (const approval of [...withApprovalCards(db, listPendingInvocationApprovals(db, true)), ...hosted]) {
     const card = approval.card;
     const reaches = card?.connection ?? card?.sendsTo;
     const actions: readonly NoticeActionV1[] = card ? ["allow", ...(card.remember && approval.authorityId !== "enclavis" ? ["always" as const] : []), "deny"] : ["open"];

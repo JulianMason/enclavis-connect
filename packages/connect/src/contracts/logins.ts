@@ -8,8 +8,10 @@ export interface LoginsStatusV1 {
   readonly locksInSeconds?: number;
   /** Every harness may use every login without asking. */
   readonly allowAll: boolean;
-  /** Logins the person set to Always allow, by title. */
-  readonly alwaysAllow: readonly string[];
+  /** What Allow all means, in words the page shows as they are. */
+  readonly allowAllHelp: string;
+  /** The saved logins, while the vault is unlocked. `id` names the item for Always allow and Ask each time. */
+  readonly logins?: readonly { readonly id: string; readonly title: string; readonly site?: string; readonly always: boolean }[];
   /** What Logins does on the network, in words the page shows as they are. */
   readonly network: string;
   /** How unlock works on this computer, in words the page shows as they are. */

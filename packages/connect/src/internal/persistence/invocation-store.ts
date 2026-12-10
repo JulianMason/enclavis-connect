@@ -662,9 +662,12 @@ export const waitingProgramOf = (db: DatabaseSync, invocationId: string, continu
 };
 export const frozenInvocation = (db: DatabaseSync, invocationId: string): (Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "policy_context"> & { readonly request_inline: string | null }) | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : { ...value, request_inline: storedRequest(db, invocationId) }; };
 /** How a waiting approval ended; nothing while it still waits or its approved call still runs. */
+// An answer kept out of the ledger, such as a login's response body, reaches a caller who waited on its approval from memory, for a short time.
+const heldAnswers = new Map<string, InvocationOutcomeV1>();
+export const holdAnswer = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => { heldAnswers.set(outcome.invocationId, outcome); setTimeout(() => heldAnswers.delete(outcome.invocationId), 60_000).unref(); return outcome; };
 export const answeredApproval = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => {
   const value = row(db, invocationId);
-  return value === undefined || ["approval_pending", "accepted", "dispatching"].includes(value.lifecycle_state) ? undefined : replay(value);
+  return value === undefined || ["approval_pending", "accepted", "dispatching"].includes(value.lifecycle_state) ? undefined : heldAnswers.get(invocationId) ?? replay(value);
 };
 /** A call that is held or running has no outcome yet, though its replay reads as a crash. */
 export const stillRunning = (db: DatabaseSync, invocationId: string): boolean => { const state = row(db, invocationId)?.lifecycle_state; return state === "accepted" || state === "dispatching"; };
@@ -672,7 +675,9 @@ export const stillRunning = (db: DatabaseSync, invocationId: string): boolean =>
 export const refusePendingApprovals = (db: DatabaseSync, message: string, at: string, invocationId?: string, reason: "permission_denied" | "cancelled" = "permission_denied"): number =>
   move(db, "refuse", ["approval_pending"], "failed", "approval_decision = 'deny', failure_reason = ?, failure_message = ?, updated_at = ?", invocationId === undefined ? "1" : "invocation_id = ? OR parent_invocation_id = ?", reason, message, at, ...(invocationId === undefined ? [] : [invocationId, invocationId])).length;
 /** The owner projection exposes only redacted, content-bound pending approvals. */
-export const listPendingInvocationApprovals = (db: DatabaseSync): readonly PendingInvocationApprovalV1[] => (db.prepare("SELECT invocation_id, continuation_id, continuation_digest, continuation_prompt FROM invocations WHERE lifecycle_state = 'approval_pending' ORDER BY created_at, invocation_id").all() as Array<{ invocation_id: string; continuation_id: string; continuation_digest: string; continuation_prompt: string }>).map((value) => ({ schema: "PendingInvocationApprovalV1", invocationId: value.invocation_id, continuationId: value.continuation_id, decisionDigest: value.continuation_digest, prompt: value.continuation_prompt }));
+// A program paused on its own waiting tool call is one operation. The person decides on the call, which names what is asked, and the answer reaches the program.
+const programWaitingOnItsCall = "EXISTS (SELECT 1 FROM invocations AS child WHERE child.parent_invocation_id = invocations.invocation_id AND child.lifecycle_state = 'approval_pending')";
+export const listPendingInvocationApprovals = (db: DatabaseSync, forPerson = false): readonly PendingInvocationApprovalV1[] => (db.prepare(`SELECT invocation_id, continuation_id, continuation_digest, continuation_prompt FROM invocations WHERE lifecycle_state = 'approval_pending'${forPerson ? ` AND NOT ${programWaitingOnItsCall}` : ""} ORDER BY created_at, invocation_id`).all() as Array<{ invocation_id: string; continuation_id: string; continuation_digest: string; continuation_prompt: string }>).map((value) => ({ schema: "PendingInvocationApprovalV1", invocationId: value.invocation_id, continuationId: value.continuation_id, decisionDigest: value.continuation_digest, prompt: value.continuation_prompt }));
 
 const effectJson = (effect: HostedProviderEffectV1 | undefined): string | undefined => {
   if (effect === undefined) return undefined;

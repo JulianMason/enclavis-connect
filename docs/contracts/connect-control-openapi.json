@@ -10801,7 +10801,7 @@
                 "additionalProperties": false,
                 "required": [
                   "op",
-                  "title"
+                  "id"
                 ],
                 "properties": {
                   "op": {
@@ -10810,11 +10810,10 @@
                       "ask"
                     ]
                   },
-                  "title": {
+                  "id": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 512,
-                    "description": "The exact title of one login. Always runs it without asking; Ask asks each time again."
+                    "pattern": "^[0-9a-f]{32}$",
+                    "description": "The id of one login from the status list. Always runs it without asking while its title and site stay the same; Ask asks each time again."
                   }
                 }
               },
