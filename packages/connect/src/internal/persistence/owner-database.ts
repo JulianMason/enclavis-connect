@@ -136,6 +136,8 @@ export const plannedTableNames = [
   "lan_dashboard",
   "lan_devices",
   "approval_rules_ended",
+  "login_vault",
+  "login_choices",
 ] as const;
 
 export const dataDirectory = (): string =>
