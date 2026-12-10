@@ -394,6 +394,8 @@ describe("the macOS credential adapter", () => {
 describe("an interrupted model connection write", () => {
   const ownerDatabase = () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-durability-"));
+    // A refused open writes a fault report into the data directory; run alone, it would be the owner's own.
+    process.env.ENCLAVIS_CONNECT_DATA_DIR = directory;
     return { directory, database: openOwnerDatabase(join(directory, "connect.sqlite")) };
   };
 
@@ -566,7 +568,8 @@ describe("an interrupted model connection write", () => {
     tamper.close();
     const corruptedBytes = readFileSync(path);
     expect(() => openOwnerDatabase(path)).toThrow(/refused unknown schema lineage before metadata mutation/);
-    expect(readFileSync(path)).toEqual(corruptedBytes);
+    // Buffer.equals, not toEqual: toEqual walks the 1 MiB file one byte at a time and takes seconds.
+    expect(readFileSync(path).equals(corruptedBytes)).toBe(true);
     rmSync(directory, { recursive: true, force: true });
   });
 
