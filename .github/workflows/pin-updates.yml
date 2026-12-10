@@ -1,0 +1,148 @@
+name: Pin updates
+
+# Once a day, checks each pinned upstream for a newer release. For node, browse and deadbolt it
+# opens one pull request per upstream, or updates the open one. Nothing merges by itself.
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pin-updates
+  cancel-in-progress: false
+
+jobs:
+  # Every pin, the reference corpora included, in the run summary. Changes nothing.
+  report:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Report every pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/update-pins.mjs > "$RUNNER_TEMP/report.txt"
+          cat "$RUNNER_TEMP/report.txt"
+          { echo '```'; cat "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # Downloads and checks the newer release with a read only token, and rebuilds the files made from
+  # the pins. The change leaves this job as a patch; no write token is present while outside bytes are handled.
+  prepare:
+    strategy:
+      fail-fast: false
+      matrix:
+        upstream: [node, browse, deadbolt]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # actions/setup-node v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Write the newer release and rebuild the files made from the pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: ${{ matrix.upstream }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          echo "$UPSTREAM" > "$out/upstream.txt"
+          node scripts/update-pins.mjs --write "$UPSTREAM" --out "$out/pr.json"
+          if [ -f "$out/pr.json" ]; then
+            node scripts/fetch-public-sources.mjs
+            node scripts/generate-provenance.mjs
+            node scripts/generate-source-admission-artifacts.mjs
+            git add -A
+            git diff --cached --stat
+            git diff --cached --binary > "$out/change.patch"
+          fi
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pin-update-${{ matrix.upstream }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  # Pushes pin-updates/<upstream>, opens or updates its pull request, and starts CI on it. A push or
+  # pull request made with the workflow token starts no workflow, but a workflow_dispatch does.
+  publish:
+    needs: prepare
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        upstream: [node, browse, deadbolt]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      # actions/download-artifact v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pin-update-${{ matrix.upstream }}
+          path: ${{ runner.temp }}/out
+      - name: Open, update or close the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: pin-updates/${{ matrix.upstream }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          open=$(gh pr list --head "$BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')
+          if [ ! -f "$out/pr.json" ]; then
+            if [ -n "$open" ]; then gh pr close "$open" --delete-branch --comment "The pin on $BASE is current, so this update is no longer needed."; fi
+            exit 0
+          fi
+          title=$(jq -r .title "$out/pr.json")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git apply --index "$out/change.patch"
+          git commit -m "$title"
+          remote=$(git ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)
+          if [ -n "$remote" ]; then
+            git fetch origin "refs/heads/$BRANCH"
+            base=$(git merge-base "$remote" HEAD)
+            authors=$(git log --format=%ae "$base..$remote")
+            if [ -n "$authors" ] && grep -qv 'github-actions\[bot\]' <<< "$authors"; then
+              echo "$BRANCH has commits from someone else, so it is left as it is. Newer: $title" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [ "$(git diff "$base" "$remote" | git patch-id --stable | cut -d' ' -f1)" = "$(git diff HEAD~1 HEAD | git patch-id --stable | cut -d' ' -f1)" ]; then
+              echo "$BRANCH already holds this update." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          git push --force-with-lease="refs/heads/$BRANCH:$remote" origin "HEAD:refs/heads/$BRANCH"
+          jq -r .body "$out/pr.json" > "$out/body.md"
+          printf '\n\nCI on Mac, Linux and Windows was started on this branch by the pin update workflow: %s/%s/actions?query=branch%%3A%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "${BRANCH//\//%2F}" >> "$out/body.md"
+          if [ -n "$open" ]; then
+            gh pr edit "$open" --title "$title" --body-file "$out/body.md"
+          else
+            gh pr create --base "$BASE" --head "$BRANCH" --title "$title" --body-file "$out/body.md"
+          fi
+          for workflow in ci.yml linux.yml windows.yml; do gh workflow run "$workflow" --ref "$BRANCH"; done
