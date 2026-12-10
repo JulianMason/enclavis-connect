@@ -290,6 +290,25 @@ export const rebuildCanaryCandidateProjection = (db: DatabaseSync): void => {
   }
 };
 
+/**
+ * Moves one connection from source `from` to `to` in place, as an edit of its
+ * address does, so its id, credential and grants stay. False when it no longer
+ * names `from`. The caller reads its tools again.
+ */
+export const replaceToolConnectionSource = (db: DatabaseSync, connectionId: string, from: string, to: string, at: string): boolean => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const changed = Number(db.prepare(`UPDATE tool_connections SET source = ?, revision = ?, updated_at = ? WHERE connection_id = ? AND source = ? AND ${live}`).run(to, nextAuthorityRevision(db), at, connectionId, from).changes) === 1;
+    // The attach check tool is bound to the address it was read from, so it moves with it.
+    if (changed) rebuildCanaryCandidateProjection(db);
+    db.exec("COMMIT");
+    return changed;
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
+    throw error;
+  }
+};
+
 /** Marks a source unavailable without discarding the last complete catalogue. */
 export const markToolSourceUnavailable = (db: DatabaseSync, row: Pick<ToolConnectionRow, "connectionId" | "generation" | "revision">, at: string): void => {
   db.prepare("UPDATE tool_connections SET lifecycle_state = 'verification_required', updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state IN ('connected', 'verification_required')").run(at, row.connectionId, row.generation, row.revision);

@@ -164,7 +164,7 @@ const upstreams = {
           [new RegExp(`(?<=release |"release": "|version: ")${escape(from)}(?!\\d|\\.\\d)`, "g"), to, (text) => text.includes(pin.commit) || text.includes("opencode-browse")],
         ],
         checked: "Each package matches its npm integrity and registry signature, the anoma.ly file is the same bytes, and a GitHub artifact attestation signed by anomalyco/browse covers it. Program digests come from the downloaded packages.",
-        warning: "Browser connections made before this change name the old program digest. Set Browser up again and test it live before merge.",
+        warning: "Browser connections made before this change move to the new program in place. Test that move and Browser itself live before merge.",
       };
     },
     check: (to, pairs) => checkArtifacts(upstreamPin("OpenCode Browse"), to, pairs),
@@ -200,7 +200,7 @@ const upstreams = {
         pairs: [...pairs, [pin.commit, commit, "commit"], [from, to, "version"]],
         patterns: [],
         checked: "Each archive matches the size and sha256 in the anoma.ly manifest, and a GitHub artifact attestation signed by anomalyco/deadbolt covers it. Program digests come from the downloaded archives.",
-        warning: "Deadbolt is an alpha build and it holds passwords. This needs a live Logins test before merge: set up Logins, unlock, save a login, fill it, import, and lock again. Logins connections made before this change name the old program digest.",
+        warning: "Deadbolt is an alpha build and it holds passwords. This needs a live Logins test before merge: set up Logins, unlock, save a login, fill it, import, and lock again. Logins connections made before this change move to the new program in place; test that move live too.",
       };
     },
     check: (to, pairs) => checkArtifacts(upstreamPin("Deadbolt"), to, pairs),
@@ -221,7 +221,8 @@ const checkArtifacts = (pin, to, pairs) => {
 
 // History is not rewritten. Workflow files cannot be pushed with the workflow token, so a pin
 // named there stops the run; workflows read the Node version from .nvmrc instead.
-const untouched = (path) => /^(docs\/archive|docs\/adr)\//.test(path) || /(^|\/)(pnpm-lock\.yaml|Cargo\.lock)$/.test(path);
+const previousPins = "packages/connect/src/internal/upstream/previous-pins.ts";
+const untouched = (path) => path === previousPins || /^(docs\/archive|docs\/adr)\//.test(path) || /(^|\/)(pnpm-lock\.yaml|Cargo\.lock)$/.test(path);
 const trackedFiles = () => run("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter((path) => path !== "" && !untouched(path));
 const applyAll = (pairs, patterns) => {
   const changed = new Map();
@@ -242,6 +243,23 @@ const applyAll = (pairs, patterns) => {
   });
   if (left.length > 0) fail(`old digests are still named in ${left.join(", ")}`);
   return [...changed.keys()];
+};
+
+// The old program digests join the earlier pins, so a connection made with one moves to the new pin in place.
+const rememberPrevious = (title, pairs) => {
+  const programs = pairs.filter(([, , label]) => label.endsWith(" program"));
+  if (programs.length === 0) return [];
+  const path = join(root, previousPins);
+  const text = readFileSync(path, "utf8");
+  const found = /(PREVIOUS_PROGRAM_SHA256S[^=]*= )(\{[\s\S]*?\n\});/.exec(text) ?? fail(`${previousPins} has no PREVIOUS_PROGRAM_SHA256S`);
+  const earlier = JSON.parse(found[2]);
+  for (const [before, after, label] of programs) {
+    const target = label.slice(0, -" program".length);
+    earlier[title] ??= {};
+    earlier[title][target] = [before, ...(earlier[title][target] ?? [])].filter((digest, index, all) => digest !== after && all.indexOf(digest) === index);
+  }
+  writeFileSync(path, text.replace(found[0], `${found[1]}${JSON.stringify(earlier, null, 2)};`));
+  return [previousPins];
 };
 
 const report = async () => {
@@ -284,7 +302,7 @@ const write = async (key, out) => {
     return;
   }
   const update = await upstream.fetch(from, to);
-  const changed = applyAll(update.pairs, update.patterns);
+  const changed = [...applyAll(update.pairs, update.patterns), ...rememberPrevious(upstream.title, update.pairs)];
   upstream.check(to, update.pairs);
   const lines = update.pairs.map(([before, after, label]) => `| ${label} | \`${before}\` | \`${after}\` |`);
   const body = [

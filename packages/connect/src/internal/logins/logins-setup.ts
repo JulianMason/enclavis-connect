@@ -7,10 +7,12 @@ import type { LoginsStatusV1 } from "../../contracts/logins.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { loginGranted, loginVault, recordLoginVault } from "../persistence/login-store.js";
+import { listToolConnections, replaceToolConnectionSource } from "../persistence/tool-connection-store.js";
 import { TRUST, trustOn } from "../trust/trust-settings.js";
 import { DEADBOLT_PIN } from "../upstream/deadbolt-pin.js";
 import { fetchPinnedProgram } from "../upstream/pinned-program.js";
-import { stdioSource } from "../upstream/stdio-source.js";
+import { previousPrograms } from "../upstream/previous-pins.js";
+import { fileSha256, stdioSource } from "../upstream/stdio-source.js";
 import { CHANGED_PROGRAM, deadboltEnvironment, deadboltProgram, inTurn, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
 import { refreshLoginItems, shownTitle } from "./login-gate.js";
 
@@ -100,8 +102,24 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
   let busy = false;
   let failure: LoginsStatusV1["problem"] | undefined;
   held = { passphrase: async () => credentials.read(locator).then((secret) => secret === undefined ? undefined : `${secret}\n`), database };
+  // A connection made with an earlier pin moves to this one in place, so it keeps its id, its grants and its hidden tools.
+  // Only a program on disk that is that earlier pin, or this one, moves; any other keeps the changed program refusal.
+  const earlier = () => listToolConnections(database).find((item) => previousPrograms("Deadbolt").some((sha256) => item.source === source(sha256)));
+  let moving: Promise<void> | undefined;
+  const upgrade = (): Promise<void> => moving ??= inTurn(async () => {
+    const old = earlier();
+    const pin = DEADBOLT_PIN.file;
+    if (old === undefined || pin === undefined) return;
+    const onDisk = await fileSha256(deadboltProgram()).catch(() => undefined);
+    if (onDisk !== pin.binarySha256 && old.source !== source(onDisk ?? "")) return;
+    await fetchPinnedProgram(pin, DEADBOLT_PIN.binary, loginsRoot(), deadboltProgram());
+    if (replaceToolConnectionSource(database, old.connectionId, old.source, source(pin.binarySha256), new Date().toISOString())) await connections.recheck?.(old.connectionId).catch(() => undefined);
+  }).catch((error: unknown) => { console.error(JSON.stringify({ event: "logins_update_failed", cause: error instanceof Error ? error.message : "unknown" })); }).finally(() => { moving = undefined; });
   // A Deadbolt daemon left from a crash would keep the vault open, so Connect starts with it stopped.
-  if (loginVault(database) !== undefined && DEADBOLT_PIN.file !== undefined) void inTurn(() => runDeadbolt(["debug", "daemon", "stop"])).catch(() => undefined);
+  if (loginVault(database) !== undefined && DEADBOLT_PIN.file !== undefined) {
+    void upgrade();
+    void inTurn(() => runDeadbolt(["debug", "daemon", "stop"])).catch(() => undefined);
+  }
 
   const shown = (state: LoginsStatusV1["state"], more: Partial<LoginsStatusV1> = {}): LoginsStatusV1 => ({
     schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), allowAllHelp: TRUST.logins_allow_all.help, network: NETWORK, unlock: UNLOCK, ...more,
@@ -114,6 +132,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
     if (process.platform === "win32" || DEADBOLT_PIN.file === undefined) return shown("unavailable", problem("Logins needs a Mac or Linux for now", "Deadbolt, which keeps Logins, has no build for this computer", "Use Logins from Connect on a Mac or on Linux"));
     if (busy) return shown("setting_up");
     if (loginVault(database) === undefined) return shown("not_set_up", failure === undefined ? {} : { problem: failure });
+    if (earlier() !== undefined) await upgrade();
     const ran = await deadbolt(["status", "--json"]);
     let read: { status?: { unlocked?: unknown; locks_in_secs?: unknown } } | undefined;
     try { read = JSON.parse(ran.stdout) as typeof read; } catch { read = undefined; }

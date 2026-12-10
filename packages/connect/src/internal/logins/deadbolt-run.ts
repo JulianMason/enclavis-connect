@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { DEADBOLT_PIN } from "../upstream/deadbolt-pin.js";
+import { previousPrograms } from "../upstream/previous-pins.js";
 import { fileSha256, parseStdioSource } from "../upstream/stdio-source.js";
 
 /** Where Connect keeps Deadbolt's program and data, inside Connect's own data folder. */
@@ -27,13 +28,14 @@ export const deadboltEnvironment = (): Record<string, string> => ({
 
 /**
  * The Logins connection is only the one Connect registered at setup: its own
- * copy of the pinned program, started as `deadbolt mcp`. A connection that
- * names another file, other arguments or another digest is an ordinary one.
+ * copy of the pinned program, started as `deadbolt mcp`. One made with an
+ * earlier pin stays Logins until it moves to this pin. A connection that names
+ * another file, other arguments or another digest is an ordinary one.
  */
 export const isManagedLogins = (source: string): boolean => {
   const parsed = parseStdioSource(source);
   const digest = DEADBOLT_PIN.file?.binarySha256;
-  return parsed !== undefined && digest !== undefined && parsed.command === deadboltProgram() && parsed.args.length === 1 && parsed.args[0] === "mcp" && parsed.script === undefined && parsed.sha256 === digest;
+  return parsed !== undefined && digest !== undefined && parsed.command === deadboltProgram() && parsed.args.length === 1 && parsed.args[0] === "mcp" && parsed.script === undefined && [digest, ...previousPrograms("Deadbolt")].includes(parsed.sha256);
 };
 
 /** True when the program on disk is still the pinned build. Read again before every run. */
