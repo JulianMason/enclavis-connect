@@ -58,6 +58,7 @@ import { Activity } from "./Activity";
 import { BuiltTools } from "./BuiltTools";
 import { Trust } from "./Trust";
 import { Brain } from "./Brain";
+import { Logins } from "./Logins";
 import { useNotices } from "./notices";
 import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
@@ -69,14 +70,14 @@ import { MAC, THIS_MAC } from "../data/platform";
 /** The page header names fixed pages; section pages take their section label. */
 const TITLES: Record<string, string> = {
   settings: "Settings", account: "Account", diagnostics: "Diagnostics", attention: "Needs attention",
-  activity: "Activity", built: "Built tools", trust: "Permissions", usage: "Usage", brain: "Brain",
+  activity: "Activity", built: "Built tools", trust: "Permissions", usage: "Usage", brain: "Brain", logins: "Logins",
   "add-connection": "Add connection", "add-provider": "Add provider",
 };
 /** The one main button in a list page header, by the page. Models and Connections open their catalogue page. */
 const HEAD_ADD: Partial<Record<string, readonly [SectionKey, string]>> = {
   models: ["models", "Add provider"], connections: ["connections", "Add connection"], skills: ["skills", "Add skill"], packages: ["packages", "Add package"],
 };
-export function Connect({ shadow, stage, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onPlanLimits, onUsageExport, onUsageShare, onToolCalls, builtTools, trust, memory, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, onWatch }: ConnectProps) {
+export function Connect({ shadow, stage, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onPlanLimits, onUsageExport, onUsageShare, onToolCalls, builtTools, trust, memory, logins, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, onWatch }: ConnectProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
@@ -98,12 +99,13 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const built = open === "built";
   const trusting = open === "trust";
   const brain = open === "brain";
+  const keys = open === "logins";
   const worries = open === "attention";
   /* With no skills yet, one way in leads: bring them from the harnesses on this Mac, or else add a folder. */
   const skillsLead = listOf(world, "skills").length ? undefined : (world.agents.rows ?? world.agents.marks).some((thing) => thing.agentControl?.installed) ? "import" : "folder";
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
   const settings = open === "settings";
-  const loose = usage || account || doctor || worries || activity || built || trusting || brain || settings;
+  const loose = usage || account || doctor || worries || activity || built || trusting || brain || keys || settings;
   /* The catalogue of what you can add is its own page under Models or Connections. */
   const adding = open === "add-connection" ? "connections" : open === "add-provider" ? "models" : null;
   const section = sectionOf(adding ?? open);
@@ -550,6 +552,8 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
           <BuiltTools control={builtTools} calls={onToolCalls} opens={detail ?? undefined} />
         ) : trusting ? (
           <Trust control={trust} opens={detail ?? undefined} />
+        ) : keys ? (
+          <Logins control={logins} />
         ) : brain ? (
           <Brain control={memory} modelName={(modelId) => listOf(world, "models").find((model) => model.modelControl?.operationKey === modelId)?.name} />
         ) : usage ? (

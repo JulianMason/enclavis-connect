@@ -13,6 +13,7 @@ export const PAGES: readonly { key: string | null; label: string; icon: string; 
   { key: "models", label: "Models", icon: "models", count: "models" },
   { key: "agents", label: "Harnesses", icon: "agents", count: "agents" },
   { key: "connections", label: "Connections", icon: "connections", count: "connections" },
+  { key: "logins", label: "Logins", icon: "key" },
   { key: "skills", label: "Skills", icon: "skills", count: "skills" },
   { key: "built", label: "Built tools", icon: "tools" },
   { key: "activity", label: "Activity", icon: "activity" },
