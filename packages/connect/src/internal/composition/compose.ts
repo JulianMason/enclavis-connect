@@ -5,6 +5,7 @@ import type { OwnerConfirmationV1 } from "../../contracts/types.js";
 import { createAgentAdapters } from "../agents/adapters/index.js";
 import { createAgentImports } from "../agents/agent-imports.js";
 import { createBrowserSetup } from "../browser/browser-setup.js";
+import { createLogins } from "../logins/logins-setup.js";
 import { createAppUpdater } from "../update/app-updater.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import { inProject, type Catalogue } from "../../catalogue/index.js";
@@ -413,7 +414,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // A Package change stopped before any copy was written goes back now. Written copies are looked at after agent recovery has its harnesses' answers.
     const packagesReconciled = packages.reconcile?.(agentsRecovered) ?? agentsRecovered;
     await createdPackageHost.rehydrate();
-    const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections) };
+    const logins = createLogins(connections, credentials, database.database);
+    lifetime.own("logins", () => logins.close());
+    const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections), logins };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue, planLimits);
     lifetime.own("browser server", () => startedBrowser.close());

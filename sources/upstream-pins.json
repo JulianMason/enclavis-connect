@@ -73,6 +73,21 @@
       },
       "used_for": ["Browser stdio MCP connection fetched at setup and checksum checked", "extension pairing link and relay state"],
       "rejected": ["bundling the binary", "browse install and uninstall", "reading browser profiles or cookie stores", "OPENCODE_BROWSER_ALLOW_ALL_COOKIES", "OPENCODE_BROWSER_ALLOW_ALL_STORAGE"]
+    },
+    {
+      "name": "Deadbolt",
+      "repository": "https://github.com/anomalyco/deadbolt",
+      "commit": "50538b3f231e82660992116ed8b6b1c2b09b1125",
+      "license": "MIT",
+      "release": "0.0.0-dev-323",
+      "release_artifacts": {
+        "darwin-arm64": { "url": "https://anoma.ly/release/deadbolt/files/fb8cd83a2bd6f9a6c2b108f798261b0d08dbd64d3153eec003976ece8470d8df/deadbolt-0.0.0-dev-323-darwin-arm64.tar.gz", "sha256": "fb8cd83a2bd6f9a6c2b108f798261b0d08dbd64d3153eec003976ece8470d8df", "binary": "deadbolt", "binary_sha256": "b2ca2a87752423622d6aa5b120fe0f3da5b4d0893589d3a5c9ea45c2b1d66a47" },
+        "darwin-x64": { "url": "https://anoma.ly/release/deadbolt/files/c4c3bec4dc25e5c2374ded874c74c3afdee93a05e8ac60b1c2c53bcf2ab64d80/deadbolt-0.0.0-dev-323-darwin-x64.tar.gz", "sha256": "c4c3bec4dc25e5c2374ded874c74c3afdee93a05e8ac60b1c2c53bcf2ab64d80", "binary": "deadbolt", "binary_sha256": "52f0b702e41e2937eced38366f177ecdc34173ba2c66d8adfcedb2b25a41e9ba" },
+        "linux-x64": { "url": "https://anoma.ly/release/deadbolt/files/8bffe644e8364f94196435fb16f4272e960e40961e44dcdf972c911297573697/deadbolt-0.0.0-dev-323-linux-x64.tar.gz", "sha256": "8bffe644e8364f94196435fb16f4272e960e40961e44dcdf972c911297573697", "binary": "deadbolt", "binary_sha256": "0d87e9ed523e97c1d3b6a9153376ca63878ca2b31c75e8be5e5ee31a5d775b75" },
+        "linux-arm64": { "url": "https://anoma.ly/release/deadbolt/files/3bc351e99cc2c382678a14364ef10cb0b5cc98541a66136bcb0d6668f50dbe7b/deadbolt-0.0.0-dev-323-linux-arm64.tar.gz", "sha256": "3bc351e99cc2c382678a14364ef10cb0b5cc98541a66136bcb0d6668f50dbe7b", "binary": "deadbolt", "binary_sha256": "b1a7afae447872be4ead52391f5fb1d515d9e1051f11acb536c57e03dc9f359a" }
+      },
+      "used_for": ["Logins stdio MCP connection fetched at setup and checksum checked", "vault init, unlock, lock and file import with a passphrase on stdin", "brokered credential use with run --broker after Connect's approval"],
+      "rejected": ["bundling the binary", "the install script", "Touch ID and the system keychain", "deadbolt_ask and deadbolt_browser_fill", "reading browser profiles or cookie stores"]
     }
   ]
 }

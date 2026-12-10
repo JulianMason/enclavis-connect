@@ -25,6 +25,12 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
   /* Setup from a browser tab or a program: each reads its own ask and asks; the window answers (browser-access.ts). */
   "browser_access.read": { operation: "query", path: "/governance/browser-access", valid: (input) => keys(input, ["askId"], []) && (input.askId === undefined || text(input.askId, 64)) },
   "browser_access.change": { operation: "commit", path: "/governance/browser-access-change", valid: (input) => input.op === "ask" ? keys(input, ["op", "useEnvKeys"], ["op"]) && (input.useEnvKeys === undefined || typeof input.useEnvKeys === "boolean") : (input.op === "approve" || input.op === "decline") && keys(input, ["op", "askId"]) && text(input.askId, 64) },
+  /* Logins: the vault's state, its lifecycle and which logins run without asking (logins-commands.ts). */
+  "logins.read": { operation: "query", path: "/governance/logins", valid: (input) => keys(input, []) },
+  "logins.change": { operation: "commit", path: "/governance/logins-change", valid: (input) => input.op === "create" || input.op === "lock" || input.op === "unlock" ? keys(input, ["op"])
+    : input.op === "import" ? keys(input, ["op", "path"]) && text(input.path, 4096)
+    : input.op === "always" || input.op === "ask" ? keys(input, ["op", "title"]) && text(input.title, 512)
+    : input.op === "allow_all" && keys(input, ["op", "on"]) && typeof input.on === "boolean" },
 };
 export const GOVERNANCE_ACTIONS = Object.keys(routes);
 export const governanceOperation = (actionId: string): "query" | "commit" => routes[actionId]!.operation;

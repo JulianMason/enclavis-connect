@@ -36,6 +36,8 @@ export interface ToolCallLogEntryV1 {
   readonly stoppable?: true;
   /** A change to a trust setting: what it is now, and at which level, in the person's words. */
   readonly trust?: { readonly said: string };
+  /** A use of a saved login, by the login's title. Its value is never here. */
+  readonly login?: { readonly title: string };
   /** A call Enclavis forwarded to a webhook trigger: whether Connect took it, and why not, in the person's words. */
   readonly webhook?: { readonly accepted: boolean; readonly said: string };
 }

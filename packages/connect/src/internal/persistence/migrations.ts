@@ -50,6 +50,7 @@ import { migrationV121 } from "./migration-v121-reports.js";
 import { migrationV122 } from "./migration-v122-schedule-scripts.js";
 import { migrationV123 } from "./migration-v123-lan-dashboard.js";
 import { migrationV124 } from "./migration-v124-approval-rules-ended.js";
+import { migrationV125 } from "./migration-v125-logins.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -113,6 +114,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV122,
   migrationV123,
   migrationV124,
+  migrationV125,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

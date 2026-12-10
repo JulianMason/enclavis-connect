@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { load } from "js-yaml";
 import JSON5 from "json5";
 import type { BrowserSetup } from "../browser/browser-setup.js";
+import type { Logins } from "../logins/logins-setup.js";
 import type { Connections } from "../../connections/index.js";
 import { hostOf, type AgentImportItemV1, type AgentImportNamedV1, type AgentImportPreviewV1, type AgentImportResultV1 } from "../../contracts/agent-imports.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
@@ -29,6 +30,8 @@ export interface AgentImports {
   apply(itemIds: readonly string[], confirmationContext: string): Promise<AgentImportResultV1>;
   /** The Browser connection setup, beside the other ways a connection arrives from the owner's Mac. */
   readonly browser?: BrowserSetup;
+  /** Logins, set up the same way: a pinned program Connect fetches and adds as a connection. */
+  readonly logins?: Logins;
 }
 
 interface Found {

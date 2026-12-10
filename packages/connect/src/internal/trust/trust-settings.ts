@@ -39,6 +39,7 @@ export const TRUST = {
   approve_from_notification: { label: "Approve from the notification", kind: "switch", value: true, levels: ["home"], looser: "on" },
   approve_in_client: { label: "This harness may ask you in its own window", help: "A harness can then say yes itself in its own prompt, so turn this on only for one you trust. Deletes, your ask rules and Enclavis chat still ask here.", kind: "switch", value: false, levels: ["harness"], looser: "on" },
   window_for_power: { label: "Turning on schedules, webhooks and events needs this window", kind: "switch", value: false, levels: ["home"], looser: "off" },
+  logins_allow_all: { label: "Allow all logins", help: "Every harness may use every saved login without asking you. Each use still shows in Activity, and the login itself never reaches the harness.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   hold_sends: { label: "Hold before sending", kind: "switch", value: false, levels: ["home", "harness", "connection"], looser: "off" },
   hold_time: { label: "A held send waits for", kind: "duration", value: 8_000, levels: ["home"], looser: "shorter" },
   review_built_tools: { label: "Review before a built tool goes live", kind: "switch", value: false, levels: ["home", "harness"], looser: "off" },
