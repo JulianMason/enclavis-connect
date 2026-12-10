@@ -520,6 +520,12 @@
                     "$ref": "#/components/schemas/browser_access.change.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/logins.read.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/logins.change.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/reports.read.query"
                   },
                   {
@@ -10700,6 +10706,148 @@
         "x-connect-owner": "Trust",
         "x-connect-window-only": "For approve and decline."
       },
+      "logins.read.query": {
+        "type": "object",
+        "title": "logins.read query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "logins.read"
+          },
+          "input": {
+            "type": "object",
+            "title": "GovernanceActionV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "Trust"
+      },
+      "logins.change.commit": {
+        "type": "object",
+        "title": "logins.change commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "logins.change"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "create",
+                      "unlock",
+                      "lock"
+                    ],
+                    "description": "Create makes the vault and answers its recovery kit once. Unlock opens it, which also opens its sync link; Lock closes both."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "path"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "import"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "The full path of a CSV, Bitwarden JSON or 1Password 1PUX file the person exported."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "title"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "always",
+                      "ask"
+                    ]
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "description": "The exact title of one login. Always runs it without asking; Ask asks each time again."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "on"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "allow_all"
+                  },
+                  "on": {
+                    "type": "boolean",
+                    "description": "Every login runs without asking while this is on."
+                  }
+                }
+              }
+            ],
+            "title": "GovernanceActionV1",
+            "examples": [
+              {
+                "op": "lock"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Trust",
+        "x-connect-window-only": "For create, import, unlock, always and turning allow_all on."
+      },
       "reports.read.query": {
         "type": "object",
         "title": "reports.read query",
@@ -11058,6 +11206,8 @@
               "agent_approvals.change",
               "browser_access.read",
               "browser_access.change",
+              "logins.read",
+              "logins.change",
               "reports.read",
               "reports.change"
             ]

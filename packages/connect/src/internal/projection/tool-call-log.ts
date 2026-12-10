@@ -7,11 +7,13 @@ import { BUILT_TOOLS_SOURCE } from "../persistence/built-tool-store.js";
 import { withBuiltToolEvents } from "./built-tool-activity.js";
 import { trustActivity } from "./trust-activity.js";
 import { webhookActivity } from "./webhook-activity.js";
+import { isDeadboltSource } from "../upstream/deadbolt-pin.js";
+import { USE_LOGIN } from "../logins/deadbolt-adapter.js";
 
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
   readonly failure_reason: string | null; readonly failure_message: string | null; readonly effect_reason: string | null; readonly continuation_kind: "approval" | "authorization" | null;
-  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | "harness" | "model" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null; readonly policy_context: string;
+  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | "harness" | "model" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null; readonly policy_context: string; readonly login: unknown;
 };
 /** The project a call was made in, by the name it had then, from the call's own ledger row. */
 const projectNamed = (context: string): string | undefined => { try { const name = (JSON.parse(context) as { projectName?: unknown }).projectName; return typeof name === "string" ? name : undefined; } catch { return undefined; } };
@@ -60,7 +62,9 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   // Stop works at a step, wait or sleep, so only a run that has reached one offers it.
   const stepping = new Set((database.prepare("SELECT DISTINCT invocation_id FROM built_tool_steps").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
   const started = startedByAll(database);
-  const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, (SELECT via FROM approval_answers WHERE approval_answers.invocation_id = invocations.invocation_id) AS answered_via, parent_invocation_id, created_at, updated_at, upstream_ms, policy_context
+  // A use of a saved login names the login by its title, as the call asked for it. Its value is never in the call.
+  const loginSources = new Set((database.prepare("SELECT connection_id, source FROM tool_connections").all() as { connection_id: string; source: string }[]).filter((row) => isDeadboltSource(row.source)).map((row) => row.connection_id));
+  const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, (SELECT via FROM approval_answers WHERE approval_answers.invocation_id = invocations.invocation_id) AS answered_via, parent_invocation_id, created_at, updated_at, upstream_ms, policy_context, (SELECT CASE WHEN json_valid(request_inline) THEN json_extract(request_inline, '$.login') END FROM invocation_requests WHERE invocation_requests.invocation_id = invocations.invocation_id) AS login
     FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
   const wanted = query.tool?.trim().toLowerCase();
@@ -97,6 +101,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(approval === undefined ? {} : { approval }),
       ...(row.parent_invocation_id === null ? {} : { parentInvocationId: row.parent_invocation_id }),
       ...(project === undefined ? {} : { project }),
+      ...(operationKey === USE_LOGIN && connectionId !== undefined && loginSources.has(connectionId) && typeof row.login === "string" ? { login: { title: row.login } } : {}),
       ...(started.get(row.invocation_id) === "schedule" ? { scheduled: true as const } : {}),
       ...(started.has(row.invocation_id) ? { startedBy: started.get(row.invocation_id)! } : {}),
       ...(outcome === "running" && connectionId !== undefined && built.has(connectionId) && stepping.has(row.invocation_id) ? { stoppable: true as const } : {}),
