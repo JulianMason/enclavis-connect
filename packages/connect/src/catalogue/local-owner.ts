@@ -37,6 +37,7 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { withCall } from "../internal/upstream/call-trace.js";
 import { isBrowseSource } from "../internal/upstream/browse-pin.js";
+import { loginVerdict } from "../internal/logins/login-verdict.js";
 import { locateTool, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, digest, failed, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
@@ -342,7 +343,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         scheduledCalls.delete(given.clientRequestId);
         const place = trustPlaceFor(database, request.attachmentId, scheduleId === undefined ? {} : { scheduleId });
         const recipe = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.deliveryRecipe;
-        const verdict = judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input);
+        const verdict = judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input) ?? loginVerdict(database, listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration)?.source, address.operationKey, input);
         const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow"), requiredCapabilityFor(address, capabilities), verdict);
         const lineage = conductorInvocationLineage.get(lineageKey(request));
         const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());

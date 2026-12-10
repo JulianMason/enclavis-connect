@@ -1,0 +1,121 @@
+import { randomBytes } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { extname, isAbsolute } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import type { Connections } from "../../connections/index.js";
+import type { LoginsStatusV1 } from "../../contracts/logins.js";
+import { createOwnerConfirmation } from "../../contracts/validation.js";
+import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
+import { alwaysAllowedLogins, loginVault, recordLoginVault } from "../persistence/login-store.js";
+import { trustOn } from "../trust/trust-settings.js";
+import { DEADBOLT_PIN } from "../upstream/deadbolt-pin.js";
+import { fetchPinnedProgram } from "../upstream/pinned-program.js";
+import { stdioSource } from "../upstream/stdio-source.js";
+import { deadboltEnvironment, deadboltProgram, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
+
+/**
+ * Logins: saved passwords kept by Deadbolt (anomalyco/deadbolt), which
+ * Connect fetches, pins and runs. Connect makes the vault, holds its random
+ * passphrase in its own credential store and adds Deadbolt's MCP server as a
+ * connection, so every attached harness can list logins and ask to use one.
+ */
+export interface Logins {
+  status(): Promise<LoginsStatusV1>;
+  /** Makes the vault. The answer carries the recovery kit this once. */
+  create(confirmationContext: string): Promise<LoginsStatusV1>;
+  unlock(): Promise<LoginsStatusV1>;
+  lock(): Promise<LoginsStatusV1>;
+  /** Adds the logins in a file the person chose: a CSV, a Bitwarden JSON or a 1Password 1PUX. */
+  importFile(path: string): Promise<LoginsStatusV1>;
+  /** Stops Deadbolt's daemon, which locks the vault. */
+  close(): Promise<void>;
+}
+
+const VAULT = "logins";
+const NETWORK = "While Logins is unlocked, Deadbolt keeps a network link open to sync your logins with your other devices. It goes through public relays and an address lookup service, and it may open a port on your router. Locking Logins closes the link.";
+const UNLOCK = "Connect unlocks Logins with a random passphrase it keeps in its own credential store, so no system dialog appears. Logins locks itself after some time without use, and Lock closes it at once.";
+const importable = new Set([".csv", ".json", ".1pux"]);
+
+export const createLogins = (connections: Connections, credentials: CredentialStore, database: DatabaseSync): Logins => {
+  const locator = credentialLocator(VAULT, "logins_passphrase", 0);
+  const source = (sha256: string) => stdioSource({ command: deadboltProgram(), args: ["mcp"], sha256 });
+  let busy = false;
+  let failure: LoginsStatusV1["problem"] | undefined;
+
+  const shown = (state: LoginsStatusV1["state"], more: Partial<LoginsStatusV1> = {}): LoginsStatusV1 => ({
+    schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), alwaysAllow: alwaysAllowedLogins(database), network: NETWORK, unlock: UNLOCK, ...more,
+  });
+  const problem = (reason: string, cause: string, fix: string): Pick<LoginsStatusV1, "problem"> => ({ problem: { reason, cause, fix } });
+  const passphrase = async (): Promise<string | undefined> => { const held = await credentials.read(locator); return held === undefined ? undefined : `${held}\n`; };
+  const deadbolt = (args: readonly string[], input?: string) => runDeadbolt(deadboltProgram(), args, deadboltEnvironment(), input);
+
+  const status = async (): Promise<LoginsStatusV1> => {
+    if (process.platform === "win32" || DEADBOLT_PIN.file === undefined) return shown("unavailable", problem("Logins needs a Mac or Linux for now", "Deadbolt, which keeps Logins, has no build for this computer", "Use Logins from Connect on a Mac or on Linux"));
+    if (busy) return shown("setting_up");
+    if (loginVault(database) === undefined) return shown("not_set_up", failure === undefined ? {} : { problem: failure });
+    const ran = await deadbolt(["status", "--json"]);
+    let read: { status?: { unlocked?: unknown; locks_in_secs?: unknown } } | undefined;
+    try { read = JSON.parse(ran.stdout) as typeof read; } catch { read = undefined; }
+    if (ran.code !== 0 || read?.status === undefined) return shown("locked", problem("Logins did not answer", "Deadbolt did not report its state", "Choose Unlock, or restart Connect"));
+    const seconds = read.status.locks_in_secs;
+    return read.status.unlocked === true ? shown("unlocked", typeof seconds === "number" ? { locksInSeconds: seconds } : {}) : shown("locked");
+  };
+
+  return {
+    status,
+    create: async (context) => {
+      if (busy || loginVault(database) !== undefined) return status();
+      const pin = DEADBOLT_PIN.file;
+      if (process.platform === "win32" || pin === undefined) return status();
+      busy = true;
+      failure = undefined;
+      let recoveryKit: string | undefined;
+      try {
+        await fetchPinnedProgram(pin, DEADBOLT_PIN.binary, loginsRoot(), deadboltProgram());
+        await credentials.put(locator, randomBytes(32).toString("base64url"));
+        const made = await deadbolt(["init", VAULT, "--device-name", "Connect", "--json", "--passphrase-stdin"], await passphrase());
+        const kit = (() => { try { return (JSON.parse(made.stdout) as { recovery_kit?: unknown }).recovery_kit; } catch { return undefined; } })();
+        if (made.code !== 0 || typeof kit !== "string") throw new Error("init_failed");
+        recordLoginVault(database, VAULT, locator.account, new Date().toISOString());
+        const credential = JSON.stringify(deadboltEnvironment());
+        const plan = await connections.prepare({ kind: "add_tool_source", authorityId: "local", protocol: "mcp", source: source(pin.binarySha256), label: "Logins", credential: { kind: "api_key", value: credential } }, undefined);
+        if (plan.status !== "ready") throw new Error(plan.reason);
+        const applied = await connections.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: context, confirmedAt: new Date().toISOString() }));
+        if (applied.status !== "applied") throw new Error(applied.status);
+        recoveryKit = kit;
+      } catch (error) {
+        const cause = error instanceof Error && error.message === "checksum_mismatch" ? "The download does not match the pinned release" : error instanceof Error && error.message === "init_failed" ? "Deadbolt did not make the vault" : "The release server or the connection did not answer";
+        failure = problem("Set up did not finish", cause, "Choose Set up again later").problem;
+      } finally { busy = false; }
+      const now = await status();
+      return recoveryKit === undefined ? now : { ...now, recoveryKit };
+    },
+    unlock: async () => {
+      const secret = await passphrase();
+      if (loginVault(database) === undefined || secret === undefined) return status();
+      const ran = await deadbolt(["unlock", "--passphrase-stdin"], secret);
+      const now = await status();
+      return ran.code === 0 ? now : { ...now, ...problem("Logins did not unlock", "Deadbolt did not accept the passphrase Connect keeps", "Restart Connect, then choose Unlock again") };
+    },
+    lock: async () => {
+      if (loginVault(database) !== undefined) await deadbolt(["lock"]);
+      return status();
+    },
+    importFile: async (path) => {
+      const secret = await passphrase();
+      if (loginVault(database) === undefined || secret === undefined) return status();
+      const file = isAbsolute(path) && importable.has(extname(path).toLowerCase()) ? await stat(path).then((found) => found.isFile(), () => false) : false;
+      if (!file) return { ...await status(), ...problem("That file cannot be imported", "Logins imports a CSV, a Bitwarden JSON or a 1Password 1PUX file you exported", "Choose an exported file") };
+      const ran = await deadbolt(["import", path, "--passphrase-stdin"], secret);
+      const count = (name: string): number => Number(new RegExp(`${name} (\\d+)`).exec(ran.stdout)?.[1] ?? 0);
+      const total = Number(/imported (\d+)/.exec(ran.stdout)?.[1] ?? 0);
+      const now = await status();
+      return ran.code === 0 ? { ...now, imported: { logins: count("logins"), cards: count("cards"), total } } : { ...now, ...problem("The import did not finish", "Deadbolt could not read that file", "Export the file again, then import it") };
+    },
+    close: async () => {
+      if (loginVault(database) === undefined || DEADBOLT_PIN.file === undefined) return;
+      // Stopping the daemon drops every key it held, so the vault is locked and its network link closed.
+      await deadbolt(["debug", "daemon", "stop"]);
+    },
+  };
+};

@@ -4,6 +4,8 @@ import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChan
 import { parseWireValue } from "../agents/wire-value.js";
 import { redactValues } from "../upstream/credential-egress.js";
 import { createAgentCardProtocolAdapter, isAgentCardSource } from "./agentcard.js";
+import { createDeadboltAdapter } from "../logins/deadbolt-adapter.js";
+import { isDeadboltSource } from "../upstream/deadbolt-pin.js";
 
 /**
  * The narrow seam every protocol adapter crosses.
@@ -51,9 +53,11 @@ export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpTool
     callTool: (source, secret, operationKey, _deliveryRecipe, input, budgetMs) => calls.callTool(source, secret, operationKey, input, budgetMs),
   };
   const agentCard = createAgentCardProtocolAdapter(probe, calls);
+  const logins = createDeadboltAdapter(probe, calls);
+  const adapterFor = (source: string): ProtocolAdapter => isAgentCardSource(source) ? agentCard : isDeadboltSource(source) ? logins : ordinary;
   return {
-    discoverTools: (source, secret) => (isAgentCardSource(source) ? agentCard : ordinary).discoverTools(source, secret),
-    callTool: (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => (isAgentCardSource(source) ? agentCard : ordinary).callTool!(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context),
+    discoverTools: (source, secret) => adapterFor(source).discoverTools(source, secret),
+    callTool: (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => adapterFor(source).callTool!(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context),
   };
 };
 
