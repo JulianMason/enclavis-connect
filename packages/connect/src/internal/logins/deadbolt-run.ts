@@ -39,6 +39,18 @@ export const isManagedLogins = (source: string): boolean => {
 /** True when the program on disk is still the pinned build. Read again before every run. */
 export const deadboltIntact = async (): Promise<boolean> => DEADBOLT_PIN.file !== undefined && await fileSha256(deadboltProgram()).catch(() => undefined) === DEADBOLT_PIN.file.binarySha256;
 
+let settled: Promise<unknown> = Promise.resolve();
+/**
+ * Runs `step` after every Logins step queued before it: opening the vault for
+ * a use, the lock after it, a check of the live vault and a move to a new pin.
+ * So no check reads the vault while a lock lands.
+ */
+export const inTurn = <T>(step: () => Promise<T>): Promise<T> => {
+  const done = settled.then(step);
+  settled = done.catch(() => undefined);
+  return done;
+};
+
 export interface DeadboltOutcome { readonly code: number; readonly stdout: string; readonly stderr: string; readonly overflow?: true }
 export const CHANGED_PROGRAM = "the Logins program on this computer is not the pinned build, so Connect did not run it";
 const errorBytes = 64 * 1024;

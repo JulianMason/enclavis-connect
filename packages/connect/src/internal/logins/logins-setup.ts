@@ -11,7 +11,7 @@ import { TRUST, trustOn } from "../trust/trust-settings.js";
 import { DEADBOLT_PIN } from "../upstream/deadbolt-pin.js";
 import { fetchPinnedProgram } from "../upstream/pinned-program.js";
 import { stdioSource } from "../upstream/stdio-source.js";
-import { CHANGED_PROGRAM, deadboltEnvironment, deadboltProgram, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
+import { CHANGED_PROGRAM, deadboltEnvironment, deadboltProgram, inTurn, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
 import { refreshLoginItems, shownTitle } from "./login-gate.js";
 
 /**
@@ -45,7 +45,6 @@ const importable = new Set([".csv", ".json", ".1pux"]);
 let held: { readonly passphrase: () => Promise<string | undefined>; readonly database: DatabaseSync } | undefined;
 let covering = 0;
 let opening: Promise<Opened> | undefined;
-let settled: Promise<unknown> = Promise.resolve();
 let personUnlocked = false;
 type Opened = { readonly ours: boolean; readonly listed?: Promise<unknown> } | { readonly refused: string };
 const NOT_PINNED = "the Logins program on this computer is not the pinned build, so Connect did not unlock it";
@@ -82,7 +81,7 @@ const lockOurs = async (opened: Opened): Promise<void> => {
  */
 export const withLoginsOpen = async <T>(run: () => Promise<T>, refuse: (reason: string) => T): Promise<T> => {
   covering += 1;
-  const session = opening ??= settled.then(openForUse);
+  const session = opening ??= inTurn(openForUse);
   try {
     const opened = await session;
     return "refused" in opened ? refuse(opened.refused) : await run();
@@ -90,7 +89,7 @@ export const withLoginsOpen = async <T>(run: () => Promise<T>, refuse: (reason: 
     covering -= 1;
     if (covering === 0) {
       opening = undefined;
-      settled = session.then(lockOurs).catch(() => undefined);
+      void inTurn(async () => lockOurs(await session)).catch(() => undefined);
     }
   }
 };
@@ -102,7 +101,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
   let failure: LoginsStatusV1["problem"] | undefined;
   held = { passphrase: async () => credentials.read(locator).then((secret) => secret === undefined ? undefined : `${secret}\n`), database };
   // A Deadbolt daemon left from a crash would keep the vault open, so Connect starts with it stopped.
-  if (loginVault(database) !== undefined && DEADBOLT_PIN.file !== undefined) settled = runDeadbolt(["debug", "daemon", "stop"]).catch(() => undefined);
+  if (loginVault(database) !== undefined && DEADBOLT_PIN.file !== undefined) void inTurn(() => runDeadbolt(["debug", "daemon", "stop"])).catch(() => undefined);
 
   const shown = (state: LoginsStatusV1["state"], more: Partial<LoginsStatusV1> = {}): LoginsStatusV1 => ({
     schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), allowAllHelp: TRUST.logins_allow_all.help, network: NETWORK, unlock: UNLOCK, ...more,
@@ -157,7 +156,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       return recoveryKit === undefined ? now : { ...now, recoveryKit };
     },
     unlock: async () => {
-      await settled;
+      await inTurn(async () => undefined);
       const secret = await passphrase();
       if (loginVault(database) === undefined || secret === undefined) return status();
       const ran = await deadbolt(["unlock", "--passphrase-stdin"], secret);
@@ -184,7 +183,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
     close: async () => {
       if (loginVault(database) === undefined || DEADBOLT_PIN.file === undefined) return;
       // Stopping the daemon drops every key it held, so the vault is locked and its network link closed.
-      await settled;
+      await inTurn(async () => undefined);
       personUnlocked = false;
       await deadbolt(["debug", "daemon", "stop"]);
     },

@@ -7,7 +7,7 @@ import { loginGranted, loginItems, recordLoginItems } from "../persistence/login
 import { holdAnswer, settleInvocation } from "../persistence/invocation-store.js";
 import type { InputVerdictV1 } from "../toolkits/input-rules.js";
 import { trustOn } from "../trust/trust-settings.js";
-import { CHANGED_PROGRAM, curlRefusal, isManagedLogins, runDeadbolt } from "./deadbolt-run.js";
+import { CHANGED_PROGRAM, curlRefusal, inTurn, isManagedLogins, runDeadbolt } from "./deadbolt-run.js";
 
 /** The one tool Connect adds to Logins: a request sent with a saved login, run by Deadbolt's broker after Connect allows it. */
 export const USE_LOGIN = "use_login";
@@ -142,20 +142,23 @@ export const loginGate = async (database: DatabaseSync, source: string | undefin
   const block = (reason: string): LoginGate => ({ verdict: { effect: "block", reason }, binding: { title: named, origin, method: asked.method } });
   const curl = await curlRefusal();
   if (curl !== undefined) return block(curl);
-  const vault = await openVault(asked.login);
-  if (vault.state === "refused") return block(vault.reason);
-  const known = vault.state === "open" ? vault.items.map((item) => ({ vaultId: vault.vaultId, itemId: item.id, title: item.title })) : loginItems(database);
-  const matches = known.filter((item) => item.title.trim().toLowerCase() === asked.login.toLowerCase());
-  if (matches.length !== 1) return block(matches.length > 1 ? `more than one login is titled ${named}; give each its own title` : vault.state === "open" ? `no login is titled ${named}` : `no login Connect knows of is titled ${named}; a login added while Logins was locked shows once the person unlocks it in Connect`);
-  const item = matches[0]!;
-  const title = shownTitle(item.title);
-  const live = vault.state === "open" ? await savedSite(item.itemId) : "locked";
-  const kept = live === "locked" ? loginItems(database).find((saved) => saved.itemId === item.itemId)?.site : undefined;
-  const site = live === "locked" ? (kept === undefined ? undefined : new URL(kept)) : live;
-  if (site === undefined) return block(`the login ${title} has no site saved, so Connect does not know where it may go`);
-  if (!sameSite(site, asked.target)) return block(`the login ${title} is for ${site.origin}, not ${origin}`);
-  const allowed = trustOn(database, "logins_allow_all") || loginGranted(database, { vaultId: item.vaultId, itemId: item.itemId, title: item.title, site: site.origin });
-  return { verdict: { effect: allowed ? "allow" : "ask", reason: `It sends your login ${title} to ${origin}.` }, binding: { title, origin, method: asked.method, item: `${item.vaultId}/${item.itemId}` }, cleared: { request: asked, itemId: item.itemId, title } };
+  // The live vault is read in turn with Connect's own unlock and lock, so a lock cannot land between its status and its list.
+  return inTurn(async () => {
+    const vault = await openVault(asked.login);
+    if (vault.state === "refused") return block(vault.reason);
+    const known = vault.state === "open" ? vault.items.map((item) => ({ vaultId: vault.vaultId, itemId: item.id, title: item.title })) : loginItems(database);
+    const matches = known.filter((item) => item.title.trim().toLowerCase() === asked.login.toLowerCase());
+    if (matches.length !== 1) return block(matches.length > 1 ? `more than one login is titled ${named}; give each its own title` : vault.state === "open" ? `no login is titled ${named}` : `no login Connect knows of is titled ${named}; a login added while Logins was locked shows once the person unlocks it in Connect`);
+    const item = matches[0]!;
+    const title = shownTitle(item.title);
+    const live = vault.state === "open" ? await savedSite(item.itemId) : "locked";
+    const kept = live === "locked" ? loginItems(database).find((saved) => saved.itemId === item.itemId)?.site : undefined;
+    const site = live === "locked" ? (kept === undefined ? undefined : new URL(kept)) : live;
+    if (site === undefined) return block(`the login ${title} has no site saved, so Connect does not know where it may go`);
+    if (!sameSite(site, asked.target)) return block(`the login ${title} is for ${site.origin}, not ${origin}`);
+    const allowed = trustOn(database, "logins_allow_all") || loginGranted(database, { vaultId: item.vaultId, itemId: item.itemId, title: item.title, site: site.origin });
+    return { verdict: { effect: allowed ? "allow" : "ask", reason: `It sends your login ${title} to ${origin}.` }, binding: { title, origin, method: asked.method, item: `${item.vaultId}/${item.itemId}` }, cleared: { request: asked, itemId: item.itemId, title } };
+  });
 };
 
 /**
