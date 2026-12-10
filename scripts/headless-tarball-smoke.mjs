@@ -21,11 +21,11 @@ try {
   try {
     let status;
     const deadline = Date.now() + 60_000;
-    while (Date.now() < deadline && status === undefined && daemon.exitCode === null) {
+    while (Date.now() < deadline && status === undefined && daemon.exitCode === null && daemon.signalCode === null) {
       try { status = JSON.parse(execFileSync(join(top, "bin/enclavis-connect"), ["status"], { cwd: staging, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
       catch { await new Promise((done) => setTimeout(done, 250)); }
     }
-    if (status?.database?.owner !== "connectd") throw new Error(`the headless daemon did not answer status (exit code ${daemon.exitCode})`);
+    if (status?.database?.owner !== "connectd") throw new Error(`the headless daemon did not answer status (exit code ${daemon.exitCode}, signal ${daemon.signalCode})`);
     console.log(JSON.stringify({ status: "headless-smoke-pass", tarball: basename(tarball), daemon_owner: status.database.owner, mode: status.product?.daemon?.mode }));
   } finally {
     daemon.kill("SIGTERM");
