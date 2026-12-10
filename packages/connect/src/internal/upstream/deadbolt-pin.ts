@@ -1,5 +1,4 @@
 import { DEADBOLT_BINARY_SHA256S } from "../../contracts/logins.js";
-import { parseStdioSource } from "./stdio-source.js";
 
 const file = (target: string, sha256: string) => ({ url: `https://anoma.ly/release/deadbolt/files/${sha256}/deadbolt-0.0.0-dev-323-${target}.tar.gz`, sha256, binarySha256: DEADBOLT_BINARY_SHA256S[target as keyof typeof DEADBOLT_BINARY_SHA256S] });
 const files: Readonly<Record<string, ReturnType<typeof file>>> = {
@@ -21,6 +20,3 @@ export const DEADBOLT_PIN = {
   file: files[`${process.platform}-${process.arch}`] as ReturnType<typeof file> | undefined,
   binary: "deadbolt",
 } as const;
-
-/** True when a connection source runs the pinned Deadbolt program. */
-export const isDeadboltSource = (source: string): boolean => (Object.values(DEADBOLT_BINARY_SHA256S) as readonly string[]).includes(parseStdioSource(source)?.sha256 ?? "");

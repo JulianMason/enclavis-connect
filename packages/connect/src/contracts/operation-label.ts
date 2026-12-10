@@ -24,6 +24,9 @@ export const toolWords = (key: string): string => {
 export const toolCallName = (tool: { readonly kind: "tool" | "code"; readonly operationKey: string; readonly label?: string }): string =>
   tool.kind === "code" ? "Run code" : tool.label ?? toolWords(tool.operationKey);
 
+/** A tool's name after "asks to use": a name that starts with Use drops it, so "Use a login" reads "asks to use a login". */
+export const toolToUse = (tool: string): string => tool.replace(/^use\s+/i, "");
+
 /** What a built tool run that the person stopped fails with; a harness reads it as is. */
 export const STOPPED_TEXT = "The person stopped this run in Connect.";
 /** What Activity and the harness read when the harness cancelled its own request. */

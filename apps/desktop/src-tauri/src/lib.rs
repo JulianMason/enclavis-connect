@@ -6,6 +6,7 @@ mod control_client;
 mod deep_link;
 mod health_watch;
 mod input_gate;
+mod logins_import;
 mod notify;
 mod open_app;
 mod presence;
@@ -350,6 +351,11 @@ fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Va
                 }
             }
         }
+    }
+    // An import with no path is this window asking to pick the file; the path stays in this process.
+    if object.get("actionId").and_then(serde_json::Value::as_str) == Some("logins.change") && object.get("operation").and_then(serde_json::Value::as_str) == Some("commit")
+        && envelope.get("input").and_then(serde_json::Value::as_object).is_some_and(|input| input.len() == 1 && input.get("op").and_then(serde_json::Value::as_str) == Some("import")) {
+        return logins_import::import(&app);
     }
     if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
         let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;

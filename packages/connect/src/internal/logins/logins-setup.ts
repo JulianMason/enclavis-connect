@@ -6,12 +6,13 @@ import type { Connections } from "../../connections/index.js";
 import type { LoginsStatusV1 } from "../../contracts/logins.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
-import { alwaysAllowedLogins, loginVault, recordLoginVault } from "../persistence/login-store.js";
-import { trustOn } from "../trust/trust-settings.js";
+import { loginGranted, loginVault, recordLoginVault } from "../persistence/login-store.js";
+import { TRUST, trustOn } from "../trust/trust-settings.js";
 import { DEADBOLT_PIN } from "../upstream/deadbolt-pin.js";
 import { fetchPinnedProgram } from "../upstream/pinned-program.js";
 import { stdioSource } from "../upstream/stdio-source.js";
-import { deadboltEnvironment, deadboltProgram, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
+import { CHANGED_PROGRAM, deadboltEnvironment, deadboltProgram, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
+import { savedLogins, shownTitle } from "./login-gate.js";
 
 /**
  * Logins: saved passwords kept by Deadbolt (anomalyco/deadbolt), which
@@ -32,8 +33,8 @@ export interface Logins {
 }
 
 const VAULT = "logins";
-const NETWORK = "While Logins is unlocked, Deadbolt keeps a network link open to sync your logins with your other devices. It goes through public relays and an address lookup service, and it may open a port on your router. Locking Logins closes the link.";
-const UNLOCK = "Connect unlocks Logins with a random passphrase it keeps in its own credential store, so no system dialog appears. Logins locks itself after some time without use, and Lock closes it at once.";
+const NETWORK = "While unlocked, Logins syncs with your other devices over the internet. Lock closes the link.";
+const UNLOCK = "Connect unlocks Logins for you. It locks after 10 minutes without use. While unlocked, programs that run as you can read it.";
 const importable = new Set([".csv", ".json", ".1pux"]);
 
 export const createLogins = (connections: Connections, credentials: CredentialStore, database: DatabaseSync): Logins => {
@@ -43,11 +44,11 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
   let failure: LoginsStatusV1["problem"] | undefined;
 
   const shown = (state: LoginsStatusV1["state"], more: Partial<LoginsStatusV1> = {}): LoginsStatusV1 => ({
-    schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), alwaysAllow: alwaysAllowedLogins(database), network: NETWORK, unlock: UNLOCK, ...more,
+    schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), allowAllHelp: TRUST.logins_allow_all.help, network: NETWORK, unlock: UNLOCK, ...more,
   });
   const problem = (reason: string, cause: string, fix: string): Pick<LoginsStatusV1, "problem"> => ({ problem: { reason, cause, fix } });
   const passphrase = async (): Promise<string | undefined> => { const held = await credentials.read(locator); return held === undefined ? undefined : `${held}\n`; };
-  const deadbolt = (args: readonly string[], input?: string) => runDeadbolt(deadboltProgram(), args, deadboltEnvironment(), input);
+  const deadbolt = (args: readonly string[], input?: string) => runDeadbolt(args, input);
 
   const status = async (): Promise<LoginsStatusV1> => {
     if (process.platform === "win32" || DEADBOLT_PIN.file === undefined) return shown("unavailable", problem("Logins needs a Mac or Linux for now", "Deadbolt, which keeps Logins, has no build for this computer", "Use Logins from Connect on a Mac or on Linux"));
@@ -56,9 +57,13 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
     const ran = await deadbolt(["status", "--json"]);
     let read: { status?: { unlocked?: unknown; locks_in_secs?: unknown } } | undefined;
     try { read = JSON.parse(ran.stdout) as typeof read; } catch { read = undefined; }
+    if (ran.stderr === CHANGED_PROGRAM) return shown("locked", problem("Logins did not run", "The Logins program on this computer is not the pinned build", "Remove Logins in Connections, then set it up again"));
     if (ran.code !== 0 || read?.status === undefined) return shown("locked", problem("Logins did not answer", "Deadbolt did not report its state", "Choose Unlock, or restart Connect"));
     const seconds = read.status.locks_in_secs;
-    return read.status.unlocked === true ? shown("unlocked", typeof seconds === "number" ? { locksInSeconds: seconds } : {}) : shown("locked");
+    if (read.status.unlocked !== true) return shown("locked");
+    const saved = await savedLogins() ?? [];
+    const logins = saved.map((login) => ({ id: login.itemId, title: shownTitle(login.title), ...(login.site === undefined ? {} : { site: login.site.origin }), always: login.site !== undefined && loginGranted(database, { vaultId: login.vaultId, itemId: login.itemId, title: login.title, site: login.site.origin }) }));
+    return shown("unlocked", { logins, ...(typeof seconds === "number" ? { locksInSeconds: seconds } : {}) });
   };
 
   return {
@@ -95,7 +100,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       if (loginVault(database) === undefined || secret === undefined) return status();
       const ran = await deadbolt(["unlock", "--passphrase-stdin"], secret);
       const now = await status();
-      return ran.code === 0 ? now : { ...now, ...problem("Logins did not unlock", "Deadbolt did not accept the passphrase Connect keeps", "Restart Connect, then choose Unlock again") };
+      return ran.code === 0 || ran.stderr === CHANGED_PROGRAM ? now : { ...now, ...problem("Logins did not unlock", "Deadbolt did not accept the passphrase Connect keeps", "Restart Connect, then choose Unlock again") };
     },
     lock: async () => {
       if (loginVault(database) !== undefined) await deadbolt(["lock"]);
@@ -110,7 +115,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       const count = (name: string): number => Number(new RegExp(`${name} (\\d+)`).exec(ran.stdout)?.[1] ?? 0);
       const total = Number(/imported (\d+)/.exec(ran.stdout)?.[1] ?? 0);
       const now = await status();
-      return ran.code === 0 ? { ...now, imported: { logins: count("logins"), cards: count("cards"), total } } : { ...now, ...problem("The import did not finish", "Deadbolt could not read that file", "Export the file again, then import it") };
+      return ran.stderr === CHANGED_PROGRAM ? now : ran.code === 0 ? { ...now, imported: { logins: count("logins"), cards: count("cards"), total } } : { ...now, ...problem("The import did not finish", "Deadbolt could not read that file", "Export the file again, then import it") };
     },
     close: async () => {
       if (loginVault(database) === undefined || DEADBOLT_PIN.file === undefined) return;

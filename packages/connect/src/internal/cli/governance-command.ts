@@ -4,7 +4,7 @@ import { requestControl } from "../control/control-client.js";
 const usage: Record<string, string> = {
   rules: "Usage: enclavis-connect rules [list|add <connection> <tool> <field> <allow_match|ask_above|block_value> <value>|remove <rule>]",
   feedback: "Usage: enclavis-connect feedback [list|remove <note>|remove all]",
-  logins: "Usage: enclavis-connect logins [status|create|unlock|lock|import <file>|always <title>|ask <title>|allow-all on|off] [--confirm]",
+  logins: "Usage: enclavis-connect logins [status|create|unlock|lock|import <file>|always <login id>|ask <login id>|allow-all on|off] [--confirm]",
 };
 
 /** The words after the command, as one control action; undefined when they do not make one. */
@@ -22,11 +22,10 @@ const asked = (command: string, words: readonly string[]): { readonly action: st
     if (verb === "remove" && rest.length === 1 && /^[1-9][0-9]{0,15}$/.test(rest[0]!)) return { action: "feedback.change", operation: "commit", input: { feedbackId: Number(rest[0]) } };
   }
   if (command === "logins") {
-    const title = rest.join(" ").trim();
     if (verb === "list" || verb === "status") return rest.length === 0 ? { action: "logins.read", operation: "query", input: {} } : undefined;
     if ((verb === "create" || verb === "unlock" || verb === "lock") && rest.length === 0) return { action: "logins.change", operation: "commit", input: { op: verb } };
     if (verb === "import" && rest.length === 1) return { action: "logins.change", operation: "commit", input: { op: "import", path: resolve(rest[0]!) } };
-    if ((verb === "always" || verb === "ask") && title.length > 0) return { action: "logins.change", operation: "commit", input: { op: verb, title } };
+    if ((verb === "always" || verb === "ask") && rest.length === 1) return { action: "logins.change", operation: "commit", input: { op: verb, id: rest[0]! } };
     if (verb === "allow-all" && rest.length === 1 && (rest[0] === "on" || rest[0] === "off")) return { action: "logins.change", operation: "commit", input: { op: "allow_all", on: rest[0] === "on" } };
   }
   return undefined;

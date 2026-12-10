@@ -6,7 +6,7 @@ import { keychainSaid } from "./keychain";
 import { packageBusy, packageOn, packageTrouble } from "./package-truth";
 import { hostedStopSays, plain, refusalSays } from "./plain";
 import { operationName, plainToolNames, policyFor } from "./tool-words";
-import { toolWords, type RunFixV1 } from "../../../../packages/connect/src/contracts/operation-label";
+import { toolToUse, toolWords, type RunFixV1 } from "../../../../packages/connect/src/contracts/operation-label";
 import { BROWSE_BINARY_SHA256S } from "../../../../packages/connect/src/contracts/browser-setup";
 import { PLACES } from "../data/places";
 import { clock, dayName } from "../data/say";
@@ -566,7 +566,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   }
   const built = status.builtToolsWaiting ?? 0;
   if (built > 0) items.push({ id: "built-tools-waiting", title: built === 1 ? "A built tool waits for you" : `${built} built tools wait for you`, body: "Runs once you make it live", level: "Waiting", act: "Review", to: { open: "built" }, icon: "tools" });
-  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? approval.card.reason ?? approval.card.connection ?? approval.card.sendsTo ?? "Waits for your answer" : plainToolNames(approval.prompt), level: "Waiting", icon: "agents", ...(approval.card ? agentFace(approval.card.harness) : {}), act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${toolToUse(approval.card.tool)}` : "A harness is waiting for your approval", body: approval.card ? approval.card.reason ?? approval.card.connection ?? approval.card.sendsTo ?? "Waits for your answer" : plainToolNames(approval.prompt), level: "Waiting", icon: "agents", ...(approval.card ? agentFace(approval.card.harness) : {}), act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
   for (const [at, schedule] of (status.schedulesNeedingYou ?? []).entries()) {
     const tool = toolWords(schedule.tool);
     // Fix opens where the person can mend it: the harness's Tool access, or the tool with its schedule.

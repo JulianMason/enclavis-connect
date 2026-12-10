@@ -37,7 +37,7 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { withCall } from "../internal/upstream/call-trace.js";
 import { isBrowseSource } from "../internal/upstream/browse-pin.js";
-import { loginVerdict } from "../internal/logins/login-verdict.js";
+import { bindingChanged, clearLogin, LOCKED, loginGate, settleLoginAnswer, withLoginVerdict, type LoginBindingV1 } from "../internal/logins/login-gate.js";
 import { locateTool, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, digest, failed, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
@@ -63,7 +63,7 @@ import { checkAlone, checkToolSource } from "../connections/tool-source-maintena
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import { cursorPayload, cursorSignature, parseCursor, parsedSchema, prepareInput } from "./catalogue-input.js";
 import { lineageKey, runProgram, type ProgramLineage } from "./code-mode-run.js";
-import { frozenAttachmentBound, frozenPolicyAction, frozenPolicyDigest, frozenProject, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
+import { frozenAttachmentBound, frozenLoginBinding, frozenPolicyAction, frozenPolicyDigest, frozenProject, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
 import { availableIn, projectLabel, projectRefusal, toolHere, type ProjectItemKind } from "../internal/persistence/project-store.js";
 import { personalRefusal } from "../internal/persistence/team-store.js";
 
@@ -113,11 +113,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const policiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolPolicy> => new Map(availableTools.map((tool) => [toolIdentity(tool), toolPolicy(tool.deliveryRecipe)]));
   const capabilitiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolkitCapabilityV1> => new Map(availableTools.flatMap((tool) => { const capability = requiredCapabilityForToolRecipe(tool.deliveryRecipe); return capability === undefined ? [] : [[toolIdentity(tool), capability] as const]; }));
   // One resolver: a tool kept to other projects is blocked inside the Toolkit resolution, and its refusal names the project.
-  const policyIn = (projectId: string | undefined, attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1, verdict?: InputVerdictV1): AttachmentPolicyV1 => {
+  const policyIn = (projectId: string | undefined, attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1, verdict?: InputVerdictV1, loginBinding?: LoginBindingV1): AttachmentPolicyV1 => {
     const personal = address.resourceKind === "tool" ? personalRefusal(database, address.connectionId, attachmentId) : undefined;
     const outside = address.resourceKind === "tool" && (personal !== undefined || !toolHere(database, address, projectId));
     const narrowed = verdict === undefined || verdict.effect === "allow" ? undefined : verdict;
-    const project = { ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }), ...(narrowed === undefined ? {} : { inputReason: narrowed.reason }) };
+    const project = { ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }), ...(narrowed === undefined ? {} : { inputReason: narrowed.reason }), ...(loginBinding === undefined ? {} : { loginBinding }) };
     const refusal = outside ? { refusal: personal ?? projectRefusal(database, projectId) } : narrowed?.effect === "block" ? { refusal: `input_rule: ${narrowed.reason}` } : {};
     const withoutToolkit = (attachmentBound: boolean): AttachmentPolicyV1 => { const action = requiredCapability === undefined && !outside ? withInputVerdict(source, narrowed) : "block"; return { action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action, sourceMinimum: source, attachmentBound, ...project }), ...refusal }; };
     if (attachmentId === undefined) return withoutToolkit(false);
@@ -150,7 +150,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
 
   // A view per project: the same owner, with project scope applied to every list, search and call it answers.
   const ownerFor = (projectId: string | undefined): Catalogue => {
-    const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1, verdict?: InputVerdictV1): AttachmentPolicyV1 => policyIn(projectId, attachmentId, address, source, requiredCapability, verdict);
+    const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1, verdict?: InputVerdictV1, loginBinding?: LoginBindingV1): AttachmentPolicyV1 => policyIn(projectId, attachmentId, address, source, requiredCapability, verdict, loginBinding);
     const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>, standing = false): boolean => visibleIn(projectId, attachmentId, address, policies, capabilities, standing);
     const httpGate = httpGateIn(projectId);
     const here = (kind: ProjectItemKind, itemId: string): boolean => availableIn(database, kind, itemId, projectId);
@@ -343,8 +343,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         scheduledCalls.delete(given.clientRequestId);
         const place = trustPlaceFor(database, request.attachmentId, scheduleId === undefined ? {} : { scheduleId });
         const recipe = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.deliveryRecipe;
-        const verdict = judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input) ?? loginVerdict(database, listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration)?.source, address.operationKey, input);
-        const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow"), requiredCapabilityFor(address, capabilities), verdict);
+        // A use of a saved login is judged on the login itself before anything waits: an input rule may add a block or an ask, never waive the login's.
+        const login = await loginGate(database, listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration)?.source, address.operationKey, input);
+        const verdict = withLoginVerdict(judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input), login);
+        const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow"), requiredCapabilityFor(address, capabilities), verdict, login?.binding);
         const lineage = conductorInvocationLineage.get(lineageKey(request));
         const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
         conductorInvocationLineage.delete(lineageKey(request));
@@ -370,7 +372,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (removed !== undefined) return finish(failed(invocationId, "permission_denied", sourceRemoved(removed)));
         const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
         if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
+        if (login?.verdict.effect === "block") return finish(failed(invocationId, "permission_denied", login.verdict.reason));
         if (policy.action === "block") return finish(failed(invocationId, "permission_denied", policy.refusal ?? TOOLKIT_BLOCKS));
+        // A call the person answered goes only to the login item and site they were asked about.
+        const loginMoved = login === undefined ? undefined : bindingChanged(frozenLoginBinding(frozenInvocation(database, invocationId)?.policy_context), login.binding);
+        if (loginMoved !== undefined) return finish(failed(invocationId, "permission_denied", loginMoved));
         const codeMode = lineage === undefined ? undefined : codeModeRefusal(database, place, policyForToolRecipe(offered.deliveryRecipe) === "allow");
         if (codeMode !== undefined) return finish(failed(invocationId, "permission_denied", codeMode));
         if (policyForToolRecipe(offered.deliveryRecipe) !== "allow" && deviceReadsOnly(database, place.agentId)) return finish(failed(invocationId, "permission_denied", DEVICE_READS_ONLY));
@@ -397,6 +403,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (approval.status === "settled") return approval.outcome;
           if (approval.status === "invalid") return finish(failed(invocationId, "dispatch_failed", "Connect could not record this approval"));
         }
+        if (login !== undefined && login.cleared === undefined) return finish(failed(invocationId, "permission_denied", LOCKED));
         // A send to a connection that holds sends waits for its Undo. Reads never wait, and a tool that does not say it only reads is a send.
         if (!afterHold.delete(invocationId) && (sendsHeld(database, connection, offered.deliveryRecipe) || trustOn(database, "hold_sends", { ...place, connectionId: connection.connectionId })) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, isBuiltToolsConnection(connection) ? offered.label : `${offered.label} on ${connection.label}`, trustAmount(database, "hold_time") ?? SEND_HOLD_MS)) return heldCallOutcome(database, invocationId);
         if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
@@ -426,6 +433,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const full = runningLimitRefusal(database, place, request.attachmentId);
         if (full !== undefined) return finish(failed(invocationId, "permission_denied", full));
         const sentAt = Date.now();
+        if (login?.cleared !== undefined) clearLogin(invocationId, login.cleared);
         const send = async (key: string | undefined) => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, invoke: (started) => owner.invoke(started), attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, server: connection.server, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs, readArtifact: place.agentId === enclavisChatAgentId ? undefined : (artifactId) => artifacts?.readDelivery(artifactId) });
         // A machine to machine sign in the source refused fetches one fresh token and tries once more; a second refusal stands.
         const delivered = await withCall(invocationId, () => counted(place, request.attachmentId, async () => { const first = await send(secret); return first.outcome === "refused" && first.unauthorized === true && isClientCredentialsAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined && (await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true })).status === "refreshed" ? await send(await readConnectionSecret(credentials, connection)) : first; }));
@@ -449,6 +457,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           // something at the source.
           return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.message.includes("in time") ? "provider_timeout" : "connection_lost" }, new Date().toISOString(), providerEffect);
         }
+        if (login !== undefined) return settleLoginAnswer(database, invocationId, answer.result, login.binding);
         const canonical = canonicalJson(answer.result);
         if (canonical === undefined) return providerEffect === undefined ? finish(failed(invocationId, "dispatch_failed", "the tool answered with something this product cannot write as JSON; the call did run")) : settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: "connection_lost" }, new Date().toISOString(), providerEffect);
         const size = Buffer.byteLength(canonical);

@@ -40,7 +40,7 @@ export const createControlStatus = async (
     readHostedApprovals(catalogue),
   ]));
   if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
-  const localApprovals = withApprovalCards(database.database, listPendingInvocationApprovals(database.database));
+  const localApprovals = withApprovalCards(database.database, listPendingInvocationApprovals(database.database, true));
   return {
     schema: "ControlStatusV1",
     product,

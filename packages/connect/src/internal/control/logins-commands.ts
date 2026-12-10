@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isWireObject, parseWireValue, type WireObject, type WireValue } from "../agents/wire-value.js";
 import type { Logins } from "../logins/logins-setup.js";
-import { setLoginChoice } from "../persistence/login-store.js";
+import { savedLogins } from "../logins/login-gate.js";
+import { forgetLogin, grantLogin } from "../persistence/login-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { setTrust } from "../trust/trust-settings.js";
 import type { CommandResponse } from "./connection-commands.js";
@@ -30,8 +31,17 @@ export const handleLogins = async (path: string, raw: string, database: Database
   if (input.op === "unlock") return answer(await logins.unlock());
   if (input.op === "lock") return answer(await logins.lock());
   if (input.op === "import") return answer(await logins.importFile(String(input.path)));
-  if (input.op === "always" || input.op === "ask") setLoginChoice(database, String(input.title).trim(), input.op === "always", at);
-  else if (input.op === "allow_all") setTrust(database, "home", "logins_allow_all", input.on === true, at);
+  if (input.op === "always" || input.op === "ask") {
+    const id = typeof input.id === "string" && /^[0-9a-f]{32}$/.test(input.id) ? input.id : undefined;
+    if (id === undefined) return { status: 400, body: JSON.stringify({ error: "invalid_logins_command" }) };
+    if (input.op === "ask") forgetLogin(database, id);
+    else {
+      // Always allow binds to the item as it is now: its vault, title and site. Any later change asks again.
+      const login = (await savedLogins())?.find((saved) => saved.itemId === id);
+      if (login?.site === undefined) return { status: 409, body: JSON.stringify({ error: "login_not_found", message: "Unlock Logins, then choose a login that has a site saved." }) };
+      grantLogin(database, { vaultId: login.vaultId, itemId: id, title: login.title, site: login.site.origin }, at);
+    }
+  } else if (input.op === "allow_all") setTrust(database, "home", "logins_allow_all", input.on === true, at);
   else return { status: 400, body: JSON.stringify({ error: "invalid_logins_command" }) };
   projectionChanged(database);
   return answer(await logins.status());

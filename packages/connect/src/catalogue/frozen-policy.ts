@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ToolPolicy } from "../internal/catalogue/tool-policy.js";
+import type { LoginBindingV1 } from "../internal/logins/login-gate.js";
 
 /** The policy an invocation began under, frozen into its ledger row. */
 interface FrozenPolicyContextV1 {
@@ -20,6 +21,8 @@ interface FrozenPolicyContextV1 {
   readonly projectName?: string;
   /** Why the owner's rules on this tool's input blocked or asked, in their words. */
   readonly inputReason?: string;
+  /** For a use of a saved login: the login, site and method it was judged on, and its vault item when Logins was open. */
+  readonly loginBinding?: LoginBindingV1;
 }
 
 export interface AttachmentPolicyV1 { readonly action: FrozenPolicyContextV1["action"]; readonly context: string; readonly refusal?: string }
@@ -51,6 +54,10 @@ export const frozenProject = (context: string): string | undefined => {
 /** Why the owner's input rules asked for this call, for the approval card. */
 export const frozenInputReason = (context: string): string | undefined => {
   try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.inputReason === "string" ? parsed.inputReason : undefined; } catch { return undefined; }
+};
+/** The login a use of a saved login was judged on, or nothing for any other call. */
+export const frozenLoginBinding = (context: string | undefined): LoginBindingV1 | undefined => {
+  try { const parsed = context === undefined ? undefined : JSON.parse(context) as Partial<FrozenPolicyContextV1>; const binding = parsed?.schema === "InvocationPolicyContextV1" ? parsed.loginBinding : undefined; return typeof binding?.title === "string" && typeof binding.origin === "string" && typeof binding.method === "string" ? binding : undefined; } catch { return undefined; }
 };
 /** Whether only the source minimum asked: the Toolkit allowed and no input rule asked. Older rows did not record it, so they never qualify. */
 export const frozenPlainAsk = (context: string): boolean => {

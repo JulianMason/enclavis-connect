@@ -9,7 +9,7 @@ import { isDestructiveToolRecipe, policyForToolRecipe } from "../catalogue/tool-
 import { allowEndedByChange, forgetApprovalRule, listApprovalRules } from "../persistence/approval-rule-store.js";
 import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection } from "../persistence/built-tool-store.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
-import { frozenInputReason } from "../../catalogue/frozen-policy.js";
+import { frozenInputReason, frozenLoginBinding } from "../../catalogue/frozen-policy.js";
 import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
 
@@ -86,13 +86,15 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     }
     const tool = names.tool(address.connectionId, address.operationKey);
     const started = startedBy(database, approval.invocationId);
-    const fields = [...(started === undefined ? [] : [{ label: "Started by", value: startedByWords[started] }]), ...fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {})];
+    // A use of a saved login shows what was checked before the ask: which login, to which site, how. It never offers Always allow for the tool.
+    const login = frozenLoginBinding(frozen.policy_context);
+    const fields = [...(started === undefined ? [] : [{ label: "Started by", value: startedByWords[started] }]), ...(login === undefined ? fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {}) : [{ label: "Login", value: login.title }, { label: "Site", value: login.origin }, { label: "Method", value: login.method }])];
     const built = names.built(address.connectionId, tool?.deliveryRecipe);
     const connection = built === undefined ? names.connection(address.connectionId) : undefined;
     const label = tool?.label ?? humanised(address.operationKey);
     const where = names.connection(address.connectionId);
     // A rule on this input asks every time, so the card offers no Always allow for it.
-    const reason = frozenInputReason(frozen.policy_context);
+    const reason = frozenInputReason(frozen.policy_context) ?? (login === undefined ? undefined : `It sends your login ${login.title} to ${login.origin}.`);
     const changed = agentId !== undefined && allowEndedByChange(database, agentId, address.connectionId, address.operationKey) ? "This tool changed since you chose Always allow, so it asks again." : undefined;
     const access = agentId === undefined || where === undefined ? {} : { access: { agentId, connection: where } };
     const card: ApprovalCardV1 = { harness, ...access, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, ...(reason === undefined ? { remember: true, ...(changed === undefined ? {} : { reason: changed }) } : { remember: false, reason }), sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };

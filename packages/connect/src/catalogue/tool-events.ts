@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolV1 } from "../contracts/built-tool-types.js";
-import { actionWords, toolWords } from "../contracts/operation-label.js";
+import { actionWords, toolToUse, toolWords } from "../contracts/operation-label.js";
 import { agentDisplayName } from "../internal/agents/agent-adapter.js";
 import { builtToolRecipe, builtToolRows, isBuiltToolsConnection, listBuiltTools, toolNameOf } from "../internal/persistence/built-tool-store.js";
 import { dataChanges } from "../internal/persistence/built-tool-data.js";
@@ -93,7 +93,7 @@ const noteConnectEvents = (database: DatabaseSync, since: string): void => {
     }
   }
   for (const row of database.prepare("SELECT i.invocation_id, i.created_at, json_extract(i.resource_address, '$.operationKey') AS tool, a.agent_id FROM invocations i LEFT JOIN attachments a ON a.attachment_id = i.attachment_id WHERE i.lifecycle_state = 'approval_pending' AND i.created_at > ? ORDER BY i.created_at LIMIT 100").all(since) as Array<{ invocation_id: string; created_at: string; tool: string | null; agent_id: string | null }>) {
-    insert(database, { event_id: `connect:${keyOf("approval", row.invocation_id)}`, tool_name: "connect", name: "connect.approval.waiting", data_json: JSON.stringify({ tool: row.tool ?? "", title: `${harness(row.agent_id)} wants to use ${toolWords(row.tool ?? "a tool")}`, harness: harness(row.agent_id) }), agent_id: row.agent_id, occurred_at: row.created_at });
+    insert(database, { event_id: `connect:${keyOf("approval", row.invocation_id)}`, tool_name: "connect", name: "connect.approval.waiting", data_json: JSON.stringify({ tool: row.tool ?? "", title: `${harness(row.agent_id)} wants to use ${toolToUse(toolWords(row.tool ?? "a tool"))}`, harness: harness(row.agent_id) }), agent_id: row.agent_id, occurred_at: row.created_at });
   }
 };
 
