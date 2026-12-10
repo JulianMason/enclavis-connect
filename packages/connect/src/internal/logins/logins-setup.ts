@@ -12,7 +12,7 @@ import { DEADBOLT_PIN } from "../upstream/deadbolt-pin.js";
 import { fetchPinnedProgram } from "../upstream/pinned-program.js";
 import { stdioSource } from "../upstream/stdio-source.js";
 import { CHANGED_PROGRAM, deadboltEnvironment, deadboltProgram, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
-import { savedLogins, shownTitle } from "./login-gate.js";
+import { refreshLoginItems, shownTitle } from "./login-gate.js";
 
 /**
  * Logins: saved passwords kept by Deadbolt (anomalyco/deadbolt), which
@@ -33,21 +33,82 @@ export interface Logins {
 }
 
 const VAULT = "logins";
-const NETWORK = "While unlocked, Logins syncs with your other devices over the internet. Lock closes the link.";
-const UNLOCK = "Connect unlocks Logins for you. It locks after 10 minutes without use. While unlocked, programs that run as you can read it.";
+const NETWORK = "While unlocked, Logins syncs with your other devices over the internet.";
+const UNLOCK = "Connect unlocks Logins for each use and locks it right after. Unlock opens it for you until it has been unused for 10 minutes. While unlocked, programs that run as you can read it.";
 const importable = new Set([".csv", ".json", ".1pux"]);
+
+/*
+ * Connect's own unlock for an allowed use. It opens a locked vault only after
+ * the person's answer, and locks it when the last use it covers ends. A vault
+ * that was already open, or that the person unlocked meanwhile, stays open.
+ */
+let held: { readonly passphrase: () => Promise<string | undefined>; readonly database: DatabaseSync } | undefined;
+let covering = 0;
+let opening: Promise<Opened> | undefined;
+let settled: Promise<unknown> = Promise.resolve();
+let personUnlocked = false;
+type Opened = { readonly ours: boolean; readonly listed?: Promise<unknown> } | { readonly refused: string };
+const NOT_PINNED = "the Logins program on this computer is not the pinned build, so Connect did not unlock it";
+
+const openForUse = async (): Promise<Opened> => {
+  const now = await runDeadbolt(["status", "--json"]);
+  if (now.stderr === CHANGED_PROGRAM) return { refused: NOT_PINNED };
+  const open = (() => { try { return (JSON.parse(now.stdout) as { status?: { unlocked?: unknown } }).status?.unlocked === true; } catch { return false; } })();
+  if (open) return { ours: false };
+  const secret = await held?.passphrase();
+  if (held === undefined || secret === undefined) return { refused: "Connect does not hold the Logins passphrase, so it did not unlock Logins" };
+  const ran = await runDeadbolt(["unlock", "--passphrase-stdin"], secret);
+  if (ran.stderr === CHANGED_PROGRAM) return { refused: NOT_PINNED };
+  if (ran.code !== 0) return { refused: "Logins did not accept the passphrase Connect keeps, so Connect did not unlock it" };
+  personUnlocked = false;
+  return { ours: true, listed: refreshLoginItems(held.database).catch(() => undefined) };
+};
+
+const lockOurs = async (opened: Opened): Promise<void> => {
+  if (!("ours" in opened) || !opened.ours) return;
+  await opened.listed;
+  for (const attempt of [1, 2]) {
+    if (personUnlocked) return;
+    const ran = await runDeadbolt(["lock"]);
+    if (ran.code === 0) return;
+    console.error(JSON.stringify({ event: "logins_lock_failed", attempt, cause: ran.stderr === CHANGED_PROGRAM ? "changed_program" : `exit_${ran.code}` }));
+  }
+};
+
+/**
+ * Runs one allowed use with the vault open, or answers why Connect could not
+ * open it. The use answers as soon as its call ends; the lock runs just after,
+ * and a use that arrives meanwhile waits for it, then unlocks again.
+ */
+export const withLoginsOpen = async <T>(run: () => Promise<T>, refuse: (reason: string) => T): Promise<T> => {
+  covering += 1;
+  const session = opening ??= settled.then(openForUse);
+  try {
+    const opened = await session;
+    return "refused" in opened ? refuse(opened.refused) : await run();
+  } finally {
+    covering -= 1;
+    if (covering === 0) {
+      opening = undefined;
+      settled = session.then(lockOurs).catch(() => undefined);
+    }
+  }
+};
 
 export const createLogins = (connections: Connections, credentials: CredentialStore, database: DatabaseSync): Logins => {
   const locator = credentialLocator(VAULT, "logins_passphrase", 0);
   const source = (sha256: string) => stdioSource({ command: deadboltProgram(), args: ["mcp"], sha256 });
   let busy = false;
   let failure: LoginsStatusV1["problem"] | undefined;
+  held = { passphrase: async () => credentials.read(locator).then((secret) => secret === undefined ? undefined : `${secret}\n`), database };
+  // A Deadbolt daemon left from a crash would keep the vault open, so Connect starts with it stopped.
+  if (loginVault(database) !== undefined && DEADBOLT_PIN.file !== undefined) settled = runDeadbolt(["debug", "daemon", "stop"]).catch(() => undefined);
 
   const shown = (state: LoginsStatusV1["state"], more: Partial<LoginsStatusV1> = {}): LoginsStatusV1 => ({
     schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), allowAllHelp: TRUST.logins_allow_all.help, network: NETWORK, unlock: UNLOCK, ...more,
   });
   const problem = (reason: string, cause: string, fix: string): Pick<LoginsStatusV1, "problem"> => ({ problem: { reason, cause, fix } });
-  const passphrase = async (): Promise<string | undefined> => { const held = await credentials.read(locator); return held === undefined ? undefined : `${held}\n`; };
+  const passphrase = held.passphrase;
   const deadbolt = (args: readonly string[], input?: string) => runDeadbolt(args, input);
 
   const status = async (): Promise<LoginsStatusV1> => {
@@ -61,7 +122,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
     if (ran.code !== 0 || read?.status === undefined) return shown("locked", problem("Logins did not answer", "Deadbolt did not report its state", "Choose Unlock, or restart Connect"));
     const seconds = read.status.locks_in_secs;
     if (read.status.unlocked !== true) return shown("locked");
-    const saved = await savedLogins() ?? [];
+    const saved = await refreshLoginItems(database) ?? [];
     const logins = saved.map((login) => ({ id: login.itemId, title: shownTitle(login.title), ...(login.site === undefined ? {} : { site: login.site.origin }), always: login.site !== undefined && loginGranted(database, { vaultId: login.vaultId, itemId: login.itemId, title: login.title, site: login.site.origin }) }));
     return shown("unlocked", { logins, ...(typeof seconds === "number" ? { locksInSeconds: seconds } : {}) });
   };
@@ -96,13 +157,16 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       return recoveryKit === undefined ? now : { ...now, recoveryKit };
     },
     unlock: async () => {
+      await settled;
       const secret = await passphrase();
       if (loginVault(database) === undefined || secret === undefined) return status();
       const ran = await deadbolt(["unlock", "--passphrase-stdin"], secret);
+      personUnlocked = ran.code === 0;
       const now = await status();
       return ran.code === 0 || ran.stderr === CHANGED_PROGRAM ? now : { ...now, ...problem("Logins did not unlock", "Deadbolt did not accept the passphrase Connect keeps", "Restart Connect, then choose Unlock again") };
     },
     lock: async () => {
+      personUnlocked = false;
       if (loginVault(database) !== undefined) await deadbolt(["lock"]);
       return status();
     },
@@ -120,6 +184,8 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
     close: async () => {
       if (loginVault(database) === undefined || DEADBOLT_PIN.file === undefined) return;
       // Stopping the daemon drops every key it held, so the vault is locked and its network link closed.
+      await settled;
+      personUnlocked = false;
       await deadbolt(["debug", "daemon", "stop"]);
     },
   };

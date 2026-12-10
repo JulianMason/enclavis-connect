@@ -32,3 +32,20 @@ export const grantLogin = (db: DatabaseSync, grant: LoginGrant, at: string): voi
 export const forgetLogin = (db: DatabaseSync, itemId: string): void => {
   db.prepare("DELETE FROM login_grants WHERE item_id = ?").run(itemId);
 };
+
+/** A saved login as Connect last saw it in the vault: names and its site only. */
+export interface LoginItem { readonly vaultId: string; readonly itemId: string; readonly title: string; readonly site?: string }
+
+export const loginItems = (db: DatabaseSync): readonly LoginItem[] =>
+  (db.prepare("SELECT vault_id, item_id, title, site FROM login_items").all() as { vault_id: string; item_id: string; title: string; site: string | null }[]).map((row) => ({ vaultId: row.vault_id, itemId: row.item_id, title: row.title, ...(row.site === null ? {} : { site: row.site }) }));
+
+/** What an open vault lists replaces what Connect kept, so a login removed or renamed there goes here too. */
+export const recordLoginItems = (db: DatabaseSync, items: readonly LoginItem[]): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("DELETE FROM login_items").run();
+    const insert = db.prepare("INSERT INTO login_items (vault_id, item_id, title, site) VALUES (?, ?, ?, ?)");
+    for (const item of items) if (item.title.length > 0) insert.run(item.vaultId, item.itemId, item.title.slice(0, 512), item.site !== undefined && item.site.length <= 512 ? item.site : null);
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+};

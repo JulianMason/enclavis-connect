@@ -2,6 +2,7 @@ import type { ProtocolAdapter } from "../protocols/registry.js";
 import type { ToolCallChannel, ToolCallResult, ToolSourceProbe } from "../upstream/mcp-client.js";
 import { deadboltEnvironment, runDeadbolt } from "./deadbolt-run.js";
 import { LOCKED, LOGIN_METHODS, sameSite, savedSite, takeClearedLogin, USE_LOGIN } from "./login-gate.js";
+import { withLoginsOpen } from "./logins-setup.js";
 
 // Tools that ask Deadbolt itself to show a window or drive a browser. Connect's own approval stands for them.
 const hidden = new Set(["deadbolt_ask", "deadbolt_browser_fill", "deadbolt_browser_fill_status"]);
@@ -40,8 +41,9 @@ const STATUS = /\nconnect-status (\d{3}) (\d+)$/;
  * never carry a value. They run with Deadbolt's own fixed environment, not
  * the one stored with the connection. `use_login` reaches here only after
  * Connect's login gate found the item, checked the site and the person
- * allowed it; the gate hands over the checked request by its invocation. The
- * site is checked once more, then `deadbolt run --broker` sends it, so curl
+ * allowed it; the gate hands over the checked request by its invocation.
+ * Connect then opens a locked vault for this use alone, checks the item and
+ * its site once more in the live vault, and `deadbolt run --broker` sends it, so curl
  * holds only a placeholder and Deadbolt puts the password on the request as
  * it leaves. The password is never in Connect's memory.
  */
@@ -57,19 +59,21 @@ export const createDeadboltAdapter = (probe: ToolSourceProbe, calls: ToolCallCha
     const cleared = takeClearedLogin(context?.invocationId);
     if (cleared === undefined) return refused("Connect did not check this use of a login, so it did not send it");
     const { request: asked, itemId, title } = cleared;
-    const site = await savedSite(itemId);
-    if (site === "locked") return refused(LOCKED);
-    if (site === undefined || !sameSite(site, asked.target)) return refused(`the login ${title} is not for ${asked.target.origin}`);
-    if (!/^[0-9a-f]{32}$/.test(itemId)) return refused("the login has no item Connect can name");
-    const route = `c=${asked.target.origin},bearer=deadbolt://logins/${itemId}/password${asked.header === undefined ? "" : `,header=${asked.header}`},env=LOGIN_SECRET,base-env=LOGIN_BASE,method=${asked.method}`;
-    const carried = asked.header === undefined ? "Authorization: Bearer {{LOGIN_SECRET}}" : `${asked.header}: {{LOGIN_SECRET}}`;
-    const curl = ["/usr/bin/curl", "-q", "-sS", "--globoff", "-X", asked.method, "--variable", "%LOGIN_SECRET", "--variable", "%LOGIN_BASE", "--expand-url", `{{LOGIN_BASE}}${asked.target.pathname}${asked.target.search}`, "--expand-header", carried,
-      ...asked.headers.flatMap(([name, value]) => ["-H", `${name}: ${value}`]), ...(asked.body === undefined ? [] : ["--data-raw", asked.body]), "-w", "\nconnect-status %{http_code} %{exitcode}"];
-    const ran = await runDeadbolt(["run", "--broker", "--route", route, "--", ...curl], undefined, { ...(budgetMs === undefined ? {} : { timeoutMs: budgetMs }), outputBytes: ANSWER_BYTES });
-    if (ran.code === 3) return refused(LOCKED);
-    if (ran.code === 4) return refused("Logins refused this use of the login");
-    const record = STATUS.exec(ran.stdout);
-    if (ran.code !== 0 || record === null || record[2] !== "0" || record[1] === "000") return { outcome: "uncertain", message: ran.overflow === true ? `the answer to the request with ${title} was larger than Connect returns, so it may have arrived` : `the request with ${title} did not finish, so it may or may not have arrived` };
-    return { outcome: "answered", result: { content: [{ type: "text", text: JSON.stringify({ login: title, origin: asked.target.origin, method: asked.method, status: Number(record[1]), body: ran.stdout.slice(0, record.index) }) }] } };
+    return withLoginsOpen(async (): Promise<ToolCallResult> => {
+      const site = await savedSite(itemId);
+      if (site === "locked") return refused(LOCKED);
+      if (site === undefined || !sameSite(site, asked.target)) return refused(`the login ${title} is not for ${asked.target.origin}`);
+      if (!/^[0-9a-f]{32}$/.test(itemId)) return refused("the login has no item Connect can name");
+      const route = `c=${asked.target.origin},bearer=deadbolt://logins/${itemId}/password${asked.header === undefined ? "" : `,header=${asked.header}`},env=LOGIN_SECRET,base-env=LOGIN_BASE,method=${asked.method}`;
+      const carried = asked.header === undefined ? "Authorization: Bearer {{LOGIN_SECRET}}" : `${asked.header}: {{LOGIN_SECRET}}`;
+      const curl = ["/usr/bin/curl", "-q", "-sS", "--globoff", "-X", asked.method, "--variable", "%LOGIN_SECRET", "--variable", "%LOGIN_BASE", "--expand-url", `{{LOGIN_BASE}}${asked.target.pathname}${asked.target.search}`, "--expand-header", carried,
+        ...asked.headers.flatMap(([name, value]) => ["-H", `${name}: ${value}`]), ...(asked.body === undefined ? [] : ["--data-raw", asked.body]), "-w", "\nconnect-status %{http_code} %{exitcode}"];
+      const ran = await runDeadbolt(["run", "--broker", "--route", route, "--", ...curl], undefined, { ...(budgetMs === undefined ? {} : { timeoutMs: budgetMs }), outputBytes: ANSWER_BYTES });
+      if (ran.code === 3) return refused(LOCKED);
+      if (ran.code === 4) return refused("Logins refused this use of the login");
+      const record = STATUS.exec(ran.stdout);
+      if (ran.code !== 0 || record === null || record[2] !== "0" || record[1] === "000") return { outcome: "uncertain", message: ran.overflow === true ? `the answer to the request with ${title} was larger than Connect returns, so it may have arrived` : `the request with ${title} did not finish, so it may or may not have arrived` };
+      return { outcome: "answered", result: { content: [{ type: "text", text: JSON.stringify({ login: title, origin: asked.target.origin, method: asked.method, status: Number(record[1]), body: ran.stdout.slice(0, record.index) }) }] } };
+    }, refused);
   },
 });

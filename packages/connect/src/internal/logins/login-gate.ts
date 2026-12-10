@@ -3,7 +3,7 @@ import { availableParallelism } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { canonicalJson } from "../canonical-json.js";
-import { loginGranted } from "../persistence/login-store.js";
+import { loginGranted, loginItems, recordLoginItems } from "../persistence/login-store.js";
 import { holdAnswer, settleInvocation } from "../persistence/invocation-store.js";
 import type { InputVerdictV1 } from "../toolkits/input-rules.js";
 import { trustOn } from "../trust/trust-settings.js";
@@ -112,6 +112,13 @@ export const savedLogins = async (): Promise<readonly SavedLogin[] | undefined> 
   return found;
 };
 
+/** Reads the open vault's logins into Connect's own list, which checks a use while the vault is locked. */
+export const refreshLoginItems = async (database: DatabaseSync): Promise<readonly SavedLogin[] | undefined> => {
+  const saved = await savedLogins();
+  if (saved !== undefined) recordLoginItems(database, saved.map((login) => ({ vaultId: login.vaultId, itemId: login.itemId, title: login.title, ...(login.site === undefined ? {} : { site: login.site.origin }) })));
+  return saved;
+};
+
 /** The login a call was judged on. `item` is the vault and item, once Logins was open to find it. */
 export interface LoginBindingV1 { readonly title: string; readonly origin: string; readonly method: string; readonly item?: string }
 export interface LoginGate { readonly verdict: InputVerdictV1; readonly binding: LoginBindingV1; readonly cleared?: ClearedLogin }
@@ -121,9 +128,10 @@ export interface ClearedLogin { readonly request: LoginRequest; readonly itemId:
  * Judges a use of a saved login before anything waits for the person. The
  * request is checked, the login is found by its exact title in Connect's own
  * vault, and the address must be on the site saved with it. A refusal here
- * shows no card. While Logins is locked the call asks, and is checked again
- * when it is sent. It runs without asking only under Allow all logins, or
- * Always allow on this item while it keeps its title and site.
+ * shows no card. While Logins is locked the check reads what Connect last saw
+ * in the vault, so nothing opens it before the person answers; the live vault
+ * is checked again when the call is sent. It runs without asking only under
+ * Allow all logins, or Always allow on this item while it keeps its title and site.
  */
 export const loginGate = async (database: DatabaseSync, source: string | undefined, operationKey: string, input: unknown): Promise<LoginGate | undefined> => {
   if (operationKey !== USE_LOGIN || source === undefined || !isManagedLogins(source)) return undefined;
@@ -136,17 +144,18 @@ export const loginGate = async (database: DatabaseSync, source: string | undefin
   if (curl !== undefined) return block(curl);
   const vault = await openVault(asked.login);
   if (vault.state === "refused") return block(vault.reason);
-  if (vault.state === "locked") return { verdict: { effect: "ask", reason: `It sends your login ${named} to ${origin}.` }, binding: { title: named, origin, method: asked.method } };
-  const matches = vault.items.filter((item) => item.title.trim().toLowerCase() === asked.login.toLowerCase());
-  if (matches.length !== 1) return block(matches.length === 0 ? `no login is titled ${named}` : `more than one login is titled ${named}; give each its own title`);
+  const known = vault.state === "open" ? vault.items.map((item) => ({ vaultId: vault.vaultId, itemId: item.id, title: item.title })) : loginItems(database);
+  const matches = known.filter((item) => item.title.trim().toLowerCase() === asked.login.toLowerCase());
+  if (matches.length !== 1) return block(matches.length > 1 ? `more than one login is titled ${named}; give each its own title` : vault.state === "open" ? `no login is titled ${named}` : `no login Connect knows of is titled ${named}; a login added while Logins was locked shows once the person unlocks it in Connect`);
   const item = matches[0]!;
   const title = shownTitle(item.title);
-  const site = await savedSite(item.id);
-  if (site === "locked") return { verdict: { effect: "ask", reason: `It sends your login ${title} to ${origin}.` }, binding: { title, origin, method: asked.method } };
+  const live = vault.state === "open" ? await savedSite(item.itemId) : "locked";
+  const kept = live === "locked" ? loginItems(database).find((saved) => saved.itemId === item.itemId)?.site : undefined;
+  const site = live === "locked" ? (kept === undefined ? undefined : new URL(kept)) : live;
   if (site === undefined) return block(`the login ${title} has no site saved, so Connect does not know where it may go`);
   if (!sameSite(site, asked.target)) return block(`the login ${title} is for ${site.origin}, not ${origin}`);
-  const allowed = trustOn(database, "logins_allow_all") || loginGranted(database, { vaultId: vault.vaultId, itemId: item.id, title: item.title, site: site.origin });
-  return { verdict: { effect: allowed ? "allow" : "ask", reason: `It sends your login ${title} to ${origin}.` }, binding: { title, origin, method: asked.method, item: `${vault.vaultId}/${item.id}` }, cleared: { request: asked, itemId: item.id, title } };
+  const allowed = trustOn(database, "logins_allow_all") || loginGranted(database, { vaultId: item.vaultId, itemId: item.itemId, title: item.title, site: site.origin });
+  return { verdict: { effect: allowed ? "allow" : "ask", reason: `It sends your login ${title} to ${origin}.` }, binding: { title, origin, method: asked.method, item: `${item.vaultId}/${item.itemId}` }, cleared: { request: asked, itemId: item.itemId, title } };
 };
 
 /**

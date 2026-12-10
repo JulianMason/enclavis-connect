@@ -138,6 +138,7 @@ export const plannedTableNames = [
   "approval_rules_ended",
   "login_vault",
   "login_grants",
+  "login_items",
 ] as const;
 
 export const dataDirectory = (): string =>
