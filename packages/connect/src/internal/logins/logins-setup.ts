@@ -64,7 +64,22 @@ const openForUse = async (): Promise<Opened> => {
   return { ours: true, listed: refreshLoginItems(held.database).catch(() => undefined) };
 };
 
-/** Runs one allowed use with the vault open, or answers why Connect could not open it. */
+const lockOurs = async (opened: Opened): Promise<void> => {
+  if (!("ours" in opened) || !opened.ours) return;
+  await opened.listed;
+  for (const attempt of [1, 2]) {
+    if (personUnlocked) return;
+    const ran = await runDeadbolt(["lock"]);
+    if (ran.code === 0) return;
+    console.error(JSON.stringify({ event: "logins_lock_failed", attempt, cause: ran.stderr === CHANGED_PROGRAM ? "changed_program" : `exit_${ran.code}` }));
+  }
+};
+
+/**
+ * Runs one allowed use with the vault open, or answers why Connect could not
+ * open it. The use answers as soon as its call ends; the lock runs just after,
+ * and a use that arrives meanwhile waits for it, then unlocks again.
+ */
 export const withLoginsOpen = async <T>(run: () => Promise<T>, refuse: (reason: string) => T): Promise<T> => {
   covering += 1;
   const session = opening ??= settled.then(openForUse);
@@ -75,8 +90,7 @@ export const withLoginsOpen = async <T>(run: () => Promise<T>, refuse: (reason: 
     covering -= 1;
     if (covering === 0) {
       opening = undefined;
-      settled = session.then(async (opened) => { if ("ours" in opened && opened.ours) { await opened.listed; if (!personUnlocked) await runDeadbolt(["lock"]); } }).catch(() => undefined);
-      await settled;
+      settled = session.then(lockOurs).catch(() => undefined);
     }
   }
 };
@@ -143,6 +157,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       return recoveryKit === undefined ? now : { ...now, recoveryKit };
     },
     unlock: async () => {
+      await settled;
       const secret = await passphrase();
       if (loginVault(database) === undefined || secret === undefined) return status();
       const ran = await deadbolt(["unlock", "--passphrase-stdin"], secret);
@@ -169,6 +184,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
     close: async () => {
       if (loginVault(database) === undefined || DEADBOLT_PIN.file === undefined) return;
       // Stopping the daemon drops every key it held, so the vault is locked and its network link closed.
+      await settled;
       personUnlocked = false;
       await deadbolt(["debug", "daemon", "stop"]);
     },
