@@ -9,7 +9,7 @@
   },
   "artifacts": [
     { "kind": "dmg", "platform": "darwin", "architecture": "arm64", "minimum_os": "14.0" },
-    { "kind": "npm", "platform": "darwin", "architecture": "arm64", "minimum_node": "24.19.0", "maximum_node_exclusive": "25.0.0" }
+    { "kind": "npm", "platform": "darwin", "architecture": "arm64", "minimum_node": "24.24.0", "maximum_node_exclusive": "25.0.0" }
   ],
   "certified_agents": [
     { "agent": "OpenCode", "version": "1.18.20", "status": "certified", "model_protocol": "openai-compatible", "tool_protocol": "mcp" },

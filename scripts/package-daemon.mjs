@@ -20,7 +20,7 @@ const macExecutable = process.platform === "darwin";
 const pinnedRuntime = process.platform !== "win32";
 const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? (pinnedRuntime ? execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { encoding: "utf8" }).trim() : process.execPath);
 const nodeVersion = execFileSync(seaNode, ["--version"], { encoding: "utf8" }).trim();
-const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.19.0";
+const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.24.0";
 if (nodeVersion !== expectedSeaNodeVersion) throw new Error(`Node SEA packaging is pinned to ${expectedSeaNodeVersion}; got ${nodeVersion}`);
 if (pinnedRuntime) {
   const runtimeLicense = join(dirname(seaNode), "..", "LICENSE");
