@@ -16,8 +16,8 @@ export interface BrowserStatusV1 {
 
 /** The pinned OpenCode Browse program for each platform, so a page can tell the Browser connection from its source. */
 export const BROWSE_BINARY_SHA256S = {
-  "darwin-arm64": "dea35f814bdec319860efdfe02e6ca687a069fbdbb212c3ccef1a129c95db8a0",
-  "darwin-x64": "a0ac691e91dd145ff5dbd1021a5bdf3800f4071d154efd569e9b9072a88c2d10",
-  "linux-x64": "1b0e53d9a000a50b100eb8e64637ef961975a39bf09c13ee38279747fab64e05",
-  "linux-arm64": "5c65df325e77def21e6a803202196973d385b97708f84155cd0c2d338e0c0882",
+  "darwin-arm64": "4cde5769010248ae6be380f10c98782f671f97291cad217a4405d932ab495c7e",
+  "darwin-x64": "f6cec19aa722e28a64f0cb60f06d8b50d3e79830955b37d299554aa82cd286ce",
+  "linux-x64": "999917561bed6c7e30a59d8a0eccd0c3e1f91812afe7f840909bc877ffd01a7b",
+  "linux-arm64": "98e253d54e7c3dc12ecb9eb3c3549dcac3f4912bf540ef85088794dbb480b4a6",
 } as const;

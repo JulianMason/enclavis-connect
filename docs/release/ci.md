@@ -111,7 +111,7 @@ An Intel Mac asks the update list for `darwin-x86_64`, and the list has only `da
 
 Connect fetches some programs when it runs. Each one has a pinned Intel build, fetched and hashed from the vendor's own release:
 
-- OpenCode Browse 0.1.1: `opencode-browse-darwin-x64-0.1.1.tgz` from anoma.ly, the same bytes as the npm package `@opencode/browse-darwin-x64`.
+- OpenCode Browse 0.4.0: `opencode-browse-darwin-x64-0.4.0.tgz` from anoma.ly, the same bytes as the npm package `@opencode/browse-darwin-x64`.
 - Herdr: Connect takes the `macos-x86_64` file and SHA-256 from Herdr's own `latest.json`.
 - Codex CLI 0.152.1: the npm package `@openai/codex@0.152.1-darwin-x64`, checked against its registry integrity.
 - Kimi Code 0.43.0: `kimi-code-darwin-x64.zip` from the MoonshotAI/kimi-code release.

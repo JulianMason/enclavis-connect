@@ -2,23 +2,23 @@ import { isAbsolute, resolve, sep } from "node:path";
 import { BROWSE_BINARY_SHA256S } from "../../contracts/browser-setup.js";
 import { environmentOf, parseStdioSource } from "./stdio-source.js";
 
-const file = (target: string, sha256: string) => ({ url: `https://anoma.ly/release/browse/files/${sha256}/opencode-browse-${target}-0.1.1.tgz`, sha256, binarySha256: BROWSE_BINARY_SHA256S[target as keyof typeof BROWSE_BINARY_SHA256S] });
+const file = (target: string, sha256: string) => ({ url: `https://anoma.ly/release/browse/files/${sha256}/opencode-browse-${target}-0.4.0.tgz`, sha256, binarySha256: BROWSE_BINARY_SHA256S[target as keyof typeof BROWSE_BINARY_SHA256S] });
 const files: Readonly<Record<string, ReturnType<typeof file>>> = {
-  "darwin-arm64": file("darwin-arm64", "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484"),
-  "darwin-x64": file("darwin-x64", "d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0"),
-  "linux-x64": file("linux-x64", "883b5af5bbf7f7412de1eb11543d2da576c626629edcad97a58eb561feaa9de7"),
-  "linux-arm64": file("linux-arm64", "2797ef0f80ba707ce96608252a3a11c409c2d1d239bf3e21beb3861a1d2d0b5f"),
+  "darwin-arm64": file("darwin-arm64", "71cc9be37583f0a628759bdc119f7534e10e010671b47449dfbe4ac00b14cd20"),
+  "darwin-x64": file("darwin-x64", "ebb86f81b1064b0082ffa65a4606ddcf86b6e9e2e52a883ba2bb2dd235b98732"),
+  "linux-x64": file("linux-x64", "7f9b4266a85428114c9a405f7c53eab159f2c5930c816fbfdbbf5a8f9d521986"),
+  "linux-arm64": file("linux-arm64", "095652f9325b69011441b0d61b330462ba75ef48ca343742234636fddc386192"),
 };
 
 /**
  * OpenCode Browse (anomalyco/browse, MIT), pinned at commit
- * 49b22bc9ea306cd4329c084b7917c89e3b5f6e4b, release 0.1.1, as in
+ * 4abe02350d509cf626765bd0a41b1cadb975347f, release 0.4.0, as in
  * sources/upstream-pins.json. Connect fetches the one file for this machine at
  * setup and runs only the program whose digest is pinned for it. `file` is
  * undefined where no build is pinned.
  */
 export const BROWSE_PIN = {
-  version: "0.1.1",
+  version: "0.4.0",
   file: files[`${process.platform}-${process.arch}`] as ReturnType<typeof file> | undefined,
   binary: "package/bin/browse",
   extensionId: "mfnicocicmmlkpjnaffgihfjhdgjkdjg",
