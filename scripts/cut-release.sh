@@ -53,7 +53,7 @@ for tool in git gh node pnpm ssh-keygen shasum security codesign hdiutil curl; d
   command -v "$tool" >/dev/null 2>&1 || stop "This needs $tool. Install it, then run this again."
 done
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || stop "Run this on a Mac with Apple silicon. The signed build is for arm64."
-[ "$(node --version)" = v24.19.0 ] || stop "This needs Node 24.19.0, and node --version says $(node --version)."
+[ "$(node --version)" = v24.24.0 ] || stop "This needs Node 24.24.0, and node --version says $(node --version)."
 version="$(node -p 'require("./packages/connect/package.json").version')"
 dmg="Enclavis-Connect-$version-macos-arm64.dmg"
 

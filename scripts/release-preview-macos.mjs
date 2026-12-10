@@ -163,7 +163,7 @@ const rebuildDmg = () => {
   } finally { rmSync(staging, { recursive: true, force: true }); }
 };
 if (production) assertProductionInputs();
-if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.19.0") throw new Error("C0 preview packaging requires the pinned Node v24.19.0 executable");
+if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.24.0") throw new Error("C0 preview packaging requires the pinned Node v24.24.0 executable");
 assertReleaseSourceContract();
 assertCleanTrackedTree(root, "before generation");
 rmSync(npm, { force: true });
@@ -247,7 +247,7 @@ if (production) {
   if (process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === undefined) console.log(`\nType the password of the update key ${process.env.ENCLAVIS_UPDATER_PRIVATE_KEY} at the Password prompt below. tauri first prints "Signing without password." and then asks for it.`);
   run("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "signer", "sign", previewDmg, "--private-key-path", process.env.ENCLAVIS_UPDATER_PRIVATE_KEY], { env: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === undefined ? {} : { TAURI_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD } });
   if (!existsSync(updaterSignaturePath)) throw new Error("production updater signing did not produce the expected .sig artifact");
-  const sbom = { schema: "ConnectSbomV1", format: "SPDX-2.3", release_line: version, source_commit: sourceCommit, package_lock_sha256: fileHash(join(root, "pnpm-lock.yaml")), rust_license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), packages: [{ name: "enclavis-connect", version, license: "MIT" }, { name: "node", version: "24.19.0", license: "MIT" }] };
+  const sbom = { schema: "ConnectSbomV1", format: "SPDX-2.3", release_line: version, source_commit: sourceCommit, package_lock_sha256: fileHash(join(root, "pnpm-lock.yaml")), rust_license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), packages: [{ name: "enclavis-connect", version, license: "MIT" }, { name: "node", version: "24.24.0", license: "MIT" }] };
   writeFileSync(join(artifacts, "sbom.json"), `${JSON.stringify(sbom, null, 2)}\n`);
   const provenance = { schema: "ConnectReleaseProvenanceV1", source_commit: sourceCommit, artifact_inputs: { dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), app_sha256: fileHash(app), updater_sha256: fileHash(updaterSignaturePath) }, source_provenance_sha256: fileHash(join(root, "docs/source/provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), sbom_sha256: fileHash(join(artifacts, "sbom.json")), generated_by: "scripts/release-preview-macos.mjs" };
   writeFileSync(join(artifacts, "release-provenance.json"), `${JSON.stringify(provenance, null, 2)}\n`);

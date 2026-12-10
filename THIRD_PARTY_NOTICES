@@ -16,7 +16,7 @@ Rules ported from a reference source, with its MIT notice kept in each source fi
 - Executor (Copyright (c) 2026 Rhys Sullivan): the tool scope rule (packages/connect/src/internal/persistence/tool-scope-store.ts) and the credential handle, egress and redaction rules (packages/connect/src/internal/upstream/credential-egress.ts).
 
 Bundled runtime code:
-- Node.js bundled SEA runtime: https://github.com/nodejs/node; https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.gz; distribution sha256=8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d; node-v24.19.0-darwin-arm64/LICENSE sha256=148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5.
+- Node.js bundled SEA runtime: https://github.com/nodejs/node; https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz; distribution sha256=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14; node-v24.24.0-darwin-arm64/LICENSE sha256=0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b.
 - cmdk (the window's search list): https://github.com/pacocoursey/cmdk; https://registry.npmjs.org/cmdk/-/cmdk-1.1.1.tgz; distribution sha256=1a9be8e8b0807338445b4225c295cfcd768bb0a414e3fa317e7407ca39133c53; LICENSE.md sha256=b5acfd21b3b61508365224c40ec1b03ec71091248baaf989d4be916551e7d532.
 - sonner (the window's toasts): https://github.com/emilkowalski/sonner; https://registry.npmjs.org/sonner/-/sonner-2.0.8.tgz; distribution sha256=2912794445b636e4b9ac2343c498b1c3e10c3a17b3d52b1dc6eb5e49b4900279; LICENSE.md sha256=da9201378c36ffd81f51ad0b305f3f0981e90bc558789210ad65d1161eec3b7d.
 
