@@ -3,7 +3,7 @@ description: Pinned Node, Bun, pnpm and Rust for this Mac's chip, the cargo grap
 runs:
   using: composite
   steps:
-    # actions/setup-node v5.0.0 (Node 24 action runtime)
+    # actions/setup-node v7.2.0
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
         node-version-file: .nvmrc
