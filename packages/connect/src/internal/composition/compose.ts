@@ -416,7 +416,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await createdPackageHost.rehydrate();
     const logins = createLogins(connections, credentials, database.database);
     lifetime.own("logins", () => logins.close());
-    const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections), logins };
+    const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections, database.database), logins };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue, planLimits);
     lifetime.own("browser server", () => startedBrowser.close());

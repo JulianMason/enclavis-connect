@@ -1,5 +1,6 @@
 import { isAbsolute, resolve, sep } from "node:path";
 import { BROWSE_BINARY_SHA256S } from "../../contracts/browser-setup.js";
+import { previousPrograms } from "./previous-pins.js";
 import { environmentOf, parseStdioSource } from "./stdio-source.js";
 
 const file = (target: string, sha256: string) => ({ url: `https://anoma.ly/release/browse/files/${sha256}/opencode-browse-${target}-0.4.0.tgz`, sha256, binarySha256: BROWSE_BINARY_SHA256S[target as keyof typeof BROWSE_BINARY_SHA256S] });
@@ -32,8 +33,8 @@ export const BROWSE_PIN = {
  */
 const reads = new Set(["status", "snapshot", "screenshot", "screenshot_diff", "wait_for"]);
 
-/** True when a connection source runs the pinned Browse program. */
-export const isBrowseSource = (source: string): boolean => (Object.values(BROWSE_BINARY_SHA256S) as readonly string[]).includes(parseStdioSource(source)?.sha256 ?? "");
+/** True when a connection source runs the pinned Browse program, or an earlier pin not yet moved to it. */
+export const isBrowseSource = (source: string): boolean => [...Object.values(BROWSE_BINARY_SHA256S), ...previousPrograms("OpenCode Browse")].includes(parseStdioSource(source)?.sha256 ?? "");
 
 export const browseReads = (source: string, tool: string): boolean => isBrowseSource(source) && reads.has(tool);
 

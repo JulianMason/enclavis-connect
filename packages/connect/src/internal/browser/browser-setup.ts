@@ -3,14 +3,17 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import type { Connections } from "../../connections/index.js";
 import type { BrowserStateV1, BrowserStatusV1 } from "../../contracts/browser-setup.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { listToolConnections, replaceToolConnectionSource } from "../persistence/tool-connection-store.js";
 import { BROWSE_PIN } from "../upstream/browse-pin.js";
 import { sendLoopback } from "../upstream/http-request.js";
 import { fetchPinnedProgram } from "../upstream/pinned-program.js";
+import { previousPrograms } from "../upstream/previous-pins.js";
 import { fileSha256, stdioSource } from "../upstream/stdio-source.js";
 
 /**
@@ -48,12 +51,14 @@ type Shown = Omit<BrowserStatusV1, "setUp" | "paired" | "connectionId">;
 interface Pairing { readonly child: ChildProcess; code?: string; opened?: string }
 interface SetupRecord { readonly browser: string; readonly files: string[]; readonly folders: string[]; readonly paired?: boolean }
 
-export const createBrowserSetup = (connections: Connections): BrowserSetup => {
+export const createBrowserSetup = (connections: Connections, database: DatabaseSync): BrowserSetup => {
   const root = () => join(dataDirectory(), "browser");
   const program = () => join(root(), "browse");
   const recordPath = () => join(root(), "setup.json");
   const env = () => ({ PATH: "/usr/bin:/bin", HOME: homedir(), OPENCODE_BROWSER_HOME: join(root(), "home"), OPENCODE_BROWSER_FILE_ROOTS: join(root(), "files"), OPENCODE_BROWSER_TOOLS: "plain", OPENCODE_BROWSER_AUTO_UPDATE: "off" });
-  const source = () => stdioSource({ command: program(), args: ["mcp"], sha256: pin().binarySha256 });
+  const sourceOf = (sha256: string) => stdioSource({ command: program(), args: ["mcp"], sha256 });
+  const source = () => sourceOf(pin().binarySha256);
+  const earlier = () => listToolConnections(database).find((item) => previousPrograms("OpenCode Browse").some((sha256) => item.source === sourceOf(sha256)));
   let busy = false;
   let failure: Shown | undefined;
   let pair: Pairing | undefined;
@@ -94,7 +99,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     for (const folder of record?.folders ?? []) await rmdir(folder).catch(() => undefined);
     await rm(root(), { recursive: true, force: true });
   };
-  const teardown = async (record: SetupRecord | undefined) => {
+  const stopRelay = async () => {
     stopPairing();
     const token = await readFile(join(root(), "home", "relay-token"), "utf8").catch(() => undefined);
     const running = token === undefined ? undefined : (await relay().catch(() => undefined))?.relay;
@@ -102,7 +107,26 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     if (token !== undefined && endpoint !== undefined && /^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) await sendLoopback(`${endpoint}/shutdown`, { authorization: `Bearer ${token.trim()}` }, "").catch(() => undefined);
     // The relay writes its last log line and tabs file on the way out, so wait for it to exit before removing its folder.
     for (let tries = 0; running?.pid !== undefined && tries < 50 && alive(running.pid); tries += 1) await new Promise((done) => setTimeout(done, 100));
-    await undoFiles(record);
+  };
+  const teardown = async (record: SetupRecord | undefined) => { await stopRelay(); await undoFiles(record); };
+  /*
+   * A connection made with an earlier pin moves to this one in place, so its id,
+   * pairing and files stay. Only a program on disk that is that earlier pin, or
+   * this one, moves. Its relay stops first; the new program starts its own at
+   * the next call. True when the connection moved.
+   */
+  const upgrade = async (): Promise<boolean> => {
+    const old = earlier();
+    const onDisk = await fileSha256(program()).catch(() => undefined);
+    if (old === undefined || busy || (onDisk !== pin().binarySha256 && old.source !== sourceOf(onDisk ?? ""))) return false;
+    busy = true;
+    try {
+      await stopRelay();
+      await fetchProgram();
+      const moved = replaceToolConnectionSource(database, old.connectionId, old.source, source(), new Date().toISOString());
+      if (moved) await connections.recheck?.(old.connectionId).catch(() => undefined);
+      return moved;
+    } finally { busy = false; }
   };
 
   const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -124,9 +148,13 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
       ? unavailable(browsers, undefined, "No browser to set up", "Connect sets up Browser in Google Chrome", "Install Google Chrome, then choose Set up")
       : { schema: "BrowserSetupStatusV1", state: "not_set_up", browsers };
     const { browser } = record;
-    // Removed from its own sheet: undo what setup wrote.
     const held = await connection();
-    if (held.known && held.id === undefined) { await teardown(record); return check(); }
+    // Made with an earlier pin: moved in place. Removed from its own sheet: undo what setup wrote.
+    if (held.known && held.id === undefined && earlier() !== undefined) {
+      const moved = await upgrade().catch(() => undefined);
+      if (moved === undefined) return unavailable(browsers, browser, "Browser did not update", "The release server did not answer", "Open this page again later");
+      if (moved) return check();
+    } else if (held.known && held.id === undefined) { await teardown(record); return check(); }
     if (await fileSha256(program()).catch(() => undefined) !== pin().binarySha256) return unavailable(browsers, browser, "The browser program changed", "Its checksum does not match the pinned release", "Remove, then Set up again");
     if (!browsers.includes(browser)) return unavailable(browsers, browser, `${browser} is not on this Mac`, "Its app was moved or deleted", `Install ${browser} again`);
     const seen = await relay().catch(() => undefined);
@@ -153,6 +181,8 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     }
     return shown(state === "unpaired" || state === "refused" ? "pairing" : state === "not-seen" ? "enable" : "setting_up");
   };
+
+  void upgrade().catch(() => undefined);
 
   return {
     status,
