@@ -200,7 +200,7 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
   const invoke = async (input: unknown): Promise<unknown> => {
     const childOrdinal = nextOrdinal();
     const called = asRecord(input);
-    const childInput = called?.input === undefined ? {} : asRecord(called.input);
+    const childInput = called?.input === undefined || called.input === null ? {} : asRecord(called.input);
     if (childInput === undefined) throw new Error("invoke needs object input");
     const { address, catalogueRevision: revision } = await located(called, "invoke");
     const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);

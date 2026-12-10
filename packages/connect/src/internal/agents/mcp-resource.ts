@@ -278,13 +278,13 @@ const requestId = (session: string | undefined, id: unknown, clientRequestId: st
     ? session === undefined ? ["mcp-envelope", id, work] : ["mcp-envelope", session, id, work]
     : session === undefined ? ["explicit-client-request", clientRequestId] : ["explicit-client-request", session, clientRequestId])).digest("hex");
 
-/* A harness that fills in every field it is shown sends "" for each one it meant to leave out. So an empty
-   string in a field the tool does not require means the field is absent. Artifact content is the exception:
-   empty content is a real, empty artifact, and artifactBytes decides which of the two bodies was meant. */
+/* A harness that fills in every field it is shown sends "" or null for each one it meant to leave out. So
+   either in a field the tool does not require means the field is absent. Artifact content is the exception
+   for "": empty content is a real, empty artifact, and artifactBytes decides which of the two bodies was meant. */
 const withoutEmptyOptionals = (tool: string, arguments_: Record<string, unknown>): Record<string, unknown> => {
   const schema = catalogueTools.find((entry) => entry.name === tool)?.inputSchema;
   const required: readonly string[] = schema !== undefined && "required" in schema ? schema.required : [];
-  return Object.fromEntries(Object.entries(arguments_).filter(([key, value]) => value !== "" || required.includes(key) || key === "content" || key === "contentBase64"));
+  return Object.fromEntries(Object.entries(arguments_).filter(([key, value]) => required.includes(key) || (value === "" ? key === "content" || key === "contentBase64" : value !== null)));
 };
 
 /** Text is convenient for an agent; canonical base64 carries binary without another endpoint. */
@@ -437,7 +437,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
   // One call, by path or address. A batch slot never asks for missing input and never waits for the person.
   const invokeOne = async (given: Record<string, unknown>, wait: boolean, slot?: number): Promise<InvocationOutcomeV1 | ReturnType<typeof notFound> | string> => {
     const found = await locate(given.path, given.address, given.catalogueRevision);
-    const toolInput = given.input === undefined ? {} : asRecord(given.input);
+    const toolInput = given.input === undefined || given.input === null ? {} : asRecord(given.input);
     const clientRequestId = given.clientRequestId;
     if (found === undefined || toolInput === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return "invalid";
     if (found.status === "missing") return notFound(found);
