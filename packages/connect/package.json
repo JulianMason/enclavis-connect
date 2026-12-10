@@ -85,11 +85,11 @@
   "dependencies": {
     "js-yaml": "4.1.1",
     "json5": "2.2.3",
-    "ws": "8.18.3"
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@enclavis/connect-sdk": "workspace:*",
     "@types/js-yaml": "4.0.9",
-    "@types/ws": "8.18.1"
+    "@types/ws": "8.18.2"
   }
 }

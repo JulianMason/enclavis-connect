@@ -20,7 +20,7 @@ Bundled runtime code:
 - cmdk (the window's search list): https://github.com/pacocoursey/cmdk; https://registry.npmjs.org/cmdk/-/cmdk-1.1.1.tgz; distribution sha256=1a9be8e8b0807338445b4225c295cfcd768bb0a414e3fa317e7407ca39133c53; LICENSE.md sha256=b5acfd21b3b61508365224c40ec1b03ec71091248baaf989d4be916551e7d532.
 - sonner (the window's toasts): https://github.com/emilkowalski/sonner; https://registry.npmjs.org/sonner/-/sonner-2.0.8.tgz; distribution sha256=2912794445b636e4b9ac2343c498b1c3e10c3a17b3d52b1dc6eb5e49b4900279; LICENSE.md sha256=da9201378c36ffd81f51ad0b305f3f0981e90bc558789210ad65d1161eec3b7d.
 
-Tauri/Rust dependency licence inventory and bundled texts: docs/source/tauri-rust-license-inventory.json sha256=083dab8a35e2faffce30e80836e1c648a17be87d45e81f1514545d1c2bc85cdd; distribution path resources/licenses/.
+Tauri/Rust dependency licence inventory and bundled texts: docs/source/tauri-rust-license-inventory.json sha256=c34fa6bc93661da535b2dc19164d77787f2792197a5a0143bf434467974d7c11; distribution path resources/licenses/.
 Each SEA distribution also includes the exact verified Node runtime LICENSE as NODE_RUNTIME_LICENSE. The Enclavis MIT license is shipped as LICENSE.
 
 Apache-2.0 sources remain metadata/conformance references in C0 and are not included as dependencies.
