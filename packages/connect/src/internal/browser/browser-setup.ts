@@ -1,8 +1,6 @@
 import { spawn, execFile, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createWriteStream, existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
-import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -11,7 +9,8 @@ import type { BrowserStateV1, BrowserStatusV1 } from "../../contracts/browser-se
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { BROWSE_PIN } from "../upstream/browse-pin.js";
-import { sendLoopback, sendOutbound } from "../upstream/http-request.js";
+import { sendLoopback } from "../upstream/http-request.js";
+import { fetchPinnedProgram } from "../upstream/pinned-program.js";
 import { fileSha256, stdioSource } from "../upstream/stdio-source.js";
 
 /**
@@ -88,35 +87,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
   const stopPairing = () => { pair?.child.kill(); pair = undefined; since = undefined; };
   const unavailable = (browsers: string[], browser: string | undefined, reason: string, cause: string, fix: string, state: BrowserStateV1 = "unavailable"): Shown => ({ schema: "BrowserSetupStatusV1", state, browsers, ...(browser === undefined ? {} : { browser }), problem: { reason, cause, fix } });
 
-  const fetchProgram = async (): Promise<void> => {
-    if (await fileSha256(program()).catch(() => undefined) === pin().binarySha256) return;
-    await mkdir(root(), { recursive: true, mode: 0o700 });
-    const archive = join(root(), "browse.tgz");
-    const unpacked = join(root(), "unpacked");
-    const sha = createHash("sha256");
-    const file = createWriteStream(archive, { mode: 0o600 });
-    let status = 0;
-    try {
-      await sendOutbound({ url: pin().url, method: "GET", timeoutMs: 30_000, overallTimeoutMs: 10 * 60_000, maximumBytes: 64 * 1024 ** 2, incremental: {
-        head: (code) => { status = code; },
-        chunk: (bytes) => { if (status < 200 || status > 299) return true; sha.update(bytes); return file.write(bytes); },
-        drain: async () => { await once(file, "drain"); },
-      } });
-    } finally { file.end(); await once(file, "close"); }
-    try {
-      if (status < 200 || status > 299) throw new Error("download_failed");
-      if (sha.digest("hex") !== pin().sha256) throw new Error("checksum_mismatch");
-      await mkdir(unpacked, { recursive: true });
-      await promisify(execFile)("/usr/bin/tar", ["-xzf", archive, "-C", unpacked, BROWSE_PIN.binary]);
-      const extracted = join(unpacked, BROWSE_PIN.binary);
-      if (await fileSha256(extracted) !== pin().binarySha256) throw new Error("checksum_mismatch");
-      await chmod(extracted, 0o755);
-      await rename(extracted, program());
-    } finally {
-      await rm(archive, { force: true });
-      await rm(unpacked, { recursive: true, force: true });
-    }
-  };
+  const fetchProgram = (): Promise<void> => fetchPinnedProgram(pin(), BROWSE_PIN.binary, root(), program());
   const undoFiles = async (record: SetupRecord | undefined) => {
     for (const file of record?.files ?? []) await rm(file, { force: true });
     // Folders Connect made, deepest first, only while nothing else is in them.
