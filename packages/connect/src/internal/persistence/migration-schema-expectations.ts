@@ -27,6 +27,7 @@ import { lanDashboardColumns, lanDevicesColumns } from "./migration-v123-lan-das
 import { approvalRulesEndedColumns } from "./migration-v124-approval-rules-ended.js";
 import { loginChoicesColumns, loginVaultColumns } from "./migration-v125-logins.js";
 import { loginGrantsColumns, loginRequestsForgetTrigger } from "./migration-v126-login-grants.js";
+import { loginItemsColumns } from "./migration-v127-login-items.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -314,6 +315,7 @@ const v123Expectation: SchemaExpectation = { ...v122Expectation, version: 123, t
 const v124Expectation: SchemaExpectation = { ...v123Expectation, version: 124, tables: [...v123Expectation.tables, { name: "approval_rules_ended", columns: [...approvalRulesEndedColumns] }] };
 const v125Expectation: SchemaExpectation = { ...v124Expectation, version: 125, tables: [...v124Expectation.tables, { name: "login_vault", columns: [...loginVaultColumns] }, { name: "login_choices", columns: [...loginChoicesColumns] }] };
 const v126Expectation: SchemaExpectation = { ...v125Expectation, version: 126, tables: [...v125Expectation.tables.filter((table) => table.name !== "login_choices"), { name: "login_grants", columns: [...loginGrantsColumns] }], triggers: [...(v125Expectation.triggers ?? []), { name: "login_requests_forget", table: "invocations", statement: loginRequestsForgetTrigger }] };
+const v127Expectation: SchemaExpectation = { ...v126Expectation, version: 127, tables: [...v126Expectation.tables, { name: "login_items", columns: [...loginItemsColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -636,6 +638,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v124Expectation,
   v125Expectation,
   v126Expectation,
+  v127Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

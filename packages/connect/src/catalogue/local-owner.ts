@@ -37,7 +37,7 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { withCall } from "../internal/upstream/call-trace.js";
 import { isBrowseSource } from "../internal/upstream/browse-pin.js";
-import { bindingChanged, clearLogin, LOCKED, loginGate, settleLoginAnswer, withLoginVerdict, type LoginBindingV1 } from "../internal/logins/login-gate.js";
+import { bindingChanged, clearLogin, loginGate, settleLoginAnswer, withLoginVerdict, type LoginBindingV1 } from "../internal/logins/login-gate.js";
 import { locateTool, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, digest, failed, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
@@ -403,7 +403,6 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (approval.status === "settled") return approval.outcome;
           if (approval.status === "invalid") return finish(failed(invocationId, "dispatch_failed", "Connect could not record this approval"));
         }
-        if (login !== undefined && login.cleared === undefined) return finish(failed(invocationId, "permission_denied", LOCKED));
         // A send to a connection that holds sends waits for its Undo. Reads never wait, and a tool that does not say it only reads is a send.
         if (!afterHold.delete(invocationId) && (sendsHeld(database, connection, offered.deliveryRecipe) || trustOn(database, "hold_sends", { ...place, connectionId: connection.connectionId })) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, isBuiltToolsConnection(connection) ? offered.label : `${offered.label} on ${connection.label}`, trustAmount(database, "hold_time") ?? SEND_HOLD_MS)) return heldCallOutcome(database, invocationId);
         if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
