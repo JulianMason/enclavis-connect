@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { toolWords } from "../contracts/operation-label.js";
+import { toolToUse, toolWords } from "../contracts/operation-label.js";
 import { agentDisplayName } from "../internal/agents/agent-adapter.js";
 
 export const PERSON_EVENT_NAMES = ["approval.waiting", "run.finished", "run.failed", "schedule.paused", "needs.attention"] as const;
@@ -25,7 +25,7 @@ export const personEventsSince = (database: DatabaseSync, since: string): readon
   const events: PersonEvent[] = [];
   for (const row of database.prepare("SELECT i.invocation_id, i.created_at, json_extract(i.resource_address, '$.operationKey') AS tool, a.agent_id FROM invocations i LEFT JOIN attachments a ON a.attachment_id = i.attachment_id WHERE i.lifecycle_state = 'approval_pending' AND i.created_at > ? ORDER BY i.created_at LIMIT 100").all(since) as Array<{ invocation_id: string; created_at: string; tool: string | null; agent_id: string | null }>) {
     const tool = toolWords(row.tool ?? "a tool");
-    events.push({ key: keyOf("approval", row.invocation_id), name: "approval.waiting", at: row.created_at, title: `${harness(row.agent_id)} wants to use ${tool}`, data: { harness: harness(row.agent_id), tool } });
+    events.push({ key: keyOf("approval", row.invocation_id), name: "approval.waiting", at: row.created_at, title: `${harness(row.agent_id)} wants to use ${toolToUse(tool)}`, data: { harness: harness(row.agent_id), tool } });
   }
   for (const row of database.prepare("SELECT r.run_id, r.finished_at, r.result, s.tool_name, json_extract(s.timetable_json, '$.kind') AS kind FROM schedule_runs r JOIN schedules s ON s.schedule_id = r.schedule_id WHERE r.result IN ('succeeded', 'failed') AND r.finished_at > ? ORDER BY r.finished_at LIMIT 100").all(since) as Array<{ run_id: number; finished_at: string; result: string; tool_name: string; kind: string }>) {
     const tool = toolWords(row.tool_name);

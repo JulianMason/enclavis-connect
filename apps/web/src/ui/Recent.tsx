@@ -16,17 +16,19 @@ export function Recent({ read, onAll }: { read: RecentRead; onAll: () => void })
   const [entries, setEntries] = useState<readonly ToolCallLogEntryV1[] | null>(null);
   useEffect(() => {
     let live = true;
-    const load = () => read({ limit: 3, offset: 0 }).then((got) => { if (live) setEntries(got.entries); }, () => undefined);
+    const load = () => read({ limit: 4, offset: 0 }).then((got) => { if (live) setEntries(got.entries); }, () => undefined);
     void load();
     const timer = window.setInterval(() => void load(), 5000);
     return () => { live = false; window.clearInterval(timer); };
   }, [read]);
-  if (!entries?.length) return null;
+  // A program paused on its own waiting call is one wait: the call names what is asked, so the program's row stays out.
+  const shown = entries?.filter((entry) => !(entry.outcome === "waiting_for_approval" && entries.some((child) => child.parentInvocationId === entry.invocationId && child.outcome === "waiting_for_approval"))).slice(0, 3);
+  if (!shown?.length) return null;
   return (
     <section>
       <h2>Recent<span className="grow" /><button type="button" className="btn sm" onClick={onAll}>Show activity</button></h2>
       <div className="list">
-        {entries.map((entry) => {
+        {shown.map((entry) => {
           // A webhook call Connect refused says so with its reason, as Activity does; it is not a failed run.
           const refused = entry.webhook?.accepted === false;
           return (

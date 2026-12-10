@@ -33,8 +33,8 @@ export interface Logins {
 }
 
 const VAULT = "logins";
-const NETWORK = "While Logins is unlocked, Deadbolt keeps a network link open to sync your logins with your other devices. It goes through public relays and an address lookup service, and it may open a port on your router. Locking Logins closes the link.";
-const UNLOCK = "Connect unlocks Logins with a random passphrase it keeps in its own credential store, so no system dialog appears. Logins locks itself after some time without use, and Lock closes it at once. While Logins is unlocked, programs on this computer that run as you can read it.";
+const NETWORK = "While unlocked, Logins syncs with your other devices over the internet. Lock closes the link.";
+const UNLOCK = "Connect unlocks Logins for you. It locks after 10 minutes without use. While unlocked, programs that run as you can read it.";
 const importable = new Set([".csv", ".json", ".1pux"]);
 
 export const createLogins = (connections: Connections, credentials: CredentialStore, database: DatabaseSync): Logins => {
