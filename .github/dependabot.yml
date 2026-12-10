@@ -1,5 +1,7 @@
-# One grouped pull request a week per ecosystem. Outside releases pinned by digest (Node, OpenCode
-# Browse, Deadbolt) are kept current by .github/workflows/pin-updates.yml instead.
+# One grouped pull request a week per ecosystem for minor and patch updates. A major update, and any
+# update to a dependency still below 1.0 (where a minor bump may break), comes as its own pull request,
+# so one breaking upgrade never holds back the safe ones. Outside releases pinned by digest (Node,
+# OpenCode Browse, Deadbolt) are kept current by .github/workflows/pin-updates.yml instead.
 # https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 version: 2
 updates:
@@ -9,20 +11,42 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # The desktop test driver moves as one set: the wdio packages and the Tauri service peer on each
+      # other, and newer releases ask for a newer Node than .nvmrc pins.
+      wdio:
+        patterns: ["@wdio/*", "webdriverio"]
+        update-types: [minor, patch]
       npm:
         patterns: ["*"]
+        # Below 1.0: Dependabot calls 0.25 to 0.28 a minor update.
+        exclude-patterns: ["esbuild", "liquid-gooey"]
+        update-types: [minor, patch]
     ignore:
       # pnpm-workspace.yaml patches this exact version, so a bump needs the patch redone by hand.
       - dependency-name: "@opencode-ai/codemode"
-  # The desktop app. A Cargo.lock change also needs pnpm run generate:rust-licenses on the branch.
+      # The SDK hands Effect values to codemode, so effect stays on the version codemode pins.
+      - dependency-name: "effect"
+      # Connect runs on Node 24 (.nvmrc); the Node types follow that major.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+  # The desktop app. A Cargo.lock change also needs pnpm run generate:artifacts on the branch (the Rust
+  # license inventory and the THIRD_PARTY_NOTICES digests).
   - package-ecosystem: cargo
     directory: /apps/desktop/src-tauri
     schedule:
       interval: weekly
     groups:
+      # The Tauri test plugins move with the npm wdio set and @wdio/tauri-service.
+      wdio:
+        patterns: ["tauri-plugin-wdio*"]
+        update-types: [minor, patch]
       cargo:
         patterns: ["*"]
-  # The workflows and the shared macOS setup action. Pins stay full commit SHAs.
+        # Below 1.0: a minor bump may break (sha2 0.10 to 0.11 did).
+        exclude-patterns: ["sha2", "libc", "block2", "objc2*", "gtk"]
+        update-types: [minor, patch]
+  # The workflows and the shared macOS setup action. Pins stay full commit SHAs with the version as a
+  # trailing comment on the same line (`uses: owner/action@<sha> # v1.2.3`): Dependabot rewrites only that.
   - package-ecosystem: github-actions
     directories:
       - /
@@ -32,3 +56,4 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+        update-types: [minor, patch]

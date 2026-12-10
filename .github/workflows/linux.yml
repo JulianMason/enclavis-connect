@@ -30,16 +30,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      # actions/setup-node v7.2.0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: corepack enable && corepack install --global pnpm@10.33.0
-      # The OpenCode plugin test runs the plugin under Bun, as OpenCode does. oven-sh/setup-bun v2.2.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      # The OpenCode plugin test runs the plugin under Bun, as OpenCode does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
       # The desktop crate's cargo test, in pnpm run ci, links against the Tauri Linux libraries.
@@ -119,8 +117,7 @@ jobs:
           sudo sysctl -w user.max_user_namespaces="$namespaces"
           mv "$(dirname "$connectd")/connectd-runner" "$held/connectd-runner.aside"
           smoke none none
-      # actions/upload-artifact v7.0.2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: connect-headless-linux-${{ matrix.arch }}
@@ -128,8 +125,7 @@ jobs:
             artifacts/headless/*.tar.gz
             artifacts/headless/SHA256SUMS
           if-no-files-found: error
-      # actions/upload-artifact v7.0.2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() && steps.smoke.outputs.logs != '' }}
         with:
           name: linux-smoke-logs-${{ matrix.arch }}
@@ -149,10 +145,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      # actions/setup-node v7.2.0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -374,8 +368,7 @@ jobs:
           mkdir -p artifacts/smoke
           cp -r "$HOME/.local/state/enclavis-connect" artifacts/smoke/service-logs || true
           XDG_RUNTIME_DIR="/run/user/$(id -u)" journalctl --user -u enclavis-connect.service --no-pager > artifacts/smoke/journal.txt 2>&1 || true
-      # actions/upload-artifact v7.0.2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: connect-desktop-linux-${{ matrix.arch }}
           path: |
@@ -383,8 +376,7 @@ jobs:
             artifacts/desktop/*.AppImage
             artifacts/desktop/SHA256SUMS
           if-no-files-found: error
-      # actions/upload-artifact v7.0.2
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: connect-desktop-smoke-linux-${{ matrix.arch }}
@@ -405,10 +397,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      # actions/checkout v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      # actions/download-artifact v8.0.2
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: connect-headless-linux-${{ matrix.arch }}
           path: artifacts/headless
