@@ -29,7 +29,7 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
   "logins.read": { operation: "query", path: "/governance/logins", valid: (input) => keys(input, []) },
   "logins.change": { operation: "commit", path: "/governance/logins-change", valid: (input) => input.op === "create" || input.op === "lock" || input.op === "unlock" ? keys(input, ["op"])
     : input.op === "import" ? keys(input, ["op", "path"]) && text(input.path, 4096)
-    : input.op === "always" || input.op === "ask" ? keys(input, ["op", "title"]) && text(input.title, 512)
+    : input.op === "always" || input.op === "ask" ? keys(input, ["op", "id"]) && typeof input.id === "string" && /^[0-9a-f]{32}$/.test(input.id)
     : input.op === "allow_all" && keys(input, ["op", "on"]) && typeof input.on === "boolean" },
 };
 export const GOVERNANCE_ACTIONS = Object.keys(routes);

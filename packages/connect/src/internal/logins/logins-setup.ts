@@ -100,7 +100,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       if (loginVault(database) === undefined || secret === undefined) return status();
       const ran = await deadbolt(["unlock", "--passphrase-stdin"], secret);
       const now = await status();
-      return ran.code === 0 ? now : { ...now, ...problem("Logins did not unlock", "Deadbolt did not accept the passphrase Connect keeps", "Restart Connect, then choose Unlock again") };
+      return ran.code === 0 || ran.stderr === CHANGED_PROGRAM ? now : { ...now, ...problem("Logins did not unlock", "Deadbolt did not accept the passphrase Connect keeps", "Restart Connect, then choose Unlock again") };
     },
     lock: async () => {
       if (loginVault(database) !== undefined) await deadbolt(["lock"]);
@@ -115,7 +115,7 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       const count = (name: string): number => Number(new RegExp(`${name} (\\d+)`).exec(ran.stdout)?.[1] ?? 0);
       const total = Number(/imported (\d+)/.exec(ran.stdout)?.[1] ?? 0);
       const now = await status();
-      return ran.code === 0 ? { ...now, imported: { logins: count("logins"), cards: count("cards"), total } } : { ...now, ...problem("The import did not finish", "Deadbolt could not read that file", "Export the file again, then import it") };
+      return ran.stderr === CHANGED_PROGRAM ? now : ran.code === 0 ? { ...now, imported: { logins: count("logins"), cards: count("cards"), total } } : { ...now, ...problem("The import did not finish", "Deadbolt could not read that file", "Export the file again, then import it") };
     },
     close: async () => {
       if (loginVault(database) === undefined || DEADBOLT_PIN.file === undefined) return;

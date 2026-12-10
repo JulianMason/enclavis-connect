@@ -665,6 +665,7 @@ export const frozenInvocation = (db: DatabaseSync, invocationId: string): (Pick<
 // An answer kept out of the ledger, such as a login's response body, reaches a caller who waited on its approval from memory, for a short time.
 const heldAnswers = new Map<string, InvocationOutcomeV1>();
 export const holdAnswer = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => { heldAnswers.set(outcome.invocationId, outcome); setTimeout(() => heldAnswers.delete(outcome.invocationId), 60_000).unref(); return outcome; };
+export const answerHeld = (invocationId: string): boolean => heldAnswers.has(invocationId);
 export const answeredApproval = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => {
   const value = row(db, invocationId);
   return value === undefined || ["approval_pending", "accepted", "dispatching"].includes(value.lifecycle_state) ? undefined : heldAnswers.get(invocationId) ?? replay(value);

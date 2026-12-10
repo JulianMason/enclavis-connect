@@ -8,7 +8,7 @@ import type { ToolConnectionRow } from "../internal/persistence/tool-connection-
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
-import { RUN_INPUT_BYTES, beginInvocation, claimInvocation, frozenConductorChildInvocation, pauseConductorInvocationForApproval, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { RUN_INPUT_BYTES, answerHeld, beginInvocation, claimInvocation, frozenConductorChildInvocation, holdAnswer, pauseConductorInvocationForApproval, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import { scheduledCalls, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { scriptToolsOf } from "../internal/persistence/schedule-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
@@ -194,6 +194,8 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
   const conductorRuntime = await loadConductor().catch(() => undefined);
   if (conductorRuntime === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE)) : failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE);
   const { runConductor } = conductorRuntime;
+  // A login's answer is never written down, so a program that used one keeps no copy of what it returned either.
+  let usedLogin = false;
   const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true), recheck: checkOnce });
   const invoke = async (input: unknown): Promise<unknown> => {
     const childOrdinal = nextOrdinal();
@@ -215,7 +217,9 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
     const admittedChild = frozenChild === undefined ? child : { ...child, catalogueRevision: frozenChild.catalogue_revision };
     lineage.set(lineageKey(admittedChild), { parentInvocationId: invocationId, childOrdinal });
     try {
-      return await (frozenChild === undefined ? catalogue() : local).invoke(admittedChild, Math.max(1, deadline - Date.now()));
+      const answer = await (frozenChild === undefined ? catalogue() : local).invoke(admittedChild, Math.max(1, deadline - Date.now()));
+      if (answerHeld(answer.invocationId)) usedLogin = true;
+      return answer;
     } finally { lineage.delete(lineageKey(admittedChild)); }
   };
   // A schedule's script runs unattended, so it gets invoke alone, for the tool paths the person confirmed. Read from the
@@ -283,6 +287,11 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
   if (parentReplayReceipt !== undefined) {
     if (size > maximumInlineBytes || projection === undefined || projection.contentDigest !== parentReplayReceipt.contentDigest || projection.stableCanonical !== canonicalJson(parentReplayReceipt.stableProjection)) return failed(invocationId, "dispatch_failed", "the hosted projection changed while this completed program was replayed");
     return { schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } };
+  }
+  if (usedLogin) {
+    const kept = canonicalJson({ note: "This program used a login, so Connect keeps no copy of its answer." })!;
+    const settled = finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: kept, sha256: digest(kept), mediaType: "application/json", size: Buffer.byteLength(kept) } });
+    return settled.status === "completed" ? holdAnswer({ ...settled, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } }) : settled;
   }
   if (projection !== undefined) {
     if (size > maximumInlineBytes) return finish(failed(invocationId, "dispatch_failed", "code returned a hosted catalogue projection larger than this build can return whole"));
