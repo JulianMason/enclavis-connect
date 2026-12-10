@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { injectSeaBlob } from "./sea-inject.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const option = (name) => { const at = process.argv.indexOf(name); return at === -1 ? undefined : process.argv[at + 1]; };
@@ -74,8 +75,7 @@ execFileSync(seaNode, ["--jitless", "--experimental-sea-config", config], { cwd:
 const daemon = join(stage, windows ? "connectd.exe" : "connectd");
 copyFileSync(targetNode, daemon);
 chmodSync(daemon, 0o755);
-if (darwin) try { execFileSync("codesign", ["--remove-signature", daemon], { stdio: "ignore" }); } catch { /* an unsigned Node has no signature to remove */ }
-execFileSync(process.execPath, [join(root, "node_modules/postject/dist/cli.js"), daemon, "NODE_SEA_BLOB", blob, "--sentinel-fuse", "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2", ...(darwin ? ["--macho-segment-name", "NODE_SEA"] : [])], { cwd: root, stdio: "inherit" });
+injectSeaBlob({ root, executable: daemon, blob, macho: darwin });
 if (darwin) execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", daemon], { stdio: "inherit" });
 if (readFileSync(daemon).includes(Buffer.from(root, "utf8"))) fail("packaged daemon contains absolute repository-path bytes");
 // The Intel and Linux desktop builds bundle this same daemon as their sidecar. Windows has no desktop build yet.

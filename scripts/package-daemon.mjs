@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, posix } from "node:path";
 import { build } from "esbuild";
 import { buildConductorRuntime } from "./build-conductor-runtime.mjs";
+import { injectSeaBlob } from "./sea-inject.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fileDigest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -104,8 +105,7 @@ writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "common
 execFileSync(seaNode, ["--jitless", "--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);
-try { execFileSync("codesign", ["--remove-signature", executable], { stdio: "ignore" }); } catch { /* unsigned Node binaries have no signature to remove */ }
-execFileSync(process.execPath, [join(root, "node_modules/postject/dist/cli.js"), executable, "NODE_SEA_BLOB", blob, "--sentinel-fuse", "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2", "--macho-segment-name", "NODE_SEA"], { cwd: root, stdio: "inherit" });
+injectSeaBlob({ root, executable, blob, macho: true });
 // Local smoke needs an executable seal. The preview release path passes
 // ENCLAVIS_CONNECT_SKIP_ADHOC and lets the Tauri bundle apply its ad-hoc
 // signature to the final app resource exactly once.
