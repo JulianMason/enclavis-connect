@@ -1,0 +1,34 @@
+# One grouped pull request a week per ecosystem. Outside releases pinned by digest (Node, OpenCode
+# Browse, Deadbolt) are kept current by .github/workflows/pin-updates.yml instead.
+# https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+version: 2
+updates:
+  # The pnpm workspace. Dependabot reads pnpm-lock.yaml under the npm ecosystem.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+    ignore:
+      # pnpm-workspace.yaml patches this exact version, so a bump needs the patch redone by hand.
+      - dependency-name: "@opencode-ai/codemode"
+  # The desktop app. A Cargo.lock change also needs pnpm run generate:rust-licenses on the branch.
+  - package-ecosystem: cargo
+    directory: /apps/desktop/src-tauri
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+  # The workflows and the shared macOS setup action. Pins stay full commit SHAs.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

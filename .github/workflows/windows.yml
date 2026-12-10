@@ -5,6 +5,8 @@ on:
   pull_request:
   # The release workflow calls this one, so its zip is built and proved by these same steps.
   workflow_call:
+  # The pin update workflow starts this on its branch, because its own push starts nothing.
+  workflow_dispatch:
 
 # A newer run on the same ref cancels the older one. A called workflow sees its caller's name,
 # so the copy a release run calls has a group of its own and no push can cancel it.
@@ -28,7 +30,7 @@ jobs:
       # actions/setup-node v7.2.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24.19.0
+          node-version-file: .nvmrc
           package-manager-cache: false
       - run: corepack enable; corepack install --global pnpm@10.33.0
       - run: pnpm install --frozen-lockfile
@@ -74,7 +76,7 @@ jobs:
       # actions/setup-node v7.2.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24.19.0
+          node-version-file: .nvmrc
           package-manager-cache: false
       - run: corepack enable; corepack install --global pnpm@10.33.0
       - run: pnpm install --frozen-lockfile

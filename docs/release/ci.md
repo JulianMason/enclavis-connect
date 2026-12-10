@@ -8,6 +8,10 @@ Mac minutes cost GitHub the most, so the Mac jobs in `ci.yml` run only for a pus
 
 `ci.yml`, `linux.yml` and `windows.yml` each set `concurrency` with `cancel-in-progress`. A newer run on the same branch cancels the older one. For `ci.yml` the event is part of the group, so a push never cancels a run by hand. A called workflow sees its caller's name, so the Linux and Windows runs that a release calls have groups of their own, and no push can cancel them. The release itself never cancels a run in progress.
 
+## Pin updates
+
+`pin-updates.yml` runs once a day and by hand. It lists every pin in the run summary with `node scripts/update-pins.mjs`. For Node, OpenCode Browse and Deadbolt it also writes the newer release with `--write`, rebuilds the files made from the pins, and opens one pull request per upstream on `pin-updates/<name>`, or updates the open one. Each new digest comes from the downloaded bytes, after the upstream signature or published checksum is checked. A push made with the workflow token starts no workflow, so the update workflow starts `ci.yml`, `linux.yml` and `windows.yml` on the branch with `workflow_dispatch`. Nothing merges by itself. The reference corpora are reported only. GitHub Actions may open the pull requests only when Settings, Actions, General, Workflow permissions has "Allow GitHub Actions to create and approve pull requests" on. `.github/dependabot.yml` opens one grouped pull request a week each for npm, Cargo and GitHub Actions.
+
 ## Runners
 
 The jobs use the GitHub hosted runner labels from the GitHub runner reference at https://docs.github.com/en/actions/reference/runners/github-hosted-runners and the list at https://github.com/actions/runner-images.
