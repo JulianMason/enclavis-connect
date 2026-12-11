@@ -180,6 +180,14 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       }
       restoreAfterApply = { bytes: baseline };
     }
+    // A repair over a file that still holds Connect's lines owes back that file with them taken out, never Connect's own
+    // lines: a detach puts that copy back as it is. Without a clean cut, the copy Connect kept at attach goes back instead.
+    if (command.kind === "repair" && restoreAfterApply === undefined && adapter.holdsOwnFragment(source)) {
+      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: live === undefined || live.restoreDigest !== sourceDigest(undefined), restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
+      const clean = removal === undefined ? (live === undefined ? undefined : earlierCopy(live)) : { bytes: removal.bytes };
+      if (clean === undefined) return { reason: "conflict", detail: `Look in ${shownPath(installation.configPath)}.` };
+      restoreAfterApply = clean;
+    }
     const installationIdentity = binaryIdentity(installation.binaryPath);
     if (installationIdentity === undefined) return { reason: "conflict" };
     const sharedBase = { command, toolkitId: selectedToolkitId, installation, binaryIdentity: installationIdentity, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : resumingVendorAcquisition ? live!.generation : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };

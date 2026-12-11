@@ -90,8 +90,9 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
 /**
  * The owner's file a later detach owes back once the checks pass.
  *
- * A repair's source is the owner's current drifted file, so that is the exact
- * pre-image a later detach owes. Carrying an older attachment's pre-image here
+ * A repair's source is the owner's current drifted file, so that file, with any
+ * of Connect's lines taken out when planned, is the exact pre-image a later
+ * detach owes. Carrying an older attachment's pre-image here
  * would make a successful repair silently erase their edits on detach. A
  * model-only tools upgrade is different: it starts from the exact previous
  * managed file and retains that earlier owner pre-image.
