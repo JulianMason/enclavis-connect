@@ -55,7 +55,7 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
   {
     name: "Labs",
     of: [
-    { name: "Anthropic", logo: "anthropic.svg", note: "Key or plan", address: "https://api.anthropic.com/v1", wire: "anthropic_api", signIn: "claude_subscription", also: "claude pro max", plan: "Claude Pro or Max",
+    { name: "Anthropic", logo: "anthropic.svg", note: "Needs a key", address: "https://api.anthropic.com/v1", wire: "anthropic_api", signIn: "claude_subscription", also: "claude pro max",
       cost: "$15 per million output tokens",
       kit: [["claude-opus-5", "200k"], ["claude-sonnet-5", "200k"], ["claude-haiku-4.5", "200k"]] },
     { name: "OpenAI", logo: "openai.svg", note: "Key or plan", address: "https://api.openai.com/v1", signIn: "codex_subscription", also: "gpt chatgpt o series", plan: "ChatGPT Plus or Pro",

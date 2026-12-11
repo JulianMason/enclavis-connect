@@ -48,6 +48,7 @@ export const runDocsCommand = async (args: readonly string[]): Promise<number> =
     "",
     "Other commands",
     "  enclavis-connect token <harness> prints a pass for a harness that asks for its key by running a command.",
+    "  enclavis-connect claude [arguments] starts Claude Code with its usual settings. Use enclavis-connect claude auth login or enclavis-connect claude auth status.",
     "  enclavis-connect run <harness> starts an attached harness with its pass in its environment. The pass ends when the harness ends.",
     "  enclavis-connect doctor says whether Connect is running and whether it starts at login.",
     "  enclavis-connect log shows recent tool calls.",

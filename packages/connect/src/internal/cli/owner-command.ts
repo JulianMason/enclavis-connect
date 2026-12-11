@@ -3,7 +3,7 @@ import { invokePackagedLifecycle } from "../host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "../../contracts/validation.js";
 import { PROJECT_SEAT_ENV, requestControl, requestGrant, requestAttachmentCredential, requestBrowserTicket } from "../control/control-client.js";
 import { AGENT_METADATA } from "../agents/agent-adapter.js";
-import { runAgentCommand } from "./run-command.js";
+import { runAgentCommand, runNativeClaude } from "./run-command.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../contracts/types.js";
 import { runLogCommand } from "./log-command.js";
 import { runModelLogCommand } from "./model-log-command.js";
@@ -30,6 +30,7 @@ import { connectVersion } from "../host/runtime-identity.js";
 export const runOwnerCommand = async (args: readonly string[]): Promise<void> => {
   const command = args[0] ?? "open";
   if (command === "--version") { process.stdout.write(`${connectVersion()}\n`); return; }
+  if (command === "claude") { process.exitCode = await runNativeClaude(args.slice(1)); return; }
 
   /**
    * Codex gives an existing ChatGPT login precedence over a custom provider.
@@ -37,7 +38,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * owner's normal agent login.
    */
   if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "setup", "room-wake", "log", "model-log", "skills", "tools", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "team", "rotate-key", "projects", "brain", "rules", "feedback", "logins", "report", "control", "sign-in", "lan"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|brain learn|brain sessions on|off [...]|rules [...]|feedback [list|remove <note>|remove all]|logins [status|create|unlock|lock|import <file>|always <title>|ask <title>|allow-all on|off] [--confirm]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token|run <harness> [arguments]|import [--all|<item>...]|setup [--dry-run] [--json] [--use-env-keys] [--confirm]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|brain learn|brain sessions on|off [...]|rules [...]|feedback [list|remove <note>|remove all]|logins [status|create|unlock|lock|import <file>|always <title>|ask <title>|allow-all on|off] [--confirm]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token|claude [arguments]|run <harness> [arguments]|import [--all|<item>...]|setup [--dry-run] [--json] [--use-env-keys] [--confirm]|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
     process.exitCode = 2;
   } else if (command === "setup") {
     process.exitCode = await runSetupCommand(args.slice(1));

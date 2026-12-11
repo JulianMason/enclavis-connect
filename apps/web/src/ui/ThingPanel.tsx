@@ -379,7 +379,10 @@ export function ThingPanel({
       {section.key === "connections" && (thing.fix ?? whyOf(thing)) ? (
         <p className="thing-why">{thing.fix ?? whyOf(thing)}</p>
       ) : null}
-      {onAddLocalKey ? <p className="thing-why">Connect cannot enable Anthropic on your Enclavis account. You can use your own API key on this device instead.</p> : null}
+      {onAddLocalKey ? <>
+        <p className="thing-why">Connect cannot enable Anthropic on your Enclavis account. To use the Anthropic API in Connect, add a local API key.</p>
+        <p className="thing-why">To use your Claude plan, run <code>enclavis-connect claude</code> in Terminal to launch unmodified Claude Code. If you need to sign in, run <code>enclavis-connect claude auth login</code>.</p>
+      </> : null}
       {section.key === "models" && thing.control?.borrowed ? <p className="thing-why">{borrowedSentence(thing.control.borrowed.harness, thing.control.borrowed.problem)}</p> : null}
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>

@@ -1,8 +1,23 @@
 import { spawn } from "node:child_process";
+import { onPath } from "../agents/adapters/agent-binary.js";
 import { holdGrant, PROJECT_SEAT_ENV } from "../control/control-client.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
 import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments } from "../agents/adapters/codex.js";
+
+export const runNativeClaude = async (args: readonly string[]): Promise<number> => {
+  const binary = onPath("claude", process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH ?? process.env.PATH ?? "");
+  if (!binary) { console.error("Install Claude Code first. Connect could not find claude."); return 1; }
+  if (process.env.ENCLAVIS_CONNECT_ATTACHED || process.env.ENCLAVIS_CONNECT_MODEL_ORIGIN || process.env.ANTHROPIC_BASE_URL) {
+    console.error("Start native Claude Code from a terminal without a model route.");
+    return 1;
+  }
+  return new Promise<number>((resolve) => {
+    const child = spawn(binary, args, { stdio: "inherit" });
+    child.once("error", () => { console.error("Connect could not start Claude Code."); resolve(1); });
+    child.once("close", (code) => resolve(code ?? 1));
+  });
+};
 
 /** `enclavis-connect run <harness> [arguments]`, also served by connectd so Connect can start a harness in a Terminal window. */
 export const runAgentCommand = async (given: readonly string[]): Promise<void> => {
