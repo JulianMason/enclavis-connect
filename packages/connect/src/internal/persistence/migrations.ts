@@ -127,6 +127,10 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   ] },
   migrationV129,
   migrationV130,
+  // Which models a model delegation may use. A delegation is a harness_tokens row the owner issues to another Connect.
+  { version: 131, statements: [
+    "ALTER TABLE harness_tokens ADD COLUMN models_json TEXT CHECK (models_json IS NULL OR (length(models_json) <= 16384 AND json_valid(models_json) AND json_type(models_json) = 'array'))",
+  ] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
