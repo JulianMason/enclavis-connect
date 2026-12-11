@@ -1,0 +1,9 @@
+{
+  "name": "Enclavis Connect",
+  "short_name": "Connect",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff"
+}
