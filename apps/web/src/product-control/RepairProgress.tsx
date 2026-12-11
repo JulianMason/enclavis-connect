@@ -133,7 +133,7 @@ export function RepairProgress({ name, seen, end, onTryAgain, onClose }: { name:
         const mark = row.state === "done" || row.state === "back" ? ICONS["done"] : row.state === "fail" ? ICONS["warn"] : row.state === "run" ? <span className="spin" aria-hidden="true" /> : <span className="wait" />;
         const said = row.state === "run" ? "Working" : row.state === "fail" ? "Did not pass" : row.state === "wait" ? "Waiting" : "Done";
         const time = row.startMs === undefined ? "" : seconds((row.endMs ?? nowMs) - row.startMs);
-        return <li key={row.step} className={`rp-step ${row.state}${row.step === "restore" ? " enter" : ""}`} aria-label={`${what}. ${said}`}>
+        return <li key={row.step} className={`rp-step ${row.state === "back" ? "rp-back" : row.state}${row.step === "restore" ? " enter" : ""}`} aria-label={`${what}. ${said}`}>
           <span className="rp-mark">{mark}</span>
           <span className="rp-what">{what}{row.say ? <span className="rp-say">{row.say}</span> : null}</span>
           <span className="rp-time">{time}</span>
@@ -147,7 +147,7 @@ export function RepairProgress({ name, seen, end, onTryAgain, onClose }: { name:
             <button type="button" className="rp-file-face" aria-expanded={open} onClick={() => setOpened((now) => ({ ...now, [file.path]: !open }))}>
               <span className={`twist${open ? " open" : ""}`}>{ICONS["twist"]}</span>
               <span className="rp-path"><span className="dir">{file.path.slice(0, file.path.length - nameOf(file.path).length)}</span>{nameOf(file.path)}</span>
-              <span className={`rp-state${back ? " back" : ""}`}>{fileSay(file, back)}</span>
+              <span className={`rp-state${back ? " rp-back" : ""}`}>{fileSay(file, back)}</span>
             </button>
             {open ? <Diff file={file} /> : null}
           </li>;
@@ -164,12 +164,12 @@ export function RepairProgress({ name, seen, end, onTryAgain, onClose }: { name:
 }
 
 const fileSay = (file: RepairFileV1, back: boolean) => back ? "Put back as it was"
-  : file.fresh ? <span className="add">{`New file, ${file.added} ${file.added === 1 ? "line" : "lines"}`}</span>
-  : <span><span className="add">{`${file.added} added`}</span>, <span className="del">{`${file.removed} removed`}</span></span>;
+  : file.fresh ? <span className="rp-add">{`New file, ${file.added} ${file.added === 1 ? "line" : "lines"}`}</span>
+  : <span><span className="rp-add">{`${file.added} added`}</span>, <span className="rp-del">{`${file.removed} removed`}</span></span>;
 
 /** One file's change, line by line, as Connect wrote it. Connect hides every secret before it sends a line. */
 function Diff({ file }: { file: RepairFileV1 }) {
-  return <div className="rp-diff">{file.lines.map((line, at) => <div key={at} className={`rp-line${line.kind === "same" ? "" : ` ${line.kind}`}`}>
+  return <div className="rp-diff">{file.lines.map((line, at) => <div key={at} className={`rp-line${line.kind === "same" ? "" : ` rp-${line.kind}`}`}>
     <span className="n">{file.excerpt ? "" : line.line}</span>
     <span className="g" {...(line.kind === "same" ? {} : { role: "img", "aria-label": line.kind === "add" ? "Added" : "Removed" })}>{line.kind === "add" ? ICONS["plus"] : line.kind === "del" ? ICONS["minus"] : null}</span>
     <code title={line.text}>{line.text}</code>

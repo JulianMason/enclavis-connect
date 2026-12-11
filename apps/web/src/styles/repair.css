@@ -38,8 +38,8 @@
 .rp-step.fail { color: var(--warn); }
 .rp-step.fail .rp-mark { color: var(--warn); }
 .rp-step.fail .rp-say { color: var(--warn); }
-.rp-step.back { color: var(--ink); }
-.rp-step.back .rp-mark { color: var(--accent); }
+.rp-step.rp-back { color: var(--ink); }
+.rp-step.rp-back .rp-mark { color: var(--accent); }
 .rp-step.enter { animation: rise 0.26s var(--ease) both; }
 
 /* The files Connect touches, as one raised card, each row opening its change. */
@@ -56,9 +56,9 @@
 .rp-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-body); color: var(--ink); }
 .rp-path .dir { color: var(--ink3); }
 .rp-state { display: inline-flex; align-items: center; gap: var(--space-8); font-size: var(--text-label); color: var(--ink3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rp-state.back { color: var(--ink2); }
-.rp-state .add { color: var(--accent); }
-.rp-state .del { color: var(--bad); }
+.rp-state.rp-back { color: var(--ink2); }
+.rp-state .rp-add { color: var(--accent); }
+.rp-state .rp-del { color: var(--bad); }
 
 /* A change, line by line. Code is the one place the type goes monospace. */
 .rp-diff {
@@ -72,10 +72,10 @@
 .rp-line .g { display: grid; place-items: center; }
 .rp-line .g .icon { width: 11px; height: 11px; }
 .rp-line code { font: inherit; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-.rp-line.add { background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--ink); }
-.rp-line.add .g { color: var(--accent); }
-.rp-line.del { background: color-mix(in srgb, var(--bad) 10%, transparent); color: var(--ink2); }
-.rp-line.del .g { color: var(--bad); }
+.rp-line.rp-add { background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--ink); }
+.rp-line.rp-add .g { color: var(--accent); }
+.rp-line.rp-del { background: color-mix(in srgb, var(--bad) 10%, transparent); color: var(--ink2); }
+.rp-line.rp-del .g { color: var(--bad); }
 
 .panel > .note-acts { margin-top: var(--space-16); }
 /* Both labels share one cell, so the button keeps its width when the label changes. */
