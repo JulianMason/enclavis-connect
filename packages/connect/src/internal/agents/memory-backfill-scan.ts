@@ -64,10 +64,10 @@ export const readPastSource = async (source: Pick<PastSource, "kind" | "agentId"
   return readOpenCodeSession(path, table === "session_v2" ? "session_v2" : "session", id, source.folder);
 };
 
-const entries = async (folder: string): Promise<{ name: string; file: boolean; folder: boolean }[]> => {
+export const entries = async (folder: string): Promise<{ name: string; file: boolean; folder: boolean }[]> => {
   try { return (await readdir(folder, { withFileTypes: true })).map((entry) => ({ name: entry.name, file: entry.isFile(), folder: entry.isDirectory() })); } catch { return []; }
 };
-const walk = async (folder: string, keep: (name: string) => boolean): Promise<string[]> => {
+export const walk = async (folder: string, keep: (name: string) => boolean): Promise<string[]> => {
   const found: string[] = [];
   for (const entry of await entries(folder)) {
     if (entry.folder) found.push(...await walk(join(folder, entry.name), keep));

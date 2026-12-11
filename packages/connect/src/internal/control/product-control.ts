@@ -426,6 +426,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     if (item === undefined) return undefined;
     if (exact(item, ["op", "itemId"]) && item.op === "forget" && Number.isSafeInteger(item.itemId) && Number(item.itemId) >= 1) return { kind: "memory_change", change: { op: "forget", itemId: Number(item.itemId) } };
     if (exact(item, ["op"]) && item.op === "forget_all") return { kind: "memory_change", change: { op: "forget_all" } };
+    if (item.op === "sessions" && exact(item, ["op", "project", "enabled"]) && isWireText(item.project) && item.project.trim() !== "" && item.project.length <= 1024 && !item.project.includes("\0") && typeof item.enabled === "boolean") return { kind: "memory_change", change: { op: "sessions", project: item.project, enabled: item.enabled } };
     const backfill = parseBackfillChange(item);
     if (backfill !== undefined) return { kind: "memory_change", change: backfill };
     if (exact(item, ["op", "agentId", "mode"]) && item.op === "mode" && boundedId(item.agentId) && (item.mode === "on" || item.mode === "learn_only" || item.mode === "private")) return { kind: "memory_change", change: { op: "mode", agentId: item.agentId, mode: item.mode } };
@@ -647,7 +648,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     // What Brain knows is the person's own; a harness neither reads nor changes it here.
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     // Starting a backfill sends past history to a model and spends money, so it takes the Connect window as a looser Trust choice does.
-    if (typed.kind === "memory_change" && (typed.change.op === "backfill_start" || typed.change.op === "backfill_resume") && !seat) return error(403, "connect_window_required");
+    if (typed.kind === "memory_change" && !seat && (typed.change.op === "backfill_start" || typed.change.op === "backfill_resume" || (typed.change.op === "sessions" && typed.change.enabled))) return error(403, "connect_window_required");
     return (await execute(typed.kind === "memory_read" ? "/memory/read" : "/memory/change", JSON.stringify(typed.kind === "memory_read" ? { search: typed.search, backfill: typed.backfill } : typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "schedules_change") {

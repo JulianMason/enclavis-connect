@@ -30,6 +30,7 @@ export interface Catalogue {
   /** Saves a tool the caller built for itself; it waits for the owner and is not callable until made live. */
   propose?(request: BuiltToolProposalRequestV1): Promise<BuiltToolProposalV1>;
   /** One version of a built tool as its folder: main.js, modules, data and skills. */
+  sessions?(attachmentId: string, name: string, input: Record<string, unknown>): Promise<{ error?: string; data?: object }>;
   toolFiles?(attachmentId: string, input: unknown): Promise<Readonly<Record<string, unknown>>>;
   /** The skills of the live built tools this harness may call; the text of the one named, or of all with `withText`. */
   toolSkills?(attachmentId: string, name?: string, withText?: boolean): Promise<readonly { readonly name: string; readonly tool: string; readonly version: number; readonly guidance?: string }[]>;

@@ -19,6 +19,7 @@ export interface PastSession {
   readonly helper: boolean;
   /** The person used a [private] or [no memory] marker somewhere in it. */
   readonly marked: boolean;
+  readonly end?: string | undefined;
   readonly turns: readonly PastTurn[];
 }
 
@@ -41,21 +42,42 @@ const isoOf = (value: unknown): string | undefined => {
 const codexInstructions = /^#\s*AGENTS\.md instructions\b/i;
 
 /** Builds turns as live capture keeps them: a person message opens one, and answer text after it joins it. */
-const turnBuilder = () => {
+export type HistoryEvent = { who: "person" | "agent" | "tool"; text: string; name?: string; args?: string; paths?: string[]; at?: string | undefined };
+const turnBuilder = (events?: HistoryEvent[]) => {
   const turns: PastTurn[] = [];
   let open: { at: string; user: string; answers: string[] } | undefined;
   let marked = false;
+  let end: string | undefined;
   const close = (): void => { if (open !== undefined) turns.push({ at: open.at, user: open.user, assistant: open.answers.join("\n").trim() }); open = undefined; };
   return {
     person: (at: string | undefined, raw: string): void => {
       const text = raw.replace(harnessNotes, "").trim();
-      if (at === undefined || text.length === 0) return;
       if (sessionMarker.test(text) || promptMarker.test(text)) marked = true;
+      if (at === undefined || text.length === 0) return;
+      events?.push({ who: "person", text, at });
+      end = at;
       close();
       open = { at, user: text, answers: [] };
     },
-    answer: (text: string): void => { if (open !== undefined && text.trim().length > 0) open.answers.push(text.trim()); },
-    done: (): { turns: PastTurn[]; marked: boolean } => { close(); return { turns, marked }; },
+    answer: (text: string, at?: string): void => {
+      if (open === undefined || !text.trim()) return;
+      open.answers.push(text.trim());
+      end = at ?? end;
+      events?.push({ who: "agent", text, at });
+    },
+    tool: (part: Loose, at?: string): void => {
+      if (!events || !open) return;
+      const state = isLoose(part.state) ? part.state : part;
+      const name = String(part.name ?? part.tool ?? "tool");
+      const input = state.input ?? state.arguments ?? state.args ?? {};
+      const args = typeof input === "string" ? input : JSON.stringify(input);
+      const fields = isLoose(input) ? input : parsed(args);
+      const paths = /edit|write|patch/i.test(name) ? [fields?.filePath, fields?.file_path, fields?.path].filter((p): p is string => typeof p === "string") : [];
+      const patch = String(fields?.patchText ?? fields?.patch ?? args);
+      for (const match of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) paths.push(match[1]!);
+      events.push({ who: "tool", name, args, paths, text: typeof state.output === "string" ? state.output : "", at });
+    },
+    done: () => { close(); return { turns, marked, end }; },
   };
 };
 
@@ -66,11 +88,10 @@ const linesOf = (path: string): AsyncIterable<string> => {
 const parsed = (line: string): Loose | undefined => { try { const value: unknown = JSON.parse(line); return isLoose(value) ? value : undefined; } catch { return undefined; } };
 
 /** A Claude Code transcript. Tool results, thinking, side chains, meta rows and its own notices are left out. */
-export const readClaudeSession = async (path: string): Promise<PastSession> => {
-  const build = turnBuilder();
+export const readClaudeSession = async (path: string, events?: HistoryEvent[]): Promise<PastSession> => {
+  const build = turnBuilder(events);
   let sessionId: string | undefined, folder: string | undefined;
   for await (const line of linesOf(path)) {
-    if (!line.includes("\"type\":\"user\"") && !line.includes("\"type\":\"assistant\"")) continue;
     const row = parsed(line);
     const message = row !== undefined && isLoose(row.message) ? row.message : undefined;
     if (row === undefined || message === undefined || row.isSidechain === true) continue;
@@ -81,17 +102,20 @@ export const readClaudeSession = async (path: string): Promise<PastSession> => {
       const toolResult = Array.isArray(said) && said.some((part) => isLoose(part) && part.type === "tool_result");
       const byPerson = !isLoose(row.origin) || row.origin.kind === "human";
       if (!toolResult && byPerson && row.isMeta !== true && row.isCompactSummary !== true) build.person(isoOf(row.timestamp), textIn(said, ["text"]));
-    } else if (row.type === "assistant" && row.isApiErrorMessage !== true && message.model !== "<synthetic>") build.answer(textIn(message.content, ["text"]));
+    } else if (row.type === "assistant" && row.isApiErrorMessage !== true && message.model !== "<synthetic>") {
+      build.answer(textIn(message.content, ["text"]), isoOf(row.timestamp));
+      if (Array.isArray(message.content)) for (const part of message.content) if (isLoose(part) && part.type === "tool_use") build.tool(part, isoOf(row.timestamp));
+    }
   }
   return { sessionId, folder, helper: false, ...build.done() };
 };
 
 /** A Codex rollout, plain or compressed. Its own instruction and context messages, tools and reasoning are left out. */
-export const readCodexSession = async (path: string): Promise<PastSession> => {
-  const build = turnBuilder();
+export const readCodexSession = async (path: string, events?: HistoryEvent[]): Promise<PastSession> => {
+  const build = turnBuilder(events);
   let sessionId: string | undefined, folder: string | undefined, helper = false;
   for await (const line of linesOf(path)) {
-    if (!line.includes("\"session_meta\"") && !line.includes("\"message\"")) continue;
+    if (!events && !line.includes("\"session_meta\"") && !line.includes("\"message\"")) continue;
     const row = parsed(line);
     const payload = row !== undefined && isLoose(row.payload) ? row.payload : undefined;
     if (row === undefined || payload === undefined) continue;
@@ -101,8 +125,8 @@ export const readCodexSession = async (path: string): Promise<PastSession> => {
       helper ||= isLoose(payload.source) && payload.source.subagent !== undefined;
     } else if (row.type === "response_item" && payload.type === "message") {
       if (payload.role === "user") { const text = textIn(payload.content, ["input_text"]); if (!codexInstructions.test(text.trim())) build.person(isoOf(row.timestamp), text); }
-      else if (payload.role === "assistant") build.answer(textIn(payload.content, ["output_text"]));
-    }
+      else if (payload.role === "assistant") build.answer(textIn(payload.content, ["output_text"]), isoOf(row.timestamp));
+    } else if (row.type === "response_item" && (payload.type === "function_call" || payload.type === "custom_tool_call")) build.tool(payload, isoOf(row.timestamp));
   }
   return { sessionId, folder, helper, ...build.done() };
 };
@@ -124,8 +148,8 @@ export const listOpenCodeSessions = (path: string): { readonly table: "session" 
   } finally { database.close(); }
 };
 
-export const readOpenCodeSession = (path: string, table: "session" | "session_v2", id: string, folder: string | undefined): PastSession => {
-  const build = turnBuilder();
+export const readOpenCodeSession = (path: string, table: "session" | "session_v2", id: string, folder: string | undefined, events?: HistoryEvent[]): PastSession => {
+  const build = turnBuilder(events);
   const database = openOpenCode(path);
   try {
     // SAFETY: text only, by message and role, in order: tool, reasoning, file and synthetic parts never leave SQLite.
@@ -137,7 +161,14 @@ export const readOpenCodeSession = (path: string, table: "session" | "session_v2
       let text = "";
       for (; index < rows.length && rows[index]!.message === first.message; index += 1) text += `${text.length === 0 ? "" : "\n"}${rows[index]!.text ?? ""}`;
       if (first.role === "user") build.person(isoOf(Number(first.at)), text);
-      else if (first.role === "assistant") build.answer(text);
+      else if (first.role === "assistant") build.answer(text, isoOf(Number(first.at)));
+    }
+    if (events) {
+      const tools = table === "session"
+        ? database.prepare("SELECT data, time_created AS at FROM part WHERE session_id = ? AND json_extract(data,'$.type') = 'tool' ORDER BY time_created, id").all(id)
+        : database.prepare("SELECT item.value AS data, m.time_created AS at FROM session_message m, json_each(m.data,'$.content') item WHERE m.session_id = ? AND item.type = 'object' AND json_extract(item.value,'$.type') IN ('tool','tool-call','tool_use') ORDER BY m.seq").all(id);
+      for (const tool of tools) build.tool(parsed(String(tool.data)) ?? {}, isoOf(Number(tool.at)));
+      events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
     }
   } finally { database.close(); }
   return { sessionId: id, folder, helper: false, ...build.done() };

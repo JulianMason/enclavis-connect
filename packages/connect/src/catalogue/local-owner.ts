@@ -41,6 +41,7 @@ import { bindingChanged, clearLogin, loginGate, settleLoginAnswer, withLoginVerd
 import { locateTool, toolPath } from "./tool-path.js";
 import { addressText, asRecord, compactSearchSummary, digest, failed, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
+import { sessionHistory } from "../internal/agents/session-history.js";
 import { toolFiles, toolScreens, toolSkills } from "./built-tool-folder.js";
 import { liveLibrarySkills } from "../packages/skill-library.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
@@ -474,6 +475,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       },
       execute: async (request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => runProgram({ database, credentials, artifacts, egress, connectTool, catalogue: () => authorityCatalogue === undefined ? owner : inProject(authorityCatalogue(), projectId), local: owner, httpGate, checkOnce, reads: (address) => sourcePolicyFor(address, policiesFor(listCatalogueTools(database))) === "allow", lineage: conductorInvocationLineage, projectId }, request, budgetMs),
       propose: async (request) => proposeBuiltTool(database, request, httpGate),
+      sessions: (attachmentId, name, input) => sessionHistory(database, projectId, attachmentId, name, input),
       toolFiles: async (_attachmentId, input) => toolFiles(database, input),
       toolSkills: async (attachmentId, name, withText) => toolSkills(database, attachmentId, name, withText).filter((skill) => builtHere(skill.tool) && here("skill", skill.name)),
       librarySkills: async () => liveLibrarySkills(database).filter((skill) => here("skill", skill.skillId)),

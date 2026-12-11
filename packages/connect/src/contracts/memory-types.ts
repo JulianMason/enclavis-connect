@@ -33,6 +33,7 @@ export interface MemoryReadV1 {
   readonly spend: { readonly limitCents: number | null; readonly spentTodayCents: number };
   readonly learning: { readonly observer: string | null; readonly reflector: string | null; readonly pausedUntil: string | null; readonly problem: string | null };
   readonly backfill: MemoryBackfillV1;
+  readonly sessionReading: readonly { readonly project: string; readonly label: string; readonly enabled: boolean }[];
 }
 
 /** What the owner picked to learn from past history. Nothing outside these lists is read. */
@@ -93,6 +94,7 @@ export interface MemoryReadQueryV1 { readonly search?: string; readonly backfill
 
 /** Forget one item, forget everything, set one harness's mode, set the daily spend limit in cents, or work the backfill. */
 export type MemoryChangeV1 =
+  | { readonly op: "sessions"; readonly project: string; readonly enabled: boolean }
   | { readonly op: "forget"; readonly itemId: number }
   | { readonly op: "forget_all" }
   | { readonly op: "mode"; readonly agentId: string; readonly mode: MemoryModeV1 }

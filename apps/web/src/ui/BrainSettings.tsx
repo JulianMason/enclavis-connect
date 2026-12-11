@@ -7,6 +7,7 @@ import { ControlTransportFailure } from "../product-control";
 import { Confirm } from "./AccountSheets";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
+import { Switch } from "./Switch";
 import { THIS_MAC } from "../data/platform";
 
 const MODES: readonly (readonly [MemoryModeV1, string])[] = [["on", "On"], ["learn_only", "Learn only"], ["private", "Private"]];
@@ -16,6 +17,7 @@ const RAISE_REFUSED = `Only the Connect app on ${THIS_MAC} can raise the limit. 
 /** Brain's settings over the page: each agent's mode, the daily spend limit, learning from past work, and Forget everything behind a confirm. */
 export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryReadV1; change: (next: MemoryChangeV1) => Promise<void>; onPast: (() => void) | undefined; onClose: () => void }) {
   const [wiping, setWiping] = useState(false);
+  const [savingProject, setSavingProject] = useState(false);
   const limit = read.spend.limitCents;
   const [dollars, setDollars] = useState(limit === null ? "" : (limit / 100).toFixed(2));
   const [refused, setRefused] = useState<string>();
@@ -25,6 +27,13 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
 
   const mode = (agentId: string, label: string, next: MemoryModeV1) => {
     change({ op: "mode", agentId, mode: next }).then(() => toast(`${label}: ${MODES.find(([value]) => value === next)![1]}.`), (error: unknown) => toast(said(error)));
+  };
+  const sessions = async (project: string, enabled: boolean) => {
+    setSavingProject(true);
+    try { await change({ op: "sessions", project, enabled }); }
+    catch (error) {
+      toast(error instanceof ControlTransportFailure && error.code === "connect_window_required" ? `Turn on session reading in the Connect app on ${THIS_MAC}.` : said(error));
+    } finally { setSavingProject(false); }
   };
   const spend = () => {
     setRefused(undefined);
@@ -55,6 +64,20 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
                       <SelectTrigger className="sel" aria-label={`Brain for ${agent.label}`}><SelectValue /></SelectTrigger>
                       <SelectContent>{MODES.map(([value, name]) => <SelectItem key={value} value={value}>{name}</SelectItem>)}</SelectContent>
                     </Select>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          <section>
+            <h2>Read past sessions</h2>
+            <p className="line">Let attached agents read past sessions for the projects you choose. Private sessions stay private. This works even when Brain is off.</p>
+            {read.sessionReading.length === 0 ? <p className="a-none">Add a project or choose Past work to find projects.</p> : (
+              <div className="list">
+                {read.sessionReading.map(({ project, label, enabled }) => (
+                  <div key={project} className="set">
+                    <span>{label}<small>{project}</small></span>
+                    <Switch aria-label={`Read past sessions for ${project}`} checked={enabled} disabled={savingProject} onCheckedChange={(on) => void sessions(project, on)} />
                   </div>
                 ))}
               </div>

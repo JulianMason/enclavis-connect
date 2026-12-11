@@ -78,7 +78,7 @@ export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: Wi
     let mode: MemoryMode = call.agentId === memoryAgentId || !trustOn(database, "memory_learn", place) ? "private" : trustOn(database, "memory_use", place) ? "on" : "learn_only";
     mode = stricterMode(mode, call.launched);
     mode = stricterMode(mode, memoryModeNamed(typeof call.header === "string" ? call.header.trim().toLowerCase() : undefined));
-    const marked = humans.map((text) => markerMode(sessionMarker.exec(text))).reduce<MemoryMode>((most, found) => stricterMode(most, found), "on");
+    const marked = humans.map((text) => markerMode(sessionMarker.exec(text))).reduce<MemoryMode>((most, found) => stricterMode(most, found), mode === "private" ? "private" : "on");
     const stuck = session?.mode;
     if (marked !== "on" && stricterMode(marked, stuck) !== stuck) {
       touchMemorySession(database, sessionHash, call.agentId, project, new Date().toISOString());
