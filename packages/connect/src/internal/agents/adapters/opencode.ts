@@ -193,6 +193,16 @@ const writtenPlugin = (held: Record<string, unknown>, generation: number): strin
   if (model === undefined || !model.baseURL.endsWith("/v1")) return undefined;
   return pluginBytes({ modelOrigin: model.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: helperLeaf(generation) });
 };
+/**
+ * Every plugin this build writes beside these model lines for this generation. Taking Connect's tool server out by
+ * hand leaves the plugin Connect wrote beside it, which still names that server, so the plugin is Connect's either way.
+ */
+const writtenPlugins = (held: Record<string, unknown>, generation: number): readonly string[] => {
+  const model = record(held.provider) ? providerModel(held.provider[ownName]) : undefined;
+  if (model === undefined || !model.baseURL.endsWith("/v1")) return [];
+  const surface = { modelOrigin: model.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", credentialLeaf: helperLeaf(generation) };
+  return [writtenPlugin(held, generation), pluginBytes(surface), pluginBytes({ ...surface, toolUrl: `${surface.modelOrigin}/mcp` })].filter((bytes): bytes is string => bytes !== undefined);
+};
 
 /**
  * OpenCode's JSON mode reports the completed assistant text as a `text` event.
@@ -298,8 +308,8 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
     if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
     // The plugin goes only when it is byte for byte the one this attachment wrote. A plugin the owner changed stays, and its pass already ends with the attachment.
-    const written = options_.generation === undefined ? undefined : writtenPlugin(held, options_.generation);
-    const keptPlugin = prior.plugin !== undefined && prior.plugin !== written ? prior.plugin : undefined;
+    const written = options_.generation === undefined ? [] : writtenPlugins(held, options_.generation);
+    const keptPlugin = prior.plugin !== undefined && !written.includes(prior.plugin) ? prior.plugin : undefined;
     const pluginChanges = keptPlugin === undefined ? ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass."] : ["Takes out Connect's models and tools from OpenCode.", `Keeps the plugin at ${shownPath(pluginPathFor(installation))}, because it changed after Connect wrote it. Connect gives it no pass after this.`];
     if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass.", "Puts back your OpenCode settings exactly as they were before Connect attached it."] };
     // A `model` naming Connect's provider is either one an older Connect set

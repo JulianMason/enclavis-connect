@@ -180,14 +180,6 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       }
       restoreAfterApply = { bytes: baseline };
     }
-    // A repair over a file that still holds Connect's lines owes back that file with them taken out, never Connect's own
-    // lines: a detach puts that copy back as it is. Without a clean cut, the copy Connect kept at attach goes back instead.
-    if (command.kind === "repair" && restoreAfterApply === undefined && adapter.holdsOwnFragment(source)) {
-      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: live === undefined || live.restoreDigest !== sourceDigest(undefined), restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
-      const clean = removal === undefined ? (live === undefined ? undefined : earlierCopy(live)) : { bytes: removal.bytes };
-      if (clean === undefined) return { reason: "conflict", detail: `Look in ${shownPath(installation.configPath)}.` };
-      restoreAfterApply = clean;
-    }
     const installationIdentity = binaryIdentity(installation.binaryPath);
     if (installationIdentity === undefined) return { reason: "conflict" };
     const sharedBase = { command, toolkitId: selectedToolkitId, installation, binaryIdentity: installationIdentity, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : resumingVendorAcquisition ? live!.generation : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
@@ -225,7 +217,8 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
         // desired bytes. In that case the repair's managed and restore
         // digests are equal. Treating it as a whole-file exact restore would
         // keep Connect's fragment forever; remove only that fragment instead.
-        sourceMatchesManaged: sourceDigest(source) === live?.managedDigest && live?.restoreDigest !== live?.managedDigest,
+        // So does a copy an earlier build kept with Connect's lines in it.
+        sourceMatchesManaged: sourceDigest(source) === live?.managedDigest && live?.restoreDigest !== live?.managedDigest && !adapter.holdsOwnFragment(live?.restoreBytes),
       });
       if (removal === undefined) return { reason: "conflict" };
       return { ...shared, bytes: removal.bytes, changes: removal.redactedChanges, surface: undefined };
@@ -289,6 +282,15 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       restoreAfterApply = kept;
       fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);
       if (fragment === undefined) return { reason: "unsupported_in_c0", detail: `Connect cannot rebuild its lines in ${shownPath(installation.configPath)} from the copy of your file it kept. Detach ${installation.displayName}, then attach it again.` };
+    }
+    // A repair owes back the owner's file with Connect's lines taken out, never Connect's own lines: a detach puts that
+    // copy back as it is. That holds for the file there now and for a copy an earlier build kept with Connect's lines in it.
+    const owed = restoreAfterApply === undefined ? source : restoreAfterApply.bytes;
+    if (command.kind === "repair" && adapter.holdsOwnFragment(owed)) {
+      const removal = adapter.removeManagedFragment(installation, owed, { fileExistedBefore: live === undefined || live.restoreDigest !== sourceDigest(undefined), restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
+      const clean = removal === undefined ? (live === undefined ? undefined : earlierCopy(live)) : { bytes: removal.bytes };
+      if (clean === undefined || adapter.holdsOwnFragment(clean.bytes)) return { reason: "conflict", detail: `Look in ${shownPath(installation.configPath)}.` };
+      restoreAfterApply = clean;
     }
     const clearsLogin = await adapter.clearsEarlierLogin?.(fragment.bytes);
     const newPass = command.kind === "repair" && command.newPass === true;
