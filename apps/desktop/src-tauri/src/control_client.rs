@@ -8,15 +8,30 @@ use super::socket_path;
 /// The key connectd gave this window for as long as its seat connection stays open.
 static SEAT: Mutex<Option<String>> = Mutex::new(None);
 
+/// What `sit` says when connectd checked this window's code and said no.
+const REFUSED: &str = "connectd refused this window's seat";
+
 /// Keeps this window's seat: connectd answers approvals only from requests that carry the key.
-pub(crate) fn hold_seat() {
+///
+/// An update can put new code at this app's path while the window stays open. The old seat lasts
+/// until connectd restarts; then only the code now installed may sit, so `replaced` opens it in
+/// place of this window.
+pub(crate) fn hold_seat(replaced: impl Fn() + Send + 'static) {
     // connectd gives the seat only to this app's own code: its signature on a Mac, its bytes on Linux.
     if !cfg!(any(target_os = "macos", target_os = "linux")) { return; }
-    std::thread::spawn(|| loop {
-        let _ = sit();
+    let path = std::env::current_exe().ok();
+    let launched = path.as_deref().and_then(file_identity);
+    std::thread::spawn(move || loop {
+        if sit().err().as_deref() == Some(REFUSED) && launched.is_some() && path.as_deref().and_then(file_identity).is_some_and(|now| Some(now) != launched) { replaced(); }
         *SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         std::thread::sleep(Duration::from_secs(2));
     });
+}
+
+/// The file at `path` now, so a replacement under the same name is told apart from this window's own.
+fn file_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|file| (file.dev(), file.ino()))
 }
 
 fn sit() -> Result<(), String> {
@@ -29,6 +44,7 @@ fn sit() -> Result<(), String> {
         head.push(byte[0]);
     }
     let head = String::from_utf8_lossy(&head);
+    if head.starts_with("HTTP/1.1 403") { return Err(REFUSED.to_string()); }
     if !head.starts_with("HTTP/1.1 200") { return Err("connectd did not give the seat".to_string()); }
     let key = head.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("x-connect-window")).map(|(_, value)| value.trim().to_string())).ok_or_else(|| "connectd gave no seat key".to_string())?;
     *SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(key);

@@ -481,7 +481,8 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             let _ = APP.set(app.handle().clone());
             deep_link::listen(app.handle());
-            control_client::hold_seat();
+            let handle = app.handle().clone();
+            control_client::hold_seat(move || { let app = handle.clone(); let _ = handle.run_on_main_thread(move || service_state::connect_relaunch(app)); });
             input_gate::watch(&window);
             if let Err(error) = tray::install(app.handle()) { eprintln!("Connect could not add its menu bar item: {error}"); }
             let c0_action = C0_LIFECYCLE_ACTION.get();
