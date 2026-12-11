@@ -1,0 +1,141 @@
+# The phone remote
+
+Status: Mac side built. The phone page lives in `apps/phone`. The window card comes later.
+
+## What it is
+
+The owner pairs a phone with Connect on the Mac. The phone can then read and chat with OpenCode
+sessions on the Mac, answer OpenCode permission asks and answer Connect approvals. Prompts run in
+OpenCode on the Mac under OpenCode's own permission rules.
+
+The Mac opens no port. The phone and the Mac meet at the relay, `wss://relay.enclavis.io/relay`.
+The relay passes sealed frames and sees no content. Nothing on the Mac listens on a non loopback
+address for this feature.
+
+## The switch
+
+The switch is off by default. It lives in table `phone_remote`, one row, migration v130.
+
+- `enclavis-connect devices phone on` turns it on. It needs the window. On a headless install,
+  `--confirm` stands in for the window press.
+- `devices phone pair` shows a pairing link. It needs the window.
+- `devices phone confirm <code>` pairs the waiting phone. It needs the window.
+- `devices phone cancel` drops the waiting phone. Any local caller may do it.
+- `devices phone off` turns it off. Any local caller may do it. It ends every phone link and stops
+  Connect's OpenCode server.
+- `devices remove <device>` removes a phone like any paired device.
+
+The control action is `devices.phone`, operation `commit`, input `{ "op": "on" | "off" | "pair" |
+"confirm" | "cancel", "code"?: "123456", "name"?: "..." }`. `devices.read` shows the switch as
+`phone`, a waiting phone as `phonePending` and each device with its `kind`, `device` or `phone`.
+
+This change also closes an old gap. `devices.pair` and `devices.rotate` now need the window too,
+with `--confirm` as the headless stand in. Before, any local caller could open a pairing code.
+
+## Pairing
+
+1. The window shows a QR code of this link:
+   `https://relay.enclavis.io/pair#p=<code>.<route>.<macKey>`
+   - `code` is the 20 symbol Crockford code (`link.ts` `newPairingCode`), with no spaces.
+   - `route` is the Mac's relay route (`routeOf` of its listen key).
+   - `macKey` is the Mac's X25519 link key, base64url, 43 letters.
+   The host is the host of the relay address the Mac uses. Everything is after `#`, so no server
+   sees it. The answer of `devices.phone pair` gives this link as `link`.
+2. The phone makes its X25519 key (from its passkey PRF, see `apps/phone`).
+3. The phone runs the existing pairing handshake: Noise `XXpsk3`, prologue
+   `enclavis-connect-pair-v1`, psk and meeting route from `pairingKeys(code)` (`link.ts`). It dials
+   the meeting route. Message three carries `{"name": "..."}`. The phone checks that the Mac
+   static key in the handshake equals `macKey` from the QR, and stops if not.
+4. Both sides derive a six digit matching code from the handshake hash `h` (32 bytes, as
+   `Handshake.finish().handshakeHash`):
+   - `okm = HKDF-SHA256(ikm = h, salt = zero length, info = ASCII "enclavis phone pair v1", L = 32)`
+   - `n = okm[0..4]` read as a big endian unsigned 32 bit integer
+   - `code = String(n % 1000000)` padded on the left with `0` to six digits
+   The first four bytes are the same for any `L` of four or more.
+5. The phone shows the code and waits. It has no confirm button. It sends a `Ping` frame (8) every
+   20 seconds and the Mac answers `Pong` (9).
+6. The Mac holds the phone as waiting. The phone is not in `paired_devices` and gets no phone door.
+   The owner reads the code on the phone and types it in the window (`devices.phone confirm`).
+   - The right code stores the phone as a paired device of kind `phone`. The Mac then sends a
+     `Hello` frame (10) with `{"deviceId", "route"}` and ends the pairing link.
+   - A wrong code fails with `reach_refused`. Three wrong codes drop the waiting phone.
+   - `cancel`, the end of the pairing code's five minutes, or a new pairing code drop the waiting
+     phone. The Mac ends the link with no `Hello`.
+   Only one phone waits at a time. The code is used once.
+7. Later links use Noise `IK` with prologue `enclavis-connect-link-v1 <route>`, as every paired
+   device does. The Mac checks the phone key against `paired_devices`.
+
+## The phone door
+
+A phone link carries HTTP shaped requests in sealed frames, as every paired device link does:
+`RequestHead` (1) with JSON `{"method", "path", "headers"}`, `RequestBody` (2), `RequestEnd` (3).
+The Mac answers with `ResponseHead` (4) JSON `{"status", "headers"}`, `ResponseBody` (5) chunks of
+at most 60 000 bytes, and `ResponseEnd` (6). `Reset` (7) on a stream stops it.
+
+A phone link reaches only paths under `/phone/`. Every other path gets `403` with code
+`connect_window_required`. A phone never reaches `/mcp`, `/v1/models` or any model path. A device
+of kind `device` never reaches `/phone/`. When the switch is off a phone path gets `409`
+`phone_remote_off`.
+
+The Mac never passes a phone body through. It reads the fields below and builds a new body. A
+request body may be at most 128 KB.
+
+| Phone request | Body the phone sends | OpenCode request | Body the Mac sends |
+|---|---|---|---|
+| `GET /phone/oc/project` | none | `GET /project` | none |
+| `GET /phone/oc/session?directory=D` | none | `GET /session?directory=D` | none |
+| `GET /phone/oc/session/S/message?directory=D` | none | `GET /session/S/message?directory=D` | none |
+| `POST /phone/oc/session?directory=D` | `{"title"?}` or empty | `POST /session?directory=D` | `{"title"?}` |
+| `POST /phone/oc/session/S/prompt_async?directory=D` | `{"text","model"?:{"providerID","modelID"},"agent"?}` | same path | `{"parts":[{"type":"text","text"}],"model"?:{"providerID","modelID"},"agent"?}` |
+| `POST /phone/oc/session/S/abort?directory=D` | `{}` or empty | same path | `{}` |
+| `GET /phone/oc/permission?directory=D` | none | `GET /permission?directory=D` | none |
+| `POST /phone/oc/permission/P/reply?directory=D` | `{"reply": "once" \| "always" \| "reject"}` | same path | the same `{"reply"}` |
+| `GET /phone/oc/events?session=S&session=S2` | none | `GET /global/event` | none |
+| `POST /phone/control` | a control envelope, checked below | a Connect control action | the envelope |
+
+A body field the table does not name gets `400` `phone_bad_request`. Every OpenCode request
+except `project` and `events` must name `?directory=D`.
+
+- `D` must be the `worktree` of a project `GET /project` lists now. The global project `/` is
+  refused.
+- `S` matches `^ses[A-Za-z0-9_]{1,64}$` and `P` matches `^per[A-Za-z0-9_]{1,64}$`.
+- `text` is 1 to 65 536 characters. `title` is at most 200. `providerID`, `modelID` and `agent`
+  are 1 to 128 characters.
+- `events` is a server sent event stream. The Mac passes only events whose
+  `payload.properties.sessionID` is one of the named sessions. Name 1 to 32 sessions. After a
+  reconnect the phone reads the messages again.
+- `POST /phone/control` takes `{"schema":"connect.control.v1","actionId","operation","input"}`.
+  Allowed: `invocations.tool_calls`, `invocations.inspect`, `invocations.resume` without
+  `remember`, `invocations.cancel`, `notices.read`. Anything else gets `403` `connect_local_only`.
+  The action runs as a browser user, with its usual checks.
+- Anything else under `/phone/` gets `403` `phone_not_allowed`.
+
+Connect runs its own OpenCode server for this: `opencode serve --hostname 127.0.0.1 --port 0`,
+with a fresh 32 byte password, the owner's HOME and the three value probe environment. It starts
+on the first phone request, checks `/global/health` and the version range of the OpenCode
+adapter, and stops after ten idle minutes or when the switch goes off. If OpenCode is missing or
+out of range, the phone gets `503` `opencode_unavailable`.
+
+## The ledger
+
+Table `phone_actions` is append only. Triggers refuse every update and delete. Each phone request
+writes two rows:
+
+| Column | Meaning |
+|---|---|
+| `seq` | order |
+| `at` | time |
+| `device_id` | the phone |
+| `stage` | `asked` before the Mac acts, `answered` after |
+| `operation` | the route name, such as `session.prompt`, `control:invocations.resume` or `refused` |
+| `target` | the session, permission, folder or path |
+| `body_sha256`, `body_bytes` | digest and length of the body the phone sent |
+| `status` | the HTTP status, on `answered` rows |
+
+The rows never hold the body itself.
+
+## The relay on the box
+
+`packaging/nginx/relay.enclavis.io.conf`: nginx on `127.0.0.1:8002` behind the Cloudflare tunnel,
+`server_name relay.enclavis.io`. `/relay` and `/health` go to the relay process on loopback. `/`
+serves the phone build. The orchestrator deploys it.
