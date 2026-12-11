@@ -543,6 +543,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           ["--bare", "--verbose", "--settings", request.installation.configPath, "--model", localModelAlias, ...(kind === "tool" && allowedTool !== undefined && request.surface.toolInvocation !== undefined ? ["--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--allowed-tools", allowedTool] : []), "--print", kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
           { stdio: ["ignore", "pipe", "pipe"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
         );
+        child.once("spawn", () => request.started?.());
         child.stdout?.on("data", (chunk: Buffer) => { if (reply.length < 128) reply += chunk.toString("utf8"); });
         child.stderr?.on("data", (chunk: Buffer) => { if (diagnostic.length < 512) diagnostic += chunk.toString("utf8"); });
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
@@ -630,5 +631,9 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "claude" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
+  const sourceFiles = (installation: AgentInstallationV1, source: string | undefined) => {
+    const { settings, tools } = sourceFrom(source);
+    return [{ path: installation.configPath, text: settings }, { path: toolsPathIn(installation), text: tools === undefined ? undefined : `${JSON.stringify({ [ownName]: tools }, null, 2)}\n`, excerpt: true }];
+  };
+  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "claude" }, detect, readSource, sourceFiles, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
 };

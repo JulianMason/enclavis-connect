@@ -165,6 +165,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
         // invented object. The canary source is recovered after the transition
         // has staged it, and the grant remains process-scoped.
         const child = spawn(request.installation.binaryPath, ["run", "--print-logs", "--log-level", "ERROR", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, "--dir", directory, prompt], { cwd: directory, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), KILO_CONFIG_CONTENT: config, [connectTokenEnvName]: request.grantToken } });
+        child.once("spawn", () => request.started?.());
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs); timer.unref();
         child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
         child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length); });

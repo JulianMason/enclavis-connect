@@ -135,6 +135,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         // for a bounded one-off command, not an alternate integration path.
         const arguments_ = ["--extension", bridgePath(), "--model", `${ownName}/${request.surface.modelKey}`, "--no-session", ...(kind === "tool" ? ["--no-builtin-tools", "--tools", "enclavis_connect_invoke", "--mode", "json"] : ["--no-tools"]), "--print", prompt];
         const child = spawn(request.installation.binaryPath, arguments_, { cwd: directory, stdio: ["ignore", "pipe", "pipe"], env: { ...environment, PI_CODING_AGENT_DIR: dirname(request.installation.configPath) } });
+        child.once("spawn", () => request.started?.());
         let stdout: Buffer<ArrayBufferLike> = Buffer.alloc(0);
         let stderr: Buffer<ArrayBufferLike> = Buffer.alloc(0);
         const appendTail = (current: Buffer<ArrayBufferLike>, chunk: Buffer | string): Buffer<ArrayBufferLike> => {

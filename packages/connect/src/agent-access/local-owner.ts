@@ -35,6 +35,7 @@ import {
 } from "../internal/persistence/attachment-store.js";
 import { appliedVerification, createAttachmentCanaries, fileAfterCanaries, restoreOwed, type CanaryTally } from "./attachment-canaries.js";
 import { afterPassChanged, createRepairInPlace } from "./running-harness.js";
+import { repairSay, repairSteps, reportCheck, reportWrite, type RepairSteps } from "./repair-progress.js";
 import { createAllowedModelChecks } from "./allowed-model-checks.js";
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
@@ -386,6 +387,8 @@ export const createLocalAgentAccess = ({
       // committed or when the file could not be put back; every other end removes them.
       const kept: string[] = [];
       let keepBackup = false;
+      // The steps of a repair, as the window shows them while it waits.
+      let steps: RepairSteps | undefined;
       try {
         return await change(async () => {
           // Anything an earlier change left unfinished is undone before this one
@@ -488,12 +491,13 @@ export const createLocalAgentAccess = ({
               return detached;
             }
 
+            if (plan.command.kind === "repair") steps = repairSteps(planId);
             const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
             if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
             // A repair that keeps its pass writes no pass and uses the one its plan just read, so only an agent that opens the keychain needs it.
             const keychainBlocked = await keychainRefusal(planId, installation.displayName, opensKeychain(adapter, installation, plan.bytes, source) || (!keepsPass && credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined && passesInKeychain()));
             if (keychainBlocked !== undefined) return keychainBlocked;
-            if (keepsPass && live !== undefined) { verifyDatabaseIdentity(); return await repairInPlace(adapter, plan, planId, live, source, at); }
+            if (keepsPass && live !== undefined) { verifyDatabaseIdentity(); return await repairInPlace(adapter, plan, planId, live, source, at, steps); }
 
             // The durable record is written before the file is touched. From here
             // on, a daemon that dies has everything it needs to put the file back.
@@ -526,6 +530,7 @@ export const createLocalAgentAccess = ({
               credentialBindingDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: plan.command.agentId, generation, toolkitId: plan.toolkitId, modelKey: plan.surface?.modelKey, toolKey: plan.surface?.toolKey }),
               managedEffectDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, plan.bytes),
             };
+            steps?.start("copy");
             try {
               if (resumingVendorAcquisition) replaceVendorPendingAttachment(database, row, at.toISOString());
               else if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
@@ -579,10 +584,15 @@ export const createLocalAgentAccess = ({
               const surface = plan.surface;
               if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
               for (const backup of plan.backups ?? []) if (existsSync(backup.from)) kept.push(keepCopy(backup.from, backup.to));
+              steps?.done("copy", repairSay.copy);
+              steps?.start("write");
               await adapter.applyManagedFragment(installation, plan.bytes, source);
               wrote = true;
-              await runCanaries(adapter, plan.command.agentId, installation, surface, attachmentSecret, tally);
+              reportWrite(steps, adapter, installation, source, plan.bytes);
+              await runCanaries(adapter, plan.command.agentId, installation, surface, attachmentSecret, tally, false, steps);
             } catch (error) {
+              if (!wrote) steps?.fail("write", repairSay.notWritten);
+              steps?.stop();
               // A write that could not finish ran no check, so its own reason is the answer.
               if (!wrote || error instanceof AgentApplyError) applyFailure = error instanceof AgentApplyError ? { kind: "write", detail: error.message } : applyFailureOf(error);
               tally.model = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
@@ -592,7 +602,9 @@ export const createLocalAgentAccess = ({
 
             if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
               const restore = restoreOwed(plan, live);
+              steps?.start("check");
               const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, row.managedDigest, restore.restoreBytes, row.generation, modelOrigin());
+              reportCheck(steps, installation.displayName, holds, rewrite !== undefined);
               // The agent's own rewrite becomes the file on record, for launch, attest and detach alike, in the same write that settles it.
               // A record that cannot be written ends the attempt like a failed check, so the file goes back too.
               let settled = false;
@@ -619,8 +631,10 @@ export const createLocalAgentAccess = ({
             // A record that cannot be written here must not stop the file going back; the staged row still says what to undo.
             try { recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail, failure: applyFailure }); } catch { /* recovery reads the staged row */ }
             let restored: Awaited<ReturnType<typeof restore>> = "changed";
+            steps?.start("restore");
             try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
             if (restored === "changed") {
+              steps?.fail("restore", adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? repairSay.keptNew(installation.displayName) : repairSay.notBack);
               // The file is not what Connect wrote and not what it found. It is not
               // Connect's to overwrite, so the record stays open: the owner still
               // sees the change, and a detach can still take the fragment out.
@@ -628,12 +642,14 @@ export const createLocalAgentAccess = ({
               recordAttachmentLeftChanged(database, row.attachmentId, kept, at.toISOString());
               return adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
             }
+            steps?.done("restore", repairSay.back);
             await releaseStaged({ model, tool }, restored.source, applyFailure);
             // The released record is the answer, so a replay says what this reply says.
             return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
           }) ?? rejectedResult(planId, "invalid_confirmation");
         });
       } finally {
+        steps?.end();
         if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
         // The hold ends with the wait, so a plan whose confirmation never came
         // back is swept like any other. A second window confirming the same

@@ -418,6 +418,9 @@
                     "$ref": "#/components/schemas/notices.read.query"
                   },
                   {
+                    "$ref": "#/components/schemas/agents.progress.query"
+                  },
+                  {
                     "$ref": "#/components/schemas/product.changes.query"
                   },
                   {
@@ -9050,6 +9053,56 @@
         "x-connect-effect": "owner.query",
         "x-connect-owner": "ProductProjection"
       },
+      "agents.progress.query": {
+        "type": "object",
+        "title": "agents.progress query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "agents.progress"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId"
+            ],
+            "properties": {
+              "planId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "after": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Steps already seen; the answer waits until there are more or the repair ends."
+              }
+            },
+            "title": "RepairProgressQueryV1",
+            "examples": [
+              {
+                "planId": "plan",
+                "after": 0
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.query",
+        "x-connect-owner": "AgentAccess"
+      },
       "product.changes.query": {
         "type": "object",
         "title": "product.changes query",
@@ -11172,6 +11225,7 @@
               "product.update",
               "product.status",
               "notices.read",
+              "agents.progress",
               "product.changes",
               "workbench.open",
               "connections.recheck",

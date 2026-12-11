@@ -434,6 +434,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
             OPENCODE_CONFIG_CONTENT: openCodeCanaryConfig(request.surface),
           },
         });
+        child.once("spawn", () => request.started?.());
         let timedOut = false;
         const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, Math.max(1, deadlineMs - elapsedMs()));
         timer.unref();
@@ -457,5 +458,9 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }
   };
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, ownsManagedLines, launchArguments, runCanary };
+  const sourceFiles = (installation: AgentInstallationV1, source: string | undefined) => {
+    const files = sourceFrom(source);
+    return [{ path: installation.configPath, text: files?.config }, { path: pluginPathFor(installation), text: files?.plugin }];
+  };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, sourceFiles, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, ownsManagedLines, launchArguments, runCanary };
 };

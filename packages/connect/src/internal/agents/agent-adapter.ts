@@ -226,6 +226,8 @@ export interface CanaryRequestV1 {
   /** A fresh, bounded idempotency key for the one tool effect this canary proves. */
   readonly toolCanaryRequestId?: string;
   readonly budgetMs: number;
+  /** Called once when the harness process has started. */
+  readonly started?: () => void;
 }
 
 export interface CanaryToolArgumentsV1 {
@@ -347,6 +349,8 @@ export interface AgentAdapter {
   detect(): Promise<AgentInstallationV1 | undefined>;
   /** The bytes at the configuration source, or nothing when there is no file. */
   readSource(installation: AgentInstallationV1): Promise<string | undefined>;
+  /** The files one source stands for, each with its own text, for an agent written to in more than one file. */
+  sourceFiles?(installation: AgentInstallationV1, source: string | undefined): readonly { readonly path: string; readonly text: string | undefined; readonly excerpt?: boolean }[];
   /** `generation` is the attachment on record, if any, whose entry the fragment may replace. */
   compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1, generation?: number): ManagedFragmentV1 | undefined;
   /** The owner's setting that made `compileManagedFragment` give nothing for these bytes, by the same rule. */

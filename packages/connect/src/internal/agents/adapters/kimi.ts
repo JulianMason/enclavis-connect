@@ -149,6 +149,7 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     const child = spawn(request.installation.binaryPath, ["--prompt", prompt, "--output-format", "stream-json"], {
       cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), KIMI_CODE_HOME: dirname(request.installation.configPath), KIMI_MODEL_NAME: request.surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${request.surface.modelOrigin}/v1`, KIMI_MODEL_CAPABILITIES: "always_thinking,tool_use", [connectTokenEnvName]: request.grantToken },
     });
+    child.once("spawn", () => request.started?.());
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
     child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));

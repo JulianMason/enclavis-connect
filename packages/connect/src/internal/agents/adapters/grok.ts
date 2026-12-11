@@ -198,6 +198,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
           stdio: ["ignore", "ignore", "ignore"],
           env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), GROK_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken },
         });
+        child.once("spawn", () => request.started?.());
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
         timer.unref();
         child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));

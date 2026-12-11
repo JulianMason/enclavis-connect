@@ -8,6 +8,7 @@ import { findAttachedById, rewriteAttachedManaged, type AttachmentRow } from "..
 import { attachmentRepairRequired, markAttachmentRepairAttempted, settleAttachmentRepair, stageAttachmentRepair, stagedAttachmentRepairs, type AttachmentRepairRow, type ManagedRecord } from "../internal/persistence/attachment-repair-store.js";
 import { keptForRepair, rejectedResult, rollbackReason, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 import { appliedVerification, fileAfterCanaries, restoreOwed, type CanaryTally, type createAttachmentCanaries } from "./attachment-canaries.js";
+import { repairSay, reportCheck, reportWrite, type RepairSteps } from "./repair-progress.js";
 
 type CachedPass = { readonly attachmentId: string; readonly generation: number; readonly verifierDigest: string; readonly managedDigest: string; readonly secret: string };
 
@@ -65,9 +66,10 @@ const settleRepair = (database: DatabaseSync, repair: AttachmentRepairRow, state
  * changed meanwhile is theirs, so it stays, the row still goes back, and the
  * harness needs repair, since nothing checked what it holds now.
  */
-const unwindRepair = async (database: DatabaseSync, adapter: AgentAdapter, installation: AgentInstallationV1, repair: AttachmentRepairRow, loginCleared: boolean, failed: AgentResultV1, at: Date): Promise<AgentResultV1> => {
+const unwindRepair = async (database: DatabaseSync, adapter: AgentAdapter, installation: AgentInstallationV1, repair: AttachmentRepairRow, loginCleared: boolean, failed: AgentResultV1, at: Date, steps?: RepairSteps): Promise<AgentResultV1> => {
   const name = installation.displayName;
-  if (loginCleared) return settleRepair(database, repair, "repair_required", keptForRepair(repair.planId, name), false, at);
+  steps?.start("restore");
+  if (loginCleared) { steps?.fail("restore", repairSay.keptNew(name)); return settleRepair(database, repair, "repair_required", keptForRepair(repair.planId, name), false, at); }
   const current = await adapter.readSource(installation).catch(() => undefined);
   let back = sourceDigest(current) === sourceDigest(repair.source);
   if (!back && sourceDigest(current) === repair.after.managedDigest) {
@@ -77,6 +79,7 @@ const unwindRepair = async (database: DatabaseSync, adapter: AgentAdapter, insta
     } catch { /* the file read next decides */ }
     back = sourceDigest(await adapter.readSource(installation).catch(() => undefined)) === sourceDigest(repair.source);
   }
+  if (back) steps?.done("restore", repairSay.back); else steps?.fail("restore", repairSay.notBack);
   return back ? settleRepair(database, repair, "settled", failed, true, at)
     : settleRepair(database, repair, "repair_required", rejectedResult(repair.planId, "apply_failed", `${shownPath(installation.configPath)} changed while Connect checked ${name}, so Connect left it as it is. Repair ${name} again.`), true, at);
 };
@@ -93,7 +96,7 @@ const unwindRepair = async (database: DatabaseSync, adapter: AgentAdapter, insta
  * the file and the row back as they were, or mark the harness for repair.
  */
 export const createRepairInPlace = ({ database, credentials, modelOrigin, runCanaries, attachmentCredentials, capabilities }: RepairInPlaceOptions) =>
-  async (adapter: AgentAdapter, plan: PendingPlan, planId: string, live: AttachmentRow, source: string | undefined, at: Date): Promise<AgentResultV1> => {
+  async (adapter: AgentAdapter, plan: PendingPlan, planId: string, live: AttachmentRow, source: string | undefined, at: Date, steps?: RepairSteps): Promise<AgentResultV1> => {
     const name = plan.installation.displayName;
     const leaf = adapter.attachmentCredentialLeaf;
     const secret = credentials === undefined || leaf === undefined || live.verifierDigest === undefined || live.lifecycleState !== "attached" ? undefined
@@ -106,9 +109,11 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     const written: AttachmentRow = { ...live, ...restore, managedDigest: sourceDigest(plan.bytes), managedEffectDigest: attachmentCredentialEffectDigest(leaf, plan.bytes) };
     const remember = (managedDigest: string): void => { attachmentCredentials.set(live.agentId, { attachmentId: live.attachmentId, generation: live.generation, verifierDigest: live.verifierDigest!, managedDigest, secret }); };
     const repair: AttachmentRepairRow = { planId, planDigest: plan.planDigest, attachmentId: live.attachmentId, generation: live.generation, state: "staged", before: managedOf(live), after: managedOf(written), source, attempted: false };
+    steps?.start("copy");
     stageAttachmentRepair(database, repair, at.toISOString());
     if (!rewriteAttachedManaged(database, live, written.managedDigest, written.managedEffectDigest, at.toISOString(), restore)) return settleRepair(database, repair, "settled", rejectedResult(planId, "generation_conflict"), false, at);
     remember(written.managedDigest);
+    steps?.done("copy", repairSay.copy);
 
     const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
     let wrote = false;
@@ -117,12 +122,16 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     // finished may have.
     let touched = false;
     try {
+      steps?.start("write");
       markAttachmentRepairAttempted(database, planId);
       await adapter.applyManagedFragment(installation, plan.bytes, source);
       wrote = true;
       touched = true;
-      await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally);
+      reportWrite(steps, adapter, installation, source, plan.bytes);
+      await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally, false, steps);
     } catch (error) {
+      if (!wrote) steps?.fail("write", repairSay.notWritten);
+      steps?.stop();
       if (error instanceof AgentApplyError) touched = true;
       tally.model = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
       tally.tool = tally.tool === "skipped" ? "skipped" : "fail";
@@ -131,7 +140,9 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     const passed = wrote && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped");
     let held = false;
     if (passed) {
+      steps?.start("check");
       const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, written.managedDigest, restore.restoreBytes, live.generation, modelOrigin());
+      reportCheck(steps, name, holds, rewrite !== undefined);
       held = holds;
       if (holds) {
         const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: live.generation, verification: appliedVerification(model, tool), runningHarness: "kept_working" };
@@ -160,7 +171,7 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
       const outcome = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
       return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(outcome, tally.tool), restoredStateDigest: sourceDigest(source), ...(Object.keys(tally.detail).length === 0 ? {} : { canaryDetail: tally.detail }), ...(Object.keys(tally.stop).length === 0 ? {} : { canaryStop: tally.stop }) };
     };
-    const ended = await unwindRepair(database, adapter, installation, { ...repair, attempted: true }, loginCleared, failed(), at);
+    const ended = await unwindRepair(database, adapter, installation, { ...repair, attempted: true }, loginCleared, failed(), at, steps);
     remember(findAttachedById(database, live.attachmentId)?.managedDigest ?? live.managedDigest);
     return ended;
   };

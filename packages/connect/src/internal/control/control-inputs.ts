@@ -57,6 +57,7 @@ export type ControlInputTypesV1 = {
   "connections.select_model prepare": ConnectionCommandV1;
   "connections.configure_model_route prepare": ConnectionCommandV1;
   "agents.attach prepare": AgentCommandV1;
+  "agents.progress query": Fields<"repair_progress">;
   "agents.update prepare": Without<Extract<AgentCommandV1, { readonly kind: "update" }>, "kind">;
   "toolkits.configure prepare": ToolkitCommandV1;
   "packages.install prepare": PackageCommandV1;

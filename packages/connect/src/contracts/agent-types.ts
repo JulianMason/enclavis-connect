@@ -276,3 +276,37 @@ export interface ExternalMcpConfigurationPendingAgentResultV1 {
  */
 export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true; readonly skillsRemoved?: readonly AgentRemovedSkillV1[] }
 export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1 | UpdatedAgentResultV1 | VendorAcquisitionPendingAgentResultV1 | ExternalMcpConfigurationPendingAgentResultV1;
+
+/** One line of a repair's change to a file. Every value that may be a secret reads as "[hidden]". */
+export interface RepairDiffLineV1 { readonly kind: "add" | "del" | "same"; readonly line: number; readonly text: string }
+export interface RepairFileV1 {
+  readonly path: string;
+  /** The file was not there before the repair. */
+  readonly fresh: boolean;
+  readonly added: number;
+  readonly removed: number;
+  /** Only the changed lines and three around each. */
+  readonly lines: readonly RepairDiffLineV1[];
+  /** Part of a file, such as one entry, so its line numbers are not the file's own. */
+  readonly excerpt?: true;
+}
+export type RepairStepV1 = "copy" | "write" | "start" | "model" | "tool" | "check" | "restore";
+/** Skipped is a step this harness has nothing to prove for, such as a model check for a harness with no model. */
+export type RepairStepStateV1 = "started" | "done" | "failed" | "skipped";
+export interface RepairStepEventV1 {
+  readonly step: RepairStepV1;
+  readonly state: RepairStepStateV1;
+  /** Milliseconds since the repair began. */
+  readonly atMs: number;
+  readonly say?: string;
+  readonly files?: readonly RepairFileV1[];
+}
+/** The steps of one repair so far, read with agents.progress. */
+export interface RepairProgressV1 {
+  readonly schema: "RepairProgressV1";
+  readonly planId: string;
+  readonly events: readonly RepairStepEventV1[];
+  readonly ended: boolean;
+  /** Milliseconds since the repair began, as this answer left. */
+  readonly nowMs: number;
+}

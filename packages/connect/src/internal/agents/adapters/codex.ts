@@ -411,6 +411,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           ["exec", ...effort, "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-m", request.surface.modelKey, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
+        child.once("spawn", () => request.started?.());
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
         clock.unref?.();
         child.stderr.on("data", (chunk: Buffer | string) => {

@@ -151,6 +151,7 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
       stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), HERMES_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken },
     });
+    child.once("spawn", () => request.started?.());
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });

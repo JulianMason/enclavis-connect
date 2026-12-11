@@ -25,6 +25,7 @@ const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly exa
   "product.lifecycle commit": { schema: shape({ action: { enum: ["stop", "uninstall-preserve", "uninstall-remove"] } }), example: { action: "stop" } },
   "product.command_line commit": { schema: shape({ op: { enum: ["link", "shell", "remove"] } }), example: { op: "remove" } },
   "product.changes query": { schema: shape({ after: shape({ boot: text(), revision: { type: "integer", minimum: 0 } }) }, []), example: { after: { boot: "boot", revision: 0 } } },
+  "agents.progress query": { schema: shape({ planId: text(), after: { type: "integer", minimum: 0, description: "Steps already seen; the answer waits until there are more or the repair ends." } }, ["planId"]), example: { planId: "plan", after: 0 } },
   "connections.rename commit": { schema: shape({ connectionId: text(), label: { type: "string", maxLength: 256 }, description: { type: "string", maxLength: 600 } }), example: { connectionId: "connection", label: "Mail", description: "" } },
   "connections.recheck commit": { schema: shape({ connectionId: text() }), example: { connectionId: "connection" } },
   "connections.debug_log query": { schema: shape({ connectionId: text() }), example: { connectionId: "connection" } },

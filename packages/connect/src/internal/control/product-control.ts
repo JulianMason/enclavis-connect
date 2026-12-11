@@ -103,7 +103,7 @@ type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[]; readonly always?: readonly string[] };
-type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "notices_read" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
+type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "notices_read" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 } | { readonly kind: "repair_progress"; readonly planId: string; readonly after?: number };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "network_port_set"; readonly port: number } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 } | { readonly kind: "telemetry_status" | "telemetry_test" } | { readonly kind: "telemetry_set"; readonly setting: { readonly endpoint: string; readonly headers?: string } | null } | { readonly kind: "api_status" } | { readonly kind: "api_change"; readonly op: "on" | "replace" | "off" } | { readonly kind: "lan_status" } | { readonly kind: "lan_change"; readonly change: LanDashboardChangeV1 };
 type CommandLineActionV1 = { readonly kind: "command_line" } | { readonly kind: "command_line_change"; readonly op: "link" | "shell" | "remove" };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
@@ -227,6 +227,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "product.update", version: 1, effect: "owner.command", owner: "Updater", legalOperations: ["query", "prepare", "commit"], inputContract: "ProductUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/update" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
   { actionId: "notices.read", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "NoticesQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/notices" },
+  { actionId: "agents.progress", version: 1, effect: "owner.query", owner: "AgentAccess", legalOperations: ["query"], inputContract: "RepairProgressQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agents/progress" },
   { actionId: "product.changes", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductChangesQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/changes" },
   { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/open" },
   { actionId: "connections.recheck", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ConnectionRecheckRequestV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections/recheck" },
@@ -499,6 +500,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
   if (id === "notices.read" && operation === "query" && exact(item, [])) return { kind: "notices_read" };
   if (id === "packages.inspect_copies" && operation === "query" && exact(item, [])) return { kind: "skill_copies_inspect" };
+  if (id === "agents.progress" && operation === "query" && exact(item, ["planId", "after"]) && boundedId(item.planId) && (item.after === undefined || Number.isSafeInteger(item.after) && Number(item.after) >= 0)) return { kind: "repair_progress", planId: item.planId, ...(item.after === undefined ? {} : { after: Number(item.after) }) };
   if (id === "product.changes" && operation === "query" && exact(item, ["after"])) {
     if (item.after === undefined) return { kind: "product_changes" };
     const after = object(item.after);
@@ -773,6 +775,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "connect_paused") return (await execute("/paused", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
   if (typed.kind === "notices_read") return (await execute("/notices", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "repair_progress") return caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined ? (await execute("/agents/progress", JSON.stringify({ planId: typed.planId, after: typed.after ?? 0 }))) ?? error(404, "not_found") : error(403, "local_user_required");
   if (typed.kind === "product_changes") return (await execute("/changes", JSON.stringify(typed.after ?? null))) ?? error(404, "not_found");
   // Pairing, removing and importing are the person's own choices; a harness and a paired device only read.
   // A reach change that gives power takes the Connect window (plan-authority.ts).

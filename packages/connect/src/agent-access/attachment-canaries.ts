@@ -6,6 +6,7 @@ import type { GrantRegister } from "../internal/agents/grants.js";
 import type { AttachmentRow, CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
 import { sourceDigest, type PreparedPlan } from "./agent-access-primitives.js";
 import type { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
+import { repairSay, type RepairSteps } from "./repair-progress.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
 
 /** What the checks found so far. A check that throws leaves what it had already found here. */
@@ -32,7 +33,8 @@ interface AttachmentCanaryOptions {
  * the attachment's pass or, for an agent with none, a pass for each check.
  */
 export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs }: AttachmentCanaryOptions) =>
-  async (adapter: AgentAdapter, agentId: string, installation: AgentInstallationV1, surface: ConnectSurfaceV1, attachmentSecret: string | undefined, tally: CanaryTally, allowed = false): Promise<void> => {
+  async (adapter: AgentAdapter, agentId: string, installation: AgentInstallationV1, surface: ConnectSurfaceV1, attachmentSecret: string | undefined, tally: CanaryTally, allowed = false, steps?: RepairSteps): Promise<void> => {
+    const name = adapter.displayName;
     // One pass for each check, never one pass for both.
     //
     // A pass is minted here and never written to a file: the agent reads
@@ -47,18 +49,27 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
       const legacy = attachmentSecret === undefined ? grants.issue(agentId) : undefined;
       const authority = attachmentSecret ?? legacy?.token;
       if (authority === undefined) return { outcome: "fail" };
-      try { return await proves(adapter, { installation, surface: proofSurface, grantToken: authority, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
+      steps?.start("start");
+      let spawned = false;
+      const started = (): void => { spawned = true; steps?.done("start", repairSay.started); steps?.start(kind); };
+      try {
+        const proof = await proves(adapter, { installation, surface: proofSurface, grantToken: authority, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs, started }, kind, operationKey);
+        if (!spawned) steps?.fail("start", repairSay.notStarted(name, proof.stop));
+        return proof;
+      }
       finally { witness.forget(authority); if (legacy !== undefined) grants.revoke(legacy.token); }
     };
     // An Enclavis model answers this harness only after the owner presses Allow, which is never part of attaching.
     // The tool check needs that model too, so both wait and neither is called tested.
-    if (!allowed && surface.hostedModel === true) { tally.model = "skipped"; if (surface.toolKey !== undefined) tally.tool = "skipped"; return; }
+    if (!allowed && surface.hostedModel === true) { tally.model = "skipped"; if (surface.toolKey !== undefined) tally.tool = "skipped"; for (const step of ["start", "model", "tool"] as const) steps?.skip(step); return; }
     if (capabilities(adapter).model) {
       const proof = await prove("model", surface.modelKey);
       tally.model = proof.outcome;
+      if (proof.outcome === "pass") steps?.done("model", repairSay.model(name, true)); else steps?.fail("model", repairSay.model(name, false));
       if (proof.detail !== undefined) tally.detail.model = proof.detail;
       if (proof.stop !== undefined) tally.stop.model = proof.stop;
     }
+    else steps?.skip("model");
     if (surface.toolKey !== undefined && (tally.model === "pass" || tally.model === "skipped")) {
       // A catalogue revision is intentionally a snapshot boundary. A
       // model canary is long enough for a background source refresh to
@@ -73,6 +84,8 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
         || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
         tally.detail.tool = "the current tool surface was unavailable before the harness check";
         tally.tool = "fail";
+        steps?.start("tool");
+        steps?.fail("tool", "Connect tools were not ready for the test.");
         return;
       }
       const toolSurface = { ...surface, toolKey: current.toolKey, toolInvocation: current.toolInvocation, toolCanaryRetrySafe: current.toolCanaryRetrySafe };
@@ -83,8 +96,11 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
         return proof.outcome;
       };
       tally.tool = await proveToolCanary(proveCurrentTool, current.toolCanaryRetrySafe === true);
+      if (tally.tool === "pass") steps?.done("tool", repairSay.tool(name, true)); else steps?.fail("tool", repairSay.tool(name, false));
     }
     else if (surface.toolKey !== undefined) tally.tool = "skipped";
+    else steps?.skip("tool");
+    steps?.skip("start");
   };
 
 /**

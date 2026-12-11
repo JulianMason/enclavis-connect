@@ -132,6 +132,7 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     // lets the adapter prove the actual provider route without touching a
     // user's ordinary conversation history.
     const child = spawn(request.installation.binaryPath, ["agent", "--local", "--json", "--session-key", "agent:main:enclavis-connect-canary", "--message", prompt, "--model", `${ownName}/${request.surface.modelKey}`], { cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), OPENCLAW_STATE_DIR: dirname(request.installation.configPath), OPENCLAW_CONFIG_PATH: request.installation.configPath, [connectTokenEnvName]: request.grantToken } });
+    child.once("spawn", () => request.started?.());
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
