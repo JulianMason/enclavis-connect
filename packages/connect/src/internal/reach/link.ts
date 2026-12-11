@@ -47,6 +47,8 @@ export const readCode = (typed: string): string | undefined => {
 };
 /** The relay route the code meets at, with its claim key, and the secret the handshake mixes in. Neither is the code. */
 export const pairingKeys = (code: string) => ({ meet: routeKey(derive(Buffer.from(code), "enclavis pairing rendezvous")), psk: derive(Buffer.from(code), "enclavis pairing psk") });
+/** The six digits a new phone shows after the pairing handshake. The owner types them in the window, so a QR seen by someone else pairs nothing. */
+export const phoneMatchingCode = (handshakeHash: Buffer): string => String(derive(handshakeHash, "enclavis phone pair v1").readUInt32BE(0) % 1_000_000).padStart(6, "0");
 
 export class RelayRefused extends Error { constructor(readonly code: number) { super(`The relay closed the link (${code}).`); } }
 

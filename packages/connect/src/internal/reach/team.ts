@@ -104,7 +104,7 @@ export const createTeam = ({ database, link, connections, grants, resume, dataDi
 
     if (action === "members") {
       const members = new Map((database.prepare("SELECT device_id, role, may_approve FROM team_members").all() as { device_id: string; role: TeamRole; may_approve: number }[]).map((row) => [row.device_id, row]));
-      return { schema: "TeamMembersV1", you: deviceId ?? "owner", members: listPairedDevices(database).filter((device) => device.removedAt === undefined).map((device) => ({ deviceId: device.deviceId, name: device.name, role: members.get(device.deviceId)?.role ?? "member", mayApprove: members.get(device.deviceId)?.may_approve === 1, joinedAt: device.pairedAt })) };
+      return { schema: "TeamMembersV1", you: deviceId ?? "owner", members: listPairedDevices(database).filter((device) => device.removedAt === undefined && device.kind === "device").map((device) => ({ deviceId: device.deviceId, name: device.name, role: members.get(device.deviceId)?.role ?? "member", mayApprove: members.get(device.deviceId)?.may_approve === 1, joinedAt: device.pairedAt })) };
     }
     if (action === "invite") {
       const asked = roleIn(input.role);

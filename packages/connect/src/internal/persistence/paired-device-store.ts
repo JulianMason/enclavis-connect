@@ -11,7 +11,10 @@ import { memberOfAgent } from "./team-store.js";
  * named in plain words, that asks before any change or delete until the person says otherwise.
  * A new device reaches read tools only; the owner can let it reach more.
  */
-export interface PairedDevice { readonly deviceId: string; readonly name: string; readonly publicKey: string; readonly pairedAt: string; readonly removedAt: string | undefined; readonly reach: DeviceReach }
+export interface PairedDevice { readonly deviceId: string; readonly name: string; readonly publicKey: string; readonly pairedAt: string; readonly removedAt: string | undefined; readonly reach: DeviceReach; readonly kind: DeviceKind }
+
+/** A device reaches tools and models as a caller. A phone reaches only the phone door, so it gets no attachment. */
+export type DeviceKind = "device" | "phone";
 
 /** What a paired device may reach: read tools only, or what any harness on its Toolkit may. */
 export type DeviceReach = "reads" | "full";
@@ -23,7 +26,7 @@ const absent = sha256("absent");
 
 export const isPairedDevice = (agentId: string | undefined): boolean => agentId !== undefined && /^device-[0-9a-f-]{36}$/.test(agentId);
 
-const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at), reach: row.reach === "full" ? "full" : "reads" });
+const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at), reach: row.reach === "full" ? "full" : "reads", kind: row.kind === "phone" ? "phone" : "device" });
 
 export const listPairedDevices = (db: DatabaseSync): PairedDevice[] => db.prepare("SELECT * FROM paired_devices ORDER BY paired_at").all().map(rowOf);
 
@@ -74,12 +77,12 @@ const inTransaction = <T>(db: DatabaseSync, work: () => T): T => {
 };
 
 /** A new device reaches reads whatever its team role: the role governs team actions, the owner widens reach. */
-export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string, role?: "owner" | "admin" | "member"): string => {
+export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string, role?: "owner" | "admin" | "member", kind: DeviceKind = "device"): string => {
   const deviceId = `device-${randomUUID()}`;
   return inTransaction(db, () => {
-    db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at, reach) VALUES (?, ?, ?, ?, 'reads')").run(deviceId, name, publicKey, at);
+    db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at, reach, kind) VALUES (?, ?, ?, ?, 'reads', ?)").run(deviceId, name, publicKey, at, kind);
     if (role !== undefined) db.prepare("INSERT INTO team_members (device_id, role, joined_at) VALUES (?, ?, ?)").run(deviceId, role, at);
-    attachCaller(db, deviceId, defaultToolkitId, at);
+    if (kind === "device") attachCaller(db, deviceId, defaultToolkitId, at);
     return deviceId;
   });
 };

@@ -240,7 +240,7 @@ export const lanDevice = (request: IncomingMessage): string | undefined => {
   return row.device_id;
 };
 
-type Asks = (operation: unknown, input: Readonly<Record<string, unknown>>) => boolean;
+export type Asks = (operation: unknown, input: Readonly<Record<string, unknown>>) => boolean;
 const always: Asks = () => true;
 /**
  * The only actions a paired device may ask for. Each one looks, answers an
@@ -272,12 +272,15 @@ const lanActions: Readonly<Record<string, Asks>> = {
 };
 
 /** Whether a paired device may send this control envelope. The action then runs with its usual checks, as from the browser page. */
-export const lanAllows = (raw: string): boolean => {
+export const lanAllows = (raw: string): boolean => allowedBy(lanActions, raw);
+
+/** Whether an envelope names an action on this list, with an input the list lets through. */
+export const allowedBy = (actions: Readonly<Record<string, Asks>>, raw: string): boolean => {
   let envelope: unknown;
   try { envelope = JSON.parse(raw); } catch { return false; }
   if (typeof envelope !== "object" || envelope === null) return false;
   const { actionId, operation, input } = envelope as { readonly actionId?: unknown; readonly operation?: unknown; readonly input?: unknown };
-  const asks = typeof actionId === "string" && Object.hasOwn(lanActions, actionId) ? lanActions[actionId] : undefined;
+  const asks = typeof actionId === "string" && Object.hasOwn(actions, actionId) ? actions[actionId] : undefined;
   return asks !== undefined && typeof input === "object" && input !== null && !Array.isArray(input) && asks(operation, input as Record<string, unknown>);
 };
 
