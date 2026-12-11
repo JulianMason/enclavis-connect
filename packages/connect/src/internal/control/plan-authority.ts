@@ -48,10 +48,13 @@ export const commitGivesPower = (actionId: string, confirmation: { readonly plan
 /*
  * The reach changes that give power: a device that reaches more than reads, who may join by single sign
  * on, a new member, a higher role, a connection, model or skill for the team, a Toolkit opened to
- * members, a rule or a device that answers approvals, a set owner the team trusts, and a set brought in.
+ * members, a rule or a device that answers approvals, a set owner the team trusts, a set brought in, a
+ * new or rekeyed device, and the phone remote turned on or a phone let in.
  */
 export const reachGivesPower = (action: ReachActionV1): boolean => {
   if (action.path === "/devices/reach") return action.input.reach === "full";
+  if (action.path === "/devices/pair" || action.path === "/devices/rotate") return true;
+  if (action.path === "/devices/phone") return ["on", "pair", "confirm"].includes(String(action.input.op));
   if (action.path === "/team/sso-change" || action.path === "/sets/import") return true;
   if (action.path !== "/team/change") return false;
   const input = typeof action.input.input === "object" && action.input.input !== null && !Array.isArray(action.input.input) ? action.input.input as Record<string, unknown> : {};

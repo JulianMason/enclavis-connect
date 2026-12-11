@@ -25,6 +25,7 @@ import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessionAuthority } from "./surface-session-authority.js";
 import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, sessionEnded } from "./browser-access.js";
+import { phoneAllows } from "./phone-actions.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
@@ -90,6 +91,8 @@ export interface BrowserServer {
   openMcpApp(reference: McpAppReferenceV1): Promise<McpAppOpenV1 | undefined>;
   /** Reads a bundle-declared artifact through an unforgeable, short-lived app scope. */
   readMcpAppArtifact(bridgeToken: string, artifactId: string): Promise<McpAppArtifactReadV1 | undefined>;
+  /** A control envelope from a paired phone. Only the phone list passes; the action then runs as from a browser tab, never the window seat. */
+  phoneAction(raw: string): Promise<CommandResponse>;
   close(): Promise<void>;
 }
 
@@ -317,6 +320,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
   if (credentials !== undefined) await startLanDashboard(database.database, credentials, handle);
   const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) { sessions.delete(key); presentation.close(value.surfaceSessionId); sessionEnded(value.surfaceSessionId); } for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
   expiry.unref();
+  let phoneSurface: ReturnType<typeof presentation.register> | undefined;
   return {
     origin,
     runtimeIdentity: runtimeIdentity.status,
@@ -341,9 +345,14 @@ export const startBrowserServer = async (projection: ProductProjection, database
     },
     openMcpApp,
     readMcpAppArtifact: readAppArtifact,
+    phoneAction: async (raw) => {
+      if (!phoneAllows(raw)) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
+      phoneSurface ??= presentation.register();
+      return await commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: phoneSurface.surfaceSessionId, generation: phoneSurface.generation, identity: phoneSurface.surfaceSessionId }) ?? { status: 404, body: JSON.stringify({ error: "not_found" }) };
+    },
     // The window polls, so there is nearly always a connection open. Waiting for
     // it to close by itself would keep the daemon serving after the owner asked
     // it to stop.
-    close: () => stopLanDashboard().then(() => new Promise<void>((resolve, reject) => { clearInterval(expiry); for (const value of sessions.values()) { presentation.close(value.surfaceSessionId); sessionEnded(value.surfaceSessionId); } sessions.clear(); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); })),
+    close: () => stopLanDashboard().then(() => new Promise<void>((resolve, reject) => { clearInterval(expiry); for (const value of sessions.values()) { presentation.close(value.surfaceSessionId); sessionEnded(value.surfaceSessionId); } sessions.clear(); if (phoneSurface !== undefined) presentation.close(phoneSurface.surfaceSessionId); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); })),
   };
 };
