@@ -22,6 +22,7 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "devices.remove": { operation: "commit", path: "/devices/remove", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "devices.reach": { operation: "commit", path: "/devices/reach", valid: (input) => keys(input, ["deviceId", "reach"]) && text(input.deviceId, 64) && (input.reach === "reads" || input.reach === "full") },
   "devices.rotate": { operation: "commit", path: "/devices/rotate", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
+  "devices.phone": { operation: "commit", path: "/devices/phone", valid: (input) => keys(input, ["op", "code", "name"], ["op"]) && ["on", "off", "pair", "confirm", "cancel"].includes(String(input.op)) && (input.op === "confirm" ? isWireText(input.code) && /^\d{6}$/.test(input.code) : input.code === undefined) && (input.name === undefined || input.op === "pair" && name(input.name)) },
   "sets.rotate_owner": { operation: "commit", path: "/sets/rotate-owner", valid: (input) => keys(input, []) },
   "devices.relay": { operation: "commit", path: "/devices/relay", valid: (input) => keys(input, ["url"]) && (input.url === null || text(input.url, 2048) && (input.url as string).startsWith("wss://")) },
   "team.read": { operation: "query", path: "/team/read", valid: (input) => keys(input, ["action", "input"], ["action"]) && (TEAM_READS as readonly WireValue[]).includes(input.action!) && (input.input === undefined || isWireObject(input.input)) },
@@ -44,6 +45,18 @@ const answer = (value: unknown): CommandResponse => ({ status: 200, body: JSON.s
 const refused = (message: string): CommandResponse => ({ status: 422, body: JSON.stringify({ error: "reach_refused", message }) });
 const gone = (): CommandResponse => ({ status: 404, body: JSON.stringify({ error: "not_found", message: "That device is not paired." }) });
 
+/** The phone remote switch, and pairing a phone: the QR link it scans, then the code it shows, typed here. */
+const phone = async (link: MacLink, input: WireObject): Promise<unknown> => {
+  if (input.op === "on" || input.op === "off") { link.setPhone(input.op === "on"); return { schema: "PairedDevicesV1", ...link.status() }; }
+  if (input.op === "confirm") return { schema: "PhonePairedV1", deviceId: link.confirmPhone(String(input.code)) };
+  if (input.op === "cancel") { link.cancelPhone(); return { schema: "PairedDevicesV1", ...link.status() }; }
+  const { code, expiresAt } = await link.pair(input.name === undefined ? "Phone" : String(input.name).trim(), undefined, "phone");
+  const address = await link.address();
+  if (address === undefined) throw new Error("Set a relay first.");
+  const { relay, route, key } = JSON.parse(Buffer.from(address, "base64url").toString("utf8")) as { relay: string; route: string; key: string };
+  return { schema: "PhonePairingV1", code, expiresAt, link: `https://${new URL(relay.replace(/^wss:/, "https:")).host}/pair#p=${code.replace(/\s/g, "")}.${route}.${key}` };
+};
+
 /** Runs a device or set route. The control action already checked the input and that the person asked. */
 export const handleReach = async (reach: Reach, path: string, raw: string, confirmationContext: string): Promise<CommandResponse> => {
   let input: WireValue | undefined;
@@ -56,6 +69,7 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
     if (path === "/devices/remove") return reach.link.remove(String(input.deviceId)) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/reach") return reach.link.setReach(String(input.deviceId), input.reach === "full" ? "full" : "reads") ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/rotate") { const code = await reach.link.rotate(String(input.deviceId)); return code === undefined ? gone() : answer({ schema: "PairingCodeV1", ...code }); }
+    if (path === "/devices/phone") return answer(await phone(reach.link, input));
     if (path === "/sets/rotate-owner") return answer({ schema: "SharedSetOwnerV1", ...await reach.sets.rotateOwner() });
     if (path === "/devices/relay") { await reach.link.setRelay(input.url === null ? undefined : String(input.url)); return answer({ schema: "PairedDevicesV1", ...reach.link.status() }); }
     if (path === "/team/read" || path === "/team/change") return answer(await reach.team.act(undefined, String(input.action), (input.input ?? {}) as WireObject));

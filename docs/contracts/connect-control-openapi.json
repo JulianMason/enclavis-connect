@@ -475,6 +475,9 @@
                     "$ref": "#/components/schemas/devices.rotate.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.phone.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/sets.rotate_owner.commit"
                   },
                   {
@@ -9756,7 +9759,8 @@
           }
         },
         "x-connect-effect": "owner.command",
-        "x-connect-owner": "Reach"
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "Always, or --confirm on a headless Connect."
       },
       "devices.rename.commit": {
         "type": "object",
@@ -9948,7 +9952,95 @@
           }
         },
         "x-connect-effect": "owner.command",
-        "x-connect-owner": "Reach"
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "Always, or --confirm on a headless Connect."
+      },
+      "devices.phone.commit": {
+        "type": "object",
+        "title": "devices.phone commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.phone"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "on",
+                      "off",
+                      "cancel"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "pair"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "description": "What the phone is called here. Phone when left out."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "code"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "confirm"
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "The six digits the phone shows."
+                  }
+                }
+              }
+            ],
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "op": "on"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "For on, pair and confirm, or --confirm on a headless Connect. Off and cancel work from any caller on this Mac."
       },
       "sets.rotate_owner.commit": {
         "type": "object",
@@ -11507,6 +11599,7 @@
               "devices.remove",
               "devices.reach",
               "devices.rotate",
+              "devices.phone",
               "sets.rotate_owner",
               "devices.relay",
               "team.read",

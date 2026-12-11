@@ -24,8 +24,8 @@ const usage: Record<string, string> = {
   relay: "Usage: enclavis-connect relay --port <number> [--host <address>] [--cert <file> --key <file>]",
   remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote sso --team <team address> [--name <name>] | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
   team: "Usage: enclavis-connect team <action> [input as JSON] | team sso [show] | team sso set --issuer <https address> --client-id <id> --secret-file <file> --domains <a.com,b.com> [--role member|admin] [--open-join] [--confirm] | team sso off [--confirm] | team sso invite <email> [--role member|admin] [--confirm] | team sso uninvite <email> [--confirm]",
-  devices: "Usage: enclavis-connect devices list | pair [--name <name>] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
-  "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> | rotate-key owner",
+  devices: "Usage: enclavis-connect devices list | pair [--name <name>] [--confirm] | phone on|off|cancel | phone pair [--name <name>] [--confirm] | phone confirm <six digits> [--confirm] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
+  "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> [--confirm] | rotate-key owner",
   sets: "Usage: enclavis-connect sets list | export <name> [--out <file>] | preview <file> | import <file> [--key-file <ref>=<file>]... [--yes]",
 };
 
@@ -102,9 +102,22 @@ export const runReachCommand = async (command: string, args: readonly string[]):
     if (command === "devices" && (verb === undefined || verb === "list")) { out(await requestControl("devices.read", "query", {})); return 0; }
     if (command === "devices" && verb === "pair") {
       const name = flag(args, "name");
-      const pairing = await requestControl("devices.pair", "commit", name === undefined ? {} : { name }) as { code: string; expiresAt: string };
+      const pairing = await requestControl("devices.pair", "commit", name === undefined ? {} : { name }, undefined, undefined, confirmed) as { code: string; expiresAt: string };
       out(`Type this code on the other device: ${pairing.code}`);
       out(`It works once, until ${new Date(pairing.expiresAt).toLocaleTimeString()}.`);
+      return 0;
+    }
+    if (command === "devices" && verb === "phone" && (first === "on" || first === "off" || first === "cancel")) { out(await requestControl("devices.phone", "commit", { op: first }, undefined, undefined, confirmed)); return 0; }
+    if (command === "devices" && verb === "phone" && first === "pair") {
+      const name = flag(args, "name");
+      const pairing = await requestControl("devices.phone", "commit", { op: "pair", ...(name === undefined ? {} : { name }) }, undefined, undefined, confirmed) as { link: string; expiresAt: string };
+      out(`Open this link on the phone, or show it as a QR code: ${pairing.link}`);
+      out(`It works once, until ${new Date(pairing.expiresAt).toLocaleTimeString()}. The phone then shows six digits: type them with devices phone confirm.`);
+      return 0;
+    }
+    if (command === "devices" && verb === "phone" && first === "confirm" && second !== undefined) {
+      const paired = await requestControl("devices.phone", "commit", { op: "confirm", code: second }, undefined, undefined, confirmed) as { deviceId: string };
+      out(`The phone is paired as ${paired.deviceId}. It reaches the phone remote only.`);
       return 0;
     }
     if (command === "devices" && verb === "rename" && first !== undefined && second !== undefined) { out(await requestControl("devices.rename", "commit", { deviceId: first, name: args.slice(2).join(" ") })); return 0; }
@@ -136,7 +149,7 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       return 0;
     }
     if (command === "rotate-key" && verb === "device" && first !== undefined) {
-      const pairing = await requestControl("devices.rotate", "commit", { deviceId: first }) as { code: string; expiresAt: string };
+      const pairing = await requestControl("devices.rotate", "commit", { deviceId: first }, undefined, undefined, confirmed) as { code: string; expiresAt: string };
       out("The device's old key and pass stopped working now, and its open links were closed.");
       out(`On the device, run enclavis-connect remote pair with this code, then start remote run again: ${pairing.code}`);
       out(`It works once, until ${new Date(pairing.expiresAt).toLocaleTimeString()}. The device keeps its name, Toolkit and permissions.`);

@@ -29,6 +29,8 @@ import { removeStaleControlSocket, startControlServer, type ControlServer } from
 import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { createMacLink } from "../reach/mac-link.js";
+import { createPhoneDoor } from "../reach/phone-door.js";
+import { createOpenCodeServe } from "../agents/opencode-serve.js";
 import { createSharedSets } from "../reach/shared-sets.js";
 import { createTeam, type Team } from "../reach/team.js";
 import { createTeamSso, type TeamSso } from "../reach/team-sso.js";
@@ -363,7 +365,11 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // The link carries a member's team action to the team, and the team invites through the link.
     let team: Team | undefined;
     let sso: TeamSso | undefined;
-    const macLink = createMacLink({ database: database.database, credentials, grants, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body) });
+    // A paired phone reaches only the phone door: its own OpenCode paths, and a short list of control actions as from a browser tab.
+    let browser: BrowserServer | undefined;
+    const phone = createPhoneDoor({ database: database.database, serve: createOpenCodeServe(), control: async (raw) => await browser?.phoneAction(raw) ?? { status: 503, body: JSON.stringify({ error: "connect_starting" }) } });
+    lifetime.own("phone door", () => phone.close());
+    const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body) });
     lifetime.own("reach", () => macLink.close());
     team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
     sso = createTeamSso({ database: database.database, credentials, link: macLink });
@@ -428,6 +434,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections), logins };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue, planLimits);
+    browser = startedBrowser;
     lifetime.own("browser server", () => startedBrowser.close());
     enclavis?.startRoomWake({ clock, ask: askForRoom, installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     enclavis?.startCatalogueServe({ clock, database: database.database, catalogue: localCatalogue, artifacts });
