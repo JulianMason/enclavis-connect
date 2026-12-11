@@ -145,6 +145,10 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const model = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code" && principal.kind === "attachment"
       ? attachment?.credentialModelKey ?? requestedModel
       : routedModel;
+    if (principal.kind === "delegation" && principal.models !== null && !principal.models.includes(model)) {
+      send(response, 403, failure("This delegation does not cover that model.", "model_not_delegated"));
+      return;
+    }
     if (model.startsWith("enclavis/")) {
       if (counted) {
         send(response, 400, failure("Hosted token counting is not available through this contract.", "unsupported_model_dialect"));
@@ -242,7 +246,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     }
     const pinned = interacting ? madeOn(database, principal, asked.previous_interaction_id) : undefined;
     const session = modelSessionFor(request, asked, attachmentId);
-    const memory = ownEndpoint(path) !== undefined ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
+    // The owner's Brain stays with the owner: a delegated call neither reads nor feeds it.
+    const memory = ownEndpoint(path) !== undefined || principal.kind === "delegation" ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
     const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
     if (!counted) {
       let observedFailure: ModelConversionFailure | undefined;

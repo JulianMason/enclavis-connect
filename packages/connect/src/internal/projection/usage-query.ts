@@ -4,7 +4,7 @@ import type { UsageAmountV1, UsageBucketV1, UsageCallV1, UsageDimensionV1, Usage
 import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { writeCounter } from "../persistence/write-counter.js";
 import { isPlan } from "../credentials/oauth-profile.js";
-import { agentLabelFor, agentLabelResolver } from "./agent-label.js";
+import { agentLabelResolver, callerLabelFor } from "./agent-label.js";
 import { isToolCall } from "./tool-call-log.js";
 
 export interface UsageContext { readonly agents: AgentSnapshotV1; readonly connections: readonly ConnectionSnapshotV1[] }
@@ -264,7 +264,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
   for (const dimension of usageDimensions) { const keys = filters[dimension]; if (keys !== undefined) parameters[`filter_${dimension}`] = JSON.stringify(keys); }
   const label = (row: GroupRow): string | undefined => {
     if (row.grouped === null) return undefined;
-    if (query.groupBy === "harness") return agentLabelFor(context.agents, row.grouped);
+    if (query.groupBy === "harness") return callerLabelFor(database, context.agents, row.grouped);
     if (query.groupBy === "connection") return connectionLabel(row.grouped, row.connection_label);
     if (query.groupBy === "skill") return row.skill_label ?? "Removed skill";
     if (query.groupBy === "tool") return toolNames.get(row.grouped) ?? toolName(row.grouped);
@@ -304,7 +304,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     const figures = (row: SeriesRow): UsageSeriesFiguresV1 => ({ calls: row.calls, failed: row.failed, inputTokens: row.input_tokens, cachedInputTokens: row.cache_read_tokens, cacheWriteTokens: row.cache_write_tokens, outputTokens: row.output_tokens, reasoningTokens: row.reasoning_tokens, costUsd: row.cost_usd, estimatedCostUsd: row.estimated_usd });
     const zero: UsageSeriesFiguresV1 = { calls: 0, failed: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0, costUsd: 0, estimatedCostUsd: 0 };
     const seriesRows = ledgerRows<SeriesRow>(database, seriesStatement(filters, query.failed === true, splitBy), { ...parameters, starts: JSON.stringify(boundaries.slice(0, -1)) });
-    const splitLabel = (key: string | null): string => key === null ? "Other" : splitBy === "harness" ? agentLabelFor(context.agents, key) : key;
+    const splitLabel = (key: string | null): string => key === null ? "Other" : splitBy === "harness" ? callerLabelFor(database, context.agents, key) : key;
     const byPosition = new Map<number, SeriesRow[]>();
     for (const row of seriesRows) byPosition.set(row.position, [...byPosition.get(row.position) ?? [], row]);
     const buckets = boundaries.slice(0, -1).map((from, position): UsageBucketV1 => {

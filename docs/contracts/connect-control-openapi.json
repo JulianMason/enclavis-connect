@@ -1703,6 +1703,7 @@
             "enum": [
               "revoke",
               "make",
+              "delegate",
               "rotate",
               "link_command",
               "allow_sign_in",
@@ -1733,6 +1734,12 @@
           },
           "requestId": {
             "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "title": "HarnessTokenChangeV1"

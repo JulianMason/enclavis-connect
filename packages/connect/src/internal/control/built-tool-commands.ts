@@ -46,7 +46,7 @@ import { moveToolData } from "../persistence/built-tool-data.js";
 import { packagesOf } from "../persistence/npm-package-store.js";
 import { openScreen } from "./built-tool-screen.js";
 import { fitVersions, summaryOf, toolFiles, toolPage } from "./built-tool-read.js";
-import { harnessTokens, makeHarnessToken, revokeHarnessToken, rotateHarnessToken } from "../persistence/harness-token-store.js";
+import { DELEGATION_AGENT, harnessTokens, makeHarnessToken, makeModelDelegation, modelDelegations, revokeHarnessToken, revokeModelDelegation, rotateHarnessToken } from "../persistence/harness-token-store.js";
 import { commandLink, linkCommand } from "../cli/command-link.js";
 import { changePublicWebhook, dropPublicWebhook } from "./webhook-public-commands.js";
 import { routeOfSchedule } from "../persistence/webhook-route-store.js";
@@ -55,7 +55,16 @@ import { SIGNED_OUT, type WebhookRoutes } from "../adapters/enclavis/webhook-rou
 
 /* A harness's named tokens: the list, a new one shown once, or one revoked. The connect command the tokens are for can be put on PATH from here too. */
 const handleTokens = (path: string, raw: string, database: DatabaseSync): CommandResponse => {
-  const asked = JSON.parse(raw) as { readonly op?: "make" | "revoke" | "rotate" | "link_command"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string; readonly overlapMs?: number };
+  const asked = JSON.parse(raw) as { readonly op?: "make" | "delegate" | "revoke" | "rotate" | "link_command"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string; readonly overlapMs?: number; readonly models?: readonly string[] };
+  // Model delegations live with the tokens under one agent id no harness has: listed, issued once, revoked by id or label.
+  if (asked.agentId === DELEGATION_AGENT && path === "/built-tools/tokens") return { status: 200, body: JSON.stringify({ schema: "ModelDelegationsV1", delegations: modelDelegations(database) }) };
+  if (asked.agentId === DELEGATION_AGENT && asked.op === "revoke") { const revoked = revokeModelDelegation(database, asked.tokenId ?? asked.name ?? ""); if (revoked) projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "revoke", revoked }) }; }
+  if (asked.op === "delegate") {
+    const issued = makeModelDelegation(database, asked.name ?? "", asked.lifetimeMs ?? undefined, asked.models);
+    if ("refused" in issued) return { status: 409, body: JSON.stringify({ error: "token_refused", message: issued.refused }) };
+    projectionChanged(database);
+    return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "delegate", token: issued.token, delegation: issued.made }) };
+  }
   if (path === "/built-tools/tokens") return { status: 200, body: JSON.stringify({ schema: "HarnessTokensV1", agentId: asked.agentId, tokens: harnessTokens(database, asked.agentId), cap: trustAmount(database, "token_lifetime", { agentId: asked.agentId }) ?? null, command: commandLink() }) };
   if (asked.op === "link_command") {
     const linked = linkCommand();

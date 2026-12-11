@@ -3,7 +3,8 @@ import { listCatalogueModels } from "../persistence/model-connection-store.js";
 import { catalogueRouteId, modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { attachmentStaysCurrent, liveAttachments } from "../persistence/attachment-store.js";
 import { availableIn } from "../persistence/project-store.js";
-import { harnessTokenStaysCurrent, resolveHarnessToken, touchHarnessToken } from "../persistence/harness-token-store.js";
+import { DELEGATION_AGENT, harnessTokenStaysCurrent, resolveHarnessToken, resolveModelDelegation, touchHarnessToken } from "../persistence/harness-token-store.js";
+import { readUntilAuthorityWrite } from "../persistence/authority-reads.js";
 import { attachmentRepairRequired } from "../persistence/attachment-repair-store.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
@@ -104,8 +105,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // A named token the person made acts as its harness, for tools only, while it is live.
       const named = attachment === undefined ? resolveHarnessToken(database, token) : undefined;
       if (named !== undefined) touchHarnessToken(database, named.tokenId);
+      // A model delegation the owner issued to another Connect. It is read again on every request and every stream check, so a revoke or its end holds at once.
+      const delegated = attachment === undefined && named === undefined ? resolveModelDelegation(database, token) : undefined;
+      if (delegated !== undefined) touchHarnessToken(database, delegated.tokenId);
+      const delegationRead = delegated === undefined ? undefined : readUntilAuthorityWrite(database, () => resolveModelDelegation(database, token));
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
-          ? named !== undefined ? { kind: "token", agentId: named.agentId, tokenId: named.tokenId, budgetMs: Math.max(0, Math.min(300_000, named.expiresAt === null ? 300_000 : Date.parse(named.expiresAt) - Date.now())), isCurrent: harnessTokenStaysCurrent(database, token, named.tokenId) }
+          ? delegated !== undefined ? { kind: "delegation", agentId: `${DELEGATION_AGENT}:${delegated.tokenId}`, tokenId: delegated.tokenId, models: delegated.models, budgetMs: Math.max(0, Math.min(300_000, Date.parse(delegated.expiresAt) - Date.now())), isCurrent: () => { const current = delegationRead?.(); return current?.tokenId === delegated.tokenId && current.expiresAt > new Date().toISOString(); } }
+          : named !== undefined ? { kind: "token", agentId: named.agentId, tokenId: named.tokenId, budgetMs: Math.max(0, Math.min(300_000, named.expiresAt === null ? 300_000 : Date.parse(named.expiresAt) - Date.now())), isCurrent: harnessTokenStaysCurrent(database, token, named.tokenId) }
           : (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token), projectId: grants.projectOf(token) } : undefined)
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 300_000, isCurrent: attachmentStaysCurrent(database, attachment.attachmentId, attachment.generation) };
       if (principal === undefined) {
@@ -114,6 +120,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      // A delegation reaches the model calls and the model list, and nothing else: no tools, no MCP, no artifacts, no control.
+      if (principal.kind === "delegation" && !(request.method === "GET" && /^\/v1\/models(?:\/[^/]+)?$/.test(path) || request.method === "POST" && relayedPaths[path] !== undefined)) { send(response, 403, failure("A model delegation reaches this Connect's models only.", "invalid_scope")); return; }
       if (principal.kind === "token" && !isMcpRequest) { refuse(response, "A harness token reaches Connect's tools only. Models stay with the harness's own attachment.", "invalid_scope"); return; }
       // While the owner has Connect paused, or has just detached this harness, it gets the reason and nothing else.
       const stopped = connectPaused(database) ? { text: PAUSED_TEXT, code: "connect_paused" } : principal.agentId !== undefined && isHeld(database, "harness", principal.agentId) ? { text: "This harness was detached from Connect.", code: "harness_detached" } : undefined;
@@ -147,13 +155,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const way = modelRouteFor(database, row.operationKey);
         return availableIn(database, "model_connection", row.connectionId, projectId) && (typeof way !== "object" || way.routeId === catalogueRouteId || availableIn(database, "model_route", way.routeId, projectId));
       });
+      const delegates = (model: string): boolean => principal.kind !== "delegation" || principal.models === null || principal.models.includes(model);
       const requestedModel = /^\/(?:v1\/|v1beta\/)?models\/([^/:]+)$/.exec(path);
       if (requestedModel !== null && request.method === "GET") {
         let modelId: string;
         try { modelId = decodeURIComponent(requestedModel[1]); } catch { refuse(response, "That model is not available through Connect.", "unknown_model"); return; }
         const hosted = await hostedModelNamed(modelId);
-        if (hosted !== undefined) { send(response, 200, { id: modelId, object: "model", owned_by: "enclavis", name: hosted.item.label }); return; }
-        const model = modelsHere().find((entry) => entry.operationKey === modelId);
+        if (hosted !== undefined && delegates(modelId)) { send(response, 200, { id: modelId, object: "model", owned_by: "enclavis", name: hosted.item.label }); return; }
+        const model = modelsHere().find((entry) => entry.operationKey === modelId && delegates(entry.operationKey));
         if (model === undefined) { refuse(response, "That model is not available through Connect.", "unknown_model"); return; }
         send(response, 200, path.startsWith("/v1beta/") ? { name: `models/${model.operationKey}`, displayName: model.operationKey, supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"] } : { id: model.operationKey, object: "model", owned_by: "enclavis-connect", name: model.operationKey });
         return;
@@ -165,7 +174,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const modelRows = [
           ...modelsHere().map((row) => ({ id: row.operationKey, label: row.operationKey, owner: "enclavis-connect" })),
           ...hosted.items.map((item) => ({ id: `enclavis/${item.address.operationKey}`, label: item.label, owner: "enclavis" })),
-        ];
+        ].filter((row) => delegates(row.id));
         const models = modelCards(modelRows);
         // Codex reads its catalogue from `models`; OpenAI-compatible clients
         // read `data`. Both name the same immutable local catalogue.

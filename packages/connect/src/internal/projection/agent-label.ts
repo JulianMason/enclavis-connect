@@ -4,6 +4,7 @@ import { agentDisplayName } from "../agents/agent-adapter.js";
 import { enclavisChatAgentId, enclavisChatDisplayName } from "../agents/enclavis-chat-caller.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
 import { signedInAppName } from "../persistence/oauth-client-store.js";
+import { DELEGATION_AGENT, delegationLabel } from "../persistence/harness-token-store.js";
 
 /** Names an agent by its id, the way the harness list names it. */
 export const agentLabelFor = (agents: AgentSnapshotV1, agentId: string | undefined): string => {
@@ -12,6 +13,12 @@ export const agentLabelFor = (agents: AgentSnapshotV1, agentId: string | undefin
   if (agentId === enclavisChatAgentId) return enclavisChatDisplayName;
   if (agentId === memoryAgentId) return "Brain";
   return agents.agents.find((agent) => agent.agentId === agentId)?.displayName ?? agentDisplayName(agentId) ?? "Unknown harness";
+};
+
+/** Names an agent, or a model delegation by the label the owner gave it. */
+export const callerLabelFor = (database: DatabaseSync, agents: AgentSnapshotV1, agentId: string | undefined): string => {
+  const delegated = agentId?.startsWith(`${DELEGATION_AGENT}:`) === true ? delegationLabel(database, agentId.slice(DELEGATION_AGENT.length + 1)) : undefined;
+  return delegated !== undefined ? `${delegated} (delegation)` : agentLabelFor(agents, agentId);
 };
 
 /**
@@ -23,6 +30,6 @@ export const agentLabelResolver = (database: DatabaseSync, agents: AgentSnapshot
   return (attachmentId) => {
     const agentId = agentByAttachment.get(attachmentId) ?? (attachmentId.startsWith("grant:") ? attachmentId.slice("grant:".length) : attachmentId === "local-agent" ? "local" : undefined);
     // An app that signed in by itself keeps its name after it is detached.
-    return (agentId === undefined ? undefined : signedInAppName(database, agentId)) ?? agentLabelFor(agents, agentId);
+    return (agentId === undefined ? undefined : signedInAppName(database, agentId)) ?? callerLabelFor(database, agents, agentId);
   };
 };
