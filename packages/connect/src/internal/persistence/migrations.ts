@@ -119,6 +119,10 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV125,
   migrationV126,
   migrationV127,
+  { version: 128, statements: [
+    "CREATE TABLE session_projects (project TEXT PRIMARY KEY CHECK (length(project) BETWEEN 1 AND 1024)) STRICT",
+    "CREATE TABLE session_reads (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, attachment TEXT NOT NULL, agent TEXT NOT NULL, action TEXT NOT NULL, label TEXT NOT NULL, refused INTEGER NOT NULL) STRICT",
+  ] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

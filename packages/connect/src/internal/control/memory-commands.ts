@@ -4,6 +4,7 @@ import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryItemV1, MemoryModeV
 import { cancelBackfill, pauseBackfill, resumeBackfill, startBackfill, startBackfillScan } from "../agents/memory-backfill-run.js";
 import { readBackfill } from "../agents/memory-backfill-view.js";
 import { projectLabelOf } from "../agents/memory-project.js";
+import { sessionSettings, setSessionReading } from "../agents/session-settings.js";
 import { memorySpentToday, observeTokens, reflectTokens } from "../agents/memory-runner.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -56,6 +57,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   const pausedUntil = state.backoff_until !== null && state.backoff_until > now.toISOString() ? state.backoff_until : null;
   return {
     schema: "MemoryReadV1",
+    sessionReading: sessionSettings(database),
     items,
     days: counted(items.map((item) => item.day)).map(({ key, count }) => ({ day: key, count })),
     topics: counted(items.map((item) => item.topic)).map(({ key, count }) => ({ topic: key, count })).sort((left, right) => right.count - left.count || left.topic.localeCompare(right.topic)),
@@ -96,6 +98,11 @@ export const handleMemory = async (path: string, raw: string, database: Database
   const moved = change.op === "backfill_scan" ? startBackfillScan(database, observeTokens) : change.op === "backfill_start" ? startBackfill(database, { projects: change.projects, agents: change.agents, from: change.from, to: change.to })
     : change.op === "backfill_pause" ? pauseBackfill(database) : change.op === "backfill_resume" ? resumeBackfill(database) : change.op === "backfill_cancel" ? cancelBackfill(database) : undefined;
   if (moved !== undefined) return moved ? { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) } : { status: 409, body: JSON.stringify({ error: "backfill_state" }) };
+  if (change.op === "sessions") {
+    setSessionReading(database, change.project, change.enabled);
+    projectionChanged(database);
+    return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
+  }
   if (change.op === "mode") {
     const at = new Date().toISOString();
     setTrust(database, `harness:${change.agentId}`, "memory_learn", change.mode !== "private", at);

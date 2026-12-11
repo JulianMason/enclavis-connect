@@ -639,6 +639,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v125Expectation,
   v126Expectation,
   v127Expectation,
+  { ...v127Expectation, version: 128, tables: [...v127Expectation.tables, { name: "session_projects", columns: ["project"] }, { name: "session_reads", columns: ["seq", "at", "attachment", "agent", "action", "label", "refused"] }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

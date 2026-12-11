@@ -6,6 +6,7 @@ import { agentLabelResolver } from "./agent-label.js";
 import { BUILT_TOOLS_SOURCE } from "../persistence/built-tool-store.js";
 import { withBuiltToolEvents } from "./built-tool-activity.js";
 import { trustActivity } from "./trust-activity.js";
+import { agentLabelFor as sessionAgent } from "./agent-label.js";
 import { webhookActivity } from "./webhook-activity.js";
 import { frozenLoginBinding } from "../../catalogue/frozen-policy.js";
 
@@ -110,6 +111,11 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   const unrevoked = (database.prepare("SELECT operation_id, connection_id, updated_at FROM oauth_operations WHERE operation_kind = 'revoke' AND lifecycle_state IN ('failed', 'effect_unknown')").all() as { operation_id: string; connection_id: string; updated_at: string }[])
     .filter(() => query.waiting !== true && (wanted === undefined || wanted.length === 0 || "sign out at the provider".includes(wanted)))
     .map((row): ToolCallLogEntryV1 => ({ invocationId: `revoke-${row.operation_id}`, occurredAt: row.updated_at, agent: { attachmentId: "owner", label: "You" }, tool: { kind: "tool", operationKey: "sign_out", label: "Sign out at the provider" }, account: { connectionId: row.connection_id, label: accountLabels.get(row.connection_id) ?? "Removed account" }, outcome: "failed", failure: { reason: "revoke_unconfirmed", message: "The provider did not confirm it ended the grant." } }));
-  const all = [...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query), ...webhookActivity(database, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
+  const sessions: ToolCallLogEntryV1[] = query.waiting ? [] : database.prepare("SELECT * FROM session_reads WHERE refused >= ? AND instr(lower(label), ?) > 0 ORDER BY seq DESC LIMIT ?")
+    .all(query.failed ? 1 : 0, query.tool?.trim().toLowerCase() ?? "", (query.offset ?? 0) + (query.limit ?? 500)).map((row) => ({
+      invocationId: `session-${row.seq}`, occurredAt: String(row.at), agent: { attachmentId: String(row.attachment), label: sessionAgent(agents, String(row.agent)) },
+      tool: { kind: "tool", operationKey: String(row.action), label: String(row.label) }, account: { connectionId: "sessions", label: "Past sessions" }, outcome: row.refused ? "failed" : "succeeded",
+    }));
+  const all = [...sessions, ...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query), ...webhookActivity(database, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
   return { schema: "ToolCallLogV1", matched: all.length, entries: all.slice(offset, offset + limit) };
 };

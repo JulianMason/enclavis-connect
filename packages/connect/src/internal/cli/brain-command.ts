@@ -1,0 +1,76 @@
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryReadV1 } from "../../contracts/memory-types.js";
+import { projectKeyOf } from "../agents/memory-project.js";
+import { requestControl } from "../control/control-client.js";
+
+const usage = `Usage: enclavis-connect brain sessions on|off --project <path> [--confirm]
+       enclavis-connect brain learn --project <path> --agents claude-code,codex,opencode --since YYYY-MM-DD [--confirm]`;
+
+const change = (input: MemoryChangeV1, confirm: boolean) => requestControl("memory.change", "commit", input, undefined, undefined, confirm);
+const backfill = async () => {
+  // The owner query returns MemoryReadV1. Never print the notes in that response.
+  const read = await requestControl("memory.read", "query", {}) as MemoryReadV1;
+  if (read.schema !== "MemoryReadV1") throw new Error("Connect did not return Brain's progress.");
+  return { ...read.backfill, learning: read.learning };
+};
+
+const learn = async (choices: MemoryBackfillChoicesV1, confirm: boolean): Promise<void> => {
+  // Recovery can restore a previous preview to ready without completing this scan.
+  const previous = (await backfill()).scannedAt;
+  await change({ op: "backfill_scan" }, false);
+  console.log("Scanning past work.");
+  let scan = await backfill();
+  while (scan.state === "scanning") { await wait(1000); scan = await backfill(); }
+  if (scan.state !== "ready" || scan.scannedAt === null || scan.scannedAt === previous) throw new Error("The scan did not finish. Check Past work in Connect.");
+  await change({ op: "backfill_start", ...choices }, confirm);
+  let startedAt: string | undefined;
+  let last = "";
+  for (;;) {
+    const run = await backfill();
+    if (run.startedAt === null || (startedAt !== undefined && run.startedAt !== startedAt) || JSON.stringify(run.choices) !== JSON.stringify(choices)) throw new Error("The import changed. Check Past work in Connect.");
+    startedAt = run.startedAt;
+    const p = run.progress;
+    if (p !== null) {
+      const line = `${p.sessionsDone}/${p.sessions} sessions, ${p.filesDone}/${p.files} files, ${p.tokensDone}/${p.tokens} tokens, $${(p.spentCents / 100).toFixed(2)} spent.`;
+      if (line !== last) console.log(line);
+      last = line;
+    }
+    if (run.state === "done") { console.log("Import complete."); return; }
+    if (run.learning.problem && run.learning.pausedUntil) throw new Error(`Import waiting until ${run.learning.pausedUntil}. ${run.learning.problem}`);
+    if (run.state !== "running") throw new Error(run.state === "paused" ? "Import paused. Resume it in Connect." : "Import stopped.");
+    await wait(1000);
+  }
+};
+
+export const runBrainCommand = async (args: readonly string[]): Promise<number> => {
+  const [verb, mode] = args;
+  const sessions = verb === "sessions";
+  if (sessions ? mode !== "on" && mode !== "off" : verb !== "learn") { console.error(usage); return 2; }
+  try {
+    const { values } = parseArgs({ args: args.slice(sessions ? 2 : 1), options: {
+      project: { type: "string" }, agents: { type: "string" }, since: { type: "string" }, confirm: { type: "boolean" },
+    } });
+    if (!values.project?.trim() || (sessions && (values.agents !== undefined || values.since !== undefined))) { console.error(usage); return 2; }
+    const folder = resolve(values.project);
+    const project = statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? projectKeyOf(folder) : null;
+    if (project === null) { console.error("Choose a project folder other than your home folder or the root."); return 2; }
+    if (sessions) {
+      await change({ op: "sessions", project, enabled: mode === "on" }, values.confirm === true);
+      console.log(`Session reading is ${mode} for ${project}.`);
+    } else {
+      const agents = [...new Set(values.agents?.split(","))];
+      const since = values.since ?? "";
+      const date = new Date(since);
+      if (!agents.length || agents.some((agent) => !["claude-code", "codex", "opencode"].includes(agent)) || !/^\d{4}-\d{2}-\d{2}$/.test(since) || !Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== since) { console.error(usage); return 2; }
+      await learn({ projects: [project], agents, from: date.toISOString(), to: null }, values.confirm === true);
+    }
+    return 0;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Brain did not answer.";
+    console.error(message.includes("connect_window_required") ? "Use the Connect window, or pass --confirm to a headless Connect." : message);
+    return 1;
+  }
+};

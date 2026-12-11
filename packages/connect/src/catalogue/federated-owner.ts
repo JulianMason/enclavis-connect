@@ -91,6 +91,7 @@ export const createFederatedCatalogue = (root: Catalogue, enclavis: Catalogue): 
       execute: (request, budgetMs) => local.execute(request, budgetMs),
       ...(local.propose === undefined ? {} : { propose: local.propose }),
       ...(local.proposeSchedule === undefined ? {} : { proposeSchedule: local.proposeSchedule }),
+      ...(local.sessions === undefined ? {} : { sessions: local.sessions }),
       ...(local.toolFiles === undefined || local.saveTool === undefined ? {} : { toolFiles: local.toolFiles, saveTool: local.saveTool }),
       // Found at the local revision now, then named by the composite revision invoke and describe read.
       // An Enclavis path is found in that authority's own search for this harness, so a listed Enclavis tool is called as search shows it.
