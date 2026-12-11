@@ -600,9 +600,10 @@ describe("the one attachment transition", () => {
     expect(certifiedAgents(settled)).toMatchObject([{ installed: true }]);
   });
 
-  it("checks the attach through the stable tool and qualified operation", async () => {
+  it("checks the attach through the stable tool and Connect's own check", async () => {
     // Two sources offer a tool called echo. The agent vocabulary does not grow
-    // or rename: it calls Connect's stable tool with a qualified address.
+    // or rename, and the check never calls an owner's tool: it calls Connect's
+    // stable tool with the address of Connect's own check.
     const stage = await world({ twinSource: true });
     const connect = stage.access();
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
@@ -610,8 +611,8 @@ describe("the one attachment transition", () => {
     expect(result).toMatchObject({ status: "applied", verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
     const written = readFileSync(stage.configPath, "utf8");
     expect(written).toContain("tool = \"invoke\"");
-    expect(written).toContain('"connectionId":"tools-1"');
-    expect(written).toContain('"operationKey":"echo"');
+    expect(written).toContain('"connectionId":"connect"');
+    expect(written).toContain('"operationKey":"whoami"');
   });
 
   it("retries one failed tool canary only when its normalized recipe proves a read", async () => {

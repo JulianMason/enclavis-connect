@@ -239,7 +239,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     // A model-first plan intentionally omits tools. It still runs a real model
     // canary; tool absence is recorded as `not_configured`, never as a pass.
     const surface = await surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
-    if (surface === "model_selection_required" || surface === "model_not_configured" || surface === "tools_not_configured" || surface === "tools_not_eligible") return { reason: surface };
+    if (surface === "model_selection_required" || surface === "model_not_configured" || surface === "tools_not_configured") return { reason: surface };
     if (surface === undefined) return { reason: "conflict" };
     // Enclavis grants a model to a harness's own pass, so one without a pass has no model to use.
     if (surface.hostedModel === true && (adapter.attachmentCredentialLeaf === undefined || credentials === undefined)) return { reason: "model_not_configured" };

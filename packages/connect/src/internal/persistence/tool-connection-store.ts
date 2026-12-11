@@ -2,8 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { fieldExposure } from "../upstream/credential-egress.js";
 import { nextAuthorityRevision } from "./authority-revision.js";
 import type { ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceDetailProjectionV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
-import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
-import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
+import { canaryCandidateDigest, classifyCanaryTool } from "../../agent-access/canary-tool.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
 import { describedWithServer } from "../protocols/openapi.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel } from "../credentials/oauth-audience.js";
@@ -131,19 +130,6 @@ const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
   deliveryRecipe: rowText(raw, "delivery_recipe"),
   appArtifactId: rowOptionalText(raw, "app_artifact_id"),
 });
-
-const candidatePriority = (value: number): CanaryToolCandidate["priority"] => {
-  if (value === 1 || value === 2 || value === 3) return value;
-  throw new Error("tool canary candidate has an invalid priority");
-};
-
-const candidateInput = (value: string): string => {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (parsed === null || Array.isArray(parsed) || Object(parsed) !== parsed) throw new Error("not an object");
-    return value;
-  } catch { throw new Error("tool canary candidate has invalid input"); }
-};
 
 type CanaryBinding = Pick<ToolConnectionRow, "source" | "revision">;
 
@@ -322,32 +308,6 @@ export const listCatalogueTools = (db: DatabaseSync, withNotes = true, withOff =
     + ` WHERE tool_connections.${live}${withOff ? "" : " AND tool_connections.enabled = 1"}`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all().map(catalogueRow);
-
-/** Reads exactly one indexed candidate, rechecking its source row before use. */
-export const findCanaryTool = (db: DatabaseSync): { readonly tool: CatalogueToolRow; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean } | undefined => {
-  // The candidate digest was taken over the stored description, so the canary reads it unchanged.
-  const raw = db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.revision AS connection_revision, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id, NULL AS chosen_server, tool_canary_candidates.source AS candidate_source, tool_canary_candidates.source_revision AS candidate_source_revision, tool_canary_candidates.candidate_priority, tool_canary_candidates.input_json, tool_canary_candidates.retry_safe, tool_canary_candidates.candidate_digest"
-    + " FROM tool_canary_candidates JOIN tool_catalogue ON tool_catalogue.connection_id = tool_canary_candidates.connection_id"
-    + " AND tool_catalogue.connection_generation = tool_canary_candidates.connection_generation AND tool_catalogue.operation_key = tool_canary_candidates.operation_key"
-    + " JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation"
-    + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
-    + " ORDER BY tool_canary_candidates.candidate_priority, tool_canary_candidates.connection_id, tool_canary_candidates.connection_generation, tool_canary_candidates.operation_key LIMIT 1",
-  ).get();
-  if (raw === undefined) return undefined;
-  try {
-    const tool = catalogueRow(raw);
-    const candidate = classifyCanaryTool(tool);
-    const candidateSource = rowText(raw, "candidate_source");
-    const candidateRevision = rowNumber(raw, "candidate_source_revision");
-    if (candidate === undefined || candidateSource !== tool.source || candidateRevision !== rowNumber(raw, "connection_revision")
-      || candidate.priority !== candidatePriority(rowNumber(raw, "candidate_priority"))
-      || candidate.retrySafe !== (rowNumber(raw, "retry_safe") === 1)
-      || JSON.stringify(candidate.input) !== candidateInput(rowText(raw, "input_json"))
-      || canaryCandidateDigest({ ...tool, sourceRevision: candidateRevision }) !== rowText(raw, "candidate_digest")) return undefined;
-    return { tool, input: candidate.input, retrySafe: candidate.retrySafe };
-  } catch { return undefined; }
-};
 
 /** Makes a tool source ineligible, durably, before anything is removed. The model table's twin. */
 export const disconnectToolConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly revision: number; readonly planId: string; readonly planDigest: string }, at: string): void => {

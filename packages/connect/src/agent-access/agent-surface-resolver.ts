@@ -1,11 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Catalogue } from "../catalogue/index.js";
-import { connectTokenEnvName, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { connectCheckAddress, connectTokenEnvName, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import { listHostedModels } from "../internal/agents/model-endpoint-hosted.js";
 import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
-import { findCanaryTool, listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
-import { classifyCanaryTool } from "./canary-tool.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 
 interface AgentSurfaceResolverOptions {
@@ -22,7 +20,7 @@ export const createAgentSurfaceResolver = ({ database, modelOrigin, catalogue }:
 * environment when it runs, so a configuration file Connect writes grants
 * nothing to anyone who copies it.
 */
-return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | undefined> => {
+return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | "tools_not_configured" | undefined> => {
   const models = listCatalogueModels(database);
   // With no model on this computer, a ready Enclavis account's models stand in: the one the Account marks as its default,
   // else the first by id in byte order. Two marked take the first of them by id in byte order.
@@ -63,24 +61,21 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
   // address argument, so catalogue breadth never changes its MCP vocabulary.
   // The public MCP endpoint invokes the composed catalogue, whose revision is
   // a federated token rather than the local database revision. Ask that exact
-  // owner for a current token before selecting the local canary candidate.
+  // owner for a current token for the check's invoke call.
   const toolPage = withTools && catalogue !== undefined ? await catalogue.search({ resourceKind: "tool" }) : undefined;
   // A settled list with nothing in it is the owner's to fix: add a tool. "empty" is settled too:
   // no catalogue on either side. A degraded or changed page with nothing in it is still a wait.
   if (toolPage?.status === "empty" || toolPage?.status === "ready" && toolPage.total < 1) return "tools_not_configured";
   if (toolPage !== undefined && ((toolPage.status !== "ready" && toolPage.status !== "degraded") || toolPage.total < 1 || !Number.isSafeInteger(toolPage.authorityRevision) || toolPage.authorityRevision < 1)) return undefined;
-  const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
-  // Tools exist, but none can be tried without details only the owner has.
-  // A candidate that is merely being refreshed is a wait, not that.
-  if (withTools && tool === undefined) return listCatalogueTools(database).some((row) => classifyCanaryTool(row) !== undefined) ? undefined : "tools_not_eligible";
   const origin = modelOrigin();
   if (origin.length === 0) return undefined;
   const catalogueRevision = toolPage?.authorityRevision ?? currentAuthorityRevision(database);
   const modelKeys = hosted.length > 0 ? hosted : [...new Set(models.map((candidate) => candidate.operationKey))].sort();
   const hostedModel = hosted.length > 0 ? { hostedModel: true as const } : {};
-  if (modelKey === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
-  if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey, modelKeys, ...hostedModel };
-  return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey, modelKeys, ...hostedModel, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+  // The tool check calls Connect's own check, never an owner's tool: one that asks the owner would leave the check waiting.
+  const tools = withTools ? { toolUrl: `${origin}/mcp`, toolKey: "invoke" as const, toolInvocation: { address: connectCheckAddress, catalogueRevision, input: {} }, toolCanaryRetrySafe: true } : {};
+  if (modelKey === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", ...tools };
+  return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey, modelKeys, ...hostedModel, ...tools };
 };
 
 };

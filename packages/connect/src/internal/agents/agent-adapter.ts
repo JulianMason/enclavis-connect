@@ -236,6 +236,13 @@ export interface CanaryToolArgumentsV1 {
 }
 
 /**
+ * The one tool a harness check calls. Connect answers it itself with what
+ * whoami says: it reads nothing outside Connect, changes nothing and never
+ * asks the owner, so a check never waits on a tool the owner must approve.
+ */
+export const connectCheckAddress: ResourceAddressV1 = { schema: "ResourceAddressV1", authorityId: "local", connectionId: "connect", connectionGeneration: 1, resourceKind: "tool", operationKey: "whoami" };
+
+/**
  * The exact stable-tool arguments a canary asks an agent to send.
  *
  * A JSON-RPC message id is only unique within an MCP session.  It must never

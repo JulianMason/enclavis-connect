@@ -9,7 +9,7 @@ import { askToConnect, harnessWhoami } from "../persistence/tool-scope-store.js"
 import { recordFeedback } from "../persistence/agent-feedback-store.js";
 import { codeSurfaceOn } from "../../catalogue/trust-gates.js";
 import { inProject, type Catalogue } from "../../catalogue/index.js";
-import { agentDisplayName } from "./agent-adapter.js";
+import { agentDisplayName, connectCheckAddress } from "./agent-adapter.js";
 import { issueArtifactTicket } from "./artifact-delivery.js";
 import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type McpAnswer } from "./mcp-resource.js";
 import { showsApps } from "./mcp-app-screen.js";
@@ -18,7 +18,7 @@ import { DEVICE_READS_ONLY, deviceReadsOnly, isPairedDevice } from "../persisten
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
 import { agentMayAnswer, answerAsAgent } from "./agent-approval.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
-import { isWireArray, isWireObject, type WireObject } from "./wire-value.js";
+import { isWireArray, isWireObject, type WireObject, type WireValue } from "./wire-value.js";
 import {
   EndpointRefusal,
   invocationOutcomeClass,
@@ -45,6 +45,14 @@ export interface McpCallV1 {
   /** The harness asked, with ?tools=listed on its address, for each tool it may call listed as its own MCP tool. */
   readonly listed: boolean;
 }
+
+/** An invoke call that names Connect's own check by every field of its address. */
+const asksConnectCheck = (message: unknown): boolean => {
+  if (!asks(message, "tools/call") || toolNamed(message) !== "invoke") return false;
+  const address = (message as { params?: { arguments?: { address?: WireValue } } }).params?.arguments?.address;
+  return isWireObject(address) && Object.keys(address).length === Object.keys(connectCheckAddress).length
+    && Object.entries(connectCheckAddress).every(([key, value]) => address[key] === value);
+};
 
 type McpDoorOptions = Pick<ModelEndpointOptions, "database" | "catalogue" | "artifacts" | "witness" | "observeExternalMcpHandshake"> & {
   readonly origin: () => string;
@@ -81,6 +89,13 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
     }
     // A grant speaks for its agent's live attachment; that attachment's Toolkit and scopes decide what it reaches.
     const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
+    const whoami = async () => harnessWhoami(
+      database,
+      principal.agentId,
+      (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId) ?? signedInAppName(database, principal.agentId))
+        ?? externalMcpDisplayName,
+      new Set((await catalogue.reach?.(callerAttachment?.attachmentId ?? "local-agent", true) ?? []).map((item) => item.connectionId)),
+    );
     // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link, and feedback only keeps a note for the owner.
     if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect" || toolNamed(message) === "feedback")) {
       const asked = toolNamed(message) !== "whoami" && deviceReadsOnly(database, principal.agentId) ? { ok: false as const, text: DEVICE_READS_ONLY }
@@ -89,13 +104,7 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
         : toolNamed(message) === "feedback" ? recordFeedback(database, principal.agentId, (message as { params?: { arguments?: unknown } }).params?.arguments)
         : undefined;
       const answer = asked === undefined
-        ? harnessWhoami(
-          database,
-          principal.agentId,
-          (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId) ?? signedInAppName(database, principal.agentId))
-            ?? externalMcpDisplayName,
-          new Set((await catalogue.reach?.(callerAttachment?.attachmentId ?? "local-agent", true) ?? []).map((item) => item.connectionId)),
-        )
+        ? await whoami()
         : asked.ok ? ("link" in asked ? { link: asked.link, next: asked.text } : { kept: true, next: asked.text }) : undefined;
       send(response, 200, {
         jsonrpc: "2.0",
@@ -174,7 +183,12 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
       // old literal was only a pre-Toolkit compatibility fallback.
       open.attachmentId = callerAttachment?.attachmentId ?? "local-agent";
       if (requestKey !== undefined) openRequests.set(requestKey, open);
-      answer = await answerMcpMessage(
+      // A harness check calls Connect's own check through invoke. Connect answers it here, on a pass a check watches only.
+      const check = watchedStagingCredential && asksConnectCheck(message) ? await whoami() : undefined;
+      if (check !== undefined) completedInvocation = true;
+      answer = check !== undefined
+        ? { status: 200, value: { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: JSON.stringify(check) }], structuredContent: check, isError: false } } }
+        : await answerMcpMessage(
         catalogue,
         callerAttachment?.attachmentId ?? "local-agent",
         message,
