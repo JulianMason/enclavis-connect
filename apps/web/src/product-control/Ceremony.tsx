@@ -32,6 +32,7 @@ import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skill
 import { awaitAnswer, unanswered } from "./lost-approval";
 import { openTrust } from "../ui/Trust";
 import { heardRepair } from "./repair-said";
+import { RepairProgress, useRepairProgress, type RepairEnd } from "./RepairProgress";
 import { restartWords } from "./running-harness";
 import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay } from "./skill-readers";
 import { accessCommand, BUSY, disposition, ENDED, envelope, errorText, LOST, packageSourceInput, plannedOf, raisedAccess, record, REPLAN, targetKey } from "./change";
@@ -102,10 +103,18 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const tried = useRef(false);
   /* The kind follows the address until the person picks one. */
   const kindSet = useRef(false);
+  /* A Repair shows its steps as Connect reports them, and stays to say how it ended. */
+  const stepped = intent.kind === "agent_action" && intent.command === "repair" && !intent.newPass;
+  const [repairPlan, setRepairPlan] = useState<string | null>(null);
+  const [repairEnd, setRepairEnd] = useState<RepairEnd | undefined>(undefined);
+  const repairSeen = useRepairProgress(transport, repairPlan, repairEnd !== undefined);
+  const seenRef = useRef(repairSeen);
+  seenRef.current = repairSeen;
+  const repairShown = repairPlan !== null && repairSeen !== undefined;
 
   useEffect(() => {
     setQuiet((intent.kind === "agent_action" || intent.kind === "add_tool_source") && intent.inPlace === true && !intent.unavailableReason); tried.current = false;
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setTrouble(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false); setSpent(false); setRecovery("complete_original_generation");
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setTrouble(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false); setSpent(false); setRecovery("complete_original_generation"); setRepairPlan(null); setRepairEnd(undefined);
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -208,6 +217,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     confirmed.current = null;
     /* A harness change that did not finish says why in its answer only, so the harness page keeps those words beside Repair until a change settles. */
     if (intent.kind === "agent_action" && intent.command !== "update") heardRepair(intent.agentId, outcome.kind === "success" ? undefined : record(result)?.reason === "apply_failed" && typeof record(result)?.detail === "string" ? String(record(result)?.detail) : undefined);
+    if (stepped) {
+      const kept = record(result)?.runningHarness === "kept_working" ? `${intent.label} windows that are open now keep working.` : undefined;
+      const after = restartWords(intent.label, result) ?? kept;
+      setRepairEnd(outcome.kind === "success" ? { ok: true, ...(after ? { after } : {}) } : { ok: false, message: outcome.message ?? "Connect stopped the repair." });
+      if (outcome.kind === "success" && seenRef.current !== undefined) return;
+    }
     if (outcome.kind === "success" && held !== null && readersChange(intent)) { const lines = seesAfter(intent, held.plan, result); setDone({ say: lines.length && intent.command !== "release_copy" ? "Done. Who sees it now:" : "Done.", lines }); return; }
     /* Letting go of copies can stop part way; the copies still managed can be let go of again from the page. */
     const partly = partlyReleased(result);
@@ -361,7 +376,10 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     finally { setBusy(false); }
   };
   const decide = async (pending: Pending, decision: Decision) => {
+    if (stepped && decision === "approve") { setRepairPlan(pending.planId); setRepairEnd(undefined); }
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision, ...(recovering && decision === "approve" ? { recoveryChoice: recovery } : {}) });
+    /* With no answer, the sheet says what was lost in its usual words. */
+    if (stepped && result === undefined) setRepairPlan(null);
     if (decision === "approve" && subject !== undefined) awaitAnswer(subject, result === undefined ? pending : undefined);
     /* Closing the sheet turns a waiting plan down. */
     if (decision === "approve" && record(result)?.reason === BUSY) { waited.current = pending; shown.current = pending; }
@@ -470,6 +488,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   return <Sheet label={intentTitle(intent)} onClose={leave}>
     <div className="panel" aria-label={intentTitle(intent)}>
       <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
+      {repairShown && intent.kind === "agent_action" ? <RepairProgress name={intent.label} seen={repairSeen} end={repairEnd} onTryAgain={() => { setRepairPlan(null); setRepairEnd(undefined); setMessage(null); setTrouble(null); void show(); }} onClose={leave} /> : <>
       {message ? <WarnNote fix={fix}>{message}</WarnNote> : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
       {done ? <section className="scroll">
@@ -579,6 +598,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
         </div>
       </form>}
+      </>}
     </div>
   </Sheet>;
 }

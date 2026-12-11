@@ -1,0 +1,92 @@
+/* ==================== a repair, step by step ====================
+   The steps of a Repair inside the sheet: where it stands, each step as
+   Connect reports it, and the files it changed with their changes. */
+
+/* Where the whole repair stands: how far, and for how long. */
+.rp-progress { margin: 0 0 var(--space-8); }
+.rp-progress-top {
+  display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-16);
+  margin-bottom: var(--space-8); font-size: var(--text-label); color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.rp-progress-top b { font-weight: 500; color: var(--ink); }
+.rp-progress.off .rp-progress-top b { color: var(--warn); }
+.rp-bar { height: 4px; border-radius: var(--radius-full); background: var(--tile); overflow: hidden; }
+.rp-bar > i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 0.46s var(--ease); }
+.rp-progress.off .rp-bar > i { background: var(--warn); }
+
+/* The steps, one fixed track per fact: mark, what Connect does, how long it took. */
+.rp-steps { list-style: none; margin: 0 0 var(--space-24); padding: 0; }
+.rp-step {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) 56px; column-gap: var(--space-12);
+  align-items: start; padding: var(--space-12) 0; border-bottom: 1px solid var(--line);
+  font-size: var(--text-body); color: var(--ink3);
+}
+.rp-step:last-child { border-bottom: 0; }
+.rp-mark { display: grid; place-items: center; width: 16px; height: 18px; }
+.rp-mark .icon { width: 16px; height: 16px; }
+.rp-mark .spin { width: 12px; height: 12px; color: var(--accent); }
+.rp-mark .wait { width: 8px; height: 8px; border-radius: var(--radius-full); border: 1.5px solid var(--edge); }
+.rp-what { min-width: 0; line-height: 18px; }
+.rp-say { display: block; margin-top: var(--space-2); font-size: var(--text-label); line-height: 1.45; color: var(--ink3); }
+.rp-time { text-align: right; line-height: 18px; font-size: var(--text-label); font-variant-numeric: tabular-nums; color: var(--ink3); }
+.rp-step.done { color: var(--ink2); }
+.rp-step.done .rp-mark { color: var(--accent); }
+.rp-step.run { color: var(--ink); }
+.rp-step.run .rp-say { color: var(--ink2); }
+.rp-step.run .rp-time { color: var(--ink2); }
+.rp-step.fail { color: var(--warn); }
+.rp-step.fail .rp-mark { color: var(--warn); }
+.rp-step.fail .rp-say { color: var(--warn); }
+.rp-step.back { color: var(--ink); }
+.rp-step.back .rp-mark { color: var(--accent); }
+.rp-step.enter { animation: rise 0.26s var(--ease) both; }
+
+/* The files Connect touches, as one raised card, each row opening its change. */
+.rp-files-head { margin: 0 0 var(--space-8); font-size: var(--text-body); color: var(--ink2); }
+.rp-files { list-style: none; margin: 0 0 var(--space-24); padding: 0; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
+.rp-file + .rp-file { border-top: 1px solid var(--line); }
+.rp-file-face {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: var(--space-12); align-items: center;
+  width: 100%; min-height: var(--h-row); padding: 0 var(--pad-card); text-align: left;
+  background: var(--glass); transition: background 0.14s var(--ease);
+}
+.rp-file-face:hover { background: var(--glass-on); }
+.rp-file-face:hover .twist { color: var(--ink); }
+.rp-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-body); color: var(--ink); }
+.rp-path .dir { color: var(--ink3); }
+.rp-state { display: inline-flex; align-items: center; gap: var(--space-8); font-size: var(--text-label); color: var(--ink3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-state.back { color: var(--ink2); }
+.rp-state .add { color: var(--accent); }
+.rp-state .del { color: var(--bad); }
+
+/* A change, line by line. Code is the one place the type goes monospace. */
+.rp-diff {
+  max-height: 204px; overflow: auto; padding: var(--space-4) 0;
+  border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 55%, transparent);
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; font-size: var(--text-label); line-height: 20px;
+  scrollbar-width: thin; scrollbar-color: var(--edge) transparent;
+}
+.rp-line { display: grid; grid-template-columns: 30px 20px minmax(0, 1fr); align-items: center; padding-right: var(--pad-card); color: var(--ink3); }
+.rp-line .n { text-align: right; padding-right: var(--space-4); color: var(--ink3); opacity: 0.7; font-variant-numeric: tabular-nums; }
+.rp-line .g { display: grid; place-items: center; }
+.rp-line .g .icon { width: 11px; height: 11px; }
+.rp-line code { font: inherit; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.rp-line.add { background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--ink); }
+.rp-line.add .g { color: var(--accent); }
+.rp-line.del { background: color-mix(in srgb, var(--bad) 10%, transparent); color: var(--ink2); }
+.rp-line.del .g { color: var(--bad); }
+
+.panel > .note-acts { margin-top: var(--space-16); }
+/* Both labels share one cell, so the button keeps its width when the label changes. */
+.swap { display: grid; }
+.swap > * { grid-area: 1 / 1; }
+[aria-expanded="false"] > .swap > :last-child, [aria-expanded="true"] > .swap > :first-child { visibility: hidden; }
+.rp-more { margin: calc(-1 * var(--space-8)) 0 var(--space-24); padding: var(--space-8) var(--space-16); border-radius: var(--radius-md); background: var(--tile); }
+.rp-more li { color: var(--ink2); }
+.acct-note.ok .icon { color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-step.enter { animation: none; }
+  .rp-bar > i { transition: none; }
+}
