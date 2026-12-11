@@ -9,7 +9,7 @@ Reference and conformance sources reviewed; their source code is not copied or b
 - add-mcp: Apache-2.0; https://github.com/neon-solutions/add-mcp; commit c8170811732fdf183ebc4f451a8b8ecbd97b6478; LICENSE sha256=83f20acb33966138b351be86c02d626387c9d79cf58cf8ad815d7547ecab10f5.
 - DeepSeek Harness: MIT; https://github.com/deepseek-ai/deepseek-harness; commit b150a551b8d465e31e418e1b2eaf5e79bbb7d28e; LICENSE sha256=ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be.
 - OpenCode Browse: MIT; https://github.com/anomalyco/browse; commit 49b22bc9ea306cd4329c084b7917c89e3b5f6e4b; LICENSE sha256=625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b.
-- Deadbolt: MIT; https://github.com/anomalyco/deadbolt; commit 50538b3f231e82660992116ed8b6b1c2b09b1125; LICENSE sha256=40b48ce886d57a9b66ba19472d434d62082f4a46146698eb6c88693c635942ce.
+- Deadbolt: MIT; https://github.com/anomalyco/deadbolt; commit d337f66cd5df674649696e03019c81b0c0a4b5c4; LICENSE sha256=40b48ce886d57a9b66ba19472d434d62082f4a46146698eb6c88693c635942ce.
 - OpenCode Code Mode (Conductor interpreter source): MIT; https://github.com/anomalyco/opencode; commit 8bcc24514288140e4a0fdad56cacba287c83e247; source packages/codemode; LICENSE sha256=625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b.
 
 Rules ported from a reference source, with its MIT notice kept in each source file:

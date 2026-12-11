@@ -191,33 +191,33 @@
     {
       "name": "Deadbolt",
       "repository": "https://github.com/anomalyco/deadbolt",
-      "commit": "50538b3f231e82660992116ed8b6b1c2b09b1125",
+      "commit": "d337f66cd5df674649696e03019c81b0c0a4b5c4",
       "license": "MIT",
-      "release": "0.0.0-dev-323",
+      "release": "0.0.0-dev-352",
       "release_artifacts": {
         "darwin-arm64": {
-          "url": "https://anoma.ly/release/deadbolt/files/fb8cd83a2bd6f9a6c2b108f798261b0d08dbd64d3153eec003976ece8470d8df/deadbolt-0.0.0-dev-323-darwin-arm64.tar.gz",
-          "sha256": "fb8cd83a2bd6f9a6c2b108f798261b0d08dbd64d3153eec003976ece8470d8df",
+          "url": "https://anoma.ly/release/deadbolt/files/b00f7a3cb57b1649829cbe99dbfab1488f442e438f9322394a3399f0fe6de127/deadbolt-0.0.0-dev-352-darwin-arm64.tar.gz",
+          "sha256": "b00f7a3cb57b1649829cbe99dbfab1488f442e438f9322394a3399f0fe6de127",
           "binary": "deadbolt",
-          "binary_sha256": "b2ca2a87752423622d6aa5b120fe0f3da5b4d0893589d3a5c9ea45c2b1d66a47"
+          "binary_sha256": "6eec59029d9e36fc1e140ab6f3c4c9381474e2c3ccf7d87f2495746131bf84ab"
         },
         "darwin-x64": {
-          "url": "https://anoma.ly/release/deadbolt/files/c4c3bec4dc25e5c2374ded874c74c3afdee93a05e8ac60b1c2c53bcf2ab64d80/deadbolt-0.0.0-dev-323-darwin-x64.tar.gz",
-          "sha256": "c4c3bec4dc25e5c2374ded874c74c3afdee93a05e8ac60b1c2c53bcf2ab64d80",
+          "url": "https://anoma.ly/release/deadbolt/files/a94b10d12e7ac772a4129e707bfad29b957291f60a5bb640221d3c824b5311bf/deadbolt-0.0.0-dev-352-darwin-x64.tar.gz",
+          "sha256": "a94b10d12e7ac772a4129e707bfad29b957291f60a5bb640221d3c824b5311bf",
           "binary": "deadbolt",
-          "binary_sha256": "52f0b702e41e2937eced38366f177ecdc34173ba2c66d8adfcedb2b25a41e9ba"
+          "binary_sha256": "2256cabf8f7caca0e8d71e963fdf260a717d325f21198db82e4ce16e46c23b35"
         },
         "linux-x64": {
-          "url": "https://anoma.ly/release/deadbolt/files/8bffe644e8364f94196435fb16f4272e960e40961e44dcdf972c911297573697/deadbolt-0.0.0-dev-323-linux-x64.tar.gz",
-          "sha256": "8bffe644e8364f94196435fb16f4272e960e40961e44dcdf972c911297573697",
+          "url": "https://anoma.ly/release/deadbolt/files/2400c4d55130e5365bb7c2d83f60649d44b438c77d3649582cfbf4343a2420ff/deadbolt-0.0.0-dev-352-linux-x64.tar.gz",
+          "sha256": "2400c4d55130e5365bb7c2d83f60649d44b438c77d3649582cfbf4343a2420ff",
           "binary": "deadbolt",
-          "binary_sha256": "0d87e9ed523e97c1d3b6a9153376ca63878ca2b31c75e8be5e5ee31a5d775b75"
+          "binary_sha256": "9a0856e4939d2614b2580d943778bcac918801ad7c7b0f77c280f723846aa5c8"
         },
         "linux-arm64": {
-          "url": "https://anoma.ly/release/deadbolt/files/3bc351e99cc2c382678a14364ef10cb0b5cc98541a66136bcb0d6668f50dbe7b/deadbolt-0.0.0-dev-323-linux-arm64.tar.gz",
-          "sha256": "3bc351e99cc2c382678a14364ef10cb0b5cc98541a66136bcb0d6668f50dbe7b",
+          "url": "https://anoma.ly/release/deadbolt/files/3a337a1fe55c1c38d7b224d7d7c7e5f276a4c534e34563d5f06681340b2182d4/deadbolt-0.0.0-dev-352-linux-arm64.tar.gz",
+          "sha256": "3a337a1fe55c1c38d7b224d7d7c7e5f276a4c534e34563d5f06681340b2182d4",
           "binary": "deadbolt",
-          "binary_sha256": "b1a7afae447872be4ead52391f5fb1d515d9e1051f11acb536c57e03dc9f359a"
+          "binary_sha256": "5889d55d70af547791a10e9da280c8d0988706ea71518692a0da5a33fd75356c"
         }
       },
       "used_for": [

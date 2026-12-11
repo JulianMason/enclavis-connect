@@ -25,8 +25,8 @@ export interface LoginsStatusV1 {
 
 /** The pinned Deadbolt program for each platform, so a page can tell the Logins connection from its source. */
 export const DEADBOLT_BINARY_SHA256S = {
-  "darwin-arm64": "b2ca2a87752423622d6aa5b120fe0f3da5b4d0893589d3a5c9ea45c2b1d66a47",
-  "darwin-x64": "52f0b702e41e2937eced38366f177ecdc34173ba2c66d8adfcedb2b25a41e9ba",
-  "linux-x64": "0d87e9ed523e97c1d3b6a9153376ca63878ca2b31c75e8be5e5ee31a5d775b75",
-  "linux-arm64": "b1a7afae447872be4ead52391f5fb1d515d9e1051f11acb536c57e03dc9f359a",
+  "darwin-arm64": "6eec59029d9e36fc1e140ab6f3c4c9381474e2c3ccf7d87f2495746131bf84ab",
+  "darwin-x64": "2256cabf8f7caca0e8d71e963fdf260a717d325f21198db82e4ce16e46c23b35",
+  "linux-x64": "9a0856e4939d2614b2580d943778bcac918801ad7c7b0f77c280f723846aa5c8",
+  "linux-arm64": "5889d55d70af547791a10e9da280c8d0988706ea71518692a0da5a33fd75356c",
 } as const;
