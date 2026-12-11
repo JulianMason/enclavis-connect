@@ -7,7 +7,8 @@ import { projectKeyOf } from "../agents/memory-project.js";
 import { requestControl } from "../control/control-client.js";
 
 const usage = `Usage: enclavis-connect brain sessions on|off --project <path> [--confirm]
-       enclavis-connect brain learn --project <path> --agents claude-code,codex,opencode --since YYYY-MM-DD [--confirm]`;
+       enclavis-connect brain learn --project <path> --agents claude-code,codex,opencode --since YYYY-MM-DD [--confirm]
+       enclavis-connect brain import --from claude-code|codex|opencode --session <id> --to claude-code|opencode|pi --project <path> [--confirm]`;
 
 const change = (input: MemoryChangeV1, confirm: boolean) => requestControl("memory.change", "commit", input, undefined, undefined, confirm);
 const backfill = async () => {
@@ -48,16 +49,24 @@ const learn = async (choices: MemoryBackfillChoicesV1, confirm: boolean): Promis
 export const runBrainCommand = async (args: readonly string[]): Promise<number> => {
   const [verb, mode] = args;
   const sessions = verb === "sessions";
-  if (sessions ? mode !== "on" && mode !== "off" : verb !== "learn") { console.error(usage); return 2; }
+  if (sessions ? mode !== "on" && mode !== "off" : verb !== "learn" && verb !== "import") { console.error(usage); return 2; }
   try {
     const { values } = parseArgs({ args: args.slice(sessions ? 2 : 1), options: {
       project: { type: "string" }, agents: { type: "string" }, since: { type: "string" }, confirm: { type: "boolean" },
+      from: { type: "string" }, session: { type: "string" }, to: { type: "string" },
     } });
-    if (!values.project?.trim() || (sessions && (values.agents !== undefined || values.since !== undefined))) { console.error(usage); return 2; }
+    const importing = verb === "import";
+    if (!values.project?.trim() || (verb !== "learn" && (values.agents !== undefined || values.since !== undefined)) || (!importing && (values.from ?? values.session ?? values.to) !== undefined)) { console.error(usage); return 2; }
     const folder = resolve(values.project);
     const project = statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? projectKeyOf(folder) : null;
     if (project === null) { console.error("Choose a project folder other than your home folder or the root."); return 2; }
-    if (sessions) {
+    if (importing) {
+      const { from, session, to } = values;
+      if ((from !== "claude-code" && from !== "codex" && from !== "opencode") || (to !== "claude-code" && to !== "opencode" && to !== "pi") || !session) { console.error(usage); return 2; }
+      const done = await change({ op: "import", from, session, to, project }, values.confirm === true) as { imported?: { harness: string; session: string; path: string; resume: string } };
+      if (!done.imported) throw new Error("Connect did not import the session.");
+      console.log(`Imported into ${done.imported.harness} as ${done.imported.session}.\nFile: ${done.imported.path}\nResume: ${done.imported.resume}`);
+    } else if (sessions) {
       await change({ op: "sessions", project, enabled: mode === "on" }, values.confirm === true);
       console.log(`Session reading is ${mode} for ${project}.`);
     } else {
@@ -70,7 +79,8 @@ export const runBrainCommand = async (args: readonly string[]): Promise<number> 
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Brain did not answer.";
-    console.error(message.includes("connect_window_required") ? "Use the Connect window, or pass --confirm to a headless Connect." : message);
+    const refused = /"message":"([^"]*)"/.exec(message)?.[1];
+    console.error(message.includes("connect_window_required") ? "Use the Connect window, or pass --confirm to a headless Connect." : message.includes("import_refused") && refused ? refused : message);
     return 1;
   }
 };

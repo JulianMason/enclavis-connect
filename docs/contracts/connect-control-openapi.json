@@ -1125,6 +1125,60 @@
             "type": "object",
             "required": [
               "op",
+              "project",
+              "enabled"
+            ],
+            "properties": {
+              "op": {
+                "const": "sessions"
+              },
+              "project": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "from",
+              "session",
+              "to",
+              "project"
+            ],
+            "properties": {
+              "op": {
+                "const": "import"
+              },
+              "from": {
+                "enum": [
+                  "claude-code",
+                  "codex",
+                  "opencode"
+                ]
+              },
+              "session": {
+                "type": "string"
+              },
+              "to": {
+                "enum": [
+                  "claude-code",
+                  "opencode",
+                  "pi"
+                ]
+              },
+              "project": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
               "itemId"
             ],
             "properties": {

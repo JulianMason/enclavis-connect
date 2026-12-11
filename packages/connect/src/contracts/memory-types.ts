@@ -95,6 +95,8 @@ export interface MemoryReadQueryV1 { readonly search?: string; readonly backfill
 /** Forget one item, forget everything, set one harness's mode, set the daily spend limit in cents, or work the backfill. */
 export type MemoryChangeV1 =
   | { readonly op: "sessions"; readonly project: string; readonly enabled: boolean }
+  /** Copy one past session from a project with session reading on into another harness. */
+  | { readonly op: "import"; readonly from: "claude-code" | "codex" | "opencode"; readonly session: string; readonly to: "claude-code" | "opencode" | "pi"; readonly project: string }
   | { readonly op: "forget"; readonly itemId: number }
   | { readonly op: "forget_all" }
   | { readonly op: "mode"; readonly agentId: string; readonly mode: MemoryModeV1 }

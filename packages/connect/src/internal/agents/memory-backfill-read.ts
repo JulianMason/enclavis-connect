@@ -42,9 +42,11 @@ const isoOf = (value: unknown): string | undefined => {
 const codexInstructions = /^#\s*AGENTS\.md instructions\b/i;
 
 /** Builds turns as live capture keeps them: a person message opens one, and answer text after it joins it. */
-export type HistoryEvent = { who: "person" | "agent" | "tool"; text: string; name?: string; args?: string; paths?: string[]; at?: string | undefined };
+/** A "why" event is readable reasoning only; signed or encrypted reasoning never becomes one. A tool event's text is its result. */
+export type HistoryEvent = { who: "person" | "agent" | "tool" | "why"; text: string; id?: string; name?: string; args?: string; paths?: string[]; at?: string | undefined };
 const turnBuilder = (events?: HistoryEvent[]) => {
   const turns: PastTurn[] = [];
+  const calls = new Map<string, HistoryEvent>();
   let open: { at: string; user: string; answers: string[] } | undefined;
   let marked = false;
   let end: string | undefined;
@@ -75,8 +77,13 @@ const turnBuilder = (events?: HistoryEvent[]) => {
       const paths = /edit|write|patch/i.test(name) ? [fields?.filePath, fields?.file_path, fields?.path].filter((p): p is string => typeof p === "string") : [];
       const patch = String(fields?.patchText ?? fields?.patch ?? args);
       for (const match of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) paths.push(match[1]!);
-      events.push({ who: "tool", name, args, paths, text: typeof state.output === "string" ? state.output : "", at });
+      const id = [part.call_id, part.callID, part.id].find((value): value is string => typeof value === "string");
+      const event: HistoryEvent = { who: "tool", name, args, paths, text: typeof state.output === "string" ? state.output : "", at, ...(id ? { id } : {}) };
+      if (id) calls.set(id, event);
+      events.push(event);
     },
+    why: (text: string, at?: string): void => { if (events && open && text.trim()) events.push({ who: "why", text: text.trim(), at }); },
+    result: (id: unknown, text: string): void => { const call = typeof id === "string" ? calls.get(id) : undefined; if (call) call.text = text; },
     done: () => { close(); return { turns, marked, end }; },
   };
 };
@@ -87,7 +94,7 @@ const linesOf = (path: string): AsyncIterable<string> => {
 };
 const parsed = (line: string): Loose | undefined => { try { const value: unknown = JSON.parse(line); return isLoose(value) ? value : undefined; } catch { return undefined; } };
 
-/** A Claude Code transcript. Tool results, thinking, side chains, meta rows and its own notices are left out. */
+/** A Claude Code transcript. Side chains, meta rows and its own notices are left out; tools and thinking only join events. */
 export const readClaudeSession = async (path: string, events?: HistoryEvent[]): Promise<PastSession> => {
   const build = turnBuilder(events);
   let sessionId: string | undefined, folder: string | undefined;
@@ -102,7 +109,10 @@ export const readClaudeSession = async (path: string, events?: HistoryEvent[]): 
       const toolResult = Array.isArray(said) && said.some((part) => isLoose(part) && part.type === "tool_result");
       const byPerson = !isLoose(row.origin) || row.origin.kind === "human";
       if (!toolResult && byPerson && row.isMeta !== true && row.isCompactSummary !== true) build.person(isoOf(row.timestamp), textIn(said, ["text"]));
+      if (toolResult && events) for (const part of said) if (isLoose(part) && part.type === "tool_result") build.result(part.tool_use_id, textIn(part.content, ["text"]));
     } else if (row.type === "assistant" && row.isApiErrorMessage !== true && message.model !== "<synthetic>") {
+      // Only the readable thinking text; its signature and redacted_thinking blocks are never read.
+      if (Array.isArray(message.content)) for (const part of message.content) if (isLoose(part) && part.type === "thinking" && typeof part.thinking === "string") build.why(part.thinking, isoOf(row.timestamp));
       build.answer(textIn(message.content, ["text"]), isoOf(row.timestamp));
       if (Array.isArray(message.content)) for (const part of message.content) if (isLoose(part) && part.type === "tool_use") build.tool(part, isoOf(row.timestamp));
     }
@@ -110,7 +120,7 @@ export const readClaudeSession = async (path: string, events?: HistoryEvent[]): 
   return { sessionId, folder, helper: false, ...build.done() };
 };
 
-/** A Codex rollout, plain or compressed. Its own instruction and context messages, tools and reasoning are left out. */
+/** A Codex rollout, plain or compressed. Its own instruction and context messages are left out; tools and reasoning only join events. */
 export const readCodexSession = async (path: string, events?: HistoryEvent[]): Promise<PastSession> => {
   const build = turnBuilder(events);
   let sessionId: string | undefined, folder: string | undefined, helper = false;
@@ -127,6 +137,9 @@ export const readCodexSession = async (path: string, events?: HistoryEvent[]): P
       if (payload.role === "user") { const text = textIn(payload.content, ["input_text"]); if (!codexInstructions.test(text.trim())) build.person(isoOf(row.timestamp), text); }
       else if (payload.role === "assistant") build.answer(textIn(payload.content, ["output_text"]), isoOf(row.timestamp));
     } else if (row.type === "response_item" && (payload.type === "function_call" || payload.type === "custom_tool_call")) build.tool(payload, isoOf(row.timestamp));
+    else if (row.type === "response_item" && (payload.type === "function_call_output" || payload.type === "custom_tool_call_output")) build.result(payload.call_id, typeof payload.output === "string" ? payload.output : JSON.stringify(payload.output ?? ""));
+    // Summaries and plain reasoning text only; encrypted_content is never read.
+    else if (row.type === "response_item" && payload.type === "reasoning") build.why([textIn(payload.summary, ["summary_text"]), textIn(payload.content, ["reasoning_text"])].filter(Boolean).join("\n"), isoOf(row.timestamp));
   }
   return { sessionId, folder, helper, ...build.done() };
 };
@@ -152,21 +165,28 @@ export const readOpenCodeSession = (path: string, table: "session" | "session_v2
   const build = turnBuilder(events);
   const database = openOpenCode(path);
   try {
-    // SAFETY: text only, by message and role, in order: tool, reasoning, file and synthetic parts never leave SQLite.
+    // SAFETY: text only, by message and role, in order. Reasoning text and tool parts are read only when events are asked for;
+    // file and synthetic parts never leave SQLite.
     const rows = (table === "session"
-      ? database.prepare("SELECT message.id AS message, message.time_created AS at, json_extract(message.data, '$.role') AS role, json_extract(part.data, '$.text') AS text FROM message JOIN part ON part.message_id = message.id WHERE message.session_id = ? AND json_extract(part.data, '$.type') = 'text' AND coalesce(json_extract(part.data, '$.synthetic'), 0) = 0 AND coalesce(json_extract(part.data, '$.ignored'), 0) = 0 ORDER BY message.time_created, message.id, part.id").all(id)
-      : database.prepare("SELECT id AS message, time_created AS at, type AS role, CASE type WHEN 'user' THEN json_extract(data, '$.text') ELSE (SELECT group_concat(json_extract(item.value, '$.text'), char(10)) FROM json_each(data, '$.content') AS item WHERE json_extract(item.value, '$.type') = 'text') END AS text FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq").all(id)) as { message: string; at: number; role: string; text: string | null }[];
+      ? database.prepare("SELECT message.id AS message, message.time_created AS at, json_extract(message.data, '$.role') AS role, json_extract(part.data, '$.type') AS type, CASE json_extract(part.data, '$.type') WHEN 'tool' THEN part.data ELSE json_extract(part.data, '$.text') END AS text FROM message JOIN part ON part.message_id = message.id WHERE message.session_id = ? AND ((json_extract(part.data, '$.type') = 'text' AND coalesce(json_extract(part.data, '$.synthetic'), 0) = 0 AND coalesce(json_extract(part.data, '$.ignored'), 0) = 0) OR (? AND json_extract(part.data, '$.type') IN ('reasoning', 'tool'))) ORDER BY message.time_created, message.id, part.id").all(id, events ? 1 : 0)
+      : database.prepare("SELECT id AS message, time_created AS at, type AS role, 'text' AS type, CASE type WHEN 'user' THEN json_extract(data, '$.text') ELSE (SELECT group_concat(json_extract(item.value, '$.text'), char(10)) FROM json_each(data, '$.content') AS item WHERE json_extract(item.value, '$.type') = 'text') END AS text FROM session_message WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq").all(id)) as { message: string; at: number; role: string; type: string; text: string | null }[];
     for (let index = 0; index < rows.length;) {
       const first = rows[index]!;
-      let text = "";
-      for (; index < rows.length && rows[index]!.message === first.message; index += 1) text += `${text.length === 0 ? "" : "\n"}${rows[index]!.text ?? ""}`;
-      if (first.role === "user") build.person(isoOf(Number(first.at)), text);
-      else if (first.role === "assistant") build.answer(text, isoOf(Number(first.at)));
+      const at = isoOf(Number(first.at));
+      const group: typeof rows = [];
+      for (; index < rows.length && rows[index]!.message === first.message; index += 1) group.push(rows[index]!);
+      const text = group.filter((row) => row.type === "text").reduce((all, row) => `${all}${all.length === 0 ? "" : "\n"}${row.text ?? ""}`, "");
+      if (first.role === "user") build.person(at, text);
+      else if (first.role === "assistant" && !events) build.answer(text, at);
+      // Events keep the parts in the order the model wrote them.
+      else if (first.role === "assistant") for (const row of group) {
+        if (row.type === "reasoning") build.why(row.text ?? "", at);
+        else if (row.type === "tool") build.tool(parsed(row.text ?? "") ?? {}, at);
+        else build.answer(row.text ?? "", at);
+      }
     }
-    if (events) {
-      const tools = table === "session"
-        ? database.prepare("SELECT data, time_created AS at FROM part WHERE session_id = ? AND json_extract(data,'$.type') = 'tool' ORDER BY time_created, id").all(id)
-        : database.prepare("SELECT item.value AS data, m.time_created AS at FROM session_message m, json_each(m.data,'$.content') item WHERE m.session_id = ? AND item.type = 'object' AND json_extract(item.value,'$.type') IN ('tool','tool-call','tool_use') ORDER BY m.seq").all(id);
+    if (events && table === "session_v2") {
+      const tools = database.prepare("SELECT item.value AS data, m.time_created AS at FROM session_message m, json_each(m.data,'$.content') item WHERE m.session_id = ? AND item.type = 'object' AND json_extract(item.value,'$.type') IN ('tool','tool-call','tool_use') ORDER BY m.seq").all(id);
       for (const tool of tools) build.tool(parsed(String(tool.data)) ?? {}, isoOf(Number(tool.at)));
       events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
     }

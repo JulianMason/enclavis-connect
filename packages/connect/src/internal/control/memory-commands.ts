@@ -4,6 +4,7 @@ import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryItemV1, MemoryModeV
 import { cancelBackfill, pauseBackfill, resumeBackfill, startBackfill, startBackfillScan } from "../agents/memory-backfill-run.js";
 import { readBackfill } from "../agents/memory-backfill-view.js";
 import { projectLabelOf } from "../agents/memory-project.js";
+import { importSession } from "../agents/session-import.js";
 import { sessionSettings, setSessionReading } from "../agents/session-settings.js";
 import { memorySpentToday, observeTokens, reflectTokens } from "../agents/memory-runner.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
@@ -98,6 +99,10 @@ export const handleMemory = async (path: string, raw: string, database: Database
   const moved = change.op === "backfill_scan" ? startBackfillScan(database, observeTokens) : change.op === "backfill_start" ? startBackfill(database, { projects: change.projects, agents: change.agents, from: change.from, to: change.to })
     : change.op === "backfill_pause" ? pauseBackfill(database) : change.op === "backfill_resume" ? resumeBackfill(database) : change.op === "backfill_cancel" ? cancelBackfill(database) : undefined;
   if (moved !== undefined) return moved ? { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) } : { status: 409, body: JSON.stringify({ error: "backfill_state" }) };
+  if (change.op === "import") {
+    const imported = await importSession(database, change);
+    return imported.data ? { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1", imported: imported.data }) } : { status: 409, body: JSON.stringify({ error: "import_refused", message: imported.error }) };
+  }
   if (change.op === "sessions") {
     setSessionReading(database, change.project, change.enabled);
     projectionChanged(database);
