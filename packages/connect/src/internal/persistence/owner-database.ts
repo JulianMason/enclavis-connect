@@ -139,6 +139,8 @@ export const plannedTableNames = [
   "login_vault",
   "login_grants",
   "login_items",
+  "phone_remote",
+  "phone_actions",
 ] as const;
 
 export const dataDirectory = (): string =>
