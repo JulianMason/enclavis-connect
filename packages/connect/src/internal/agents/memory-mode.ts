@@ -28,7 +28,10 @@ const contextFolder = /<cwd>\s*(\/[^<\n]*?)\s*<\/cwd>/;
 const systemFolder = /(?:<env>\s*|following environment:\s*-\s*primary\s+)working directory:[ \t]*(\/[^<\n]*?)[ \t]*$/im;
 export const sessionMarker = /\[(private|no memory) session\]/i;
 export const promptMarker = /^\[(private|no memory)\]|\[(private|no memory)\]$/i;
-const markerMode = (found: RegExpExecArray | null): MemorySessionMode | undefined => found === null ? undefined : /private/i.test(found[0]) ? "private" : "learn_only";
+const markerMode = (text: string, marker: RegExp): MemoryMode => {
+  const matches = text.match(new RegExp(marker, "gi"));
+  return !matches ? "on" : matches.some((value) => /private/i.test(value)) ? "private" : "learn_only";
+};
 
 /** Plain text parts only. Tool results, images, files and reasoning have other types and are left out. */
 const textsOf = (content: WireValue | undefined): readonly string[] => isWireText(content) ? [content]
@@ -78,14 +81,14 @@ export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: Wi
     let mode: MemoryMode = call.agentId === memoryAgentId || !trustOn(database, "memory_learn", place) ? "private" : trustOn(database, "memory_use", place) ? "on" : "learn_only";
     mode = stricterMode(mode, call.launched);
     mode = stricterMode(mode, memoryModeNamed(typeof call.header === "string" ? call.header.trim().toLowerCase() : undefined));
-    const marked = humans.map((text) => markerMode(sessionMarker.exec(text))).reduce<MemoryMode>((most, found) => stricterMode(most, found), mode === "private" ? "private" : "on");
+    const marked = humans.reduce<MemoryMode>((most, text) => stricterMode(most, markerMode(text, sessionMarker)), mode === "private" ? "private" : "on");
     const stuck = session?.mode;
     if (marked !== "on" && stricterMode(marked, stuck) !== stuck) {
       touchMemorySession(database, sessionHash, call.agentId, project, new Date().toISOString());
       setMemorySessionMode(database, sessionHash, marked);
     }
     const human = humans.at(-1) ?? "";
-    mode = stricterMode(stricterMode(stricterMode(mode, stuck), marked), markerMode(promptMarker.exec(human)));
+    mode = stricterMode(stricterMode(stricterMode(mode, stuck), marked), markerMode(human, promptMarker));
     return { mode, sessionHash, agentId: call.agentId, human, project, learns: mode !== "private" && human.length > 0 && isWireArray(call.asked.tools) && call.asked.tools.length > 0 };
   } catch { return undefined; }
 };

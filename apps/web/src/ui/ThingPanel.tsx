@@ -189,12 +189,13 @@ export function ThingPanel({
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
   onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onPackageIntent, onSwitch, usageSnapshot, onUsageQuery,
-  head, onAddTools,
+  head, onAddTools, onAddLocalKey,
 }: {
   /** On a page, the window's header: the name, state and buttons go up there. */
   head?: HTMLElement | null;
   /** Add tools on a harness whose tools are already attached: add a connection. */
   onAddTools?: () => void;
+  onAddLocalKey?: () => void;
   world: World;
   section: { key: SectionKey; label: string };
   thing: Thing;
@@ -310,6 +311,7 @@ export function ThingPanel({
     ? !harness.toolsAttached && world.connections.marks.length > 0 ? () => onAgentAction!(thing, "attach") : onAddTools
     : undefined;
   const first: ReactNode = <>
+    {onAddLocalKey ? <button className={look("main")} type="button" onClick={onAddLocalKey}>Add local API key</button> : null}
     {deed && !(thing.packageControl && onPackageAction && !makeWhole) ? <button type="button" className={look("main")} onClick={() => {
       if (thing.packageControl && onPackageAction && makeWhole) onPackageAction(thing, makeWhole);
       else start(deed.run());
@@ -377,6 +379,7 @@ export function ThingPanel({
       {section.key === "connections" && (thing.fix ?? whyOf(thing)) ? (
         <p className="thing-why">{thing.fix ?? whyOf(thing)}</p>
       ) : null}
+      {onAddLocalKey ? <p className="thing-why">Connect cannot enable Anthropic on your Enclavis account. You can use your own API key on this device instead.</p> : null}
       {section.key === "models" && thing.control?.borrowed ? <p className="thing-why">{borrowedSentence(thing.control.borrowed.harness, thing.control.borrowed.problem)}</p> : null}
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>

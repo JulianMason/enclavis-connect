@@ -22,6 +22,7 @@ import { packDeed, packRecoverFlow, packUpdateFlow } from "../flows/package-mana
 import { lifecycleFlow, limitTo, menuFor, type Action } from "../flows/lifecycle";
 import { doctorFlow, recoverFlow } from "../flows/recover";
 import { deedsForGroup, deedsForOption } from "./connect-deeds";
+import { PROVIDERS } from "../data/places";
 import { updateFlow } from "../flows/update";
 import { selfOf, troubleOf } from "../data/connect";
 import { leaveFlow } from "../flows/field";
@@ -215,12 +216,22 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const stockShelves = shop ? shop.shelves
     .map((a) => ({ ...a, held: stock.filter((o) => o.aisle === a.name).length }))
     .filter((a) => a.held) : undefined;
+  const addLocalKey = (provider: Thing) => {
+    if (!connectionControl || provider.control?.authorityId !== "enclavis" || provider.control.fixed ||
+        provider.state !== "Disabled" || provider.name !== "Anthropic") return;
+    const place = PROVIDERS.find((p) => p.name === provider.name);
+    if (!place?.address || place.unavailable) return;
+    return () => addPlace({ name: place.name, address: place.address, wire: place.wire });
+  };
   const deedsOnPlace = (name: string): Deed[] | null => {
     const held = findThing(world, "models", name);
     if (!held) return null;
-    if (readOnly && !(held.control && connectionControl)) return [{ name: "Manage", run: () => openThing("models", name) }];
+    const actions: Deed[] = [{ name: "Manage", run: () => openThing("models", name) }];
+    const add = addLocalKey(held);
+    if (add) actions.push({ name: "Add local API key", run: add });
+    if (readOnly && !(held.control && connectionControl)) return actions;
     return [
-      { name: "Manage", run: () => openThing("models", name) },
+      ...actions,
       {
         name: leaveWord("models"), danger: true,
         run: () => { if (readOnly) connectionControl?.("disconnect", held); else { setSheet(true); start(leaveFlow("models", held)); } },
@@ -575,7 +586,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             onModel={(name) => openThing("models", name)}
             onOffer={offerModel} onDropKey={dropKey}
             onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={(name, area, act, rule) => { const target = findThing(world, "connections", name); if (readOnly && target?.accessControl) accessIntent?.(target.accessControl); else setRule(name, area, act, rule); }}
-            onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
+            onUsage={openUsage} start={start} onConnectionIntent={connectionControl} onAddLocalKey={section.key === "models" ? addLocalKey(thing) : undefined}
             onAgentAction={agentControl} onAccessIntent={accessIntent}
             onPackageAction={packageAction}
             onPackageIntent={readOnly ? onProductIntent : undefined}
@@ -721,7 +732,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
               onOffer={offerModel} onDropKey={dropKey}
               onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={(name, area, act, rule) => { const target = findThing(world, "connections", name); if (readOnly && target?.accessControl) accessIntent?.(target.accessControl); else setRule(name, area, act, rule); }}
               onUsage={(goes) => fromSheet(() => openUsage(goes))}
-              start={start} onConnectionIntent={connectionControl}
+              start={start} onConnectionIntent={connectionControl} onAddLocalKey={section.key === "models" ? addLocalKey(thing) : undefined}
               onAgentAction={agentControl} onAccessIntent={accessIntent}
               onPackageAction={packageAction}
               onPackageIntent={readOnly ? onProductIntent : undefined}

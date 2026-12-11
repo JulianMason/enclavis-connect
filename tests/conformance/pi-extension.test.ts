@@ -31,6 +31,7 @@ describe("the Pi Connect extension", () => {
     extension({ registerTool: (tool: { readonly name: string; readonly execute: (_id: string, parameters: Record<string, unknown>) => Promise<unknown> }) => tools.push(tool) });
 
     expect(tools.map((tool) => tool.name)).toEqual([
+      "enclavis_connect_list_sessions", "enclavis_connect_read_session",
       "enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke",
       "enclavis_conductor_run",
       "enclavis_connect_artifact_create", "enclavis_connect_artifact_show",
@@ -47,7 +48,13 @@ describe("the Pi Connect extension", () => {
     expect(calls.at(-1)).toMatchObject({ method: "tools/call", params: { name: "execute", arguments: { code: "return { ok: true };" } } });
     await tools.find((tool) => tool.name === "enclavis_connect_artifact_create")?.execute("artifact-1", { content: "first version", label: "Pi artifact" });
     expect(calls.at(-1)).toMatchObject({ method: "tools/call", params: { name: "artifact_create", arguments: { content: "first version", label: "Pi artifact" } } });
+    const filters = { project: "demo", agent: "pi", since: "2026-12-01", until: "2026-12-10" };
+    await tools.find((tool) => tool.name === "enclavis_connect_list_sessions")?.execute("list-1", filters);
+    expect(calls.at(-1)?.params).toEqual({ name: "list_sessions", arguments: filters });
     rejectTool = true;
+    const page = { session_id: "session-1", cursor: "next" };
+    await expect(tools.find((tool) => tool.name === "enclavis_connect_read_session")?.execute("read-1", page)).rejects.toThrow("the invocation failed");
+    expect(calls.at(-1)?.params).toEqual({ name: "read_session", arguments: page });
     await expect(tools.find((tool) => tool.name === "enclavis_connect_invoke")?.execute("call-1", { address: {}, catalogueRevision: 1 })).rejects.toThrow("the invocation failed");
   });
 });

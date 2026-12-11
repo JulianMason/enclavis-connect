@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { createZstdDecompress } from "node:zlib";
 import { openForeignReadOnly } from "../persistence/foreign-database.js";
 import { harnessNotes, promptMarker, sessionMarker } from "./memory-mode.js";
+import { redactSecrets } from "./memory-redact.js";
 
 /** One person message from past history, with every answer text that followed it. */
 export interface PastTurn { readonly at: string; readonly user: string; readonly assistant: string }
@@ -70,10 +71,14 @@ const turnBuilder = (events?: HistoryEvent[]) => {
       const state = isLoose(part.state) ? part.state : part;
       const name = String(part.name ?? part.tool ?? "tool");
       const input = state.input ?? state.arguments ?? state.args ?? {};
-      const args = typeof input === "string" ? input : JSON.stringify(input);
-      const fields = isLoose(input) ? input : parsed(args);
+      const fields = isLoose(input) ? input : typeof input === "string" ? parsed(input) : undefined;
+      // Redact before JSON escaping obscures quoted secrets in commands and patches.
+      const args = typeof input === "string" && !fields ? redactSecrets(input) : JSON.stringify(fields ?? input, (key, value) => {
+        if (/(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|access[_-]?key|^pass)$/i.test(key)) return "[secret]";
+        return typeof value === "string" ? redactSecrets(value) : value;
+      });
       const paths = /edit|write|patch/i.test(name) ? [fields?.filePath, fields?.file_path, fields?.path].filter((p): p is string => typeof p === "string") : [];
-      const patch = String(fields?.patchText ?? fields?.patch ?? args);
+      const patch = String(fields?.patchText ?? fields?.patch ?? (typeof input === "string" ? input : ""));
       for (const match of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)) paths.push(match[1]!);
       events.push({ who: "tool", name, args, paths, text: typeof state.output === "string" ? state.output : "", at });
     },
@@ -81,27 +86,35 @@ const turnBuilder = (events?: HistoryEvent[]) => {
   };
 };
 
-const linesOf = (path: string): AsyncIterable<string> => {
+async function* linesOf(path: string) {
   const raw = createReadStream(path);
-  return createInterface({ input: path.endsWith(".zst") ? raw.pipe(createZstdDecompress()) : raw, crlfDelay: Infinity });
-};
+  const input = path.endsWith(".zst") ? raw.pipe(createZstdDecompress()) : raw;
+  if (input !== raw) raw.on("error", (error) => input.destroy(error));
+  try { yield* createInterface({ input, crlfDelay: Infinity }); }
+  finally { input.destroy(); raw.destroy(); }
+}
+type AcceptSession = (id: string, folder: string) => boolean;
 const parsed = (line: string): Loose | undefined => { try { const value: unknown = JSON.parse(line); return isLoose(value) ? value : undefined; } catch { return undefined; } };
 
 /** A Claude Code transcript. Tool results, thinking, side chains, meta rows and its own notices are left out. */
-export const readClaudeSession = async (path: string, events?: HistoryEvent[]): Promise<PastSession> => {
+export const readClaudeSession = async (path: string, events?: HistoryEvent[], accept?: AcceptSession): Promise<PastSession> => {
   const build = turnBuilder(events);
   let sessionId: string | undefined, folder: string | undefined;
   for await (const line of linesOf(path)) {
     const row = parsed(line);
     const message = row !== undefined && isLoose(row.message) ? row.message : undefined;
     if (row === undefined || message === undefined || row.isSidechain === true) continue;
+    if (accept && typeof row.sessionId === "string" && sessionId !== undefined && sessionId !== row.sessionId) throw new Error("Mixed session identifiers");
     sessionId ??= typeof row.sessionId === "string" ? row.sessionId : undefined;
-    folder ??= typeof row.cwd === "string" ? row.cwd : undefined;
+    if (typeof row.cwd === "string" && row.cwd !== folder) {
+      if (accept && (!sessionId || !accept(sessionId, row.cwd))) throw new Error("Unrelated session");
+      folder ??= row.cwd;
+    }
     if (row.type === "user" && message.role === "user") {
       const said = message.content;
       const toolResult = Array.isArray(said) && said.some((part) => isLoose(part) && part.type === "tool_result");
       const byPerson = !isLoose(row.origin) || row.origin.kind === "human";
-      if (!toolResult && byPerson && row.isMeta !== true && row.isCompactSummary !== true) build.person(isoOf(row.timestamp), textIn(said, ["text"]));
+      if (byPerson && row.isMeta !== true && row.isCompactSummary !== true) build.person(toolResult ? undefined : isoOf(row.timestamp), textIn(said, ["text"]));
     } else if (row.type === "assistant" && row.isApiErrorMessage !== true && message.model !== "<synthetic>") {
       build.answer(textIn(message.content, ["text"]), isoOf(row.timestamp));
       if (Array.isArray(message.content)) for (const part of message.content) if (isLoose(part) && part.type === "tool_use") build.tool(part, isoOf(row.timestamp));
@@ -111,18 +124,24 @@ export const readClaudeSession = async (path: string, events?: HistoryEvent[]): 
 };
 
 /** A Codex rollout, plain or compressed. Its own instruction and context messages, tools and reasoning are left out. */
-export const readCodexSession = async (path: string, events?: HistoryEvent[]): Promise<PastSession> => {
+export const readCodexSession = async (path: string, events?: HistoryEvent[], accept?: AcceptSession): Promise<PastSession> => {
   const build = turnBuilder(events);
   let sessionId: string | undefined, folder: string | undefined, helper = false;
   for await (const line of linesOf(path)) {
-    if (!events && !line.includes("\"session_meta\"") && !line.includes("\"message\"")) continue;
+    if (!events && !line.includes("\"session_meta\"") && !line.includes("\"message\"") && !(accept && line.includes("\"turn_context\""))) continue;
     const row = parsed(line);
     const payload = row !== undefined && isLoose(row.payload) ? row.payload : undefined;
     if (row === undefined || payload === undefined) continue;
-    if (row.type === "session_meta") {
-      sessionId ??= typeof payload.id === "string" ? payload.id : undefined;
-      folder ??= typeof payload.cwd === "string" ? payload.cwd : undefined;
-      helper ||= isLoose(payload.source) && payload.source.subagent !== undefined;
+    if (row.type === "session_meta" || (accept && row.type === "turn_context")) {
+      if (row.type === "session_meta") {
+        if (accept && typeof payload.id === "string" && sessionId !== undefined && sessionId !== payload.id) throw new Error("Mixed session identifiers");
+        sessionId ??= typeof payload.id === "string" ? payload.id : undefined;
+        helper ||= isLoose(payload.source) && payload.source.subagent !== undefined;
+      }
+      if (typeof payload.cwd === "string" && payload.cwd !== folder) {
+        if (accept && (!sessionId || !accept(sessionId, payload.cwd))) throw new Error("Unrelated session");
+        folder ??= payload.cwd;
+      }
     } else if (row.type === "response_item" && payload.type === "message") {
       if (payload.role === "user") { const text = textIn(payload.content, ["input_text"]); if (!codexInstructions.test(text.trim())) build.person(isoOf(row.timestamp), text); }
       else if (payload.role === "assistant") build.answer(textIn(payload.content, ["output_text"]), isoOf(row.timestamp));
@@ -165,9 +184,12 @@ export const readOpenCodeSession = (path: string, table: "session" | "session_v2
     }
     if (events) {
       const tools = table === "session"
-        ? database.prepare("SELECT data, time_created AS at FROM part WHERE session_id = ? AND json_extract(data,'$.type') = 'tool' ORDER BY time_created, id").all(id)
-        : database.prepare("SELECT item.value AS data, m.time_created AS at FROM session_message m, json_each(m.data,'$.content') item WHERE m.session_id = ? AND item.type = 'object' AND json_extract(item.value,'$.type') IN ('tool','tool-call','tool_use') ORDER BY m.seq").all(id);
-      for (const tool of tools) build.tool(parsed(String(tool.data)) ?? {}, isoOf(Number(tool.at)));
+        ? database.prepare("SELECT p.data, p.time_created AS at FROM part p JOIN message m ON m.id = p.message_id AND m.session_id = p.session_id WHERE p.session_id = ? AND json_extract(m.data,'$.role') = 'assistant' AND json_extract(p.data,'$.type') = 'tool' ORDER BY p.time_created, p.id").all(id)
+        : database.prepare("SELECT item.value AS data, m.time_created AS at FROM session_message m, json_each(m.data,'$.content') item WHERE m.session_id = ? AND m.type = 'assistant' AND item.type = 'object' AND json_extract(item.value,'$.type') IN ('tool','tool-call','tool_use') ORDER BY m.seq").all(id);
+      for (const tool of tools) {
+        const part = parsed(String(tool.data));
+        if (part && !part.ignored && !part.synthetic) build.tool(part, isoOf(Number(tool.at)));
+      }
       events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
     }
   } finally { database.close(); }
