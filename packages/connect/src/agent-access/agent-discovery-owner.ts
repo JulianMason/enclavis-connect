@@ -138,7 +138,7 @@ const reconcileAttachment = async (row: AttachmentRow, stopping?: AbortSignal): 
   const discovery = discoveries.get(row.agentId);
   const installation = discovery?.status === "ready" ? discovery.installation : undefined;
   const leaf = adapter?.attachmentCredentialLeaf;
-  if (adapter?.migrateLegacyHelper === undefined || leaf === undefined || installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return false;
+  if (adapter?.migrateLegacyHelper === undefined || leaf === undefined || installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || (installation.binaryVersion !== row.binaryVersion && !installation.supported)) return false;
   const source = await adapter.readSource(installation);
   if (sourceDigest(source) !== row.managedDigest) return false;
   const migrated = adapter.migrateLegacyHelper(source, row.generation);

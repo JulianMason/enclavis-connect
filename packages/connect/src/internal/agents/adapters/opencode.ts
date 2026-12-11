@@ -178,11 +178,19 @@ const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   // OpenCode starts. The pass goes only to the Connect address written here;
   // if the list cannot be read, the written one stays. The address and tool
   // server are set here again, so a project config read after the owner's
-  // cannot point the pass anywhere else.
+  // cannot point the pass anywhere else. The OpenCode CLI runs plugins under
+  // Bun and its desktop app under Node, so the plugin uses only what both have.
   const models = JSON.stringify(`${surface.modelOrigin}/v1/models`);
   const base = JSON.stringify(`${surface.modelOrigin}/v1`);
   const tools = JSON.stringify(surface.toolUrl ?? null);
-  return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { let result; try { result = Bun.spawn([${command}, ...${args}], { stdout: "pipe", stderr: "ignore" }); } catch { throw new Error("Enclavis Connect credential unavailable: spawn_failed"); } const [output] = await Promise.all([new Response(result.stdout).text(), result.exited]); if (result.exitCode !== 0) throw new Error("Enclavis Connect credential unavailable: exit_nonzero"); const key = output.trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Enclavis Connect credential unavailable: stdout_empty_or_invalid"); const provider = config.provider?.[${JSON.stringify(ownName)}]; if (provider) { provider.options = { ...provider.options, baseURL: ${base}, apiKey: key }; try { const listed = await fetch(${models}, { headers: { Authorization: \`Bearer \${key}\` }, signal: AbortSignal.timeout(5000) }); const cards = listed.ok ? ((await listed.json()).data ?? []).filter((model) => typeof model?.id === "string") : []; if (cards.length > 0) provider.models = Object.fromEntries(cards.map((model) => [model.id, { name: model.id, ...(Array.isArray(model.input_modalities) && model.input_modalities.includes("image") ? ${JSON.stringify(openCodeImageModel)} : {}) }])); } catch {} } const server = config.mcp?.[${JSON.stringify(ownName)}]; if (server && ${tools} !== null) Object.assign(server, { type: "remote", url: ${tools}, headers: { Authorization: \`Bearer \${key}\` } }); } });\n`;
+  return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { let output = "", code; try { const { spawn } = await import("node:child_process"); code = await new Promise((resolve, reject) => { const child = spawn(${command}, ${args}, { stdio: ["ignore", "pipe", "ignore"] }); child.stdout.on("data", (chunk) => { output += chunk; }); child.once("error", reject); child.once("close", resolve); }); } catch { throw new Error("Enclavis Connect credential unavailable: spawn_failed"); } if (code !== 0) throw new Error("Enclavis Connect credential unavailable: exit_nonzero"); const key = output.trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Enclavis Connect credential unavailable: stdout_empty_or_invalid"); const provider = config.provider?.[${JSON.stringify(ownName)}]; if (provider) { provider.options = { ...provider.options, baseURL: ${base}, apiKey: key }; try { const listed = await fetch(${models}, { headers: { Authorization: \`Bearer \${key}\` }, signal: AbortSignal.timeout(5000) }); const cards = listed.ok ? ((await listed.json()).data ?? []).filter((model) => typeof model?.id === "string") : []; if (cards.length > 0) provider.models = Object.fromEntries(cards.map((model) => [model.id, { name: model.id, ...(Array.isArray(model.input_modalities) && model.input_modalities.includes("image") ? ${JSON.stringify(openCodeImageModel)} : {}) }])); } catch {} } const server = config.mcp?.[${JSON.stringify(ownName)}]; if (server && ${tools} !== null) Object.assign(server, { type: "remote", url: ${tools}, headers: { Authorization: \`Bearer \${key}\` } }); } });\n`;
+};
+/** The plugin this build writes beside these config lines for this generation. */
+const writtenPlugin = (held: Record<string, unknown>, generation: number): string | undefined => {
+  const model = record(held.provider) ? providerModel(held.provider[ownName]) : undefined;
+  const server = record(held.mcp) ? held.mcp[ownName] : undefined;
+  if (model === undefined || !model.baseURL.endsWith("/v1")) return undefined;
+  return pluginBytes({ modelOrigin: model.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: { ...attachmentCredentialLeaf, args: [...attachmentCredentialLeaf.args, "--generation", String(generation), "--socket", controlSocketPath()] } });
 };
 
 /**
@@ -289,8 +297,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
     if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
     // The plugin goes only when it is byte for byte the one this attachment wrote. A plugin the owner changed stays, and its pass already ends with the attachment.
-    const server = ownsMcp && record(held.mcp) ? held.mcp[ownName] : undefined;
-    const written = options_.generation === undefined ? undefined : pluginBytes({ modelOrigin: providerModel(held.provider[ownName])!.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: { ...attachmentCredentialLeaf, args: [...attachmentCredentialLeaf.args, "--generation", String(options_.generation), "--socket", controlSocketPath()] } });
+    const written = options_.generation === undefined ? undefined : writtenPlugin(held, options_.generation);
     const keptPlugin = prior.plugin !== undefined && prior.plugin !== written ? prior.plugin : undefined;
     const pluginChanges = keptPlugin === undefined ? ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass."] : ["Takes out Connect's models and tools from OpenCode.", `Keeps the plugin at ${shownPath(pluginPathFor(installation))}, because it changed after Connect wrote it. Connect gives it no pass after this.`];
     if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass.", "Puts back your OpenCode settings exactly as they were before Connect attached it."] };
@@ -335,7 +342,18 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
-  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => { const held = parse(sourceFrom(source)?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote" && server.codemode === false); };
+  // Given a generation, the plugin must be the one this build writes for it, so an earlier build's plugin is moved on at start.
+  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => { const prior = sourceFrom(source); const held = parse(prior?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return (server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote" && server.codemode === false)) && (generation === undefined || prior?.plugin === writtenPlugin(held, generation)); };
+  /**
+   * An earlier build's plugin, in the bytes this attachment recorded, made the
+   * one this build writes. Earlier plugins fetched the pass with Bun alone, and
+   * OpenCode's desktop app runs plugins under Node, where they always failed.
+   */
+  const migrateLegacyHelper = (source: string | undefined, generation: number): string | undefined => {
+    const prior = sourceFrom(source); const held = parse(prior?.config);
+    const plugin = held === undefined ? undefined : writtenPlugin(held, generation);
+    return plugin === undefined || !ownPlugin(prior?.plugin) || prior?.plugin === plugin ? undefined : sourceBytes({ config: prior?.config, plugin });
+  };
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     // A model is the owner's to pick, and Connect serves only the ones it has.
     // These flags could redirect a credential-bearing process.
@@ -413,5 +431,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }
   };
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, launchArguments, runCanary };
 };
