@@ -5,7 +5,7 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import type { HistoryEvent } from "./memory-backfill-read.js";
 import { projectKeyOf } from "./memory-project.js";
 import { redactSecrets } from "./memory-redact.js";
-import { history, notice, visibleSession } from "./session-history.js";
+import { firstAsk, history, notice, visibleSession } from "./session-history.js";
 import { sessionProjects } from "./session-settings.js";
 import { writeClaudeSession } from "./session-write-claude.js";
 import { writeOpenCodeSession } from "./session-write-opencode.js";
@@ -56,7 +56,7 @@ export async function importSession(db: DatabaseSync, input: Extract<MemoryChang
     const { past } = source;
     if (!past.sessionId || (past.sessionId !== input.session && sha256(`${source.agent}:${past.sessionId}`) !== input.session)) continue;
     if (!past.folder || past.marked || past.helper || !past.turns.length || projectKeyOf(past.folder) !== input.project || !visibleSession(db, sha256(past.sessionId))) break;
-    const title = redactSecrets((past.turns.find((turn) => turn.user.trim() !== notice) ?? past.turns[0]!).user).replace(/\s+/g, " ").trim().slice(0, 80);
+    const title = redactSecrets(firstAsk(past.turns).user).replace(/\s+/g, " ").trim().slice(0, 80);
     try {
       const written = await write({ from: source.agent, session: past.sessionId, folder: past.folder, title, steps: stepsOf(source.events, source.agent) });
       return finish(`Imported ${source.agent} session into ${input.to}: ${title}`, { harness: input.to, ...written });
