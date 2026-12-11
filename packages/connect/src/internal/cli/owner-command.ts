@@ -1,7 +1,7 @@
 import { createConnectClient } from "../../client.js";
 import { invokePackagedLifecycle } from "../host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "../../contracts/validation.js";
-import { PROJECT_SEAT_ENV, requestControl, requestGrant, requestAttachmentCredential, requestBrowserTicket } from "../control/control-client.js";
+import { harnessCredential, requestControl, requestGrant, requestBrowserTicket } from "../control/control-client.js";
 import { AGENT_METADATA } from "../agents/agent-adapter.js";
 import { runAgentCommand, runNativeClaude } from "./run-command.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../contracts/types.js";
@@ -88,7 +88,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     const format = args.includes("--format") ? args[args.indexOf("--format") + 1] : "raw";
     if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
     // Started by `enclavis-connect run` inside a project, the harness hands over the seat Connect issued for that run; a seat that ended is refused, so this fails closed.
-    else { try { const seat = process.env[PROJECT_SEAT_ENV]?.startsWith(`${agentId}:`) === true ? process.env[PROJECT_SEAT_ENV]!.slice(agentId.length + 1) : undefined; const value = seat !== undefined && /^[A-Za-z0-9_-]{43}$/.test(seat) ? seat : await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
+    else { try { const value = await harnessCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
   } else if (command === "run") {
     await runAgentCommand(args.slice(1));
   } else if (command === "open") {

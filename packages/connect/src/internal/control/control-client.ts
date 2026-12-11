@@ -214,6 +214,15 @@ const decodeLaunch = (value: unknown, token: string): AgentAttachmentLeafV1 | un
 /** Where `run` puts `<harness>:<seat>` for that harness's credential helper; another harness started inside it does not use it. */
 export const PROJECT_SEAT_ENV = "ENCLAVIS_CONNECT_PROJECT_SEAT";
 
+/** Both CLI entry points must preserve the launcher's project. The server checks seat lifetime. */
+export const harnessCredential = async (agentId: string, generation: number, socket?: string): Promise<string> => {
+  const value = process.env[PROJECT_SEAT_ENV];
+  if (!value?.startsWith(`${agentId}:`)) return requestAttachmentCredential(agentId, generation, socket);
+  const seat = value.slice(agentId.length + 1);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(seat)) throw new Error("Invalid project seat.");
+  return seat;
+};
+
 export const holdGrant = (agentId: string, supplied: readonly string[] = [], memory: string | undefined = undefined, socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs, cwd: string | undefined = undefined): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
   // The response stream is the lifetime of the held grant. A dedicated
   // keep-alive agent prevents Node's default `Connection: close` behaviour
