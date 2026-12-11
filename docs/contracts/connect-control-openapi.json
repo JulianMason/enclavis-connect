@@ -1122,6 +1122,25 @@
             "type": "object",
             "required": [
               "op",
+              "project",
+              "enabled"
+            ],
+            "properties": {
+              "op": {
+                "const": "sessions"
+              },
+              "project": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
               "itemId"
             ],
             "properties": {
