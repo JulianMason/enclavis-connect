@@ -25,13 +25,15 @@ const argsOf = (raw: string): Record<string, unknown> => {
   return raw ? { input: raw } : {};
 };
 
-/** The notice comes first. Each why note joins the agent run it explains; text after a tool call opens a new run. */
+/** The notice comes first, once: a session imported before already opens with it. Each why note joins the agent run
+ *  it explains; text after a tool call opens a new run. */
 const stepsOf = (events: readonly HistoryEvent[], from: string): ImportStep[] => {
   let at = events.find((event) => event.at)?.at ?? new Date().toISOString();
   const steps: ImportStep[] = [{ who: "person", at, texts: [notice], tools: [] }];
+  const first = events.findIndex((event) => event.who === "person");
   for (const [index, event] of events.entries()) {
     at = event.at ?? at;
-    if (event.who === "person") { steps.push({ who: "person", at, texts: [redactSecrets(event.text)], tools: [] }); continue; }
+    if (event.who === "person") { if (index !== first || event.text.trim() !== notice) steps.push({ who: "person", at, texts: [redactSecrets(event.text)], tools: [] }); continue; }
     let step = steps.at(-1)!;
     if (step.who === "person" || (event.who !== "tool" && step.tools.length > 0)) steps.push(step = { who: "agent", at, texts: [], tools: [] });
     if (event.who === "tool") step.tools.push({ id: safeName(event.id ?? "", `call_${index}`), name: safeName(event.name ?? "", "tool"), args: argsOf(redactSecrets(event.args ?? "")), result: redactSecrets(event.text) });
@@ -54,7 +56,7 @@ export async function importSession(db: DatabaseSync, input: Extract<MemoryChang
     const { past } = source;
     if (!past.sessionId || (past.sessionId !== input.session && sha256(`${source.agent}:${past.sessionId}`) !== input.session)) continue;
     if (!past.folder || past.marked || past.helper || !past.turns.length || projectKeyOf(past.folder) !== input.project || !visibleSession(db, sha256(past.sessionId))) break;
-    const title = redactSecrets(past.turns[0]!.user).replace(/\s+/g, " ").trim().slice(0, 80);
+    const title = redactSecrets((past.turns.find((turn) => turn.user.trim() !== notice) ?? past.turns[0]!).user).replace(/\s+/g, " ").trim().slice(0, 80);
     try {
       const written = await write({ from: source.agent, session: past.sessionId, folder: past.folder, title, steps: stepsOf(source.events, source.agent) });
       return finish(`Imported ${source.agent} session into ${input.to}: ${title}`, { harness: input.to, ...written });
