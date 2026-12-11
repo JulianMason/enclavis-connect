@@ -409,9 +409,16 @@ export interface AgentAdapter {
   /**
    * These exact managed bytes with an earlier Connect sidecar's helper path
    * moved to the current one, or nothing when anything else would change.
-   * Start-up reconcile uses it only for bytes its attachment row recorded.
+   * Start-up reconcile uses it only for bytes its attachment row recorded, or
+   * for bytes whose own lines `ownsManagedLines` vouches for.
    */
   migrateLegacyHelper?(source: string | undefined, generation: number): string | undefined;
+  /**
+   * Whether Connect's own lines, and any helper file, are still in a shape
+   * Connect writes for this daemon and generation, whatever the owner changed
+   * beside them. Without it, start-up moves only bytes the row recorded.
+   */
+  ownsManagedLines?(source: string | undefined, modelOrigin: string, generation: number): boolean;
   /**
    * A narrowly validated post-canary configuration shape an agent is known to
    * create for itself. It does not authorize arbitrary drift: when present,

@@ -123,9 +123,10 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
  * Moves an attached agent's file from an earlier sidecar's helper path to the
  * stable one.
  *
- * Only the exact bytes this row recorded qualify, so every route, tool and
- * binding in them is still the row's. The adapter changes the helper path and
- * nothing else; any other drift is left for the owner to repair.
+ * Only the exact bytes this row recorded qualify, or bytes whose own lines the
+ * adapter vouches for, so every route, tool and binding in them is still the
+ * row's. The adapter changes the helper and nothing else; any other drift is
+ * left for the owner to repair.
  *
  * The row moves to the new bytes before the file does, and only if it is still
  * the one read here. Writing the new bytes can clear a sign in the old ones
@@ -140,7 +141,10 @@ const reconcileAttachment = async (row: AttachmentRow, stopping?: AbortSignal): 
   const leaf = adapter?.attachmentCredentialLeaf;
   if (adapter?.migrateLegacyHelper === undefined || leaf === undefined || installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || (installation.binaryVersion !== row.binaryVersion && !installation.supported)) return false;
   const source = await adapter.readSource(installation);
-  if (sourceDigest(source) !== row.managedDigest) return false;
+  // Keys the owner changed beside Connect's own lines are theirs, so such a file moves too. Its row keeps what Connect
+  // recorded, so detach still takes out only Connect's lines and the owner's edits stay.
+  const asRecorded = sourceDigest(source) === row.managedDigest;
+  if (!asRecorded && adapter.ownsManagedLines?.(source, modelOrigin(), row.generation) !== true) return false;
   const migrated = adapter.migrateLegacyHelper(source, row.generation);
   if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
   // This pass runs on its own, so it must never make macOS ask for a keychain.
@@ -151,12 +155,12 @@ const reconcileAttachment = async (row: AttachmentRow, stopping?: AbortSignal): 
   const staged = { ...row, managedDigest: sourceDigest(migrated) };
   let recorded = false;
   try {
-    if (rewriteAttachedManaged(database, row, staged.managedDigest, attachmentCredentialEffectDigest(leaf, migrated), new Date().toISOString())) {
+    if (!asRecorded || rewriteAttachedManaged(database, row, staged.managedDigest, attachmentCredentialEffectDigest(leaf, migrated), new Date().toISOString())) {
       await adapter.applyManagedFragment(installation, migrated, source);
       recorded = await adapter.readSource(installation) === migrated;
     }
   } catch { /* the row returns below */ }
-  if (!recorded) {
+  if (!recorded && asRecorded) {
     try { rewriteAttachedManaged(database, staged, row.managedDigest, row.managedEffectDigest, new Date().toISOString()); } catch { /* the row and the file disagree, so the agent needs Repair */ }
   }
   console.error(JSON.stringify({ event: recorded ? "attachment_reconciled" : "attachment_reconcile_conflict", agentId: row.agentId, generation: row.generation }));

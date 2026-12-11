@@ -185,12 +185,13 @@ const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   const tools = JSON.stringify(surface.toolUrl ?? null);
   return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { let output = "", code; try { const { spawn } = await import("node:child_process"); code = await new Promise((resolve, reject) => { const child = spawn(${command}, ${args}, { stdio: ["ignore", "pipe", "ignore"] }); child.stdout.on("data", (chunk) => { output += chunk; }); child.once("error", reject); child.once("close", resolve); }); } catch { throw new Error("Enclavis Connect credential unavailable: spawn_failed"); } if (code !== 0) throw new Error("Enclavis Connect credential unavailable: exit_nonzero"); const key = output.trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Enclavis Connect credential unavailable: stdout_empty_or_invalid"); const provider = config.provider?.[${JSON.stringify(ownName)}]; if (provider) { provider.options = { ...provider.options, baseURL: ${base}, apiKey: key }; try { const listed = await fetch(${models}, { headers: { Authorization: \`Bearer \${key}\` }, signal: AbortSignal.timeout(5000) }); const cards = listed.ok ? ((await listed.json()).data ?? []).filter((model) => typeof model?.id === "string") : []; if (cards.length > 0) provider.models = Object.fromEntries(cards.map((model) => [model.id, { name: model.id, ...(Array.isArray(model.input_modalities) && model.input_modalities.includes("image") ? ${JSON.stringify(openCodeImageModel)} : {}) }])); } catch {} } const server = config.mcp?.[${JSON.stringify(ownName)}]; if (server && ${tools} !== null) Object.assign(server, { type: "remote", url: ${tools}, headers: { Authorization: \`Bearer \${key}\` } }); } });\n`;
 };
+const helperLeaf = (generation: number) => ({ ...attachmentCredentialLeaf, args: [...attachmentCredentialLeaf.args, "--generation", String(generation), "--socket", controlSocketPath()] });
 /** The plugin this build writes beside these config lines for this generation. */
 const writtenPlugin = (held: Record<string, unknown>, generation: number): string | undefined => {
   const model = record(held.provider) ? providerModel(held.provider[ownName]) : undefined;
   const server = record(held.mcp) ? held.mcp[ownName] : undefined;
   if (model === undefined || !model.baseURL.endsWith("/v1")) return undefined;
-  return pluginBytes({ modelOrigin: model.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: { ...attachmentCredentialLeaf, args: [...attachmentCredentialLeaf.args, "--generation", String(generation), "--socket", controlSocketPath()] } });
+  return pluginBytes({ modelOrigin: model.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: helperLeaf(generation) });
 };
 
 /**
@@ -352,7 +353,22 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
   const migrateLegacyHelper = (source: string | undefined, generation: number): string | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config);
     const plugin = held === undefined ? undefined : writtenPlugin(held, generation);
-    return plugin === undefined || !ownPlugin(prior?.plugin) || prior?.plugin === plugin ? undefined : sourceBytes({ config: prior?.config, plugin });
+    return plugin === undefined || (prior?.plugin !== undefined && !ownPlugin(prior.plugin)) || prior?.plugin === plugin ? undefined : sourceBytes({ config: prior?.config, plugin });
+  };
+  /**
+   * Connect's provider and tool server in a shape it writes, for this daemon,
+   * beside a plugin in Connect's shape that runs this attachment's helper, or
+   * no plugin under the older provider that read the pass from the
+   * environment. Every other key is the owner's to edit.
+   */
+  const ownsManagedLines = (source: string | undefined, modelOrigin: string, generation: number): boolean => {
+    const prior = sourceFrom(source); const held = parse(prior?.config);
+    if (!held || !record(held.provider) || !holdsConnect(source, modelOrigin)) return false;
+    const server = record(held.mcp) ? held.mcp[ownName] : undefined;
+    const leaf = helperLeaf(generation);
+    return ownedProviderShape(held.provider[ownName]) !== undefined && (server === undefined || ownedMcpShape(server)) && (prior?.plugin === undefined
+      ? providerModel(held.provider[ownName])?.legacy === true
+      : ownPlugin(prior.plugin) && prior.plugin.includes(JSON.stringify(leaf.command)) && prior.plugin.includes(JSON.stringify(leaf.args)));
   };
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     // A model is the owner's to pick, and Connect serves only the ones it has.
@@ -431,5 +447,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }
   };
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, ownsManagedLines, launchArguments, runCanary };
 };

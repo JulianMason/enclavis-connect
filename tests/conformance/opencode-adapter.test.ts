@@ -6,6 +6,7 @@ import { dirname, join, posix } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, materializeOpenCodePluginRuntime, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { controlSocketPath } from "../../packages/connect/src/internal/control/control-client.js";
 import { writeFakeBinary } from "../support/fake-binary.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
@@ -278,6 +279,29 @@ describe("the OpenCode configuration Connect writes", () => {
     const changed = configOf(adapter.removeManagedFragment(installation("/tmp/opencode.json"), `${compiled?.bytes}\n`, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: false })?.bytes);
     expect(changed).toContain('"model": "anthropic/owner-model"');
     expect(changed).not.toContain("enclavis-connect");
+  });
+
+  it("moves an earlier plugin on beside the owner's own edits, and leaves changed Connect lines for Repair", () => {
+    const adapter = createOpenCodeAdapter();
+    const origin = modelOnlySurface.modelOrigin;
+    const leaf = adapter.attachmentCredentialLeaf!;
+    const call = (command: string): string => `[${JSON.stringify(command)}, ...${JSON.stringify([...leaf.args!, "--generation", "1", "--socket", controlSocketPath()])}]`;
+    const bunPlugin = (command: string): string => `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { const result = Bun.spawn(${call(command)}, { stdout: "pipe", stderr: "ignore" }); } });\n`;
+    const held = JSON.parse(configOf(adapter.compileManagedFragment(installation("/tmp/opencode.json"), undefined, modelOnlySurface)?.bytes));
+    const source = (config: Record<string, unknown>, plugin = bunPlugin(leaf.command)): string => JSON.stringify({ config: `${JSON.stringify(config, null, 2)}\n`, plugin });
+    const edited = source({ ...held, permission: { bash: "ask" } });
+    expect(adapter.holdsConnect(edited, origin, 1)).toBe(false);
+    expect(adapter.ownsManagedLines?.(edited, origin, 1)).toBe(true);
+    const migrated = adapter.migrateLegacyHelper?.(edited, 1);
+    expect(configOf(migrated)).toBe(configOf(edited));
+    expect(pluginOf(migrated)).toContain('import("node:child_process")');
+    expect(adapter.holdsConnect(migrated, origin, 1)).toBe(true);
+    const provider = held.provider["enclavis-connect"];
+    expect(adapter.ownsManagedLines?.(source({ ...held, provider: { "enclavis-connect": { ...provider, options: { ...provider.options, headers: { "X-Owner": "1" } } } } }), origin, 1)).toBe(false);
+    expect(adapter.ownsManagedLines?.(source({ ...held, provider: { "enclavis-connect": { ...provider, options: { baseURL: "http://127.0.0.1:9/v1" } } } }), origin, 1)).toBe(false);
+    expect(adapter.ownsManagedLines?.(source(held, bunPlugin("/usr/bin/false")), origin, 1)).toBe(false);
+    expect(adapter.ownsManagedLines?.(source(held, "export default {}\n"), origin, 1)).toBe(false);
+    expect(adapter.ownsManagedLines?.(edited, origin, 2)).toBe(false);
   });
 
   it("leaves an entry that merely borrows Connect's name alone", () => {
