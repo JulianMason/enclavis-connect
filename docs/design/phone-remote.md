@@ -97,7 +97,7 @@ A body field the table does not name gets `400` `phone_bad_request`. Every OpenC
 except `project` and `events` must name `?directory=D`.
 
 - `D` must be the `worktree` of a project `GET /project` lists now. The global project `/` is
-  refused.
+  refused, and `GET /phone/oc/project` leaves it out.
 - `S` matches `^ses[A-Za-z0-9_]{1,64}$` and `P` matches `^per[A-Za-z0-9_]{1,64}$`.
 - `text` is 1 to 65 536 characters. `title` is at most 200. `providerID`, `modelID` and `agent`
   are 1 to 128 characters.
@@ -107,7 +107,11 @@ except `project` and `events` must name `?directory=D`.
 - `POST /phone/control` takes `{"schema":"connect.control.v1","actionId","operation","input"}`.
   Allowed: `invocations.tool_calls`, `invocations.inspect`, `invocations.resume` without
   `remember`, `invocations.cancel`, `notices.read`. Anything else gets `403` `connect_local_only`.
-  The action runs as a browser user, with its usual checks.
+  The action runs as a browser user, with its usual checks. One exception: `invocations.resume`
+  with no `remember` and no `via` answers exactly one waiting call as the owner's press in the
+  window. The owner paired the phone in the window with the code it showed, so that answer stands.
+  A Connect approval from the phone is never remembered. The `phone_actions` target names the
+  invocation.
 - Anything else under `/phone/` gets `403` `phone_not_allowed`.
 
 Connect runs its own OpenCode server for this: `opencode serve --hostname 127.0.0.1 --port 0`,
@@ -115,6 +119,11 @@ with a fresh 32 byte password, the owner's HOME and the three value probe enviro
 on the first phone request, checks `/global/health` and the version range of the OpenCode
 adapter, and stops after ten idle minutes or when the switch goes off. If OpenCode is missing or
 out of range, the phone gets `503` `opencode_unavailable`.
+
+Connect writes the server down in `opencode-serve.json` in its data folder: the pid, the start time
+and command line `ps` shows, and the port. When Connect starts, and before it starts a server, it
+stops the recorded process only if that pid still has the same start time and command line, then
+deletes the file. So a server a crashed Connect left behind does not stay running.
 
 ## The ledger
 
@@ -137,5 +146,6 @@ The rows never hold the body itself.
 ## The relay on the box
 
 `packaging/nginx/relay.enclavis.io.conf`: nginx on `127.0.0.1:8002` behind the Cloudflare tunnel,
-`server_name relay.enclavis.io`. `/relay` and `/health` go to the relay process on loopback. `/`
-serves the phone build. The orchestrator deploys it.
+`server_name relay.enclavis.io`. `/relay` and `/health` go to the relay process on
+`127.0.0.1:8795`, which runs as `enclavis-connect relay --host 127.0.0.1 --port 8795`. Port 8795 is
+the deployed value. `/` serves the phone build. The orchestrator deploys it.

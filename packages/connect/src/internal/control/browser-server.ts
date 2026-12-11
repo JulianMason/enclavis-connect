@@ -25,7 +25,7 @@ import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessionAuthority } from "./surface-session-authority.js";
 import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, sessionEnded } from "./browser-access.js";
-import { phoneAllows } from "./phone-actions.js";
+import { phoneAllows, phoneAnswersOneCall } from "./phone-actions.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
@@ -347,6 +347,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     readMcpAppArtifact: readAppArtifact,
     phoneAction: async (raw) => {
       if (!phoneAllows(raw)) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
+      if (phoneAnswersOneCall(raw)) return await commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", window: true });
       phoneSurface ??= presentation.register();
       return await commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: phoneSurface.surfaceSessionId, generation: phoneSurface.generation, identity: phoneSurface.surfaceSessionId }) ?? { status: 404, body: JSON.stringify({ error: "not_found" }) };
     },

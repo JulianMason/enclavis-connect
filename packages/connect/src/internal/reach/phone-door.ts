@@ -34,8 +34,9 @@ const session = "ses[A-Za-z0-9_]{1,64}";
 const permission = "per[A-Za-z0-9_]{1,64}";
 
 /** The OpenCode paths a phone reaches. Each mirrors the OpenCode path under /phone/oc, in the project folder the phone names. */
-const routes: readonly { readonly name: string; readonly method: string; readonly path: RegExp; readonly folder: boolean; readonly body?: Body }[] = [
-  { name: "project.list", method: "GET", path: /^\/project$/, folder: false },
+const routes: readonly { readonly name: string; readonly method: string; readonly path: RegExp; readonly folder: boolean; readonly body?: Body; readonly shown?: (answer: unknown) => unknown }[] = [
+  // The global project is the whole disk, not a project folder: the phone does not see it.
+  { name: "project.list", method: "GET", path: /^\/project$/, folder: false, shown: (listed) => Array.isArray(listed) ? listed.filter((project: { worktree?: unknown }) => project.worktree !== "/") : listed },
   { name: "session.list", method: "GET", path: /^\/session$/, folder: true },
   { name: "session.messages", method: "GET", path: new RegExp(`^/session/${session}/message$`), folder: true },
   { name: "session.create", method: "POST", path: /^\/session$/, folder: true, body: (input) => only(input, ["title"]) && (input.title === undefined || text(input.title, 200)) ? (input.title === undefined ? {} : { title: input.title }) : undefined },
@@ -76,7 +77,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
   };
 
   /** Sends one checked request to Connect's own OpenCode. A folder, when named, must be a project there now. Events pass only for the named sessions. */
-  const openCode = (action: PhoneActionV1, method: string, path: string, directory: string | undefined, sent: Input | undefined, reply: PhoneReply, stop: AbortController, sessions?: ReadonlySet<string>): void => {
+  const openCode = (action: PhoneActionV1, method: string, path: string, directory: string | undefined, sent: Input | undefined, reply: PhoneReply, stop: AbortController, sessions?: ReadonlySet<string>, shown?: (answer: unknown) => unknown): void => {
     const answer = answering(action, reply);
     void (async () => {
       const held = await serve.hold();
@@ -90,6 +91,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
         recordPhoneAction(database, action, "answered", response.status);
         headed = true;
         reply.head(response.status, response.headers.get("content-type") ?? "application/json");
+        if (shown !== undefined) { reply.body(json(shown(await response.json()))); reply.end(); return; }
         if (sessions === undefined) { for await (const chunk of response.body ?? []) reply.body(Buffer.from(chunk)); reply.end(); return; }
         let pending = "";
         for await (const chunk of response.body ?? []) {
@@ -128,8 +130,9 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
       if (!phoneRemoteOn(database)) return refuse(409, "phone_remote_off", "The phone remote is off on this Mac.");
       if (path === "/phone/control" && method === "POST") {
         let actionId = "";
-        try { actionId = String((JSON.parse(body.toString("utf8")) as { actionId?: unknown }).actionId ?? "").slice(0, 100); } catch { /* the list refuses it */ }
-        const action = { deviceId, operation: `control:${actionId}`, target: actionId, body };
+        let invocationId = "";
+        try { const sent = JSON.parse(body.toString("utf8")) as { actionId?: unknown; input?: { invocationId?: unknown } }; actionId = String(sent.actionId ?? "").slice(0, 100); invocationId = typeof sent.input?.invocationId === "string" ? sent.input.invocationId.slice(0, 64) : ""; } catch { /* the list refuses it */ }
+        const action = { deviceId, operation: `control:${actionId}`, target: invocationId === "" ? actionId : `${actionId} ${invocationId}`, body };
         recordPhoneAction(database, action, "asked");
         void options.control(body.toString("utf8")).then((answer) => {
           recordPhoneAction(database, action, "answered", answer.status);
@@ -155,7 +158,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
       if (route.body !== undefined && sent === undefined) return refuse(400, "phone_bad_request", "That request is not one Connect can send on.");
       const action = { deviceId, operation: route.name, target: `${upstream}${route.folder ? ` ${target.searchParams.get("directory") ?? ""}` : ""}`, body };
       recordPhoneAction(database, action, "asked");
-      openCode(action, method, upstream, route.folder ? target.searchParams.get("directory") ?? "" : undefined, sent, reply, stop);
+      openCode(action, method, upstream, route.folder ? target.searchParams.get("directory") ?? "" : undefined, sent, reply, stop, undefined, route.shown);
       return () => stop.abort();
     },
     close: () => serve.stop(),
