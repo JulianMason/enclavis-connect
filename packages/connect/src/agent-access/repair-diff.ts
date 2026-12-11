@@ -14,13 +14,16 @@ export const HIDDEN = "[hidden]";
 
 const secretName = /api[_-]?key|apikey|token|secret|passw(?:or)?d|authorization|bearer|credential|private[_-]?key|access[_-]?key|cookie|signature/i;
 const plainValue = /^(?:true|false|null|-?\d+(?:\.\d+)?)$/;
+// A setting that names the variable a token is read from holds that name, not the token.
+const envName = /env[_-]?(?:var|name)?$/i;
+const envValue = /^(["']?)[A-Z_][A-Z0-9_]*\1$/;
 const hideValue = (value: string): string => value.startsWith("\"") ? `"${HIDDEN}"` : value.startsWith("'") ? `'${HIDDEN}'` : HIDDEN;
 
 /** One line with every value that may be a secret replaced by HIDDEN. */
 export const hideSecrets = (text: string): string => text
   // A value under a name that says it is a secret: JSON, TOML, YAML, env files and headers alike.
   .replace(/(["']?)([A-Za-z0-9_.-]+)\1(\s*[:=]\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s,;#{}[\]]+(?:[ \t]+[^\s,;#{}[\]]+)*)/g, (whole, quote: string, name: string, between: string, value: string) =>
-    secretName.test(name) && !plainValue.test(value) ? `${quote}${name}${quote}${between}${hideValue(value)}` : whole)
+    secretName.test(name) && !plainValue.test(value) && !(envName.test(name) && envValue.test(value)) ? `${quote}${name}${quote}${between}${hideValue(value)}` : whole)
   .replace(/\b(Bearer|Basic|Token)\s+(?!\[hidden\])[A-Za-z0-9._~+/=-]+/gi, `$1 ${HIDDEN}`)
   .replace(/(\/\/[^/\s:@]+:)[^@\s/]+@/g, `$1${HIDDEN}@`)
   .replace(/([?&](?:key|token|api_key|apikey|access_token|secret|sig|signature|password)=)[^&\s"'#]+/gi, `$1${HIDDEN}`)
