@@ -4,6 +4,7 @@ import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.j
 import { addInputRule, listInputRules, removeInputRule, type InputRuleKindV1 } from "../toolkits/input-rules.js";
 import { listFeedback, removeFeedback } from "../persistence/agent-feedback-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
+import { answerHarnessQuestion } from "../agents/harness-questions.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 /** An owner governance action and the route it runs on: input rules on tools, and Toolkits whose model may answer its own plain asks. */
@@ -39,6 +40,9 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
     : input.op === "export" ? keys(input, ["op", "app"]) && (input.app === "passwords" || input.app === "chrome")
     : input.op === "always" || input.op === "ask" ? keys(input, ["op", "id"]) && typeof input.id === "string" && /^[0-9a-f]{32}$/.test(input.id)
     : input.op === "allow_all" && keys(input, ["op", "on"]) && typeof input.on === "boolean" },
+  /* A harness's own questions for the person: one answer for each, or none to decline (harness-questions.ts). */
+  "questions.answer": { operation: "commit", path: "/governance/questions-answer", valid: (input) => keys(input, ["id", "answers"], ["id"]) && typeof input.id === "string" && /^[0-9a-f]{32}$/.test(input.id)
+    && (input.answers === undefined || Array.isArray(input.answers) && input.answers.length >= 1 && input.answers.length <= 8 && input.answers.every((answer) => text(answer, 4_000))) },
 };
 export const GOVERNANCE_ACTIONS = Object.keys(routes);
 export const governanceOperation = (actionId: string): "query" | "commit" => routes[actionId]!.operation;
@@ -79,6 +83,12 @@ export const handleGovernance = async (path: string, raw: string, database: Data
     }
     projectionChanged(database);
     return answer({ schema: "InputRulesV1", rules: listInputRules(database) });
+  }
+  if (path === "/governance/questions-answer") {
+    const answered = answerHarnessQuestion(String(input.id), Array.isArray(input.answers) ? input.answers.map(String) : undefined);
+    if (answered === "not_waiting") return { status: 404, body: JSON.stringify({ error: "not_waiting", message: "That question no longer waits. It was answered, or the harness stopped waiting." }) };
+    if (answered === "not_matching") return refused("Send one answer for each question.");
+    return answer({ schema: "HarnessQuestionAnsweredV1", id: input.id, answered: input.answers !== undefined });
   }
   if (path === "/governance/feedback") return answer(listFeedback(database));
   if (path === "/governance/feedback-change") { removeFeedback(database, input.feedbackId as number | undefined); return answer(listFeedback(database)); }

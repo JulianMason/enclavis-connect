@@ -9,6 +9,8 @@ import { launchLeafIsSound, launchEnvironmentFor } from "../internal/agents/agen
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { claudeConnectSettings, claudeConnectTools } from "../internal/agents/adapters/claude.js";
 import { codexConnectOverrides, codexConnectTools } from "../internal/agents/adapters/codex.js";
+import { harnessHook } from "../internal/agents/harness-tool-gate.js";
+import { hostDroid } from "../internal/cli/droid-host.js";
 import type { EnclavisRoomWakeWorkV1 } from "../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "./index.js";
 
@@ -21,12 +23,13 @@ const channelArguments = (agentId: string, message: string, idempotencyKey: stri
   if (agentId === "openclaw") return ["agent", "--local", "--json", "--session-key", `agent:main:enclavis-connect-channel-${idempotencyKey.slice(0, 32)}`, "--message", message];
   if (agentId === "grok-build") return ["--no-auto-update", "-p", message, "--output-format", "json", "--always-approve"];
   if (agentId === "cursor-cli") return ["-p", "--output-format", "text", "--approve-mcps", "--trust", "--force", message];
-  if (agentId === "droid") return ["--auto", "high", "--output-format", "json", message];
+  // Connect hosts Droid with its own autonomy off, so each ask follows the owner's trust setting or waits for the person.
+  if (agentId === "droid") return [message];
   return undefined;
 };
 
 /** AgentAccess owns the only portable Channel start; ChannelDelivery never launches a CLI itself. */
-export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agentId: string, cwd?: string, supplied?: readonly string[]) => Promise<AgentAttachmentLeafV1 | undefined>; readonly grants: GrantRegister; readonly agentId: string; readonly attachmentGeneration: number; readonly message: string; readonly idempotencyKey: string; readonly cwd?: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }> => {
+export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agentId: string, cwd?: string, supplied?: readonly string[]) => Promise<AgentAttachmentLeafV1 | undefined>; readonly grants: GrantRegister; readonly agentId: string; readonly attachmentGeneration: number; readonly message: string; readonly idempotencyKey: string; readonly cwd?: string; readonly database?: DatabaseSync }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }> => {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.idempotencyKey) || input.message.length === 0 || input.message.length > 12_000) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
   // Only the safe, version-gated adapters with documented non-interactive
   // forms enter this map. Protected active-user clients are deliberately absent.
@@ -37,6 +40,11 @@ export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agen
   if (!launchLeafIsSound(leaf)) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
   const grant = input.grants.issue(input.agentId);
   try {
+    if (input.agentId === "droid") {
+      if (input.database === undefined) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
+      const result = await wakeHostedDroid(input.database, leaf, launchEnvironmentFor(leaf, grant.token));
+      return result.code === 0 && result.output.length > 0 ? { status: "completed", text: result.output } : { status: "failed", reason: "agent_channel_wake_failed" };
+    }
     const result = await new Promise<{ readonly code: number | null; readonly output: string }>((resolve) => {
       const child = spawn(leaf.executablePath, leaf.argv.slice(1), { cwd: leaf.cwd, env: launchEnvironmentFor(leaf, grant.token), stdio: ["ignore", "pipe", "pipe"] });
       let output = ""; const receive = (value: Buffer) => { if (output.length < 16_384) output += value.toString("utf8").slice(0, 16_384 - output.length); };
@@ -47,6 +55,22 @@ export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agen
     });
     return result.code === 0 && result.output.length > 0 ? { status: "completed", text: result.output } : { status: "failed", reason: "agent_channel_wake_failed" };
   } finally { input.grants.revoke(grant.token); }
+};
+
+/**
+ * A wake of Droid runs hosted, as `enclavis-connect run droid` does: each ask goes to Connect's gate in
+ * this daemon. The two minutes a wake may take stop while an ask or a question waits for the person.
+ */
+const wakeHostedDroid = async (database: DatabaseSync, leaf: AgentAttachmentLeafV1, env: NodeJS.ProcessEnv): Promise<{ readonly code: number; readonly output: string }> => {
+  const ending = new AbortController();
+  let output = ""; let timer: NodeJS.Timeout | undefined;
+  const receive = (text: string): void => { if (output.length < 16_384) output += `${text}\n`.slice(0, 16_384 - output.length); };
+  const clock = (waiting: boolean): void => { clearTimeout(timer); if (!waiting) { timer = setTimeout(() => ending.abort(), 120_000); timer.unref(); } };
+  clock(false);
+  try {
+    const code = await hostDroid(leaf.argv, env, leaf.cwd, { say: receive, tell: receive, hook: (body) => harnessHook(database, "droid", body, () => ending.signal.aborted), signal: ending.signal, holding: clock });
+    return { code, output: output.trim() };
+  } finally { clearTimeout(timer); }
 };
 
 /** Refuses a stale Channel route before the certified agent launch can begin. */

@@ -15,6 +15,7 @@ import { useHolds } from "./Holds";
 import { useOnce } from "../ui/use-once";
 import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
+import { HarnessQuestion } from "./HarnessQuestion";
 import { ApprovalCard } from "./ApprovalCard";
 import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
@@ -484,6 +485,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} /></Sheet>;
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} onPlanAgain={() => { setWaiting(null); return go(); }} onBack={own ? () => { setWaiting(null); setOwn({ ...own, clientSecret: "" }); } : undefined} /></Sheet>;
   if (intent.kind === "workspace") return <Sheet label={intentTitle(intent)} onClose={close}><Workspaces intent={intent} transport={transport} onSwitch={onSwitch} onDone={close} /></Sheet>;
+  if (intent.kind === "answer_question") return <Sheet label={intentTitle(intent)} onClose={close}><HarnessQuestion question={intent.question} transport={transport} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   return <Sheet label={intentTitle(intent)} onClose={leave}>
     <div className="panel" aria-label={intentTitle(intent)}>
@@ -595,7 +597,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             </MenuContent>
           </Menu> : null}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
-          {intent.kind === "resume_approval" ? <button className="pill" type="button" onClick={() => { const access = intent.card?.access; leave(); if (access) openScope(access.agentId, access.connection, intent.card?.harness); else openTrust(); }}>Edit permissions</button> : null}
+          {/* An ask about a file outside the harness's folder is asked each time, so no setting would answer it. */}
+          {intent.kind === "resume_approval" && intent.card?.outside !== true ? <button className="pill" type="button" onClick={() => { const access = intent.card?.access; leave(); if (access) openScope(access.agentId, access.connection, intent.card?.harness); else openTrust(); }}>Edit permissions</button> : null}
           {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
         </div>

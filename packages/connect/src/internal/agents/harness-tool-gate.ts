@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { ApprovalCardV1, InvocationOutcomeV1 } from "../../contracts/types.js";
+import type { ApprovalCardV1, HarnessQuestionItemV1, InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { BackgroundClock } from "../background-clock.js";
 import { policyContext } from "../../catalogue/frozen-policy.js";
 import { canonicalJson } from "../canonical-json.js";
@@ -12,6 +12,7 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { HARNESS_ASKS, harnessAskAllowed, setTrust } from "../trust/trust-settings.js";
 import { HARNESS_HOLD_MS } from "./approval-wait.js";
 import { trustConnectHooks } from "./adapters/codex-hook-trust.js";
+import { askHarnessQuestion } from "./harness-questions.js";
 import { carrierState, codexHooksText, refreshCodexHooks } from "./harness-hook-carriers.js";
 
 /*
@@ -63,11 +64,22 @@ const previewOf = (tool: string, kind: Kind, input: Record<string, unknown>, cwd
   const files = tool === "apply_patch" || tool === "patch" ? [...(patch ?? "").matchAll(/\*\*\* (?:Add|Update|Delete) File: (.+)/g)].map((match) => match[1]!.trim()) : [];
   const named = kind === "shell" || kind === "delete" && files.length === 0 ? said(input.command) ?? said(input.cmd)
     : files.length > 0 ? files.join(", ")
-    : said(input.file_path) ?? said(input.filePath) ?? said(input.notebook_path) ?? said(input.path) ?? said(input.url) ?? said(input.query) ?? said(input.pattern);
+    : said(input.file_path) ?? said(input.filePath) ?? said(input.notebook_path) ?? said(input.path) ?? said(input.url) ?? said(input.query) ?? said(input.pattern) ?? said(record(Array.isArray(input.questions) ? input.questions[0] : undefined).question);
   // A file in the folder the harness works in is named from that folder, so Activity shows no home path.
   const inFolder = cwd.length > 0 && named?.startsWith(`${cwd}/`) ? named.slice(cwd.length + 1) : named;
   return short(inFolder ?? (kind === "mcp" ? tool.replace(/^mcp__/, "").replace(/__/g, " ") : tool));
 };
+
+/** The files a change or a delete names: one for an edit or a new file, each file of a patch, and the files the harness's own ask names. */
+const pathsOf = (call: { readonly input: Record<string, unknown>; readonly askPaths?: readonly string[] }): string[] => {
+  const patch = said(call.input.command) ?? said(call.input.patch) ?? said(call.input.patchText) ?? said(call.input.input) ?? "";
+  const named = [said(call.input.file_path), said(call.input.filePath), said(call.input.notebook_path), said(call.input.path)].filter((path): path is string => path !== undefined);
+  return [...named, ...[...patch.matchAll(/\*\*\* (?:Add|Update|Delete) File: (.+)/g)].map((match) => match[1]!.trim()), ...call.askPaths ?? []];
+};
+const inFolder = (cwd: string, path: string): boolean => { const step = relative(cwd, resolve(cwd, path)); return cwd.length > 0 && step !== ".." && !step.startsWith("../") && !isAbsolute(step); };
+/** A change or a delete that names a file outside the folder the harness works in. A setting never answers it, and Always allow does not cover it. */
+const outsideFolder = (kind: Kind, call: { readonly cwd: string; readonly input: Record<string, unknown>; readonly askPaths?: readonly string[] }): boolean =>
+  call.cwd.length > 0 && (kind === "change" || kind === "delete") && pathsOf(call).some((path) => !inFolder(call.cwd, path));
 
 interface HookEvent { readonly event: string; readonly session: string; readonly cwd: string; readonly tool: string; readonly input: Record<string, unknown>; readonly callId?: string; readonly response?: unknown; readonly error?: unknown; readonly reviewOnly: boolean; readonly askType?: string; readonly askPaths?: readonly string[] }
 const eventOf = (raw: string): HookEvent | undefined => {
@@ -90,11 +102,12 @@ const identityOf = (db: DatabaseSync, harness: string, call: HookEvent, callId: 
   const preview = previewOf(call.tool, kind, call.input, call.cwd);
   const folder = basename(call.cwd) || "this folder";
   const name = names[harness]!;
-  const address = canonicalJson({ schema: HARNESS_TOOL_SCHEMA, harness, session: call.session.slice(0, 128), folder: folder.slice(0, 128), tool: call.tool.slice(0, 128), kind, preview, label: short(`${verbs[kind][0]} ${preview} in ${folder}`, 300), accountLabel: `${name}'s own tools` })!;
+  const outside = outsideFolder(kind, call);
+  const address = canonicalJson({ schema: HARNESS_TOOL_SCHEMA, harness, session: call.session.slice(0, 128), folder: folder.slice(0, 128), tool: call.tool.slice(0, 128), kind, preview, label: short(`${verbs[kind][0]} ${preview} in ${folder}`, 300), accountLabel: `${name}'s own tools`, ...outside ? { outside: true } : {} })!;
   const attachmentId = attachmentOf(db, harness);
   const clientRequestId = `hook:${harness}:${sha256(`${call.session}:${callId}`).slice(0, 32)}`;
   return {
-    kind, preview, folder, name,
+    kind, preview, folder, name, outside,
     identity: { invocationId: sha256(`${attachmentId}\u0000${clientRequestId}`), request: { attachmentId, clientRequestId, catalogueRevision: 0 }, resourceAddress: address, inputDigest: sha256(canonicalJson(call.input) ?? JSON.stringify(call.input)), requestInline: canonicalJson({ tool: call.tool, preview }) ?? null, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow", attachmentBound: !attachmentId.startsWith("grant:") }) },
   };
 };
@@ -140,13 +153,13 @@ const waitingCall = (db: DatabaseSync, harness: string, call: HookEvent, digest:
   (db.prepare(`SELECT invocation_id FROM invocations WHERE attachment_id = ? AND input_digest = ? AND lifecycle_state = 'accepted' AND approval_decision IS NULL AND json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}' AND json_extract(resource_address, '$.session') = ? ORDER BY created_at DESC LIMIT 1`).get(attachmentOf(db, harness), digest, call.session.slice(0, 128)) as { invocation_id: string } | undefined)?.invocation_id;
 
 /*
- * Droid's own ask types that name one call Connect can sort into a trust category. Any other type,
- * and a file outside the folder Droid works in, goes to the person even with every kind allowed.
+ * Droid's own ask types that name one call Connect can sort into a trust category. Any other type goes
+ * to the person even with every kind allowed. So does a change, from any harness, to a file outside the
+ * folder the harness works in.
  */
 const droidAskTypes = new Set(["exec", "edit", "create", "apply_patch", "mcp_tool"]);
-const inFolder = (cwd: string, path: string): boolean => { const step = relative(cwd, resolve(cwd, path)); return cwd.length > 0 && step !== ".." && !step.startsWith("../") && !isAbsolute(step); };
-const settingMayAnswer = (harness: string, call: HookEvent): boolean =>
-  harness !== "droid" || (call.askType !== undefined && droidAskTypes.has(call.askType) && (call.askPaths ?? []).every((path) => inFolder(call.cwd, path)));
+const settingMayAnswer = (harness: string, call: HookEvent, outside: boolean): boolean =>
+  !outside && (harness !== "droid" || (call.askType !== undefined && droidAskTypes.has(call.askType) && (call.askPaths ?? []).every((path) => inFolder(call.cwd, path))));
 
 /**
  * The owner's trust setting allows this kind of call for this harness: the harness gets yes at once,
@@ -154,7 +167,7 @@ const settingMayAnswer = (harness: string, call: HookEvent): boolean =>
  */
 const allowedBySetting = (db: DatabaseSync, harness: string, call: HookEvent): string | undefined => {
   const built = identityOf(db, harness, call, "probe");
-  if (!settingMayAnswer(harness, call) || !harnessAskAllowed(db, harness, built.kind)) return undefined;
+  if (!settingMayAnswer(harness, call, built.outside) || !harnessAskAllowed(db, harness, built.kind)) return undefined;
   const waiting = waitingCall(db, harness, call, built.identity.inputDigest);
   if (waiting !== undefined) { noteAllowedBySetting(db, waiting, new Date().toISOString()); projectionChanged(db); }
   console.log(`${built.name} may ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}, as your setting allows`);
@@ -221,6 +234,22 @@ export const noteOpenCodeAllowed = (db: DatabaseSync, ask: OpenCodeAsk): void =>
   console.log(`${name} may ${verbs[kind][0].toLowerCase()} ${preview} in ${folder}, as your setting allows`);
 };
 
+/** A harness's own questions for the person, with the choices each offers, as the carrier sends them. */
+const questionsOf = (input: Record<string, unknown>): HarnessQuestionItemV1[] => (Array.isArray(input.questions) ? input.questions.slice(0, 8) : []).map(record).flatMap((asked) => {
+  const question = said(asked.question);
+  if (question === undefined) return [];
+  const options = (Array.isArray(asked.options) ? asked.options.slice(0, 12) : []).map(record).flatMap((option) => said(option.label) === undefined ? [] : [{ label: said(option.label)!.slice(0, 200), ...said(option.description) === undefined ? {} : { description: said(option.description)!.slice(0, 500) } }]);
+  return [{ ...said(asked.topic) === undefined ? {} : { topic: said(asked.topic)!.slice(0, 80) }, question: question.slice(0, 2_000), options }];
+});
+
+/** The harness's own questions wait for the person in Connect. The answer is one text for each question, or nothing for a decline. */
+const questioned = async (db: DatabaseSync, harness: string, call: HookEvent, gone: () => boolean): Promise<string> => {
+  const questions = questionsOf(call.input);
+  if (questions.length === 0) return "";
+  const answers = await askHarnessQuestion(db, names[harness]!, call.cwd, questions, gone);
+  return answers === undefined ? "" : JSON.stringify({ answers });
+};
+
 /** Answers one hook call. The body is what the harness reads on its stdout: empty means no decision. */
 export const harnessHook = async (db: DatabaseSync, harness: string, raw: string, gone: () => boolean): Promise<string> => {
   if (!Object.hasOwn(names, harness)) return "";
@@ -230,6 +259,7 @@ export const harnessHook = async (db: DatabaseSync, harness: string, raw: string
   else if (call.event === "PostToolUse") after(db, harness, call, false);
   else if (call.event === "PostToolUseFailure") after(db, harness, call, true);
   else if (call.event === "PermissionRequest") return await asked(db, harness, call, gone);
+  else if (call.event === "AskUser") return await questioned(db, harness, call, gone);
   else return "";
   projectionChanged(db);
   return "";
@@ -238,9 +268,9 @@ export const harnessHook = async (db: DatabaseSync, harness: string, raw: string
 /* What Always allow on a harness's own ask covers, in the owner's words. */
 const kindWords: Readonly<Record<keyof typeof HARNESS_ASKS, string>> = { change: "change files", delete: "delete files", shell: "run commands", network: "use the web", mcp: "use its other tools" };
 
-/** The trust key Always allow on a harness's own ask sets, for that harness only. A read has none. */
+/** The trust key Always allow on a harness's own ask sets, for that harness only. A read has none, and neither has a change outside the folder the harness works in. */
 export const harnessAlwaysKey = (address: Record<string, unknown>): { readonly agentId: string; readonly key: (typeof HARNESS_ASKS)[keyof typeof HARNESS_ASKS] } | undefined =>
-  typeof address.harness === "string" && Object.hasOwn(names, address.harness) && typeof address.kind === "string" && Object.hasOwn(HARNESS_ASKS, address.kind)
+  typeof address.harness === "string" && Object.hasOwn(names, address.harness) && typeof address.kind === "string" && Object.hasOwn(HARNESS_ASKS, address.kind) && address.outside !== true
     ? { agentId: address.harness, key: HARNESS_ASKS[address.kind as keyof typeof HARNESS_ASKS] } : undefined;
 
 /** The card for a harness's own ask: which harness, what it runs, and where. Always allow covers this kind of call for this harness. */
@@ -249,7 +279,8 @@ export const harnessToolCard = (address: Record<string, unknown>, fallback: stri
   const always = harnessAlwaysKey(address) === undefined ? undefined : `Always allow ${harness} to ${kindWords[address.kind as keyof typeof HARNESS_ASKS]}`;
   const shown = typeof address.preview === "string" ? address.preview : "";
   const tool = (() => { try { return String((JSON.parse(requestInline ?? "{}") as { tool?: unknown }).tool ?? address.tool); } catch { return String(address.tool); } })();
-  return { harness, tool: `${harness}'s own ${tool} tool`, fields: [{ label: "What it does", value: shown }, { label: "Folder", value: String(address.folder ?? "") }], remember: always !== undefined, ...(always === undefined ? {} : { rememberLabel: always }), sends: true, ...(address.kind === "delete" ? { destructive: true as const } : {}) };
+  const outside = address.outside === true ? { outside: true as const, reason: `It names a file outside the folder ${harness} works in, so Connect asks each time.` } : {};
+  return { harness, tool: `${harness}'s own ${tool} tool`, fields: [{ label: "What it does", value: shown }, { label: "Folder", value: String(address.folder ?? "") }], remember: always !== undefined, ...(always === undefined ? {} : { rememberLabel: always }), sends: true, ...(address.kind === "delete" ? { destructive: true as const } : {}), ...outside };
 };
 
 /** Always allow on a harness's own waiting ask: the owner's choice for that kind of call, for that harness, so it does not ask again. */

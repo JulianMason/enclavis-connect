@@ -128,8 +128,10 @@ export const createOpenCodeDriver = (serve: OpenCodeServe, setting?: OpenCodeSet
     return { id, directory };
   };
   const perFolder = async (path: string, signal: AbortSignal): Promise<{ readonly directory: string; readonly item: V1 }[]> => (await Promise.all((await everyFolder(signal)).map(async (directory) => ((await call(path, signal, directory)) as V1[] ?? []).map((item) => ({ directory, item }))))).flat();
+  /** OpenCode asks each time for a folder outside the project, so the phone offers no Allow always there. */
+  const outside = (request: V1): boolean => request.permission === "external_directory";
   const permissionOf = (request: V1): WireItem => ({
-    id: request.id, sessionID: wireOf(request.sessionID), action: toolName(request.permission), resources: request.patterns ?? [], save: request.always ?? [],
+    id: request.id, sessionID: wireOf(request.sessionID), action: toolName(request.permission), resources: request.patterns ?? [], save: outside(request) ? [] : request.always ?? [],
     metadata: { ...request.metadata, ...(request.tool?.callID && inputs.has(request.tool.callID) ? { input: inputs.get(request.tool.callID)! } : {}) },
     ...(request.tool ? { source: { type: "tool", messageID: request.tool.messageID, id: request.tool.callID } } : {}),
   });
@@ -348,7 +350,11 @@ export const createOpenCodeDriver = (serve: OpenCodeServe, setting?: OpenCodeSet
     },
     diff: async (wireId, signal) => { const { id, directory } = await native(wireId, signal); return ((await call(`/session/${id}/diff`, signal, directory)) as V1[] ?? []).map(({ file, patch, additions, deletions, status }) => ({ file, patch, additions, deletions, status })); },
     permissions: async (signal) => (await Promise.all((await perFolder("/permission", signal)).map(async ({ directory, item }) => await bySetting(item, directory) ? [] : [{ directory, item: permissionOf(item) }]))).flat(),
-    reply: async (wireId, requestId, decision, message, signal) => { const { directory } = await native(wireId, signal); await call(`/permission/${requestId}/reply`, signal, directory, "POST", { reply: decision, ...(message === undefined ? {} : { message }) }); },
+    reply: async (wireId, requestId, decision, message, signal) => {
+      const { directory } = await native(wireId, signal);
+      if (decision === "always" && ((await call("/permission", signal, directory)) as V1[] ?? []).some((request) => request.id === requestId && outside(request))) throw new PhoneRefusal(409, "phone_not_allowed", "A folder outside the project is asked each time. Answer with Allow once or Deny.");
+      await call(`/permission/${requestId}/reply`, signal, directory, "POST", { reply: decision, ...(message === undefined ? {} : { message }) });
+    },
     forms: async (signal) => (await perFolder("/question", signal)).map(({ directory, item }) => ({ directory, item: formOf(item, wireOf(item.sessionID)) })),
     answer: async (wireId, formId, answer, signal) => {
       const { directory } = await native(wireId, signal);

@@ -4,6 +4,7 @@
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
 //   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x; "outside the sandbox" makes Codex ask first.
 //   Asked to "Create the file `x` that says `y`", it calls Droid's Create tool once.
+//   Asked to "Ask me which plan, `a` or `b`", it calls Droid's AskUser tool once, then says what came back.
 //   Asked to "Use the read tool to read `x`", it calls the read tool with x, then streams the file's lines back.
 //   Asked to "Write a N word story about x", it streams about N words, one at a time, until stopped.
 // notes: a small OpenAPI tool service that counts every call it serves.
@@ -109,6 +110,9 @@ const replyDirect = (sent, model) => {
   if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellInput(shell[1])) } };
   const create = /Create the file `([^`]+)` that says `([^`]+)`/.exec(asked.at(-1) ?? "");
   if (create && tools.some((each) => each.name === "Create") && messages.at(-1)?.role === "user") return { call: { name: "Create", arguments: JSON.stringify({ file_path: create[1], content: create[2] }) } };
+  const choice = /Ask me which plan, `([^`]+)` or `([^`]+)`/.exec(asked.at(-1) ?? "");
+  if (choice && tools.some((each) => each.name === "AskUser") && messages.at(-1)?.role === "user") return { call: { name: "AskUser", arguments: JSON.stringify({ questions: [{ question: "Which plan should new users start on?", header: "Plan", options: [{ label: choice[1], description: `Start on ${choice[1]}` }, { label: choice[2], description: `Start on ${choice[2]}` }], multiSelect: false }] }) } };
+  if (choice && messages.at(-1)?.role === "tool") return { say: `You answered: ${text(messages.at(-1)).replace(/\s+/g, " ").trim().slice(0, 300)}` };
   const read = /Use the read tool to read `([^`]+)`/.exec(asked.at(-1) ?? "");
   const readTool = (sent.tools ?? []).find((each) => (each.function?.name ?? each.name) === "read");
   if (read && readTool && messages.at(-1)?.role === "user") {

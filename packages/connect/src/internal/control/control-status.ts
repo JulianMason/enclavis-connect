@@ -1,3 +1,4 @@
+import { harnessQuestions } from "../agents/harness-questions.js";
 import type { ControlStatusV1, PendingInvocationApprovalV1, RuntimeIdentityBindingV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { inspectCredentialStore } from "../credentials/store-status.js";
@@ -52,6 +53,7 @@ export const createControlStatus = async (
     agent: { modelOrigin: agent.origin, transport: "loopback-grant" },
     pendingApprovals: [...localApprovals, ...hostedApprovals],
     waiting: listWaitingItems(database.database),
+    questions: harnessQuestions(),
     paused: connectPaused(database.database),
     approvalRules: approvalRulesShown(database.database),
     held: listHeldRemovals(database.database).map(({ actionId: _actionId, input: _input, ...shown }) => shown),

@@ -1,5 +1,5 @@
 /* A change the owner can ask of ProductControl, and the words the sheet uses for it. */
-import type { ApprovalCardV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ApprovalCardV1, HarnessQuestionV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import type { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import type { AccessControl, PackageHarness, Thing } from "../data/types";
@@ -33,6 +33,7 @@ export type ProductIntent =
   | { readonly kind: "workbench_update"; readonly operation?: "install" | "update" | "repair"; readonly targetVersion?: string; readonly unavailableReason?: string }
   | { readonly kind: "skill_import"; readonly unavailableReason?: string }
   | { readonly kind: "agent_import" }
+  | { readonly kind: "answer_question"; readonly question: HarnessQuestionV1 }
   | { readonly kind: "product_update"; readonly unavailableReason?: string }
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
@@ -58,6 +59,7 @@ export const intentTitle = (intent: ProductIntent): string => {
     case "workbench_update": return intent.operation === "install" ? "Install the Harness Orchestration Pane" : intent.operation === "repair" ? "Repair the Harness Orchestration Pane" : "Update the Harness Orchestration Pane";
     case "skill_import": return "Add a skill";
     case "agent_import": return "Import from harnesses";
+    case "answer_question": return `${intent.question.harness} asks you`;
     case "product_update": return "Updates";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;

@@ -3,7 +3,7 @@ import { holdGrant, PROJECT_SEAT_ENV } from "../control/control-client.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
 import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments } from "../agents/adapters/codex.js";
-import { hostDroid } from "./droid-host.js";
+import { runDroidHosted } from "./droid-host.js";
 
 /** `enclavis-connect run <harness> [arguments]`, also served by connectd so Connect can start a harness in a Terminal window. */
 export const runAgentCommand = async (given: readonly string[]): Promise<void> => {
@@ -46,7 +46,7 @@ export const runAgentCommand = async (given: readonly string[]): Promise<void> =
                   // Connect hosts Droid, so it answers each ask Droid makes before a command or a change.
                   if (agentId === "droid") {
                     handedOver = true;
-                    void hostDroid(launch.argv, env, process.cwd()).then((code) => { held.release(); process.exitCode = code; });
+                    void runDroidHosted(launch.argv, env, process.cwd()).then((code) => { held.release(); process.exitCode = code; });
                     return;
                   }
                   // The harness works in the folder the person ran this from, as if they had started it themselves.

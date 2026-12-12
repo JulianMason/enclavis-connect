@@ -228,7 +228,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     const prompt = "Reply with the single word ok.";
     let stdout = ""; let stderr = "";
-    const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--auto", "high", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+    const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
     child.once("spawn", () => request.started?.());
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 4_096) stdout += chunk.toString("utf8").slice(0, 4_096 - stdout.length); });
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });

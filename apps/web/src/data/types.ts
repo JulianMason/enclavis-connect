@@ -473,6 +473,8 @@ export interface Attend {
   mark?: string;
   /** Opaque invocation continuation supplied by ProductControl. */
   controlApproval?: { authorityId?: "local" | "enclavis"; invocationId: string; continuationId: string; prompt: string; card?: import("../../../../packages/connect/src/contracts/types").ApprovalCardV1 };
+  /** A harness's own question that waits for the person. */
+  controlQuestion?: import("../../../../packages/connect/src/contracts/types").HarnessQuestionV1;
   controlAction?: "workbench_update" | "restart_connect" | "check_keychain" | "agent_detach";
   /** A waiting MCP app sign in whose request sheet Open shows again. */
   signInRequestId?: string;
