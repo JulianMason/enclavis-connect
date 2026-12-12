@@ -87,7 +87,7 @@ Totals: 61 covered, 59 missing.
 | Kimi Code attached to Connect uses a tool | Kimi Code 2.x | kimi-tool-call | covered |
 | Hermes attached to Connect uses a tool, on the gateway its checks started and on one the person started | Hermes 1.x | hermes-tool-call | covered |
 | Codex attached to Connect uses a tool, on a Mac user with no default keychain | Codex 0.177.x | codex-tool-call | covered |
-| Droid attached to Connect uses a tool, run with --auto high | Droid 1.x | droid-tool-call | covered |
+| Droid attached to Connect uses a tool, run with --auto high. That flag also lets Droid run its own shell commands and edits without asking; Connect still holds its own change calls for the owner | Droid 1.x | droid-tool-call | covered |
 | A Skill added in Connect reaches an attached harness at a new version | Pi 1.x | pi-tool-call | covered |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
 | A harness saves a new login straight into Logins | OpenCode on its own free model | logins-save | covered |
