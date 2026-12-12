@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AgentVerificationV1, CanaryStopV1 } from "../contracts/types.js";
-import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryRequestV1, ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { givesConnectModel, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import type { AttachmentRow, CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
@@ -62,7 +62,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
     // An Enclavis model answers this harness only after the owner presses Allow, which is never part of attaching.
     // The tool check needs that model too, so both wait and neither is called tested.
     if (!allowed && surface.hostedModel === true) { tally.model = "skipped"; if (surface.toolKey !== undefined) tally.tool = "skipped"; for (const step of ["start", "model", "tool"] as const) steps?.skip(step); return; }
-    if (capabilities(adapter).model) {
+    if (givesConnectModel(capabilities(adapter).model, surface)) {
       const proof = await prove("model", surface.modelKey);
       tally.model = proof.outcome;
       if (proof.outcome === "pass") steps?.done("model", repairSay.model(name, true)); else steps?.fail("model", repairSay.model(name, false));
@@ -79,7 +79,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
       // planned ones; only its safe, read-only probe is re-read. It is read
       // once: every attempt calls that one tool, and only its own retry
       // safety allows a second attempt.
-      const current = await surfaceNow(true, capabilities(adapter).model);
+      const current = await surfaceNow(true, givesConnectModel(capabilities(adapter).model, surface));
       if (typeof current !== "object" || current.toolKey === undefined
         || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
         tally.detail.tool = "the current tool surface was unavailable before the harness check";

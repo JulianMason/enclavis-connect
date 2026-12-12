@@ -5,7 +5,7 @@ import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { getAsset, isSea } from "node:sea";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1, type SettingsClashV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, givesConnectModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
@@ -187,21 +187,29 @@ const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { let output = "", code; try { const { spawn } = await import("node:child_process"); code = await new Promise((resolve, reject) => { const child = spawn(${command}, ${args}, { stdio: ["ignore", "pipe", "ignore"] }); child.stdout.on("data", (chunk) => { output += chunk; }); child.once("error", reject); child.once("close", resolve); }); } catch { throw new Error("Enclavis Connect credential unavailable: spawn_failed"); } if (code !== 0) throw new Error("Enclavis Connect credential unavailable: exit_nonzero"); const key = output.trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Enclavis Connect credential unavailable: stdout_empty_or_invalid"); const provider = config.provider?.[${JSON.stringify(ownName)}]; if (provider) { provider.options = { ...provider.options, baseURL: ${base}, apiKey: key }; try { const listed = await fetch(${models}, { headers: { Authorization: \`Bearer \${key}\` }, signal: AbortSignal.timeout(5000) }); const cards = listed.ok ? ((await listed.json()).data ?? []).filter((model) => typeof model?.id === "string") : []; if (cards.length > 0) provider.models = Object.fromEntries(cards.map((model) => [model.id, { name: model.id, ...(Array.isArray(model.input_modalities) && model.input_modalities.includes("image") ? ${JSON.stringify(openCodeImageModel)} : {}) }])); } catch {} } const server = config.mcp?.[${JSON.stringify(ownName)}]; if (server && ${tools} !== null) Object.assign(server, { type: "remote", url: ${tools}, headers: { Authorization: \`Bearer \${key}\` } }); } });\n`;
 };
 const helperLeaf = (generation: number) => ({ ...attachmentCredentialLeaf, args: [...attachmentCredentialLeaf.args, "--generation", String(generation), "--socket", controlSocketPath()] });
+/** The Connect address in Connect's lines: its provider's, or with no provider, its tool server's. */
+const connectOriginIn = (held: Record<string, unknown>): string | undefined => {
+  const provider = record(held.provider) ? held.provider[ownName] : undefined;
+  const server = record(held.mcp) ? held.mcp[ownName] : undefined;
+  const address = provider === undefined ? (ownedMcpShape(server) ? (server as { url: string }).url : undefined) : providerModel(provider)?.baseURL;
+  const end = provider === undefined ? "/mcp" : "/v1";
+  return address?.endsWith(end) === true ? address.slice(0, -end.length) : undefined;
+};
 /** The plugin this build writes beside these config lines for this generation. */
 const writtenPlugin = (held: Record<string, unknown>, generation: number): string | undefined => {
-  const model = record(held.provider) ? providerModel(held.provider[ownName]) : undefined;
+  const origin = connectOriginIn(held);
   const server = record(held.mcp) ? held.mcp[ownName] : undefined;
-  if (model === undefined || !model.baseURL.endsWith("/v1")) return undefined;
-  return pluginBytes({ modelOrigin: model.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: helperLeaf(generation) });
+  if (origin === undefined) return undefined;
+  return pluginBytes({ modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: helperLeaf(generation) });
 };
 /**
  * Every plugin this build writes beside these model lines for this generation. Taking Connect's tool server out by
  * hand leaves the plugin Connect wrote beside it, which still names that server, so the plugin is Connect's either way.
  */
 const writtenPlugins = (held: Record<string, unknown>, generation: number): readonly string[] => {
-  const model = record(held.provider) ? providerModel(held.provider[ownName]) : undefined;
-  if (model === undefined || !model.baseURL.endsWith("/v1")) return [];
-  const surface = { modelOrigin: model.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", credentialLeaf: helperLeaf(generation) };
+  const origin = connectOriginIn(held);
+  if (origin === undefined) return [];
+  const surface = { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "", credentialLeaf: helperLeaf(generation) };
   return [writtenPlugin(held, generation), pluginBytes(surface), pluginBytes({ ...surface, toolUrl: `${surface.modelOrigin}/mcp` })].filter((bytes): bytes is string => bytes !== undefined);
 };
 
@@ -234,15 +242,19 @@ export const initializeOpenCodeCanaryProject = async (directory: string, budgetM
 
 export const openCodeCanaryConfig = (surface: ConnectSurfaceV1): string => JSON.stringify({
   $schema: schema,
-  model: `${ownName}/${surface.modelKey}`,
-  provider: {
-    [ownName]: {
-      name: "Enclavis Connect",
-      npm: providerPackage,
-      options: { baseURL: `${surface.modelOrigin}/v1` },
-      models: { [surface.modelKey]: { name: surface.modelKey } },
+  // With no Connect model, OpenCode answers on its own default model. ponytail: the check runs in an empty home, so that
+  // is OpenCode's free default, not a model the owner signed in to; carry the owner's model line in if that falls short.
+  ...(!givesConnectModel(true, surface) ? {} : {
+    model: `${ownName}/${surface.modelKey}`,
+    provider: {
+      [ownName]: {
+        name: "Enclavis Connect",
+        npm: providerPackage,
+        options: { baseURL: `${surface.modelOrigin}/v1` },
+        models: { [surface.modelKey]: { name: surface.modelKey } },
+      },
     },
-  },
+  }),
   ...(surface.toolUrl === undefined ? {} : {
     mcp: {
       [ownName]: {
@@ -287,10 +299,13 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     // OpenCode can use a provider without naming one of its models, so the
     // owner's own `model` line is left as they wrote it. Every model on in
     // Connect is listed, and the owner picks one in OpenCode itself.
-    const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(modelKeysOf(surface).map((key) => [key, { name: key, ...(takesImages(key) ? openCodeImageModel : {}) }])) } } };
+    const withModel = givesConnectModel(true, surface);
+    const { [ownName]: _provider, ...ownerProviders } = providers;
+    const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), provider: withModel ? { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(modelKeysOf(surface).map((key) => [key, { name: key, ...(takesImages(key) ? openCodeImageModel : {}) }])) } } : providerIsOwned ? ownerProviders : providers };
+    if (!withModel && Object.keys(next.provider as object).length === 0) delete next.provider;
     if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
     else next.mcp = nextMcp;
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models. OpenCode checks Connect each time it starts, so models you turn on or off later follow.", ...(held.model === undefined ? [] : ["Your own model line stays as it is."]), ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's older model provider lines."] : []), ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later.", ...(mcpIsOwned ? ["Takes out Connect's older tool server, because this attachment uses models only."] : [])] : ["Adds Connect's tools as a tool server named enclavis-connect.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's older tool server lines."] : [])]), "Adds a small plugin that gets OpenCode's pass from Connect. The pass is never saved to a file.", whereAndUndo(displayName, installation.configPath, pluginPathFor(installation)), `If the Harness Orchestration Pane is on this Mac, Herdr also writes its OpenCode files in ${shownPath(dirname(installation.configPath))} so OpenCode opens in the pane: plugins/herdr-agent-state.js, herdr-tui-session.js, herdr-opencode/tui.js and tui.jsonc. Herdr manages these files, so detaching leaves them.`] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: [...(withModel ? ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models. OpenCode checks Connect each time it starts, so models you turn on or off later follow."] : ["Adds no model. Connect has none yet, so OpenCode keeps using its own models."]), ...(held.model === undefined ? [] : ["Your own model line stays as it is."]), ...(providerIsOwned && !providerIsCurrent ? [withModel ? "Replaces Connect's older model provider lines." : "Takes out Connect's older model provider lines."] : []), ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later.", ...(mcpIsOwned ? ["Takes out Connect's older tool server, because this attachment uses models only."] : [])] : ["Adds Connect's tools as a tool server named enclavis-connect.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's older tool server lines."] : [])]), "Adds a small plugin that gets OpenCode's pass from Connect. The pass is never saved to a file.", whereAndUndo(displayName, installation.configPath, pluginPathFor(installation)), `If the Harness Orchestration Pane is on this Mac, Herdr also writes its OpenCode files in ${shownPath(dirname(installation.configPath))} so OpenCode opens in the pane: plugins/herdr-agent-state.js, herdr-tui-session.js, herdr-opencode/tui.js and tui.jsonc. Herdr manages these files, so detaching leaves them.`] };
   };
   const settingsClash = (installation: AgentInstallationV1, source: string | undefined): SettingsClashV1 | undefined => {
     const prior = sourceFrom(source);
@@ -301,10 +316,10 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     return key === undefined ? undefined : { file: installation.configPath, key };
   };
   const removeManagedFragment = (installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    const prior = sourceFrom(source); const held = parse(prior?.config); if (!prior || !held || !record(held.provider)) return undefined;
-    const modelKeys = ownedProviderShape(held.provider[ownName]);
+    const prior = sourceFrom(source); const held = parse(prior?.config); if (!prior || !held || (held.provider !== undefined && !record(held.provider))) return undefined;
+    const provider = record(held.provider) ? held.provider[ownName] : undefined;
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
-    if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
+    if ((provider === undefined ? !ownsMcp : ownedProviderShape(provider) === undefined) || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
     // The plugin goes only when it is byte for byte the one this attachment wrote. A plugin the owner changed stays, and its pass already ends with the attachment.
     const written = options_.generation === undefined ? [] : writtenPlugins(held, options_.generation);
     const keptPlugin = prior.plugin !== undefined && !written.includes(prior.plugin) ? prior.plugin : undefined;
@@ -316,7 +331,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     // file is left alone and the lifecycle surfaces the conflict.
     if (typeof held.model === "string" && held.model.startsWith(`${ownName}/`)) return undefined;
     // Otherwise only Connect's own entries go, and every edit of theirs stays.
-    const { [ownName]: _provider, ...providers } = held.provider;
+    const { [ownName]: _provider, ...providers } = record(held.provider) ? held.provider : {};
     const next: Record<string, unknown> = { ...held, provider: providers };
     if (Object.keys(providers).length === 0) delete next.provider;
     if (ownsMcp && record(held.mcp)) { const { [ownName]: _server, ...servers } = held.mcp; if (Object.keys(servers).length === 0) delete next.mcp; else next.mcp = servers; }
@@ -349,10 +364,10 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     }
     return { found, bytes: sourceBytes({ config: pretty(next, text), plugin: undefined }), ...(model === undefined ? {} : { model: "With that model line gone, OpenCode starts on its own default model. Pick a Connect model with /models or --model." }) };
   };
-  const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined; };
+  const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && (record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined || connectOriginIn(held) !== undefined); };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
   // Given a generation, the plugin must be the one this build writes for it, so an earlier build's plugin is moved on at start.
-  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => { const prior = sourceFrom(source); const held = parse(prior?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return (server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote")) && (generation === undefined || prior?.plugin === writtenPlugin(held, generation)); };
+  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => { const prior = sourceFrom(source); const held = parse(prior?.config); const provider = held !== undefined && record(held.provider) ? held.provider[ownName] : undefined; if (!held || !(provider === undefined ? connectOriginIn(held) !== undefined : record(provider) && record(provider.options) && originAt(provider.options.baseURL, modelOrigin))) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return (server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote")) && (generation === undefined || prior?.plugin === writtenPlugin(held, generation)); };
   /**
    * An earlier build's plugin, in the bytes this attachment recorded, made the
    * one this build writes. Earlier plugins fetched the pass with Bun alone, and
@@ -371,11 +386,12 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
    */
   const ownsManagedLines = (source: string | undefined, modelOrigin: string, generation: number): boolean => {
     const prior = sourceFrom(source); const held = parse(prior?.config);
-    if (!held || !record(held.provider) || !holdsConnect(source, modelOrigin)) return false;
+    if (!held || !holdsConnect(source, modelOrigin)) return false;
+    const provider = record(held.provider) ? held.provider[ownName] : undefined;
     const server = record(held.mcp) ? held.mcp[ownName] : undefined;
     const leaf = helperLeaf(generation);
-    return ownedProviderShape(held.provider[ownName]) !== undefined && (server === undefined || ownedMcpShape(server)) && (prior?.plugin === undefined
-      ? providerModel(held.provider[ownName])?.legacy === true
+    return (provider === undefined || ownedProviderShape(provider) !== undefined) && (server === undefined || ownedMcpShape(server)) && (prior?.plugin === undefined
+      ? providerModel(provider)?.legacy === true
       : ownPlugin(prior.plugin) && prior.plugin.includes(JSON.stringify(leaf.command)) && prior.plugin.includes(JSON.stringify(leaf.args)));
   };
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
@@ -418,7 +434,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named ${ownName}_invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call or answer normally. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
-        const child = spawn(request.installation.binaryPath, ["run", "--print-logs", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, prompt], {
+        const child = spawn(request.installation.binaryPath, ["run", "--print-logs", "--format", "json", ...(givesConnectModel(true, request.surface) ? ["--model", `${ownName}/${request.surface.modelKey}`] : []), prompt], {
           cwd: directory,
           stdio: ["ignore", "pipe", "pipe"],
           env: {
@@ -460,5 +476,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const files = sourceFrom(source);
     return [{ path: installation.configPath, text: files?.config }, { path: pluginPathFor(installation), text: files?.plugin }];
   };
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, sourceFiles, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, ownsManagedLines, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, capabilities: { model: true, tools: true, toolsWithoutModel: true }, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, sourceFiles, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, ownsManagedLines, launchArguments, runCanary };
 };

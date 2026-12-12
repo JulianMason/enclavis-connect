@@ -15,7 +15,7 @@ import type {
   OwnerConfirmationV1,
 } from "../contracts/types.js";
 import type { CanaryStopV1 } from "../contracts/types.js";
-import { AgentApplyError, agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
+import { AgentApplyError, agentGrantTokenEnvironment, givesConnectModel, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
 import { TRUST } from "../internal/trust/trust-settings.js";
 import {
   findLiveAttachment,
@@ -369,7 +369,7 @@ export const createLocalAgentAccess = ({
       };
       return command.kind === "attach_model"
         ? { ...readyPlan, attachmentMode: "model_only" as const }
-        : command.kind === "attach" && (command.agentId === externalMcpAgentId || signedInAppClientId(command.agentId) !== undefined || byId.get(command.agentId)?.capabilities?.model === false)
+        : command.kind === "attach" && (command.agentId === externalMcpAgentId || signedInAppClientId(command.agentId) !== undefined || !givesConnectModel(byId.get(command.agentId)?.capabilities?.model ?? true, outcome.surface))
           ? { ...readyPlan, attachmentMode: "mcp_only" as const }
           : readyPlan;
     }) as AgentAccess["prepare"],
@@ -519,7 +519,7 @@ export const createLocalAgentAccess = ({
               managedDigest: sourceDigest(plan.bytes),
               restoreDigest: plan.expectedSourceDigest,
               restoreBytes: plan.restoreBytes,
-              modelCanary: capabilities(adapter).model ? "pending" : "skipped",
+              modelCanary: givesConnectModel(capabilities(adapter).model, plan.surface) ? "pending" : "skipped",
               toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
               planId,
               planDigest: plan.planDigest,
@@ -574,7 +574,7 @@ export const createLocalAgentAccess = ({
               }
             }
 
-            const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface?.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
+            const tally: CanaryTally = { model: givesConnectModel(capabilities(adapter).model, plan.surface) ? "pending" : "skipped", tool: plan.surface?.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
             let applyFailure: AttachmentApplyFailure | undefined;
             let wrote = false;
             try {

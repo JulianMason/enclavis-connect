@@ -92,6 +92,8 @@ export interface AgentInstallationV1 {
 export interface AgentCapabilitiesV1 {
   readonly model: boolean;
   readonly tools: boolean;
+  /** While Connect has no model, it attaches for Connect's tools alone and keeps the model it has. */
+  readonly toolsWithoutModel?: boolean;
 }
 
 /**
@@ -129,6 +131,11 @@ export interface ConnectSurfaceV1 {
   /** A retry is permitted only when the normalized recipe declares a read. */
   readonly toolCanaryRetrySafe?: boolean;
 }
+
+/** The model key of a surface that gives tools and no model. */
+export const connectToolsOnlyModelKey = "mcp-only";
+/** Whether a harness gets a Connect model: it must take one, and Connect must have one to give. */
+export const givesConnectModel = (takesModel: boolean, surface: ConnectSurfaceV1 | undefined): boolean => takesModel && surface?.modelKey !== connectToolsOnlyModelKey;
 
 /**
  * Every model on in Connect for an agent that holds a list, Connect's own pick

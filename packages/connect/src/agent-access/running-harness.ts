@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1, RunningHarnessV1 } from "../contracts/types.js";
-import { AgentApplyError, type AgentAdapter, type AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
+import { AgentApplyError, givesConnectModel, type AgentAdapter, type AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { attachmentCredentialEffectDigest, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
@@ -115,7 +115,7 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     remember(written.managedDigest);
     steps?.done("copy", repairSay.copy);
 
-    const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
+    const tally: CanaryTally = { model: givesConnectModel(capabilities(adapter).model, plan.surface) ? "pending" : "skipped", tool: plan.surface.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
     let wrote = false;
     // An apply error is raised only after the bytes were written, so the
     // harness may have cleared the sign in its old lines used, as a write that

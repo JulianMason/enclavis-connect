@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Catalogue } from "../catalogue/index.js";
-import { connectCheckAddress, connectTokenEnvName, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { connectCheckAddress, connectTokenEnvName, connectToolsOnlyModelKey, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import { listHostedModels } from "../internal/agents/model-endpoint-hosted.js";
 import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
@@ -74,7 +74,7 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
   const hostedModel = hosted.length > 0 ? { hostedModel: true as const } : {};
   // The tool check calls Connect's own check, never an owner's tool: one that asks the owner would leave the check waiting.
   const tools = withTools ? { toolUrl: `${origin}/mcp`, toolKey: "invoke" as const, toolInvocation: { address: connectCheckAddress, catalogueRevision, input: {} }, toolCanaryRetrySafe: true } : {};
-  if (modelKey === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", ...tools };
+  if (modelKey === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: connectToolsOnlyModelKey, ...tools };
   return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey, modelKeys, ...hostedModel, ...tools };
 };
 
