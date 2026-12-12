@@ -7,6 +7,7 @@ import { runAgentCommand } from "../../../packages/connect/src/internal/cli/run-
 import { runConnectCommand } from "../../../packages/connect/src/internal/cli/connect-command.js";
 import { runOwnerCommand } from "../../../packages/connect/src/internal/cli/owner-command.js";
 import { runHarnessHook } from "../../../packages/connect/src/internal/cli/harness-hook-command.js";
+import { stopProbes } from "../../../packages/connect/src/internal/agents/adapters/agent-binary.js";
 import { isSea } from "node:sea";
 import { isAbsolute } from "node:path";
 
@@ -47,7 +48,7 @@ void runDaemon({
   createStop: (host) => createDaemonStopController({
     close: () => host.close(),
     stopped: (stoppedSignal) => { console.log(`connectd stopped signal=${stoppedSignal}`); },
-    exit: (code) => { endOwnProcessGroup(); process.exit(code); },
+    exit: (code) => { stopProbes(); endOwnProcessGroup(); process.exit(code); },
   }),
 }).catch((error: Error) => {
   console.error("connectd failed to start", error);

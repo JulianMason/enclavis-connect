@@ -99,6 +99,12 @@ export const stopAll = (child: ChildProcess): void => {
   child.kill("SIGKILL");
 };
 
+/** Probes still running. Each has its own process group, so neither the daemon's exit nor launchd ends them. */
+const running = new Set<ChildProcess>();
+
+/** Ends every probe still running, as the daemon exits. A probe a stop gave up on would otherwise keep writing in HOME after Connect is gone. */
+export const stopProbes = (): void => { for (const child of running) stopAll(child); };
+
 /** Runs a command and gives back what it printed, or nothing when it would not run. */
 export const ask = (binaryPath: string, args: readonly string[], budgetMs: number, environment?: NodeJS.ProcessEnv): Promise<string | undefined> =>
   new Promise((resolve) => {
@@ -109,12 +115,13 @@ export const ask = (binaryPath: string, args: readonly string[], budgetMs: numbe
     const env = environment === undefined ? undefined : { ...environment, PATH: [dirname(binaryPath), environment.PATH].filter(Boolean).join(delimiter) };
     // Its own process group, so a time limit stops the launcher and the program it started together.
     const child = spawn(binaryPath, [...args], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", ...(env === undefined ? {} : { env }) });
+    running.add(child);
     const clock = setTimeout(() => { stopAll(child); finish(undefined); }, budgetMs);
     clock.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });
     child.stderr.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });
-    child.on("error", () => finish(undefined));
-    child.on("close", (code) => finish(code === 0 ? printed : undefined));
+    child.on("error", () => { running.delete(child); finish(undefined); });
+    child.on("close", (code) => { running.delete(child); finish(code === 0 ? printed : undefined); });
   });
 
 /** Removes a canary's own folder. A harness stopped at its time limit can still hold the folder on
