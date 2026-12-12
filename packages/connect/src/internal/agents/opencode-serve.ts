@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./adapters/agent-binary.js";
 import { provedBelow, provedFrom } from "./adapters/opencode.js";
 import { windowsProcess } from "../lifecycle/windows-host.js";
+import { sendOutbound } from "../upstream/http-request.js";
 
 const idleMs = 10 * 60_000;
 const startWithinMs = 20_000;
@@ -80,9 +81,10 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
   });
   const server = { origin: origin ?? "", authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` };
   let detail: string | undefined;
-  const health = origin === undefined ? undefined : await fetch(`${origin}/global/health`, { headers: { authorization: server.authorization } })
-    .then((answer) => { detail = `status ${answer.status}`; return answer.json() as Promise<{ healthy?: unknown; version?: unknown }>; })
-    .catch((error: unknown) => { detail ??= String((error as { cause?: { code?: unknown } })?.cause?.code ?? (error as Error)?.name); return undefined; });
+  // The core client, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
+  const health = origin === undefined ? undefined : await sendOutbound({ url: `${origin}/global/health`, method: "GET", headers: { authorization: server.authorization }, timeoutMs: 5_000, maximumBytes: 64 * 1024, proxy: "direct", quiet: true })
+    .then((answer) => { detail = `status ${answer.status}`; return JSON.parse(answer.body) as { healthy?: unknown; version?: unknown }; })
+    .catch((error: unknown) => { detail ??= String((error as { code?: unknown }).code ?? (error as Error).name); return undefined; });
   if (origin === undefined || health?.healthy !== true || !inRange(String(health.version))) { child.kill(); return unavailable(origin !== undefined ? "unhealthy" : ended ? "stopped_while_starting" : "slow_to_start", health === undefined ? detail : `version ${String(health.version)}`); }
   await record(Number(new URL(origin).port));
   return { server, child };

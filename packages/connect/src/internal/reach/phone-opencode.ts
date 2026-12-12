@@ -4,7 +4,9 @@
  * keeps the id the phone gave it, stored in the session's metadata. Provider settings and keys never
  * leave this file. See docs/design/phone-remote.md.
  */
+import { request, type IncomingMessage } from "node:http";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
+import { sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
 import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
 
 type V1 = Record<string, any>;
@@ -67,16 +69,16 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
   const wireOf = (native: string): string => wireIds.get(native) ?? `${prefix}${native}`;
 
   /** One call to Connect's OpenCode, in a project folder when named. */
-  const call = async (path: string, signal: AbortSignal, directory?: string, method = "GET", body?: unknown): Promise<any> => {
+  const call = async (path: string, signal: AbortSignal, directory?: string, method: OutboundRequest["method"] = "GET", body?: unknown): Promise<any> => {
     const held = await serve.hold();
     if (held === undefined) throw new PhoneRefusal(503, "agent_unavailable", "Connect could not start OpenCode on this Mac. Check that OpenCode is installed and up to date.");
     try {
       const query = directory === undefined ? "" : `${path.includes("?") ? "&" : "?"}${new URLSearchParams({ directory })}`;
-      const response = await fetch(`${held.server.origin}${path}${query}`, { method, headers: { authorization: held.server.authorization, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal });
+      // The core client, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
+      const response = await sendOutbound({ url: `${held.server.origin}${path}${query}`, method, headers: { authorization: held.server.authorization, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), timeoutMs: 120_000, maximumBytes: 64 * 1024 * 1024, stop: signal, proxy: "direct", quiet: true });
       if (response.status === 404) throw new PhoneRefusal(404, "phone_not_found", "That is no longer on this Mac.");
-      if (!response.ok) throw new PhoneRefusal(502, "agent_unavailable", "OpenCode on this Mac did not answer.");
-      const text = await response.text();
-      return text === "" ? undefined : JSON.parse(text);
+      if (response.status < 200 || response.status > 299) throw new PhoneRefusal(502, "agent_unavailable", "OpenCode on this Mac did not answer.");
+      return response.body === "" ? undefined : JSON.parse(response.body);
     } finally { held.release(); }
   };
 
@@ -228,9 +230,13 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
       if (type === "question.rejected") emit("form.cancelled", { id: properties.requestID, sessionID: wireOf(properties.sessionID) }, directory);
     };
     try {
-      const response = await fetch(`${held.server.origin}/global/event`, { headers: { authorization: held.server.authorization, accept: "text/event-stream" }, signal });
+      const response = await new Promise<IncomingMessage>((resolve, reject) => {
+        const asked = request(`${held.server.origin}/global/event`, { agent: false, signal, headers: { authorization: held.server.authorization, accept: "text/event-stream" } }, resolve);
+        asked.on("error", reject);
+        asked.end();
+      });
       let pending = "";
-      for await (const chunk of response.body ?? []) {
+      for await (const chunk of response) {
         pending += Buffer.from(chunk).toString("utf8");
         for (let end = pending.indexOf("\n\n"); end !== -1; end = pending.indexOf("\n\n")) {
           const frame = pending.slice(0, end);
