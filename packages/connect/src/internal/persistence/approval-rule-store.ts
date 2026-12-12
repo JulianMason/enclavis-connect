@@ -49,6 +49,11 @@ export const noteAnsweredVia = (db: DatabaseSync, invocationId: string, at: stri
   db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, ?, ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(via, at, invocationId);
 };
 
+/** Notes that the person said no to this call in the harness's own prompt, with no card in Connect, so Activity says they denied it there. */
+export const noteDeniedInHarness = (db: DatabaseSync, invocationId: string, at: string): void => {
+  db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) VALUES (?, 'harness', ?) ON CONFLICT (invocation_id) DO NOTHING").run(invocationId, at);
+};
+
 /** Notes that the owner's trust setting let this call through with no card, so Activity says so. */
 export const noteAllowedBySetting = (db: DatabaseSync, invocationId: string, at: string): void => {
   db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) VALUES (?, 'setting', ?) ON CONFLICT (invocation_id) DO NOTHING").run(invocationId, at);

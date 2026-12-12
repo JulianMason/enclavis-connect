@@ -6,7 +6,7 @@ import type { BackgroundClock } from "../background-clock.js";
 import { policyContext } from "../../catalogue/frozen-policy.js";
 import { canonicalJson } from "../canonical-json.js";
 import { approvalLifetimeMs, beginInvocation, claimInvocation, invocationMoved, refusePendingApprovals, replayInvocation, requestInvocationApproval, settleInvocation, stillRunning } from "../persistence/invocation-store.js";
-import { noteAllowedBySetting } from "../persistence/approval-rule-store.js";
+import { noteAllowedBySetting, noteDeniedInHarness } from "../persistence/approval-rule-store.js";
 import { phoneRemoteOn } from "../persistence/phone-action-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { HARNESS_ASKS, harnessAskAllowed, setTrust } from "../trust/trust-settings.js";
@@ -115,10 +115,15 @@ const after = (db: DatabaseSync, harness: string, call: HookEvent, failed: boole
   if (begun.status !== "accepted" && !stillRunning(db, built.identity.invocationId)) { built = identityOf(db, harness, call, `${call.callId}:ran`); begun = beginInvocation(db, built.identity, at); }
   const { identity, name, kind, preview, folder } = built;
   if (!claimInvocation(db, identity.invocationId, at)) return;
-  settleInvocation(db, failed
-    ? { schema: "InvocationResultV1", status: "failed", invocationId: identity.invocationId, reason: "dispatch_failed", message: short(said(call.error) ?? `${name} said this call failed.`, 2_000) }
-    : { schema: "InvocationResultV1", status: "completed", invocationId: identity.invocationId, output: inline(call.response ?? null) }, at);
-  console.log(`${name} ${failed ? `could not ${verbs[kind][0].toLowerCase()}` : verbs[kind][1]} ${preview} in ${folder}`);
+  // OpenCode ends a call the person said no to in its own prompt with this error. Activity shows it as denied there.
+  const denied = failed && harness === "opencode" && /rejected permission/i.test(said(call.error) ?? "");
+  if (denied) noteDeniedInHarness(db, identity.invocationId, at);
+  settleInvocation(db, denied
+    ? { schema: "InvocationResultV1", status: "failed", invocationId: identity.invocationId, reason: "permission_denied", message: `You said no in ${name}'s own prompt, so it did not run.` }
+    : failed
+      ? { schema: "InvocationResultV1", status: "failed", invocationId: identity.invocationId, reason: "dispatch_failed", message: short(said(call.error) ?? `${name} said this call failed.`, 2_000) }
+      : { schema: "InvocationResultV1", status: "completed", invocationId: identity.invocationId, output: inline(call.response ?? null) }, at);
+  console.log(`${name} ${failed ? `could not ${verbs[kind][0].toLowerCase()}` : verbs[kind][1]} ${preview} in ${folder}${denied ? ", as you said no" : ""}`);
 };
 
 const allow = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "allow" } } });

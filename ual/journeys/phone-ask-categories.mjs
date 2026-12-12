@@ -2,9 +2,11 @@
 // prompt for a kind of call the setting allows is answered by Connect, and never reaches the phone.
 // With that kind turned off, the prompt reaches the phone again. A file outside the project always
 // asks the person, even with every kind allowed. OpenCode is attached to Connect, so its hook writes
-// each call to the ledger. The model is the loopback stand in in ual/lib/fixtures.mjs.
+// each call to the ledger: Activity names the session's project folder, not the folder OpenCode's
+// server runs from, and a call denied on the phone ends as denied, not running. The model is the
+// loopback stand in in ual/lib/fixtures.mjs.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { both, dist, pause, phoneSteps, tap } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
@@ -17,6 +19,18 @@ const past = "Say hello in one short sentence. Do not use any tools.";
 const allowed = "Run the shell command `echo category-allowed`";
 const asked = "Run the shell command `echo category-off`";
 const outside = "Use the read tool to read `../outside/secret.txt`";
+
+/** Activity's line for this command, waited for until it has the words wanted. */
+const activity = async (ctx, name, command, wanted) => {
+  let typed; let shown;
+  for (let tries = 0; tries < 40; tries += 1) {
+    typed = await ctx.check(name, "enclavis-connect log --limit 30", []);
+    shown = typed.out.split("\n").find((line) => line.includes(`Run echo ${command} in `));
+    if (shown !== undefined && wanted.every((words) => shown.includes(words))) break;
+    await pause(500);
+  }
+  return { typed, shown: shown ?? "" };
+};
 
 const trust = (ctx, name, key, value) => ctx.check(name, `enclavis-connect control trust.change commit '${JSON.stringify({ scope: "home", key, value })}' --confirm`, []);
 const stopShown = (browser) => browser.evaluate(`[...document.querySelectorAll("[data-action=composer-submit]")].some((node) => node.innerText.trim() === "Stop")`);
@@ -100,27 +114,27 @@ export const steps = [
       const page = ctx.save("allowed-page.txt", await browser.text());
       if (prompted) fail("A prompt reached the phone while the setting allows commands.", page, await browser.shot("prompted"));
       if (!ran) fail("The command output did not show.", page, await browser.shot("no-output"));
-      let typed;
-      for (let tries = 0; tries < 20; tries += 1) {
-        typed = await ctx.check("activity-allowed", "enclavis-connect log --limit 30", []);
-        if (/OpenCode {2}\| {2}Run echo category-allowed in [^|]+\| {2}OpenCode's own tools {2}\| {2}done {2}\|.*allowed by your setting/.test(typed.out)) break;
-        await pause(500);
-      }
-      if (!/OpenCode {2}\| {2}Run echo category-allowed in [^|]+\| {2}OpenCode's own tools {2}\| {2}done {2}\|.*allowed by your setting/.test(typed.out)) fail("Activity does not show the command as done and allowed by your setting.", typed.path);
+      // The server Connect starts for the phone runs from home: the line must name the project folder instead.
+      const project = `in ${basename(ctx.work)}  |`;
+      const { typed, shown } = await activity(ctx, "activity-allowed", "category-allowed", [project, "  |  done  |", "allowed by your setting"]);
+      if (!shown.includes(project)) fail(`Activity does not name the project folder ${basename(ctx.work)}: ${shown}`, typed.path);
+      if (!shown.includes("  |  OpenCode's own tools  |  done  |") || !shown.includes("allowed by your setting")) fail("Activity does not show the command as done and allowed by your setting.", typed.path);
       return [off.path, page, typed.path, ...await both(browser, "allowed")];
     },
   },
   {
     user: `Turns asking before commands back on, then asks OpenCode: "${asked}", and taps Deny.`,
-    see: "OpenCode's prompt reaches the phone. Deny blocks the command. Activity does not say your setting allowed it.",
+    see: "OpenCode's prompt reaches the phone. Deny blocks the command. Activity shows it as denied in the project folder, not running, and does not say your setting allowed it.",
     run: async (ctx, state) => {
       const { browser } = state;
       const on = await trust(ctx, "shell-ask", "ask_shell", true);
       await write(browser, asked);
       const { listed, paths } = await deniedOnPhone(ctx, browser, "shell");
       if (!listed.some((each) => each.action === "shell")) fail("The prompt on the phone is not for a shell command.", paths[0]);
-      const typed = await ctx.check("activity-asked", "enclavis-connect log --limit 30", []);
-      if (typed.out.split("\n").some((line) => line.includes("category-off") && line.includes("allowed by your setting"))) fail("Activity says your setting allowed a command it no longer allows.", typed.path);
+      const { typed, shown } = await activity(ctx, "activity-asked", "category-off", [`in ${basename(ctx.work)}  |`, "  |  failed  |", "denied in the harness's own prompt"]);
+      if (shown.includes("allowed by your setting")) fail("Activity says your setting allowed a command it no longer allows.", typed.path);
+      if (!shown.includes("  |  failed  |") || !shown.includes("denied in the harness's own prompt")) fail(`Activity does not show the denied command as denied: ${shown}`, typed.path);
+      if (!shown.includes(`in ${basename(ctx.work)}  |`)) fail(`Activity does not name the project folder for the denied command: ${shown}`, typed.path);
       return [on.path, ...paths, typed.path];
     },
   },

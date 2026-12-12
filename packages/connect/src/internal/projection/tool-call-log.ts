@@ -34,8 +34,8 @@ const terminal = new Set(["succeeded", "failed", "effect_unknown"]);
 const outcomeOf = (state: string): ToolCallOutcomeV1 =>
   state === "succeeded" || state === "failed" || state === "effect_unknown" ? state : state === "approval_pending" ? "waiting_for_approval" : "running";
 const approvalOf = (row: Row): ToolCallLogEntryV1["approval"] => {
-  // A call the owner's trust setting let through with no card reads as allowed by that setting.
-  if (row.continuation_kind === null) return row.answered_via === "setting" ? { kind: "approval", status: "approved", via: "setting" } : undefined;
+  // A call the owner's trust setting let through with no card reads as allowed by that setting, and one the person said no to in the harness's own prompt as denied there.
+  if (row.continuation_kind === null) return row.answered_via === "setting" ? { kind: "approval", status: "approved", via: "setting" } : row.answered_via === "harness" && row.failure_reason === "permission_denied" ? { kind: "approval", status: "denied", via: "harness" } : undefined;
   // An approval that expired, or that Connect closed on a restart or a stop, is stored as deny; only the owner's own Deny reads as denied.
   const status = row.approval_decision === "approve" ? "approved" : row.approval_decision === "deny" && row.failure_message === "the owner denied this invocation" ? "denied" : terminal.has(row.lifecycle_state) ? "not_answered" : "pending";
   return { kind: row.continuation_kind, status, ...(row.answered_via !== null && (status === "approved" || status === "denied") ? { via: row.answered_via } : {}) };

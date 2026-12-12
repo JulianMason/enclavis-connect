@@ -89,12 +89,19 @@ export const ownToolsStep = "Adds a hook, so Connect sees the harness's own shel
 /** The plan line for Codex: it runs a new hook only once it is trusted, and Connect trusts its own. */
 export const codexTrustStep = "Codex runs a new hook only once it is trusted, so Connect trusts its own hook in Codex for you. It trusts nothing else.";
 
-/** OpenCode: the two hooks the Connect plugin adds, as plugin source. They wait for Connect, and never fail a call. */
+/**
+ * OpenCode: the hooks the Connect plugin adds, as plugin source. They wait for Connect, and never fail a call.
+ * The folder is the session's project, which OpenCode gives the plugin: a server Connect starts runs from home.
+ * A call that throws, as one the person denied in OpenCode's prompt does, never reaches the after hook, so
+ * its failed tool part ends it.
+ */
 export const openCodeHookSource = (command: string): string => {
   const args = JSON.stringify(["hook", "--harness", "opencode", "--socket", controlSocketPath()]);
   const send = (payload: string): string => `try { const { spawn } = await import("node:child_process"); await new Promise((resolve) => { const child = spawn(${command}, ${args}, { stdio: ["pipe", "ignore", "ignore"] }); child.once("error", resolve); child.once("close", resolve); child.stdin.on("error", () => {}); child.stdin.end(JSON.stringify(${payload})); }); } catch {}`;
-  const common = "session_id: input.sessionID, cwd: process.cwd(), tool_name: input.tool, tool_use_id: input.callID";
-  return `, "tool.execute.before": async (input, output) => { ${send(`{ hook_event_name: "PreToolUse", ${common}, tool_input: output.args }`)} }, "tool.execute.after": async (input, output) => { ${send(`{ hook_event_name: "PostToolUse", ${common}, tool_input: input.args, tool_response: output?.output }`)} }`;
+  const cwd = "cwd: context?.directory ?? process.cwd()";
+  const common = `session_id: input.sessionID, ${cwd}, tool_name: input.tool, tool_use_id: input.callID`;
+  const failed = `const part = event?.type === "message.part.updated" ? event.properties?.part : undefined; if (part?.type !== "tool" || part.state?.status !== "error") return; ${send(`{ hook_event_name: "PostToolUseFailure", session_id: part.sessionID, ${cwd}, tool_name: part.tool, tool_use_id: part.callID, tool_input: part.state.input, error: part.state.error }`)}`;
+  return `, "tool.execute.before": async (input, output) => { ${send(`{ hook_event_name: "PreToolUse", ${common}, tool_input: output.args }`)} }, "tool.execute.after": async (input, output) => { ${send(`{ hook_event_name: "PostToolUse", ${common}, tool_input: input.args, tool_response: output?.output }`)} }, event: async ({ event }) => { ${failed} }`;
 };
 
 /**
