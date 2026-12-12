@@ -9988,7 +9988,9 @@
                     "enum": [
                       "on",
                       "off",
-                      "cancel"
+                      "cancel",
+                      "awake-on",
+                      "awake-off"
                     ]
                   }
                 }
