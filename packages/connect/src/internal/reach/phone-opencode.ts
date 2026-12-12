@@ -92,7 +92,19 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
     time: { created: session.time.created, updated: session.time.updated, ...(session.time.archived ? { archived: session.time.archived } : {}) },
     ...(session.title ? { title: session.title } : {}), metadata: { ...session.metadata, harness: "opencode" }, location: { directory: session.directory },
   });
-  const listed = async (signal: AbortSignal): Promise<V1[]> => (await Promise.all((await projects(signal)).map((project) => call("/session", signal, project.worktree) as Promise<V1[]>))).flat().map((session) => { learn(session); return session; });
+  // Every session in every folder, a folder outside git included. An OpenCode without that list gives each project's.
+  // ponytail: the newest 1000, page with its cursor when that falls short.
+  const everySession = async (signal: AbortSignal): Promise<V1[]> => {
+    try { return (await call("/experimental/session?limit=1000", signal)) as V1[]; }
+    catch (error) { if (!(error instanceof PhoneRefusal && error.status === 404)) throw error; }
+    return (await Promise.all((await projects(signal)).map((project) => call("/session", signal, project.worktree) as Promise<V1[]>))).flat();
+  };
+  const listed = async (signal: AbortSignal): Promise<V1[]> => (await everySession(signal)).map((session) => { learn(session); return session; });
+  /** Each project folder, and each folder outside git that holds a session: where OpenCode answers status, permissions and forms. */
+  const everyFolder = async (signal: AbortSignal): Promise<string[]> => {
+    const [found, sessions] = await Promise.all([projects(signal), listed(signal)]);
+    return [...new Set([...found.map((project) => String(project.worktree)), ...sessions.filter((session) => session.projectID === "global").map((session) => String(session.directory))])];
+  };
 
   /** The OpenCode id and folder of a wire session id, or a 404 when this Mac has no such session. */
   const native = async (wireId: string, signal: AbortSignal): Promise<{ readonly id: string; readonly directory: string }> => {
@@ -102,7 +114,7 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
     if (id === undefined || directory === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
     return { id, directory };
   };
-  const perFolder = async (path: string, signal: AbortSignal): Promise<{ readonly directory: string; readonly item: V1 }[]> => (await Promise.all((await projects(signal)).map(async (project) => ((await call(path, signal, project.worktree)) as V1[] ?? []).map((item) => ({ directory: project.worktree as string, item }))))).flat();
+  const perFolder = async (path: string, signal: AbortSignal): Promise<{ readonly directory: string; readonly item: V1 }[]> => (await Promise.all((await everyFolder(signal)).map(async (directory) => ((await call(path, signal, directory)) as V1[] ?? []).map((item) => ({ directory, item }))))).flat();
   const permissionOf = (request: V1): WireItem => ({
     id: request.id, sessionID: wireOf(request.sessionID), action: toolName(request.permission), resources: request.patterns ?? [], save: request.always ?? [],
     metadata: { ...request.metadata, ...(request.tool?.callID && inputs.has(request.tool.callID) ? { input: inputs.get(request.tool.callID)! } : {}) },
@@ -238,7 +250,7 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
     owns: (id) => id.startsWith(prefix) || phoneIds.has(id),
     projects: async (signal) => (await projects(signal)).map((project) => ({ id: project.id, canonical: project.worktree, time: { created: project.time.created, updated: project.time.updated, active: project.time.updated }, sandboxes: [] })),
     sessions: async (signal) => (await listed(signal)).map(sessionInfo),
-    active: async (signal) => (await Promise.all((await projects(signal)).map((project) => call("/session/status", signal, project.worktree) as Promise<V1>))).flatMap((statuses) => Object.entries(statuses ?? {}).filter(([, status]) => (status as V1).type !== "idle").map(([id]) => wireOf(id))),
+    active: async (signal) => (await Promise.all((await everyFolder(signal)).map((directory) => call("/session/status", signal, directory) as Promise<V1>))).flatMap((statuses) => Object.entries(statuses ?? {}).filter(([, status]) => (status as V1).type !== "idle").map(([id]) => wireOf(id))),
     messages: async (wireId, signal) => {
       const { id, directory } = await native(wireId, signal);
       const listedMessages = (await call(`/session/${id}/message`, signal, directory)) as { info: V1; parts: V1[] }[];

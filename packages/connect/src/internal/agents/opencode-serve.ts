@@ -51,10 +51,14 @@ export interface OpenCodeServe {
 
 const inRange = (text: string | undefined): boolean => { const version = versionOf(text ?? ""); return version !== undefined && atLeast(version, provedFrom) && !atLeast(version, provedBelow); };
 
+/** Says in the log why Connect's OpenCode server is not there. */
+const unavailable = (reason: string, detail?: string): undefined => { console.error(JSON.stringify({ event: "opencode_serve_unavailable", reason, ...(detail === undefined ? {} : { detail }) })); return undefined; };
+
 const start = async (file: string): Promise<{ readonly server: OpenCodeServer; readonly child: ChildProcess } | undefined> => {
   await stopLeftOver(file);
   const binary = onPath("opencode", process.env.PATH ?? "");
-  if (binary === undefined || !inRange(await ask(binary, ["--version"], 10_000, probeEnvironment()))) return undefined;
+  if (binary === undefined) return unavailable("not_found");
+  if (!inRange(await ask(binary, ["--version"], 10_000, probeEnvironment()))) return unavailable("version_out_of_range");
   const password = randomBytes(32).toString("base64url");
   const environment = probeEnvironment();
   const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", "0"], { cwd: homedir(), stdio: ["ignore", "pipe", "ignore"], env: { ...environment, PATH: [dirname(binary), environment.PATH].join(delimiter), OPENCODE_SERVER_PASSWORD: password } });
@@ -63,6 +67,7 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
   const record = async (port?: number): Promise<void> => { if (pid !== undefined && identity !== undefined) await writeFile(file, JSON.stringify({ pid, ...identity, ...(port === undefined ? {} : { port }) } satisfies Recorded), { mode: 0o600 }); };
   await record();
   child.once("exit", () => void readFile(file, "utf8").then((text) => (JSON.parse(text) as Recorded).pid === pid ? rm(file, { force: true }) : undefined).catch(() => undefined));
+  let ended = false;
   const origin = await new Promise<string | undefined>((resolve) => {
     let printed = "";
     const timer = setTimeout(() => resolve(undefined), startWithinMs);
@@ -71,11 +76,14 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
       const found = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(printed)?.[1];
       if (found !== undefined) { clearTimeout(timer); resolve(found); }
     });
-    child.once("exit", () => { clearTimeout(timer); resolve(undefined); });
+    child.once("exit", () => { ended = true; clearTimeout(timer); resolve(undefined); });
   });
   const server = { origin: origin ?? "", authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` };
-  const health = origin === undefined ? undefined : await fetch(`${origin}/global/health`, { headers: { authorization: server.authorization } }).then((answer) => answer.json() as Promise<{ healthy?: unknown; version?: unknown }>).catch(() => undefined);
-  if (origin === undefined || health?.healthy !== true || !inRange(String(health.version))) { child.kill(); return undefined; }
+  let detail: string | undefined;
+  const health = origin === undefined ? undefined : await fetch(`${origin}/global/health`, { headers: { authorization: server.authorization } })
+    .then((answer) => { detail = `status ${answer.status}`; return answer.json() as Promise<{ healthy?: unknown; version?: unknown }>; })
+    .catch((error: unknown) => { detail ??= String((error as { cause?: { code?: unknown } })?.cause?.code ?? (error as Error)?.name); return undefined; });
+  if (origin === undefined || health?.healthy !== true || !inRange(String(health.version))) { child.kill(); return unavailable(origin !== undefined ? "unhealthy" : ended ? "stopped_while_starting" : "slow_to_start", health === undefined ? detail : `version ${String(health.version)}`); }
   await record(Number(new URL(origin).port));
   return { server, child };
 };

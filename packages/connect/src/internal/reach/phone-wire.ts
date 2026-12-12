@@ -81,18 +81,25 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   const { database, presence, drivers } = options;
   const staged = new Map<string, string>();
 
+  /** Every driver's answer. A harness that fails is left out, so the others still show; when every one fails, the phone gets that failure, never an empty list. */
+  const fromEvery = async <T>(ask: (driver: PhoneDriver) => Promise<T[]>): Promise<T[]> => {
+    const results = await Promise.allSettled(drivers.map(ask));
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed !== undefined && results.every((result) => result.status === "rejected")) throw failed.reason;
+    return results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  };
   /** The driver for a session id. A session the phone has not seen yet is looked for once. */
   const driverOf = async (sessionId: string, signal: AbortSignal): Promise<PhoneDriver> => {
     const found = drivers.find((driver) => driver.owns(sessionId));
     if (found !== undefined) return found;
-    await Promise.all(drivers.map((driver) => driver.sessions(signal).catch(() => [])));
+    await fromEvery((driver) => driver.sessions(signal));
     const later = drivers.find((driver) => driver.owns(sessionId));
     if (later === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
     return later;
   };
   const projects = async (signal: AbortSignal): Promise<WireItem[]> => {
     const byFolder = new Map<string, WireItem>();
-    for (const project of (await Promise.all(drivers.map((driver) => driver.projects(signal).catch(() => [])))).flat()) {
+    for (const project of await fromEvery((driver) => driver.projects(signal))) {
       const known = byFolder.get(String(project.canonical));
       if (known === undefined || updated(project) > updated(known)) byFolder.set(String(project.canonical), project);
     }
@@ -100,9 +107,9 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   };
   const folderOf = async (query: URLSearchParams, signal: AbortSignal): Promise<string> => query.get("location[directory]") || String((await projects(signal))[0]?.canonical ?? homedir());
   const located = async (asked: Asked, data: unknown): Promise<Answer> => [200, { location: { directory: await folderOf(asked.query, asked.signal) }, data }];
-  const sessions = async (signal: AbortSignal): Promise<WireItem[]> => (await Promise.all(drivers.map((driver) => driver.sessions(signal).catch(() => [])))).flat();
-  const permissions = async (signal: AbortSignal): Promise<Located> => (await Promise.all(drivers.map((driver) => driver.permissions(signal).catch(() => [])))).flat();
-  const forms = async (signal: AbortSignal): Promise<Located> => (await Promise.all(drivers.map((driver) => driver.forms(signal).catch(() => [])))).flat();
+  const sessions = async (signal: AbortSignal): Promise<WireItem[]> => fromEvery((driver) => driver.sessions(signal));
+  const permissions = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.permissions(signal));
+  const forms = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.forms(signal));
   const catalog = async (asked: Asked): Promise<PhoneCatalog> => {
     const driver = drivers.find((candidate) => candidate.harness === "opencode") ?? drivers[0];
     if (driver === undefined) return { models: [], model: null, providers: [], agents: [] };
@@ -184,7 +191,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     },
     {
       method: "GET", path: /^\/api\/session\/active$/, name: "session.active", handle: async ({ signal }) => {
-        const active = (await Promise.all(drivers.map((driver) => driver.active(signal).catch(() => [])))).flat();
+        const active = await fromEvery((driver) => driver.active(signal));
         return [200, { data: Object.fromEntries(active.map((id) => [id, { type: "running" }])) }];
       },
     },
