@@ -26,7 +26,7 @@ export const CHUNK = 60_000;
 const utf8 = (text: string): Bytes => new TextEncoder().encode(text);
 const fromUtf8 = (bytes: Bytes): string => new TextDecoder().decode(bytes);
 export const toBase64url = (bytes: Bytes): string => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-export const fromBase64url = (text: string): Bytes => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (letter) => letter.charCodeAt(0));
+export const fromBase64url = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (letter) => letter.charCodeAt(0));
 
 export const derive = (secret: Bytes, info: string): Bytes => hkdf(sha256, secret, new Uint8Array(0), utf8(info), 32);
 /** A relay route: the fingerprint of the Ed25519 key text that claims it (relay.ts routeOf). */
@@ -139,6 +139,8 @@ export const matchingCode = (handshakeHash: Bytes): string =>
 const confirmWithinMs = 5 * 60_000;
 const pingEveryMs = 20_000;
 export class PairingDeclined extends Error { constructor() { super("The pairing was not accepted on your Mac, or its code ran out. Ask for a new code."); } }
+/** The passkey the Mac keeps at pairing, for the re-check of a yes: the credential id and its ES256 COSE_Key, each base64url. */
+export type PhonePasskey = { readonly id: string; readonly publicKey: string };
 
 /**
  * Pairs this phone with the Mac that showed the QR code: Noise XXpsk3 on the code's meeting route.
@@ -146,7 +148,7 @@ export class PairingDeclined extends Error { constructor() { super("The pairing 
  * The phone then shows the matching code and waits: the owner types it on the Mac, which sends Hello,
  * or ends the link with no Hello when it drops the phone.
  */
-export const pairPhone = async (relay: string, invite: Invite, own: KeyPair, name: string, showCode: (code: string) => void): Promise<{ readonly deviceId: string }> => {
+export const pairPhone = async (relay: string, invite: Invite, own: KeyPair, passkey: PhonePasskey, name: string, showCode: (code: string) => void): Promise<{ readonly deviceId: string }> => {
   const { meet, psk } = pairingKeys(invite.code);
   let pipe: Pipe;
   try { pipe = await dial(relay, meet); }
@@ -156,7 +158,7 @@ export const pairPhone = async (relay: string, invite: Invite, own: KeyPair, nam
     pipe.send(handshake.write());
     handshake.read(await pipe.next());
     if (handshake.remoteStatic === undefined || bytesToHex(handshake.remoteStatic) !== bytesToHex(invite.macKey)) throw new Error("mac key");
-    pipe.send(handshake.write(utf8(JSON.stringify({ name: name.slice(0, 80) }))));
+    pipe.send(handshake.write(utf8(JSON.stringify({ name: name.slice(0, 80), passkey: { id: passkey.id, publicKey: passkey.publicKey } }))));
     const finished = handshake.finish();
     showCode(matchingCode(finished.handshakeHash));
     return await new Promise<{ readonly deviceId: string }>((done, fail) => {
