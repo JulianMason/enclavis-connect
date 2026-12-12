@@ -1,5 +1,5 @@
 // Phone held asks: while the phone remote is on, Claude Code's own ask is held for the phone. The
-// owner sees it in the phone's list under the Claude logo and the session's name, allows it once with
+// owner sees it as the waiting dot on that session's one row in the phone's list, allows it once with
 // the passkey or denies it there, and both show in Activity. With the phone remote off, the ask goes
 // back to Claude Code's own prompt at once. Claude Code is never run: ual/lib/claude-hook.mjs feeds
 // its hook, and ual/lib/sessions.mjs writes the session's transcript. No model runs.
@@ -30,13 +30,15 @@ const heldAsk = async (ctx, state, words) => {
   }
   fail(`Connect did not hold Claude Code's ask to run ${words}.`, saved(ctx, "hook-not-held.txt", ask, await asking));
 };
-/** The Home rows of held asks: the waiting driver's sessions. */
+/** The Home rows of held asks shown as sessions of their own. A held ask of a listed session has none. */
 const heldRows = async (browser) => (await rows(browser)).filter((each) => each.session?.startsWith("ses_wait"));
-/** Waits for the one held ask row in the list. */
+/** The Home rows that show the Claude Code session's name. */
+const namedRows = async (browser) => (await rows(browser)).filter((each) => each.text.includes(named));
+/** Waits for the Claude Code session's one row to carry the waiting dot, with no held ask row beside it. */
 const heldRow = async (browser) => {
   for (const deadline = Date.now() + 20_000; Date.now() < deadline; await pause(300)) {
-    const found = await heldRows(browser);
-    if (found.length === 1) return found[0];
+    const found = await namedRows(browser);
+    if (found.length === 1 && found[0].harness === "claude" && found[0].dot && (await heldRows(browser)).length === 0) return found[0];
   }
   return undefined;
 };
@@ -51,6 +53,7 @@ const checkDock = (ctx, name, dock, command) => {
   const path = ctx.save(`${name}.json`, JSON.stringify(dock, null, 2));
   if (!dock.text.includes("Claude Code wants to run a shell command in work")) fail("The dock does not say what Claude Code wants in words.", path);
   if (!dock.mono.includes(command)) fail(`The dock does not show ${command} on its own mono line.`, path);
+  if (dock.mono.some((line) => line.startsWith("rm ") && line !== command)) fail("The dock still shows an ask that was answered.", path);
   if (/asks to delete|Delete rm/.test(dock.text)) fail("The dock still shows the command as prose.", path);
   if (!dock.header.includes(named)) fail("The header does not show the session's name.", path);
   if (!(dock.deny > 0) || Math.abs(dock.deny - dock.allow) > 1) fail("Deny and Allow once are not one width.", path);
@@ -74,27 +77,28 @@ export const steps = [
   },
   {
     user: "Claude Code, in the project, wants to run rm old.txt and asks. Its PermissionRequest hook runs while the phone remote is on.",
-    see: "Connect holds the ask. The phone's list, with no held ask before, shows it under the Claude logo and the session's name.",
+    see: "Connect holds the ask. The Claude Code session's row, with no dot before, shows the waiting dot. No second row with the same name shows.",
     run: async (ctx, state) => {
       const { browser } = state;
       state.rmPre = { hook_event_name: "PreToolUse", ...bash("rm old.txt"), tool_use_id: "toolu_ual_phone_rm" };
       saved(ctx, "hook-pre-rm.txt", state.rmPre, await hook(ctx, state.rmPre));
       const before = ctx.save("list-before.txt", JSON.stringify(await rows(browser), null, 2));
-      // The control: before the ask, the session's own row shows and no held ask does.
-      if (!(await rows(browser)).some((each) => each.harness === "claude" && each.text.includes(named))) fail("The Claude Code session does not show in the list.", before);
+      // The control: before the ask, the session's own row shows, with no dot, and no held ask does.
+      const own = (await namedRows(browser)).find((each) => each.harness === "claude");
+      if (own === undefined) fail("The Claude Code session does not show in the list.", before);
+      if (own.dot) fail("The Claude Code session's row shows the waiting dot before Claude Code asked.", before, await browser.shot("dot-before-ask"));
       if ((await heldRows(browser)).length > 0) fail("A held ask shows before Claude Code asked.", before);
       state.rm = await heldAsk(ctx, state, "rm old.txt");
       const found = await heldRow(browser);
       const listed = ctx.save("held-list.txt", JSON.stringify(await rows(browser), null, 2));
-      if (!found) fail("The held ask did not show in the phone's list.", listed, await browser.shot("no-held-row"));
-      if (found.harness !== "claude" || !found.logo.includes("claude.svg") || !found.text.includes(named)) fail("The held ask's row does not show the Claude logo and the session's name.", listed);
-      state.rmRow = found.session;
+      if (!found) fail("The Claude Code session's one row does not show the waiting dot, or a second row shows the ask.", listed, await browser.shot("no-held-row"));
+      if (found.session !== own.session || !found.logo.includes("claude.svg")) fail("The waiting dot is not on the Claude Code session's own row.", listed);
       return [before, state.rm.path, listed, ...await both(browser, "held-list")];
     },
   },
   {
-    user: "Taps the ask.",
-    see: "The session's name in the header. Permission required, Claude Code wants to run a shell command in work, rm old.txt on its own mono line, and a countdown to when Claude Code asks on the Mac. Only Deny and Allow once, one width: a phone never remembers an answer.",
+    user: "Taps the Claude Code session's row.",
+    see: "The session opens with the ask in its dock. The session's name in the header. Permission required, Claude Code wants to run a shell command in work, rm old.txt on its own mono line, and a countdown to when Claude Code asks on the Mac. Only Deny and Allow once, one width: a phone never remembers an answer.",
     run: async (ctx, state) => {
       const { browser } = state;
       const found = await heldRow(browser);
@@ -133,16 +137,15 @@ export const steps = [
   },
   {
     user: "Claude Code asks to run rm notes.md. The owner opens it from Home on the phone and taps Deny.",
-    see: "The answered rm old.txt ask is gone from the list. A no asks no passkey. Claude Code's hook answers deny, so rm does not run, and Activity shows it denied by you.",
+    see: "The session's one row shows the waiting dot again, and its dock shows rm notes.md, not the answered rm old.txt. A no asks no passkey. Claude Code's hook answers deny, so rm does not run, and Activity shows it denied by you.",
     run: async (ctx, state) => {
       const { browser } = state;
       const notes = await heldAsk(ctx, state, "rm notes.md");
       await home(browser);
-      // One held row: the answered rm old.txt ask left the list, and the rm notes.md ask is in it.
+      // One row for the session, with the dot: the rm notes.md ask waits in it, and no ask has a row of its own.
       const found = await heldRow(browser);
       const listed = ctx.save("deny-list.txt", JSON.stringify(await rows(browser), null, 2));
-      if (!found) fail("The list does not show one held ask: the answered one stayed, or the new one did not show.", listed, ctx.save("phone-console.txt", state.console.join("\n")), await browser.shot("no-deny-row"));
-      if (found.session === state.rmRow) fail("The answered ask is still in the phone's list.", listed);
+      if (!found) fail("The Claude Code session's one row does not show the waiting dot for the new ask.", listed, ctx.save("phone-console.txt", state.console.join("\n")), await browser.shot("no-deny-row"));
       const listShots = await both(browser, "deny-list");
       for (const [type, touchPoints] of [["touchStart", [found]], ["touchEnd", []]]) await browser.send("Input.dispatchTouchEvent", { type, touchPoints });
       await browser.see("Permission required", { name: "no-deny-dock" });

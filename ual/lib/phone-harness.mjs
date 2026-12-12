@@ -6,15 +6,21 @@ import { fail } from "./scratch.mjs";
 
 const story = "Write a 600 word story about a keeper, slowly.";
 const tapRow = async (browser, row) => { for (const [type, touchPoints] of [["touchStart", [row]], ["touchEnd", []]]) await browser.send("Input.dispatchTouchEvent", { type, touchPoints }); };
+/** The composer's model and its OpenCode agent and model pickers, as the thread shows them. */
+const composerNow = (browser) => browser.evaluate(`(() => {
+  const composer = [...document.querySelectorAll("[data-component=composer]")].find((each) => each.getBoundingClientRect().height > 0 && each.querySelector("[data-component=composer-editor]")) ?? document.body;
+  return { model: composer.querySelector("[data-slot=enclavis-harness-model]")?.innerText.trim() ?? null, text: composer.innerText, pickers: [...composer.querySelectorAll("button")].map((each) => each.innerText.trim()).filter((words) => /Build|Plan|Flint|Free/.test(words)) };
+})()`);
 /** The thread's words after the last time the owner's message shows. */
 const after = async (browser, said) => { const text = await browser.text(); const at = text.lastIndexOf(said); return at < 0 ? "" : text.slice(at + said.length); };
 
 /**
  * The steps for one harness. `setup` makes its past session and returns evidence; `past` is that
  * session's first question; `send` is the message the owner sends and `answer` what shows after it.
- * With `allow`, the harness asks first and the owner taps Allow once and gives the passkey.
+ * With `allow`, the harness asks first and the owner taps Allow once and gives the passkey. `model` is
+ * the model the harness reports for the session, which the composer shows in place of OpenCode's pickers.
  */
-export const phoneHarnessSteps = ({ label, harness, logo, setup, past, send, answer, allow = false }) => [
+export const phoneHarnessSteps = ({ label, harness, logo, setup, past, send, answer, model, allow = false }) => [
   { setup: setup.says, run: setup.run },
   ...phoneSteps,
   {
@@ -38,14 +44,19 @@ export const phoneHarnessSteps = ({ label, harness, logo, setup, past, send, ans
   },
   {
     user: `Taps the ${label} session.`,
-    see: `The thread, with the past question and ${label}'s answer.`,
+    see: `The thread, with the past question and ${label}'s answer. The composer shows ${model}, ${label}'s model, and no OpenCode agent or model picker.`,
     run: async (ctx, state) => {
       const { browser } = state;
       const row = (await rows(browser)).find((each) => each.session === state.row);
       if (!row) fail(`The ${label} row left the list.`, await browser.shot("row-gone"));
       await tapRow(browser, row);
       const shown = await browser.see(past, { timeoutMs: 30_000, name: "no-thread" });
-      return [ctx.save("thread-page.txt", shown), ...await both(browser, "thread")];
+      let composer = await composerNow(browser);
+      for (let tries = 0; tries < 30 && composer.model !== model; tries += 1) { await pause(300); composer = await composerNow(browser); }
+      const path = ctx.save("thread-composer.json", JSON.stringify(composer, null, 2));
+      if (composer.model !== model) fail(`The composer does not show ${label}'s model ${model}.`, path, await browser.shot("no-model"));
+      if (composer.pickers.length > 0) fail(`The composer shows OpenCode's agent or model picker in a ${label} thread.`, path);
+      return [ctx.save("thread-page.txt", shown), path, ...await both(browser, "thread")];
     },
   },
   {

@@ -11,7 +11,7 @@ export const needs = ["opencode"];
 const past = "Check the totals module for rounding";
 
 export const steps = phoneHarnessSteps({
-  label: "Claude Code", harness: "claude", logo: "claude.svg", past,
+  label: "Claude Code", harness: "claude", logo: "claude.svg", past, model: "claude-opus-4-8",
   send: "Say hello from the phone.", answer: /phone-ok/,
   setup: {
     says: "A stand in claude on the PATH that answers a headless turn as Claude Code does and writes it into the transcript. One past Claude Code session in the work folder.",

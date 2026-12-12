@@ -1,0 +1,112 @@
+diff --git a/packages/app/src/composer/composer.tsx b/packages/app/src/composer/composer.tsx
+index c070fac..7654a17 100644
+--- a/packages/app/src/composer/composer.tsx
++++ b/packages/app/src/composer/composer.tsx
+@@ -31,6 +31,7 @@ import {
+   transitionModelChip,
+   type ModelChipEvent,
+ } from "./model-chip-machine"
++import { HarnessModel } from "@/enclavis/harness"
+ 
+ export function Composer(props: {
+   class?: string
+@@ -38,6 +39,8 @@ export function Composer(props: {
+   borderUnderlay?: boolean
+   readOnly?: boolean
+   suggestionBoundary?: () => HTMLElement | undefined
++  /** Enclavis Connect: a session of another harness shows the model it reports, with no OpenCode pickers. */
++  harness?: { readonly model?: string }
+ }) {
+   const dialog = useDialog()
+   const command = useCommand()
+@@ -93,8 +96,9 @@ export function Composer(props: {
+         borderUnderlay={props.borderUnderlay}
+         readOnly={props.readOnly}
+         class={props.class}
+-        modelControlsVisible={!props.model.model.loading || !!props.model.model.preview}
+-        modelControlTunes={presetMenu()}
++        modelControlsVisible={!!props.harness || !props.model.model.loading || !!props.model.model.preview}
++        modelControlTunes={!!props.harness || presetMenu()}
++        agentHidden={!!props.harness}
+         attachKeybind={command.keybindParts("file.attach")}
+         attachShortcut={command.keybind("file.attach")}
+         alternateKeybind={[formatKeybind("mod", language.t), "↵"]}
+@@ -139,19 +143,23 @@ export function Composer(props: {
+           ) : undefined
+         }
+         modelControl={
+-          <ComposerModelControl
+-            presets={presetMenu()}
+-            loading={props.model.model.loading}
+-            preview={!!props.model.model.preview}
+-            paid={props.model.model.paid}
+-            badge={(props.model.model.preview ?? props.model.model).badge}
+-            title={language.t("command.model.choose")}
+-            keybind={command.keybindParts("model.choose")}
+-            model={props.model.model.selection}
+-            label={modelLabel()}
+-            onClose={props.model.restoreFocus}
+-            onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
+-          />
++          props.harness ? (
++            <HarnessModel model={props.harness.model} />
++          ) : (
++            <ComposerModelControl
++              presets={presetMenu()}
++              loading={props.model.model.loading}
++              preview={!!props.model.model.preview}
++              paid={props.model.model.paid}
++              badge={(props.model.model.preview ?? props.model.model).badge}
++              title={language.t("command.model.choose")}
++              keybind={command.keybindParts("model.choose")}
++              model={props.model.model.selection}
++              label={modelLabel()}
++              onClose={props.model.restoreFocus}
++              onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
++            />
++          )
+         }
+       />
+     </div>
+diff --git a/packages/app/src/composer/editor/editor.tsx b/packages/app/src/composer/editor/editor.tsx
+index 87b2a9f..3acc059 100644
+--- a/packages/app/src/composer/editor/editor.tsx
++++ b/packages/app/src/composer/editor/editor.tsx
+@@ -109,6 +109,8 @@ export type ComposerEditorProps = {
+   modelControlsVisible?: boolean
+   /** The model control sets the variant and speed itself, so their own selects stay out of the composer. */
+   modelControlTunes?: boolean
++  /** Enclavis Connect: a session of another harness has no OpenCode agent to pick. */
++  agentHidden?: boolean
+   attachKeybind?: string[]
+   attachShortcut?: string
+   alternateKeybind?: string[]
+@@ -585,7 +587,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
+             style={buttons()}
+           >
+             <div ref={controlsContent} class="flex h-full w-max min-w-full items-center gap-0.5">
+-              <Show when={view.agent} keyed>
++              <Show when={!props.agentHidden && view.agent} keyed>
+                 {(control) => (
+                   <ComposerEditorConfiguredSelect
+                     fitMenuToOptions
+diff --git a/packages/app/src/session/composer/region.tsx b/packages/app/src/session/composer/region.tsx
+index 24042be..189b6d5 100644
+--- a/packages/app/src/session/composer/region.tsx
++++ b/packages/app/src/session/composer/region.tsx
+@@ -9,6 +9,7 @@ import { Match } from "effect"
+ import { createEffect, createMemo, mapArray, on, onCleanup, onMount, Show, type Accessor } from "solid-js"
+ import { Composer } from "@/composer/composer"
+ import { VoiceComposer } from "@/voice/composer"
++import { harnessComposer } from "@/enclavis/harness"
+ import { useComposerState } from "@/composer/persistence"
+ import { createComposerControls } from "@/composer/selection"
+ import { setCursorPosition } from "@/composer/editor/dom"
+@@ -703,6 +704,7 @@ export function ActiveSessionComposerRegion(props: {
+                     borderUnderlay
+                     readOnly={props.model.queue.undoing()}
+                     suggestionBoundary={props.suggestionBoundary}
++                    harness={harnessComposer(props.session.data.info())}
+                   />
+                 </VoiceComposer>
+               </Show>

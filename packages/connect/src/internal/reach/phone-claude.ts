@@ -36,7 +36,7 @@ const byPerson = (row: V): boolean => row.type === "user" && row.message?.role =
   && (typeof row.origin !== "object" || row.origin === null || row.origin.kind === "human") && !(Array.isArray(row.message.content) && row.message.content.some((part: V) => part.type === "tool_result"));
 const modelOf = (message: V | undefined): WireItem => ({ id: String(message?.model ?? ""), providerID: "anthropic", variant: "default" });
 
-interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string }
+interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string; readonly model?: string }
 
 const readRows = async (file: string): Promise<V[] | undefined> => {
   const text = await readFile(file, "utf8").catch(() => undefined);
@@ -48,7 +48,9 @@ const readSession = async (file: string): Promise<{ readonly known: Known; reado
   if (rows === undefined || facts === undefined || first === undefined || rows.every((row) => !byPerson(row))) return undefined;
   const named = rows.filter((row) => row.type === "custom-title" && typeof row.customTitle === "string").at(-1)?.customTitle ?? rows.find((row) => row.type === "summary" && typeof row.summary === "string")?.summary;
   const asked = textOf(rows.find((row) => byPerson(row) && !stopped.test(textOf(row.message.content)))?.message?.content);
-  return { known: { id: String(first.sessionId), file, cwd: String(first.cwd), created: Date.parse(first.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title: String(named ?? (asked.slice(0, 200) || "Claude Code session")) }, rows };
+  // Claude Code writes its own notes as "<synthetic>" answers; the model is the last one that answered.
+  const model = rows.filter((row) => row.type === "assistant" && typeof row.message?.model === "string" && row.message.model !== "<synthetic>").at(-1)?.message.model as string | undefined;
+  return { known: { id: String(first.sessionId), file, cwd: String(first.cwd), created: Date.parse(first.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title: String(named ?? (asked.slice(0, 200) || "Claude Code session")), model }, rows };
 };
 
 /**
@@ -117,7 +119,7 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
     if (found === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
     return found;
   };
-  const sessionInfo = (each: Known): WireItem => ({ id: wireOf(each.id), projectID: "global", cost: 0, tokens: zero, time: { created: each.created, updated: each.updated }, title: each.title, metadata: { harness: "claude" }, location: { directory: each.cwd } });
+  const sessionInfo = (each: Known): WireItem => ({ id: wireOf(each.id), projectID: "global", cost: 0, tokens: zero, time: { created: each.created, updated: each.updated }, title: each.title, metadata: { harness: "claude", ...(each.model ? { model: each.model } : {}) }, location: { directory: each.cwd } });
 
   const step = (sessionId: string, type: string, data: WireItem): void => {
     const current = runs.get(sessionId)?.step;

@@ -46,7 +46,7 @@ export const home = async (browser) => {
 export const rows = (browser) => browser.evaluate(`[...document.querySelectorAll("[data-slot=enclavis-harness-logo]")].filter((logo) => logo.getBoundingClientRect().height > 0).map((logo) => {
   let row = logo.parentElement; while (row.parentElement && !row.innerText.trim().includes("\\n")) row = row.parentElement;
   const box = row.getBoundingClientRect();
-  return { text: row.innerText.trim(), harness: logo.dataset.harness, session: logo.dataset.session, logo: logo.localName === "svg" ? "svg" : getComputedStyle(logo).maskImage || getComputedStyle(logo).webkitMaskImage, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  return { text: row.innerText.trim(), harness: logo.dataset.harness, session: logo.dataset.session, dot: !!logo.parentElement.querySelector("[data-slot=project-avatar-unread-dot]"), logo: logo.localName === "svg" ? "svg" : getComputedStyle(logo).maskImage || getComputedStyle(logo).webkitMaskImage, x: box.x + box.width / 2, y: box.y + box.height / 2 };
 })`);
 /** Waits for the Home row that shows these words. */
 export const rowFor = async (browser, words, { timeoutMs = 20_000 } = {}) => {

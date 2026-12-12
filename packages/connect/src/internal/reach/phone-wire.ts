@@ -53,6 +53,8 @@ export interface PhoneDriver {
   catalog(directory: string, signal: AbortSignal): Promise<PhoneCatalog>;
   /** Project files and folders whose path matches the words, best first, paths relative to the folder. */
   find?(directory: string, query: string, type: "file" | undefined, limit: number, signal: AbortSignal): Promise<WireItem[]>;
+  /** A driver that holds asks for another harness's sessions answers them, known by request id. */
+  holds?(requestId: string): boolean;
   /** A driver whose replies take the owner's passkey through Connect's own control path answers a reply whole, the passkey answer included. */
   decide?(deviceId: string, sessionId: string, requestId: string, decision: string, presence: string | undefined, signal: AbortSignal): Promise<Answer>;
   /** Follows the harness's live events until the signal stops it or the stream ends. */
@@ -354,7 +356,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
         const decision = input.decision;
         if (decision !== "once" && decision !== "always" && decision !== "reject") throw bad("Answer once, always or reject.");
         if (input.message !== undefined && !text(input.message, 4096)) throw bad("That note is too long.");
-        const driver = await driverOf(sessionId, signal);
+        const driver = drivers.find((each) => each.holds?.(requestId) === true) ?? await driverOf(sessionId, signal);
         if (driver.decide !== undefined) return await driver.decide(deviceId, sessionId, requestId, decision, answered, signal);
         // Every yes, "always" too, needs a fresh passkey answer for exactly this request.
         if (decision !== "reject") {

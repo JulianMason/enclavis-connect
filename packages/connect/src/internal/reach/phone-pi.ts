@@ -26,7 +26,7 @@ const outcomeOf = (stop: unknown): string => stop === "aborted" ? "interrupted" 
 const errorOf = (message: V): WireItem | undefined => message.stopReason === "aborted" ? { type: "aborted", message: "Step interrupted" } : message.stopReason === "error" ? { type: "unknown", message: String(message.errorMessage ?? "The step failed.") } : undefined;
 const modelOf = (message: V | undefined): WireItem => ({ id: String(message?.model ?? ""), providerID: String(message?.provider ?? ""), variant: "default" });
 
-interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string }
+interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string; readonly model?: V }
 
 /** One session file: its header, its name or first words, and the entries in it. */
 const readSession = async (file: string): Promise<{ readonly known: Known; readonly entries: V[] } | undefined> => {
@@ -39,7 +39,10 @@ const readSession = async (file: string): Promise<{ readonly known: Known; reado
   const named = entries.filter((entry) => entry.type === "session_info").at(-1)?.name;
   const first = entries.find((entry) => entry.type === "message" && entry.message?.role === "user");
   const title = typeof named === "string" && named !== "" ? named : textOf(first?.message?.content).slice(0, 200) || "Pi session";
-  return { known: { id: header.id, file, cwd: String(header.cwd ?? homedir()), created: Date.parse(header.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title }, entries };
+  // The model Pi is on: its last model change, or the model of its last answer.
+  const picked = entries.filter((entry) => (entry.type === "model_change" && typeof entry.modelId === "string") || (entry.type === "message" && entry.message?.role === "assistant" && typeof entry.message.model === "string")).at(-1);
+  const model = picked === undefined ? undefined : picked.type === "model_change" ? { model: picked.modelId, provider: picked.provider } : picked.message;
+  return { known: { id: header.id, file, cwd: String(header.cwd ?? homedir()), created: Date.parse(header.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title, model }, entries };
 };
 
 /** The entries on the branch Pi is on now: from the last entry back to the root. */
@@ -119,7 +122,7 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
   };
   const sessionInfo = (each: Known): WireItem => ({
     id: wireOf(each.id), projectID: "global", cost: 0, tokens: zero, time: { created: each.created, updated: each.updated },
-    title: each.title, metadata: { harness: "pi" }, location: { directory: each.cwd },
+    title: each.title, metadata: { harness: "pi", ...(each.model ? { model: String(each.model.model) } : {}) }, location: { directory: each.cwd },
   });
 
   const step = (sessionId: string, type: string, data: WireItem): void => {

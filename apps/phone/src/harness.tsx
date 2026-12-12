@@ -24,10 +24,50 @@ export const harnessLabel = (session: SessionInfo): string | undefined => {
 }
 
 /**
- * The harness logo, painted in the muted ink as the Connect window paints it. OpenCode's is its own
- * two tone mark, as OpenCode draws it, so it reads as the OpenCode O and not as a filled square.
+ * What the composer shows for a session of a harness other than OpenCode: the model that harness
+ * reports in the session's metadata, if it reports one. The phone cannot change that harness's agent
+ * or model, so no picker. The model is not the session's own model field, which names an OpenCode model.
  */
-export function HarnessLogo(props: { session: SessionInfo }) {
+export const harnessComposer = (session: SessionInfo | undefined): { readonly model?: string } | undefined => {
+  const harness = session === undefined ? undefined : harnessOf(session)
+  if (harness === undefined || harness === "opencode") return undefined
+  const model = (session?.metadata as { model?: unknown } | undefined)?.model
+  return typeof model === "string" && model !== "" ? { model } : {}
+}
+
+/** The harness's model as plain text, set where OpenCode's model chip sits. */
+export function HarnessModel(props: { model?: string }) {
+  return (
+    <Show when={props.model}>
+      {(model) => (
+        <span
+          data-slot="enclavis-harness-model"
+          class="flex h-7 min-w-0 max-w-[60cqw] items-center px-[11px] text-[13px] leading-5 text-v2-text-text-muted [font-weight:440]"
+        >
+          <bdi class="min-w-0 truncate">{model()}</bdi>
+        </span>
+      )}
+    </Show>
+  )
+}
+
+/**
+ * The harness logo, painted in the muted ink as the Connect window paints it. OpenCode's is its own
+ * two tone mark, as OpenCode draws it, so it reads as the OpenCode O and not as a filled square. A
+ * session that waits on the owner, or has news, carries the dot OpenCode puts on its project avatar.
+ */
+export function HarnessLogo(props: { session: SessionInfo; unread?: boolean }) {
+  return (
+    <>
+      <HarnessMark session={props.session} />
+      <Show when={props.unread}>
+        <span data-slot="project-avatar-unread-dot" aria-hidden="true" />
+      </Show>
+    </>
+  )
+}
+
+function HarnessMark(props: { session: SessionInfo }) {
   return (
     <Show when={harnessOf(props.session)}>
       {(harness) => (

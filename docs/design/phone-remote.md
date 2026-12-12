@@ -171,8 +171,11 @@ while the phone remote is on) shows in the phone's list as one session with one 
 The session id is `ses_wait` and the item's id; the request id is `per_wait` and the item's id. The
 row carries `metadata.harness` (`claude`, `codex`, `opencode` or `pi`) for the logo, and sits in the
 project whose folder name matches the folder the harness worked in, else the home folder. A Connect
-approval shows its plain summary as title and message. A harness's own ask is titled with the name
-of the harness session it came from, when that harness's driver knows it, else "<harness> in
+approval shows its plain summary as title and message. A harness's own ask whose session that
+harness's driver lists has no row of its own: its permission request carries that session's id
+(`ses.claude.<id>`), so the session's one row shows OpenCode's waiting dot and opens to the ask in
+its dock. The wire sends a reply to a `per_wait` request to the waiting driver whatever session it
+names. An ask whose session no driver lists keeps its own `ses_wait` row, titled "<harness> in
 <folder>". Its message says what the harness wants in words ("Claude Code wants to run a shell
 command in work") and the command or file shows under it on its own mono line. The dock never offers "Allow always": the phone never
 remembers an answer. When the item has `expiresAt`, the dock counts down to it
@@ -182,7 +185,8 @@ A reply to such a request is never a new path. The Mac turns it into the item's 
 `invocations.resume` envelope (`replyToWaiting`) and sends it through the `/phone/control` path
 above, so the same passkey check applies. A yes to a harness's own ask always needs the passkey, as
 every yes to a harness permission from the phone does. An item that no longer waits gets `409`
-`phone_not_waiting`. Once an item stops waiting, its session moves to the archive.
+`phone_not_waiting`. Once an item stops waiting, its request leaves, and a `ses_wait` session moves to
+the archive.
 
 ### The re-check for a yes
 

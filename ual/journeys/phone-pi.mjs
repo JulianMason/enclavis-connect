@@ -12,7 +12,7 @@ export const needs = ["opencode", "pi"];
 const past = "Say hello in one short sentence.";
 
 export const steps = phoneHarnessSteps({
-  label: "Pi", harness: "pi", logo: "pi.svg", past,
+  label: "Pi", harness: "pi", logo: "pi.svg", past, model: "echo",
   send: "Run the shell command `echo phone-pi-ok`", answer: /^ok$/m,
   setup: {
     says: "Pi answers from the loopback stand in model. One past Pi session in the work folder.",

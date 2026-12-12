@@ -37,7 +37,7 @@ const thread = (ctx) => new Promise((resolve) => {
 });
 
 export const steps = phoneHarnessSteps({
-  label: "Codex", harness: "codex", logo: "openai.svg", past, allow: true,
+  label: "Codex", harness: "codex", logo: "openai.svg", past, allow: true, model: "echo",
   send: "Run the shell command `echo phone-codex-ok` outside the sandbox", answer: /^ok$/m,
   setup: {
     says: "Codex answers from the loopback stand in model and asks before it runs a command outside its sandbox. One past Codex thread in the work folder.",

@@ -175,7 +175,7 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
       } else link.send({ jsonrpc: "2.0", id: record.id, error: { code: -32601, message: "Enclavis Connect does not answer this request from the phone." } });
       return;
     }
-    if (method === "thread/started") { const thread = params.thread as V; const known = threads.has(thread.id); threads.set(thread.id, thread); loaded.add(thread.id); if (!known) emit("session.created", { sessionID: wireOf(thread.id), projectID: "global", location: { directory: thread.cwd }, slug: "", version: "", ...(thread.name ? { title: thread.name } : {}), metadata: { harness: "codex" }, ...(thread.parentThreadId ? { parentID: wireOf(thread.parentThreadId) } : {}) }, thread.id); return; }
+    if (method === "thread/started") { const thread = params.thread as V; const known = threads.has(thread.id); threads.set(thread.id, thread); loaded.add(thread.id); if (!known) emit("session.created", { sessionID: wireOf(thread.id), projectID: "global", location: { directory: thread.cwd }, slug: "", version: "", ...(thread.name ? { title: thread.name } : {}), metadata: { harness: "codex", ...(thread.model ? { model: String(thread.model) } : {}) }, ...(thread.parentThreadId ? { parentID: wireOf(thread.parentThreadId) } : {}) }, thread.id); return; }
     if (method === "thread/name/updated") { const thread = threads.get(params.threadId); if (thread !== undefined) thread.name = params.threadName; if (typeof params.threadName === "string") emit("session.renamed", { sessionID: wireOf(params.threadId), title: params.threadName }, params.threadId); return; }
     if (method === "thread/archived") { archived.add(params.threadId); emit("session.archived", { sessionID: wireOf(params.threadId) }, params.threadId); return; }
     if (method === "thread/unarchived") { archived.delete(params.threadId); emit("session.unarchived", { sessionID: wireOf(params.threadId) }, params.threadId); return; }
@@ -228,7 +228,7 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
   const sessionInfo = (thread: V): WireItem => ({
     id: wireOf(thread.id), ...(thread.parentThreadId ? { parentID: wireOf(thread.parentThreadId) } : {}), projectID: "global", cost: 0, tokens: zero,
     time: { created: ms(thread.createdAt), updated: ms(thread.updatedAt), ...(archived.has(thread.id) ? { archived: ms(thread.updatedAt) } : {}) },
-    title: String(thread.name || thread.preview || "Codex session").slice(0, 200), metadata: { harness: "codex" }, location: { directory: String(thread.cwd ?? homedir()) },
+    title: String(thread.name || thread.preview || "Codex session").slice(0, 200), metadata: { harness: "codex", ...(thread.model ? { model: String(thread.model) } : {}) }, location: { directory: String(thread.cwd ?? homedir()) },
   });
   const native = (wireId: string): string => {
     if (!wireId.startsWith(prefix)) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");

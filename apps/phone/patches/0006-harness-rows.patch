@@ -126,7 +126,7 @@ index da11f7d..d5bf938 100644
 +          />
 +        }
 +      >
-+        <HarnessLogo session={props.record.session} />
++        <HarnessLogo session={props.record.session} unread={props.unread} />
 +      </Show>
      </div>
    )

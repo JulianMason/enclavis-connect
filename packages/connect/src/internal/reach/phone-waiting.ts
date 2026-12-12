@@ -1,7 +1,9 @@
 /*
- * What waits for the owner on this Mac, as the phone shows it: each Connect approval and each
- * harness's own ask held while the phone remote is on is one session with one permission request,
- * under the harness's logo and in its project. A reply is never a new path: it becomes the same
+ * What waits for the owner on this Mac, as the phone shows it: each Connect approval is one session
+ * with one permission request, in its project. A harness's own ask held while the phone remote is on
+ * is a permission request of that harness's session, so its row shows the waiting dot and opens to
+ * the ask; when the harness does not list that session, the ask is a session of its own under the
+ * harness's logo. A reply is never a new path: it becomes the same
  * invocations.resume envelope the window sends, through the phone door's control path and its
  * passkey check. See docs/design/phone-remote.md.
  */
@@ -21,13 +23,14 @@ export type PhoneSessionName = (wireId: string, signal: AbortSignal) => Promise<
 const prefix = "ses_wait";
 const harnessKeys: Readonly<Record<string, string>> = { "Claude Code": "claude", Codex: "codex", OpenCode: "opencode", Pi: "pi" };
 const zero = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+const requestPrefix = "per_wait";
 const sessionOf = (id: string): string => `${prefix}${id.slice(0, 32)}`;
-const requestOf = (id: string): string => `per_wait${id.slice(0, 32)}`;
+const requestOf = (id: string): string => `${requestPrefix}${id.slice(0, 32)}`;
 const refused = (): never => { throw new PhoneRefusal(403, "phone_not_allowed", "Answer this ask with Allow or Deny."); };
 
 /** A harness's own ask: what it wants to do, the command or file, the folder, and its session. */
 interface Ask { readonly wants: string; readonly preview: string; readonly folder: string; readonly session: string }
-interface Shown { readonly item: WaitingItemV1; readonly directory: string; readonly projectID: string; readonly action: string; readonly ask?: Ask; title: string; archived?: number }
+interface Shown { readonly item: WaitingItemV1; readonly directory: string; readonly projectID: string; readonly action: string; readonly ask?: Ask; title: string; harnessSession?: string; archived?: number }
 
 const askOf = (item: WaitingItemV1, raw: string | null | undefined): Ask | undefined => {
   let address: Record<string, unknown>;
@@ -64,7 +67,8 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
       seen.set(sessionOf(item.id), shown);
       const harness = harnessKeys[item.harness];
       if (ask !== undefined && harness !== undefined && ask.session !== "" && ask.session !== "none") {
-        naming.push(Promise.race([sessionName(`ses.${harness}.${ask.session}`, signal).catch(() => undefined), delay(3_000, undefined, { signal }).catch(() => undefined)]).then((name) => { if (name) shown.title = name; }));
+        const harnessSession = `ses.${harness}.${ask.session}`;
+        naming.push(Promise.race([sessionName(harnessSession, signal).catch(() => undefined), delay(3_000, undefined, { signal }).catch(() => undefined)]).then((name) => { if (name) Object.assign(shown, { title: name, harnessSession }); }));
       }
     }
     await Promise.all(naming);
@@ -80,13 +84,15 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
     if (shown === undefined) throw new PhoneRefusal(404, "phone_not_found", "That ask is not on this Mac.");
     return shown;
   };
+  /** The session the phone shows the ask in: the harness's own session when it lists it. */
+  const shownIn = (shown: Shown): string => shown.harnessSession ?? sessionOf(shown.item.id);
   const sessionInfo = ({ item, directory, projectID, title, archived }: Shown): WireItem => {
     const at = Date.parse(item.createdAt);
     return { id: sessionOf(item.id), projectID, cost: 0, tokens: zero, title, metadata: { harness: harnessKeys[item.harness] ?? "connect" }, location: { directory }, time: { created: at, updated: archived ?? at, ...(archived === undefined ? {} : { archived }) } };
   };
   /** A harness's ask says what it wants in words, and shows the command or file on its own line, as OpenCode shows a pattern. */
-  const permissionOf = ({ item, action, ask }: Shown): WireItem => ({
-    id: requestOf(item.id), sessionID: sessionOf(item.id), action, resources: ask?.preview ? [ask.preview] : [], save: [],
+  const permissionOf = ({ item, action, ask, harnessSession }: Shown): WireItem => ({
+    id: requestOf(item.id), sessionID: harnessSession ?? sessionOf(item.id), action, resources: ask?.preview ? [ask.preview] : [], save: [],
     message: ask === undefined ? item.summary : `${item.harness} wants to ${ask.wants} in ${ask.folder}`,
     metadata: { harness: harnessKeys[item.harness] ?? "connect", harnessLabel: item.harness, ...(item.expiresAt === undefined ? {} : { expiresAt: Date.parse(item.expiresAt) }) },
   });
@@ -94,8 +100,9 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
   return {
     harness: "waiting",
     owns: (id) => id.startsWith(prefix),
+    holds: (requestId) => requestId.startsWith(requestPrefix),
     projects: async () => [],
-    sessions: async (signal) => (await read(signal)).map(sessionInfo),
+    sessions: async (signal) => (await read(signal)).filter((shown) => shown.harnessSession === undefined).map(sessionInfo),
     active: async () => [],
     session: async (sessionId, signal) => sessionInfo(await found(sessionId, signal)),
     messages: async () => [],
@@ -104,8 +111,8 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
     permissions: async (signal) => (await read(signal)).filter((shown) => shown.archived === undefined).map((shown) => ({ directory: shown.directory, item: permissionOf(shown) })),
     reply: refused,
     decide: async (deviceId, sessionId, requestId, decision, presence, signal) => {
-      const shown = await found(sessionId, signal);
-      if (requestOf(shown.item.id) !== requestId) throw new PhoneRefusal(404, "phone_not_found", "That ask was already answered.");
+      const shown = await found(`${prefix}${requestId.slice(requestPrefix.length)}`, signal);
+      if (shownIn(shown) !== sessionId) throw new PhoneRefusal(404, "phone_not_found", "That ask was already answered.");
       // The phone never remembers an answer, so it offers no "Allow always".
       if (decision === "always") throw new PhoneRefusal(403, "phone_not_allowed", "Allow always is only in the Connect window.");
       const answer: WaitingDecisionV1 = decision === "reject" ? "deny" : "once";
@@ -132,11 +139,11 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
           if (shown.archived === undefined && !told.has(id)) {
             told.add(id);
             const session = sessionInfo(shown);
-            emit("session.created", { sessionID: id, projectID: shown.projectID, location: session.location as WireItem, slug: "", version: "", title: shown.title, metadata: session.metadata as WireItem }, shown.directory);
+            if (shown.harnessSession === undefined) emit("session.created", { sessionID: id, projectID: shown.projectID, location: session.location as WireItem, slug: "", version: "", title: shown.title, metadata: session.metadata as WireItem }, shown.directory);
             emit("permission.asked", permissionOf(shown), shown.directory);
           } else if (shown.archived !== undefined && told.delete(id)) {
-            emit("permission.replied", { sessionID: id, requestID: requestOf(shown.item.id) }, shown.directory);
-            emit("session.archived", { sessionID: id }, shown.directory);
+            emit("permission.replied", { sessionID: shownIn(shown), requestID: requestOf(shown.item.id) }, shown.directory);
+            if (shown.harnessSession === undefined) emit("session.archived", { sessionID: id }, shown.directory);
           }
         }
         await delay(1_000, undefined, { signal }).catch(() => undefined);
