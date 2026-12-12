@@ -17,7 +17,7 @@ const agentId = "pi";
 const displayName = "Pi";
 const ownName = "enclavis-connect";
 const provedFrom = [0, 80, 0] as const;
-const provedBelow = [0, 81, 0] as const;
+const provedBelow = [2, 0, 0] as const;
 const bridgePath = (runtime?: AgentLaunchRuntimeV1): string => runtime?.piExtensionPath ?? process.env.ENCLAVIS_CONNECT_PI_EXTENSION ?? join(process.cwd(), "packages", "connect", "src", "runtime", "pi-connect-extension.mjs");
 
 export interface PiAdapterOptions { readonly searchPath?: string; readonly agentDir?: string }

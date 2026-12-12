@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 56 covered, 61 missing.
+Totals: 59 covered, 59 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -25,7 +25,7 @@ Totals: 56 covered, 61 missing.
 | Add a model provider | `control connections.add` | none | missing |
 | Add a tool source (OpenAPI, MCP, A2A card) | `control connections.add` | none | missing |
 | Attach a harness for Connect's tools while Connect has no model | `control agents.attach` | attach-own-model | covered |
-| Attach a harness with a Connect model | `control agents.attach` | none | missing |
+| Attach a harness with a Connect model | `control agents.attach` | pi-tool-call, kimi-tool-call | covered |
 | Update a harness | `control agents.update` | none | missing |
 | Import connections from a harness | `import` | none | missing |
 | Model request log | `model-log` | none | missing |
@@ -83,7 +83,8 @@ Totals: 56 covered, 61 missing.
 | Detaching Codex takes Connect's hook and its trust out of Codex | Codex, owner terminal | harness-own-tools-codex | covered |
 | Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
-| Pi attached to Connect uses a tool | Pi | none | missing |
+| Pi attached to Connect uses a tool | Pi 1.x | pi-tool-call | covered |
+| Kimi Code attached to Connect uses a tool | Kimi Code 2.x | kimi-tool-call | covered |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
 | A harness saves a new login straight into Logins | OpenCode on its own free model | logins-save | covered |
 | A program saves a login, then waits on its use; after Allow it runs again and the save is not made twice. Nothing on disk keeps the password | OpenCode's side, connect command line | logins-save-direct | covered |

@@ -14,7 +14,7 @@ const modelMetadata = "x-enclavis-connect";
 // launch-only KIMI_MODEL_* provider. A future major stays fail-closed until
 // its files and invocation contract have been exercised.
 const provedFrom = [0, 34, 0] as const;
-const provedBelow = [1, 0, 0] as const;
+const provedBelow = [3, 0, 0] as const;
 const bearerEnvName = connectTokenEnvName;
 
 export interface KimiAdapterOptions { readonly searchPath?: string; readonly acquiredSearchPath?: () => string | undefined; readonly home?: string; readonly configPath?: string }

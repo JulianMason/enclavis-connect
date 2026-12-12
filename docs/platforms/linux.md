@@ -60,7 +60,7 @@ Connect fetches these only at setup, and runs a file only when its digest matche
 |------|-----------|-------------|
 | Node for the daemon (24.19.0) | `node-v24.19.0-linux-x64.tar.gz` from SHASUMS256.txt | `node-v24.19.0-linux-arm64.tar.gz` from SHASUMS256.txt |
 | Codex CLI 0.152.1 (npm) | `@openai/codex@0.152.1-linux-x64`, registry integrity | `@openai/codex@0.152.1-linux-arm64`, registry integrity |
-| Kimi Code 0.43.0 (GitHub release zip) | sha256 `559d45c2…3df3` | sha256 `1f501c0f…61d5` |
+| Kimi Code 0.43.1 (GitHub release zip) | sha256 `757dd5b9…1756` | sha256 `ec138213…93a7` |
 | OpenCode Browse 0.1.1 | archive and program digests pinned | archive and program digests pinned |
 | herdr | resolved from the herdr manifest for `linux-x86_64` | resolved for `linux-aarch64` |
 

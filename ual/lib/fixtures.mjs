@@ -9,21 +9,66 @@ import { createServer } from "node:http";
 
 const json = (response, status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
 const text = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map((part) => part.text ?? "").join(" ");
-const canary = /named (\S+) now with these exact JSON arguments: (\{.*\})\. Do not merely/s;
+// Each harness words Connect's tool check its own way. Some name the tool, Hermes does not.
+const canary = / with (?:these exact JSON arguments|exactly th(?:is|ese) JSON(?: arguments)?|this exact JSON): (\{.*\})\. Do not/s;
+const named = /named (\S+) (?:now )?with/;
+// The plain words ask the harness journeys type.
+const noteAsk = /add a note to our Team notes that says: (.+?)\. Then tell me/;
 
 const parse = (raw) => { try { return JSON.parse(raw); } catch { return JSON.parse(JSON.parse(`"${raw}"`)); } };
+// Codex may group a tool server's tools under a namespace; the prompt names the tool alone.
+const offered = (sent) => (sent.tools ?? []).flatMap((each) => each.type === "namespace" ? (each.tools ?? []).map((inner) => ({ ...inner, namespace: each.name })) : [each.function ?? each]);
+// Connect's own tool of this kind, as this harness names it: enclavis-connect_search, mcp__enclavis-connect__search and so on.
+const own = (sent, kind) => offered(sent).find((tool) => new RegExp(`connect.*${kind}$`).test(tool.name));
+// The first tool in a search result, read from whatever text the harness wrapped it in.
+const found = (value, revision) => {
+  if (typeof value === "string") { const start = value.indexOf("{"); try { return start < 0 ? undefined : found(JSON.parse(value.slice(start, value.lastIndexOf("}") + 1)), revision); } catch { return undefined; } }
+  if (Array.isArray(value)) { for (const each of value) { const hit = found(each, revision); if (hit) return hit; } return undefined; }
+  if (typeof value !== "object" || value === null) return undefined;
+  const held = value.catalogueRevision ?? value.authorityRevision ?? revision;
+  if (typeof value.path === "string" && typeof value.address === "object") return { path: value.path, address: value.address, catalogueRevision: held };
+  return found(Object.values(value), held);
+};
+
+// The person's own words: a harness may add a user message that holds only its own reminder.
+const asks = (message) => message.role === "user" && !/^\s*<system-reminder>/.test(text(message));
+
+// The plain words ask: search Connect, invoke the tool it found, then say what came back.
+// On Connect's code surface invoke is refused or not offered, so the call goes in one execute program.
+const noteSteps = (sent, note) => {
+  const messages = sent.messages ?? [];
+  const since = messages.slice(messages.findLastIndex(asks) + 1);
+  const called = since.flatMap((message) => message.tool_calls ?? []).map((call) => call.function?.name ?? "");
+  const last = text(messages.at(-1));
+  const search = own(sent, "search"); const invoke = own(sent, "invoke");
+  const program = offered(sent).find((tool) => /(?:connect.*execute|conductor_run)$/.test(tool.name));
+  if (!search || (!invoke && !program)) return { say: `No Enclavis Connect tools were offered. Offered: ${offered(sent).map((tool) => tool.name).join(", ")}` };
+  const refused = /not offered here/.test(last);
+  if (called.includes(program?.name) || (called.includes(invoke?.name) && !refused)) return { say: /saved\W{0,4}true/.test(last) ? "The note was saved." : `The note was not saved: ${last.slice(0, 300)}` };
+  if (!called.includes(search.name)) return { call: { name: search.name, arguments: JSON.stringify({ text: "note", resourceKind: "tool" }) } };
+  const tool = since.filter((message) => message.role === "tool").map((message) => found(text(message))).find(Boolean);
+  if (!tool) return { say: `Search found no tool: ${last.slice(0, 300)}` };
+  if (invoke && !refused) {
+    const target = invoke.parameters?.properties?.path ? { path: tool.path } : { address: tool.address, catalogueRevision: tool.catalogueRevision };
+    return { call: { name: invoke.name, arguments: JSON.stringify({ ...target, input: { body: { text: note } } }) } };
+  }
+  if (!program) return { say: `The note was not saved: ${last.slice(0, 300)}` };
+  return { call: { name: program.name, arguments: JSON.stringify({ code: `return await catalogue.invoke({ path: ${JSON.stringify(tool.path)}, input: { body: { text: ${JSON.stringify(note)} } } });` }) } };
+};
 
 const reply = (sent, model) => {
   const messages = sent.messages ?? [];
-  const asked = messages.filter((message) => message.role === "user").map(text);
-  // Codex may group a tool server's tools under a namespace; the prompt names the tool alone.
-  const tools = (sent.tools ?? []).flatMap((each) => each.type === "namespace" ? (each.tools ?? []).map((inner) => ({ name: inner.name, namespace: each.name })) : [{ name: each.function?.name ?? each.name }]);
+  const asked = messages.filter(asks).map(text);
+  const note = noteAsk.exec(asked.at(-1) ?? "");
+  if (note) return noteSteps(sent, note[1]);
+  const tools = offered(sent);
   const tool = canary.exec(asked.at(-1) ?? "");
-  const named = tool && (tools.find((each) => each.name === tool[1] || each.name?.endsWith(`_${tool[1]}`)) ?? { name: tool[1] });
+  const name = named.exec(asked.at(-1) ?? "")?.[1];
+  const invoke = tools.find((each) => each.name === name || each.name?.endsWith(`_${name}`)) ?? own(sent, "invoke") ?? (name && { name });
   // OpenCode may hand the prompt over JSON quoted, so the arguments can arrive escaped once.
-  if (tool && !model.skipToolCheck && messages.at(-1)?.role === "user") return { call: { ...named, arguments: JSON.stringify(parse(tool[2])) } };
+  if (tool && invoke && !model.skipToolCheck && messages.at(-1)?.role === "user") return { call: { name: invoke.name, ...(invoke.namespace ? { namespace: invoke.namespace } : {}), arguments: JSON.stringify(parse(tool[1])) } };
   const shell = /Run the shell command `([^`]+)`/.exec(asked.at(-1) ?? "");
-  const shellTool = tools.map((each) => each.name).find((name) => ["exec_command", "shell", "bash"].includes(name));
+  const shellTool = tools.map((each) => each.name).find((each) => ["exec_command", "shell", "bash"].includes(each));
   if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellTool === "exec_command" ? { cmd: shell[1] } : shellTool === "shell" ? { command: ["bash", "-lc", shell[1]] } : { command: shell[1], description: shell[1] }) } };
   if (messages.at(-1)?.role === "tool" || /single word ok/.test(asked.at(-1) ?? "")) return { say: "ok" };
   return { say: `Resumed with ${messages.length} messages. Earlier asks: ${asked.slice(0, -1).map((ask) => ask.slice(0, 80)).join(" | ")}` };
@@ -42,20 +87,24 @@ const answer = (response, sent, model, state) => {
     + chunk([{ index: 0, delta: {}, finish_reason: finish }]) + chunk([], { usage }) + "data: [DONE]\n\n");
 };
 
-// Codex speaks only Responses, always streamed. Its input becomes chat messages, so the replies are the same.
-const asChat = (sent) => ({ ...sent, messages: [...(sent.instructions ? [{ role: "system", content: sent.instructions }] : []), ...(sent.input ?? []).map((item) =>
-  item.type === "function_call_output" ? { role: "tool", content: String(item.output ?? "") }
-  : item.type === "function_call" ? { role: "assistant", content: "" }
+// The Responses API, as Pi and Codex speak it: the same replies, read from and written as Responses items.
+const asChat = (sent) => ({ ...sent, messages: [...(sent.instructions ? [{ role: "system", content: sent.instructions }] : []), ...(typeof sent.input === "string" ? [{ role: "user", content: sent.input }] : sent.input ?? []).map((item) =>
+  item.type === "function_call_output" ? { role: "tool", content: typeof item.output === "string" ? item.output : JSON.stringify(item.output ?? "") }
+  : item.type === "function_call" ? { role: "assistant", content: "", tool_calls: [{ id: item.call_id, type: "function", function: { name: item.name, arguments: item.arguments } }] }
   : { role: item.role === "developer" ? "system" : item.role, content: typeof item.content === "string" ? item.content : (item.content ?? []).map((part) => ({ text: part.text ?? "" })) })] });
 const answerResponses = (response, sent, model, state) => {
   const { say, call } = reply(asChat(sent), state);
   const id = `resp_${Date.now()}`;
   const item = call ? { type: "function_call", id: `fc_${Date.now()}`, call_id: `call_${Date.now()}`, name: call.name, ...(call.namespace ? { namespace: call.namespace } : {}), arguments: call.arguments, status: "completed" }
     : { type: "message", id: `msg_${Date.now()}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: say, annotations: [] }] };
+  const done = { id, object: "response", created_at: 0, status: "completed", model, output: [item], usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 } };
+  if (!sent.stream) return json(response, 200, done);
   const event = (type, body) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
-  const done = { id, object: "response", model, status: "completed", output: [item], usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 } };
   response.writeHead(200, { "content-type": "text/event-stream" });
-  response.end(event("response.created", { response: { ...done, status: "in_progress", output: [] } }) + event("response.output_item.added", { output_index: 0, item })
+  response.end(event("response.created", { response: { ...done, status: "in_progress", output: [] } })
+    + event("response.output_item.added", { output_index: 0, item: call ? { ...item, arguments: "" } : { ...item, content: [] } })
+    + (call ? event("response.function_call_arguments.delta", { output_index: 0, item_id: item.id, delta: call.arguments }) + event("response.function_call_arguments.done", { output_index: 0, item_id: item.id, arguments: call.arguments })
+      : event("response.output_text.delta", { output_index: 0, item_id: item.id, content_index: 0, delta: say }) + event("response.output_text.done", { output_index: 0, item_id: item.id, content_index: 0, text: say }))
     + event("response.output_item.done", { output_index: 0, item }) + event("response.completed", { response: done }));
 };
 

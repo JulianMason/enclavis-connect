@@ -224,6 +224,74 @@ const records: readonly AgentAcquisition[] = ([{
   installer: "official_archive",
   detectionBinary: "kimi"
 }, {
+  agentId: "kimi-code",
+  displayName: "Kimi Code",
+  officialUrl: "https://github.com/MoonshotAI/kimi-code",
+  platform: "darwin",
+  architecture: "arm64",
+  distribution: "archive",
+  archiveUrl: "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai%2Fkimi-code%400.43.1/kimi-code-darwin-arm64.zip",
+  archiveVersion: "0.43.1",
+  archiveSha256: "9182de94dc2651442d2124c778abcb4e07a367efe0f4d0d3bdd3e50174184702",
+  publisher: "Moonshot AI",
+  signingIdentity: "GitHub verified release commit 75ac010 (GPG B5690EEEBB952194)",
+  notarizationIdentity: "MoonshotAI/kimi-code release asset; notarization identity not published",
+  executableRelativePath: "kimi",
+  installer: "official_archive",
+  detectionBinary: "kimi"
+}, {
+  agentId: "kimi-code",
+  displayName: "Kimi Code",
+  officialUrl: "https://github.com/MoonshotAI/kimi-code",
+  platform: "darwin",
+  architecture: "x64",
+  distribution: "archive",
+  archiveUrl: "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai%2Fkimi-code%400.43.1/kimi-code-darwin-x64.zip",
+  archiveVersion: "0.43.1",
+  archiveSha256: "81cfe8ab4ee12a8fe49e458bd301f87abf144e5d750d374088491dca6f35d260",
+  publisher: "Moonshot AI",
+  signingIdentity: "GitHub verified release commit 75ac010 (GPG B5690EEEBB952194)",
+  notarizationIdentity: "MoonshotAI/kimi-code release asset; notarization identity not published",
+  executableRelativePath: "kimi",
+  installer: "official_archive",
+  detectionBinary: "kimi"
+}, {
+  agentId: "kimi-code",
+  displayName: "Kimi Code",
+  officialUrl: "https://github.com/MoonshotAI/kimi-code",
+  platform: "linux",
+  architecture: "x64",
+  distribution: "archive",
+  archiveUrl: "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai%2Fkimi-code%400.43.1/kimi-code-linux-x64.zip",
+  archiveVersion: "0.43.1",
+  archiveSha256: "757dd5b9eefcc9da5f903abf2b0ed07cf9f7e52a64305499b2e190df0a8d1756",
+  publisher: "Moonshot AI",
+  signingIdentity: "GitHub verified release commit 75ac010 (GPG B5690EEEBB952194)",
+  notarizationIdentity: "MoonshotAI/kimi-code release asset; Linux has no notarization",
+  executableRelativePath: "kimi",
+  installer: "official_archive",
+  detectionBinary: "kimi"
+}, {
+  agentId: "kimi-code",
+  displayName: "Kimi Code",
+  officialUrl: "https://github.com/MoonshotAI/kimi-code",
+  platform: "linux",
+  architecture: "arm64",
+  distribution: "archive",
+  archiveUrl: "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai%2Fkimi-code%400.43.1/kimi-code-linux-arm64.zip",
+  archiveVersion: "0.43.1",
+  archiveSha256: "ec138213f6444a6958449671d648da79e6c356a18a45aace917cedc63d4f93a7",
+  publisher: "Moonshot AI",
+  signingIdentity: "GitHub verified release commit 75ac010 (GPG B5690EEEBB952194)",
+  notarizationIdentity: "MoonshotAI/kimi-code release asset; Linux has no notarization",
+  executableRelativePath: "kimi",
+  installer: "official_archive",
+  detectionBinary: "kimi"
+
+
+
+
+}, {
   agentId: "pi", displayName: "Pi", officialUrl: "https://github.com/badlogic/pi-mono", platform: "darwin", architecture: "arm64", detectionBinary: "pi",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/badlogic/pi-mono#installation", journey: "Pi's official installation journey", detection: "Connect re-runs Pi's version probe after the vendor journey."
 }, {
