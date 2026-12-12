@@ -24,6 +24,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessionAuthority } from "./surface-session-authority.js";
+import type { Reach } from "./reach-commands.js";
 import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, sessionEnded } from "./browser-access.js";
 import { phoneAllows, phoneAnswersOneCall } from "./phone-actions.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
@@ -133,7 +134,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageQueryV1) => Promise<UsageReportV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>, workspaces?: Workspaces, credentials?: CredentialStore, localOwner?: Pick<Catalogue, "invoke" | "propose">, planLimits?: () => Promise<readonly ProviderLimitV1[]>): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageQueryV1) => Promise<UsageReportV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>, workspaces?: Workspaces, credentials?: CredentialStore, localOwner?: Pick<Catalogue, "invoke" | "propose">, planLimits?: () => Promise<readonly ProviderLimitV1[]>, reach?: Reach): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();
@@ -168,6 +169,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
     toolkits,
     herdr,
     workspaces,
+    // The phone remote and paired devices. A change that gives power still takes the window, or this tab's link (browser-access.ts).
+    reach,
     productState,
     presentation,
     database: database.database,

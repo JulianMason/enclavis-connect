@@ -167,3 +167,13 @@
 .sched-num, .sched-time { height: var(--h-control); padding: 0 var(--space-12); border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--chip); color: var(--ink); font: inherit; font-size: var(--text-body); }
 .sched-num { width: 80px; }
 .sched-num:focus, .sched-time:focus { border-color: var(--accent); outline: none; }
+
+/* Pairing a phone: a narrow sheet, the QR code on a light tile in both themes because a camera reads
+   dark on light, how long the code works under it, then the six digits. */
+.sheet:has(.phone-pair) { width: min(400px, 100%); }
+.phone-qr-seat { display: flex; flex-direction: column; align-items: center; gap: var(--gap-inline); margin: 0 0 var(--space-24); }
+.phone-qr { display: block; width: 280px; aspect-ratio: 1; padding: var(--space-8); border-radius: var(--radius-md); background: #fff; fill: #101110; box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px var(--line); }
+.phone-qr-wait { background: var(--glass); box-shadow: 0 0 0 1px var(--line); }
+.phone-left { font-size: var(--text-label); color: var(--ink3); font-variant-numeric: tabular-nums; }
+.phone-pair .field { max-width: none; }
+.field input.phone-digits { height: var(--h-control-lg); font-size: var(--text-lead); letter-spacing: 0.3em; font-variant-numeric: tabular-nums; }

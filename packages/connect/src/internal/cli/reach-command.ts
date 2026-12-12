@@ -184,7 +184,9 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       return 0;
     }
   } catch (error) {
-    console.error(said(error));
+    // A desktop Connect pairs a phone in its window, where the QR code shows and the six digits are typed.
+    const window = command === "devices" && verb === "phone" && String(error).includes("connect_window_required");
+    console.error(window ? "Open Settings, Phone, Pair your phone in the Connect window. On a headless Connect, run it again with --confirm. Nothing changed." : said(error));
     return 1;
   }
   console.error(usage[command] ?? usage.devices);

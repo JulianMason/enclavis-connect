@@ -50,6 +50,10 @@ export interface Holds {
   lan(): Promise<LanStatus>;
   /** Turns it on or off, shows a new pairing code once, or removes a device. */
   changeLan(change: { readonly op: "on" | "off" | "pair" } | { readonly op: "remove"; readonly deviceId: string }): Promise<{ readonly code?: string; readonly links?: readonly string[]; readonly refused?: string }>;
+  /** The phone remote: the relay this Mac listens on, whether the remote is on, and the phones paired with it. */
+  phones(): Promise<PhoneStatus>;
+  /** Sets the relay, turns the remote on or off, shows a pairing link, checks the six digits, stops a pairing or removes a phone. A refusal throws with Connect's reason. */
+  changePhone(change: PhoneChange): Promise<{ readonly link?: string; readonly expiresAt?: string }>;
   /** The versions Connect keeps from before its updates, newest first, with when each was set aside, and the other service version it can switch to in one step. */
   updates(): Promise<{ readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: { readonly version: string; readonly newer: boolean; readonly refused?: string } | null }>;
   /** Whether Connect updates each harness by itself, inside the versions it has proved. */
@@ -83,6 +87,8 @@ export const HoldProvider = HoldContext.Provider;
 export const useHolds = (): Holds | null => useContext(HoldContext);
 
 export type LanStatus = { readonly on: boolean; readonly addresses: readonly string[]; readonly fingerprint?: string; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly lastSeenAt: string }[] };
+export type PhoneStatus = { readonly relayUrl?: string; readonly phone: boolean; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly removedAt?: string; readonly kind: "device" | "phone" }[] };
+export type PhoneChange = { readonly op: "on" | "off" | "pair" | "cancel" } | { readonly op: "confirm"; readonly code: string } | { readonly op: "remove"; readonly deviceId: string } | { readonly op: "relay"; readonly url: string };
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 
 /* Each held removal has one toast with its Undo, for as long as its window
@@ -196,6 +202,8 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       try { return await transport.action<{ code?: string; links?: readonly string[] }>({ schema: "connect.control.v1", actionId: "product.lan", operation: "commit", input: { ...change } }); }
       catch (error) { return { refused: said(error) }; }
     },
+    phones: async () => transport.action({ schema: "connect.control.v1", actionId: "devices.read", operation: "query", input: {} }),
+    changePhone: async (change) => transport.action({ schema: "connect.control.v1", operation: "commit", ...change.op === "remove" ? { actionId: "devices.remove", input: { deviceId: change.deviceId } } : change.op === "relay" ? { actionId: "devices.relay", input: { url: change.url } } : { actionId: "devices.phone", input: { ...change } } }),
     updates: async () => transport.action({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} }),
     harnessUpdates: async () => (await transport.action<{ on: boolean }>({ schema: "connect.control.v1", actionId: "product.harness_updates", operation: "query", input: {} })).on,
     setHarnessUpdates: async (on) => {

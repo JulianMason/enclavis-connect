@@ -77,14 +77,22 @@ const inTransaction = <T>(db: DatabaseSync, work: () => T): T => {
 };
 
 /** A new device reaches reads whatever its team role: the role governs team actions, the owner widens reach. */
+/** A phone paired or removed is a row in Activity, named by the phone (trust-activity.ts). */
+const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone", name: string, at: string): void => {
+  db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('device', 'phone_change', ?, 'person', ?, ?)").run(JSON.stringify(label), name.slice(0, 300), at);
+};
+
 export const addPairedDevice = (db: DatabaseSync, name: string, publicKey: string, at: string, role?: "owner" | "admin" | "member", kind: DeviceKind = "device"): string => {
   const deviceId = `device-${randomUUID()}`;
-  return inTransaction(db, () => {
+  const added = inTransaction(db, () => {
     db.prepare("INSERT INTO paired_devices (device_id, name, public_key, paired_at, reach, kind) VALUES (?, ?, ?, ?, 'reads', ?)").run(deviceId, name, publicKey, at, kind);
     if (role !== undefined) db.prepare("INSERT INTO team_members (device_id, role, joined_at) VALUES (?, ?, ?)").run(deviceId, role, at);
     if (kind === "device") attachCaller(db, deviceId, defaultToolkitId, at);
+    if (kind === "phone") notePhone(db, "Paired a phone", name, at);
     return deviceId;
   });
+  if (kind === "phone") projectionChanged(db);
+  return added;
 };
 
 /** A member's client key is its own caller too, on the Toolkit the member chose. Only the secret's hash is kept. */
@@ -121,7 +129,9 @@ export const rekeyPairedDevice = (db: DatabaseSync, deviceId: string, publicKey:
 };
 
 export const removePairedDevice = (db: DatabaseSync, deviceId: string, at: string): boolean => {
+  const phone = db.prepare("SELECT name FROM paired_devices WHERE device_id = ? AND removed_at IS NULL AND kind = 'phone'").get(deviceId) as { name: string } | undefined;
   if (db.prepare("UPDATE paired_devices SET removed_at = ? WHERE device_id = ? AND removed_at IS NULL").run(at, deviceId).changes !== 1) return false;
+  if (phone !== undefined) notePhone(db, "Removed a phone", phone.name, at);
   const live = findLiveAttachment(db, deviceId);
   if (live !== undefined) releaseLiveAttachment(db, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at);
   endClientKeys(db, deviceId, at);

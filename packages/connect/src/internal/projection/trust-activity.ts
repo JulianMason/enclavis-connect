@@ -23,7 +23,7 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
   if (query.failed === true || query.waiting === true) return [];
   const wanted = query.tool?.trim().toLowerCase() ?? "";
   const connections = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
-  return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key) || change.key === "browser_change" || change.key === "harness_hook").flatMap((change): ToolCallLogEntryV1[] => {
+  return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key) || change.key === "browser_change" || change.key === "harness_hook" || change.key === "phone_change").flatMap((change): ToolCallLogEntryV1[] => {
     // Connect's hook in a harness was taken out, put back, or waits for the person to trust it (harness-tool-gate.ts).
     if (change.key === "harness_hook") {
       const label = change.note ?? "The hook Connect uses changed";
@@ -36,6 +36,12 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
       const from = change.scope === "program" ? "Program" : "Browser";
       if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !from.toLowerCase().includes(wanted)) return [];
       return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "browser_change", label }, account: { connectionId: change.scope === "program" ? "program" : "browser", label: from }, outcome: "succeeded", trust: { said: `${change.note ?? "From the browser"}.` } }];
+    }
+    // A phone paired for the phone remote, or removed (paired-device-store.ts). The note is the phone's name.
+    if (change.key === "phone_change") {
+      const label = JSON.parse(change.value) as string;
+      if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !(change.note ?? "").toLowerCase().includes(wanted)) return [];
+      return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "phone_change", label }, account: { connectionId: "phone", label: "Phone" }, outcome: "succeeded", trust: { said: `${change.note ?? "A phone"}.` } }];
     }
     const key = change.key as TrustKey;
     const label = TRUST[key].label;

@@ -13,6 +13,7 @@ import { useHolds } from "../product-control/Holds";
 import { Recent, type RecentRead } from "./Recent";
 import { FirstRun, setUpWants } from "./FirstRun";
 import { CopyName } from "./Note";
+import { PhoneEntry } from "./Phone";
 import type { Option } from "../flows/types";
 import { findNow, setUpNow, useSetUp } from "../product-control/setup-run";
 import { useEffect, useRef, useState } from "react";
@@ -197,6 +198,7 @@ export function Home({
           </div>
         </section>
       ) : null}
+      {down ? null : <PhoneEntry />}
       {recent ? <Recent read={recent} onAll={() => onList("activity")} /> : null}
     </div>
   );

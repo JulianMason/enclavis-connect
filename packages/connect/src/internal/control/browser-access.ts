@@ -10,6 +10,7 @@
  *
  * Both are held in memory for the session that redeemed the link, so neither outlives a restart, and
  * neither reaches a device on the local network, an approval, Trust, Touch ID or the app itself.
+ * The link also lets the tab pair a phone, as `devices phone pair --confirm` would.
  *
  * A program on this computer, such as `enclavis-connect setup`, asks the same way for the whole set up
  * plan at once (setup-ask.ts). The window shows the same prompt in Connect's own words, and on Approve
@@ -136,11 +137,22 @@ export const notePlan = (database: DatabaseSync, surfaceSessionId: string, raw: 
 export const linkRedeemed = (surfaceSessionId: string): void => { if (linkProves()) linked.set(surfaceSessionId, Date.now() + linkMs()); };
 export const sessionEnded = (surfaceSessionId: string): void => { for (const held of [linked, plans, imports, refused, asks]) held.delete(surfaceSessionId); };
 
+/** Pairing a phone from a tab, in Activity's words. Only the link proves it: where a window runs, the window pairs. Showing a code changes nothing, so it has no words. */
+const PHONE_PAIRING: Readonly<Record<string, string | undefined>> = { on: "Turn the phone remote on", pair: undefined, confirm: "Pair a phone" };
+const phonePairing = (raw: string): boolean => {
+  try {
+    const { actionId, operation, input } = JSON.parse(raw) as { actionId?: unknown; operation?: unknown; input?: { op?: unknown } };
+    return actionId === "devices.phone" && operation === "commit" && Object.hasOwn(PHONE_PAIRING, String(input?.op));
+  } catch { return false; }
+};
+
 /** How this tab's setup commit is proved, if it is. An Approve answers its one change once. */
 export const browserProof = (surfaceSessionId: string, raw: string): "link" | "app" | undefined => {
+  const linkHolds = (linked.get(surfaceSessionId) ?? 0) > Date.now() && linkProves();
+  if (phonePairing(raw)) return linkHolds ? "link" : undefined;
   const setup = setupCommit(raw);
   if (setup === undefined) return undefined;
-  if ((linked.get(surfaceSessionId) ?? 0) > Date.now() && linkProves()) return "link";
+  if (linkHolds) return "link";
   const ask = asks.get(surfaceSessionId);
   if (ask?.state !== "approved" || ask.digest !== setup.digest || ask.at + askMs <= Date.now()) return undefined;
   asks.delete(surfaceSessionId);
@@ -160,9 +172,11 @@ export const recordBrowserChange = (database: DatabaseSync, raw: string, proof: 
   let status: unknown;
   try { status = (JSON.parse(answer.body) as { status?: unknown }).status; } catch { return; }
   if (answer.status >= 300 || status === "rejected" || status === "rolled_back") return;
-  const actionId = String((JSON.parse(raw) as { actionId: string }).actionId);
+  const { actionId, input } = JSON.parse(raw) as { actionId: string; input?: { op?: unknown } };
+  const label = actionId === "devices.phone" ? PHONE_PAIRING[String(input?.op)] : BROWSER_SETUP[actionId] ?? actionId;
+  if (label === undefined) return;
   database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('browser', 'browser_change', ?, 'person', ?, ?)")
-    .run(JSON.stringify(BROWSER_SETUP[actionId] ?? actionId), proof === "link" ? "From the browser, by link" : "From the browser, approved in the app", new Date().toISOString());
+    .run(JSON.stringify(label), proof === "link" ? "From the browser, by link" : "From the browser, approved in the app", new Date().toISOString());
   projectionChanged(database);
   console.log(`Browser change: ${actionId}, ${proof === "link" ? "from the browser, by link" : "from the browser, approved in the app"}`);
 };

@@ -22,6 +22,7 @@ const NAMES = {
   headless: "ENCLAVIS_CONNECT_HEADLESS",
   credentialKeyFile: "ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE",
   scratchKeychain: "ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN",
+  scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
 } as const;
 type Setting = keyof typeof NAMES;
 const read = (setting: Setting): string | undefined => process.env[NAMES[setting]];
@@ -55,6 +56,11 @@ export const connectEnvironment = {
    * never asks the keychain. A Connect on its default data folder ignores it.
    */
   scratchKeychain: (): boolean => read("scratchKeychain") === "mock" && read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory(),
+  /** How long a phone pairing code lasts, shorter only for a scratch Connect, so a test sees one expire. Never longer than five minutes. */
+  pairingMs: (): number => {
+    const asked = read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory() ? Number(read("scratchPairing")) : 0;
+    return Number.isInteger(asked) && asked > 0 ? Math.min(asked, 5 * 60_000) : 5 * 60_000;
+  },
 };
 
 /** The command that starts or stops Connect: the launch agent on a Mac, the service command elsewhere (a systemd user service on Linux, the start at sign in on Windows). */

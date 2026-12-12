@@ -14,18 +14,19 @@ import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { addPairedDevice, listPairedDevices, pairedDeviceByKey, rekeyPairedDevice, removePairedDevice, renamePairedDevice, setPairedDeviceReach, type DeviceKind, type DeviceReach, type PairedDevice } from "../persistence/paired-device-store.js";
 import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, SIGN_IN_HELLO, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, phoneMatchingCode, routeKey, type RouteKey, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 import type { PhoneDoor } from "./phone-door.js";
 import { coseP256 } from "./phone-presence.js";
 import { savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
 
-const codeLifetimeMs = 5 * 60_000;
 const oneTryEveryMs = 1_000;
 const failuresEndCode = 3;
 const idleMs = 45_000;
 const firstBackoffMs = 250;
 const lastBackoffMs = 15_000;
+const relayAnswerMs = 15_000;
 
 /** Headers a device may pass on. Its own pass and any address it names are never among them. */
 const passedHeaders = new Set(["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id", "idempotency-key", "anthropic-version", "anthropic-beta", "openai-beta"]);
@@ -132,14 +133,17 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   };
 
   /** Holds a listen socket on the relay, redialling with a growing wait, and hands each call to answer. */
-  const listen = (url: string, key: RouteKey, answer: (channel: string) => void): { readonly stop: () => void; listening: boolean } => {
+  const listen = (url: string, key: RouteKey, answer: (channel: string) => void): { readonly stop: () => void; readonly opened: Promise<boolean>; listening: boolean } => {
     let socket: WebSocket | undefined;
     let timer: NodeJS.Timeout | undefined;
     let stopped = false;
     let waitMs = firstBackoffMs;
+    let settle: (open: boolean) => void = () => undefined;
     const state = {
       listening: false,
-      stop: () => { stopped = true; clearTimeout(timer); socket?.terminate(); state.listening = false; },
+      /** True once the relay first listens on the route, false if it stops before that. */
+      opened: new Promise<boolean>((resolve) => { settle = resolve; }),
+      stop: () => { stopped = true; clearTimeout(timer); socket?.terminate(); state.listening = false; settle(false); },
     };
     const again = (): void => { if (stopped) return; state.listening = false; timer = setTimeout(() => void open(), waitMs); waitMs = Math.min(lastBackoffMs, waitMs * 2); };
     const open = async (): Promise<void> => {
@@ -148,6 +152,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         if (stopped) { opened.socket.terminate(); return; }
         socket = opened.socket;
         state.listening = true;
+        settle(true);
         waitMs = firstBackoffMs;
         socket.on("message", (data: RawData, binary: boolean) => {
           if (binary) return;
@@ -330,18 +335,28 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     dropWaiting();
     const code = newPairingCode();
     const { meet, psk } = pairingKeys(code);
-    const until = Date.now() + codeLifetimeMs;
+    const lifetime = connectEnvironment.pairingMs();
+    const until = Date.now() + lifetime;
     let failures = 0;
     let lastTry = 0;
     let used = false;
-    const expiry = setTimeout(endPairing, codeLifetimeMs);
+    const expiry = setTimeout(endPairing, lifetime);
     const held = listen(url, meet, (channel) => {
       // A code is used once, tried at most once a second, and ends after three wrong tries.
       if (used || Date.now() - lastTry < oneTryEveryMs || Date.now() > until) return;
       lastTry = Date.now();
       void answerPairing(url, channel, psk, name, role, rekeying, kind, until, () => { failures += 1; if (failures >= failuresEndCode) endPairing(); }, () => { used = true; endPairing(); });
     });
-    pairing = { until, stop: () => { clearTimeout(expiry); held.stop(); } };
+    const mine = { until, stop: () => { clearTimeout(expiry); held.stop(); } };
+    pairing = mine;
+    // The code shows only once the relay listens on its route, so a phone that scans at once finds this Mac.
+    let late: NodeJS.Timeout | undefined;
+    const open = await Promise.race([held.opened, new Promise<boolean>((resolve) => { late = setTimeout(resolve, relayAnswerMs, false); })]);
+    clearTimeout(late);
+    if (!open) {
+      if (pairing === mine) endPairing(); else mine.stop();
+      throw new Error("The relay did not answer. Check the relay address and try again.");
+    }
     return { code: showCode(code), expiresAt: new Date(until).toISOString() };
   };
 

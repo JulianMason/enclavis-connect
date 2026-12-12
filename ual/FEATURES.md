@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 76 covered, 58 missing.
+Totals: 77 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -161,6 +161,7 @@ Totals: 76 covered, 58 missing.
 | Phone remote: pair with a passkey, see sessions with their harness logo, open a thread, send a follow-up that streams with its tool rows, Stop, and allow a shell command with the passkey | phone web app | phone-remote | covered |
 | Phone remote: a harness's own ask held for the phone shows as the waiting dot on its session's one row, opens with that session, says what the harness wants with the command on its own line, has a countdown and two buttons of one width, Allow once with the passkey runs it, Deny blocks it, and the remote off hands the ask back at once | phone web app, Claude Code hook input | phone-held-asks | covered |
 | Phone remote: a program's delegation ask reaches the phone with Connect's own line and Decline and Approve of one width, Approve with the passkey saves the 0600 file and Activity names the phone, a wrong digest and a replayed passkey answer are refused, Decline with the passkey writes nothing, a window Approve first clears the phone, and with the remote off the ask stays in the window | phone web app, `delegate` | phone-approve | covered |
+| Phone remote: pair your phone from the Connect window. The quiet Home line opens one sheet with a QR code the phone reads off the screen, a countdown and a box for the six digits, with no link shown as text. Wrong digits and an expired code are refused, the right ones pair and the phone lists sessions, Settings, Phone lists it and Remove unpairs it, Activity shows both, and `devices phone pair` with no --confirm points at the window | Connect window, phone web app, `devices phone pair` | phone-pairing | covered |
 | Phone remote: rename a session with a long press, find project files and folders with @ and send them, archive and bring back a session with Command Shift S, and plain refusals for a search or file outside any project and for attachments | phone web app | phone-files | covered |
 | Phone remote: an OpenCode prompt for a kind of call the owner's setting allows is answered by Connect and never reaches the phone, Activity says the setting allowed it and names the session's project folder, the prompt reaches the phone again with that kind turned off and a call denied there shows in Activity as denied, and a file outside the project still asks with everything allowed | phone web app, OpenCode | phone-ask-categories | covered |
 | Phone remote, Codex: a past Codex thread shows under the Codex logo, opens, takes a message, asks to run a command outside its sandbox and runs it after Allow once with the passkey, and a long answer stops with Stop | phone web app | phone-codex | covered |

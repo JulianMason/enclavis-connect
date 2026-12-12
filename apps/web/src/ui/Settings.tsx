@@ -9,6 +9,7 @@ import type { Action } from "../flows/lifecycle";
 import { ICONS } from "./icons";
 import { Confirm } from "./AccountSheets";
 import { Feedback } from "./Feedback";
+import { PhoneSettings } from "./Phone";
 import { FolderPath } from "./FolderPath";
 import { CopyName } from "./Note";
 import { Switch } from "./Switch";
@@ -287,6 +288,7 @@ export function Settings({ actions, health, onAction }: {
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span><span className="act-row">{button(remove, "Remove Connect", "danger")}</span></div> : null}
         </div>
       </section>
+      {onLan() ? null : <PhoneSettings />}
       <section className="act-col">
         <h2>Diagnostics</h2>
         <div className="list act-col">
