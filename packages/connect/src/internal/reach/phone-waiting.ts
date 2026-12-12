@@ -107,7 +107,7 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
     return { id: questionOf(question.id), projectID, cost: 0, tokens: zero, title: `${question.harness} asks: ${question.questions[0]?.question ?? "a question"}`.slice(0, 200), metadata: { harness: harnessKeys[question.harness] ?? "connect" }, location: { directory }, time: { created: at, updated: archived ?? at, ...(archived === undefined ? {} : { archived }) } };
   };
   const askedForm = ({ question }: Asked): WireItem => ({
-    id: formOf(question.id), sessionID: questionOf(question.id), title: question.questions[0]?.topic ?? "A question",
+    id: formOf(question.id), sessionID: questionOf(question.id), title: question.questions[0]?.topic ?? "A question", metadata: { kind: "question" },
     fields: question.questions.map((each, index) => ({
       key: `q${index}`, ...(each.topic === undefined ? {} : { title: each.topic }), description: each.question, type: "string", required: true,
       options: each.options.map((option) => ({ value: option.label, label: option.label, ...(option.description === undefined ? {} : { description: option.description }) })), custom: true,

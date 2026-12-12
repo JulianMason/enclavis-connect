@@ -90,6 +90,11 @@ const updated = (item: WireItem): number => Number((item.time as WireItem | unde
 const sessionPath = (rest = ""): RegExp => new RegExp(`^/api/session/([^/]+)${rest}$`);
 /** How long a list the phone needs at once waits on one harness. */
 const harnessListMs = 1_200;
+/**
+ * How long any other phone read waits on one harness. OpenCode's first start in a new home installs
+ * its plugin package, then answers nothing for about a minute; the phone must not wait on that.
+ */
+const harnessReadMs = 10_000;
 /** Connect's own drivers answer from Connect's own state, so a list never leaves them out. */
 const connectOwn = new Set(["waiting", "program"]);
 
@@ -115,15 +120,16 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     if (failed !== undefined && results.every((result) => result.status === "rejected")) throw failed.reason;
     return results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   };
-  const fromEvery = <T>(ask: (driver: PhoneDriver) => Promise<T[]>): Promise<T[]> => settled(drivers.map(ask));
-  /** The same for a list the phone needs at once: each harness gets its own bound and one that has not answered by then is left out too. Connect's own drivers always answer. */
-  const fromEveryNow = <T>(ask: (driver: PhoneDriver, signal: AbortSignal) => Promise<T[]>, signal: AbortSignal): Promise<T[]> =>
-    settled(drivers.map((driver) => connectOwn.has(driver.harness) ? ask(driver, signal) : withinBound(signal, (bounded) => ask(driver, bounded))));
+  /** Each harness gets its own bound, and one that has not answered by then is left out too. Connect's own drivers always answer. */
+  const fromEvery = <T>(ask: (driver: PhoneDriver, signal: AbortSignal) => Promise<T[]>, signal: AbortSignal, ms = harnessReadMs): Promise<T[]> =>
+    settled(drivers.map((driver) => connectOwn.has(driver.harness) ? ask(driver, signal) : withinBound(signal, (bounded) => ask(driver, bounded), ms)));
+  /** The same for a list the phone needs at once, with the shorter bound. */
+  const fromEveryNow = <T>(ask: (driver: PhoneDriver, signal: AbortSignal) => Promise<T[]>, signal: AbortSignal): Promise<T[]> => fromEvery(ask, signal, harnessListMs);
   /** The driver for a session id. A session the phone has not seen yet is looked for once. */
   const driverOf = async (sessionId: string, signal: AbortSignal): Promise<PhoneDriver> => {
     const found = drivers.find((driver) => driver.owns(sessionId));
     if (found !== undefined) return found;
-    await fromEvery((driver) => driver.sessions(signal));
+    await fromEvery((driver, bounded) => driver.sessions(bounded), signal);
     const later = drivers.find((driver) => driver.owns(sessionId));
     if (later === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
     return later;
@@ -133,7 +139,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   /** One project per folder. The first harness to name a folder keeps its id; the newest time wins. `quick` leaves out a harness slow to answer, and so keeps the ids it had. */
   const projects = async (signal: AbortSignal, quick = false): Promise<WireItem[]> => {
     const byFolder = new Map<string, WireItem>();
-    for (const project of await (quick ? fromEveryNow((driver, bounded) => driver.projects(bounded), signal) : fromEvery((driver) => driver.projects(signal)))) {
+    for (const project of await (quick ? fromEveryNow((driver, bounded) => driver.projects(bounded), signal) : fromEvery((driver, bounded) => driver.projects(bounded), signal))) {
       const known = byFolder.get(String(project.canonical));
       if (known === undefined) byFolder.set(String(project.canonical), project);
       else if (updated(project) > updated(known)) byFolder.set(String(project.canonical), { ...known, time: project.time });
@@ -152,7 +158,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     return [200, { location: { directory }, data: value }];
   };
   const sessions = async (signal: AbortSignal): Promise<WireItem[]> => {
-    const [found] = await Promise.all([fromEvery((driver) => driver.sessions(signal)), projects(signal).catch(() => undefined)]);
+    const [found] = await Promise.all([fromEvery((driver, bounded) => driver.sessions(bounded), signal), projects(signal).catch(() => undefined)]);
     return found.map(placed);
   };
   /* The asks the phone shows at once: a stuck harness never holds them, and a program's ask, which Connect holds itself, is always there. */
@@ -183,7 +189,9 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   const catalog = async (asked: Asked): Promise<PhoneCatalog> => {
     const driver = opencode() ?? drivers[0];
     if (driver === undefined) return { models: [], model: null, providers: [], agents: [] };
-    return driver.catalog(await folderOf(asked.query, asked.signal), asked.signal);
+    // A harness late with its catalog is one the phone cannot use now, not a fault in Connect.
+    return withinBound(asked.signal, async (bounded) => driver.catalog(await folderOf(asked.query, bounded), bounded), harnessReadMs)
+      .catch((error: unknown) => { throw (error as Error | undefined)?.name === "TimeoutError" ? new PhoneRefusal(503, "agent_unavailable", "An agent on this Mac did not answer in time.") : error; });
   };
   const choiceOf = (metadata: unknown): PhoneChoice => {
     if (metadata === undefined) return {};
@@ -225,10 +233,10 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
         return [200, { directory, project: { id: project?.id ?? "global", directory, canonical: directory } }];
       },
     },
-    { method: "GET", path: /^\/api\/model$/, name: "model.list", handle: async (asked) => located(asked, (await catalog(asked)).models) },
-    { method: "GET", path: /^\/api\/model\/default$/, name: "model.default", handle: async (asked) => located(asked, (await catalog(asked)).model) },
-    { method: "GET", path: /^\/api\/provider$/, name: "provider.list", handle: async (asked) => located(asked, (await catalog(asked)).providers) },
-    { method: "GET", path: /^\/api\/agent$/, name: "agent.list", handle: async (asked) => located(asked, (await catalog(asked)).agents) },
+    { method: "GET", path: /^\/api\/model$/, name: "model.list", handle: async (asked) => located(asked, catalog(asked).then((found) => found.models)) },
+    { method: "GET", path: /^\/api\/model\/default$/, name: "model.default", handle: async (asked) => located(asked, catalog(asked).then((found) => found.model)) },
+    { method: "GET", path: /^\/api\/provider$/, name: "provider.list", handle: async (asked) => located(asked, catalog(asked).then((found) => found.providers)) },
+    { method: "GET", path: /^\/api\/agent$/, name: "agent.list", handle: async (asked) => located(asked, catalog(asked).then((found) => found.agents)) },
     ...["integration", "mcp", "reference", "shell", "skill", "command"].map((name): Route => ({ method: "GET", path: new RegExp(`^/api/${name}$`), name, handle: empty })),
     {
       method: "GET", path: /^\/api\/fs\/find$/, name: "fs.find", handle: async ({ query, signal }) => {
@@ -272,7 +280,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     },
     {
       method: "GET", path: /^\/api\/session\/active$/, name: "session.active", handle: async ({ signal }) => {
-        const active = await fromEvery((driver) => driver.active(signal));
+        const active = await fromEvery((driver, bounded) => driver.active(bounded), signal);
         return [200, { data: Object.fromEntries(active.map((id) => [id, { type: "running" }])) }];
       },
     },

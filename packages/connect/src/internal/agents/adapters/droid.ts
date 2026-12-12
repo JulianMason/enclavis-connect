@@ -77,10 +77,11 @@ const mcpContract = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): 
 const ownedMcp = (value: JsonValue | undefined): boolean => isRecord(value) && mcpContract(value) && isString(value.url) && addressOnThisMachine(value.url);
 
 /**
- * Droid treats MCP calls as host-governed, including in high autonomy.  Its
- * documented stream-jsonrpc mode is therefore the smallest correct canary
- * surface: Connect can approve the one known read call and reject everything
- * else without weakening Droid's normal safety behaviour.
+ * Droid's documented stream-jsonrpc mode is the smallest correct canary
+ * surface: Connect approves the one known read call and rejects everything
+ * else without weakening Droid's normal safety behaviour. The session runs
+ * with autonomy off, as the hosted launch does, because in high autonomy
+ * Droid runs MCP calls without asking and the canary would see no approval.
  */
 const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Promise<CanaryReportV1> => await new Promise((resolve) => {
   const cwd = mkdtempSync(join(tmpdir(), "enclavis-droid-canary-"));
@@ -147,7 +148,7 @@ const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Pro
   child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
   // Windows will not remove a folder a live process works in, so it goes once the child has closed.
   child.on("close", (code) => { rmSync(cwd, { recursive: true, force: true }); if (!completed) { const output = detail(); finish({ ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); } });
-  write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "request", id: "initialize", method: "droid.initialize_session", params: { machineId: "enclavis-connect", cwd, modelId: `custom:${ownName.replaceAll(" ", "-")}-0`, autonomyLevel: "high", mcpServers: request.surface.toolUrl === undefined ? [] : [{ type: "http", name: ownServer, url: request.surface.toolUrl, headers: [{ name: "Authorization", value: `Bearer ${request.grantToken}` }], oauth: false }] } });
+  write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "request", id: "initialize", method: "droid.initialize_session", params: { machineId: "enclavis-connect", cwd, modelId: `custom:${ownName.replaceAll(" ", "-")}-0`, autonomyLevel: "off", mcpServers: request.surface.toolUrl === undefined ? [] : [{ type: "http", name: ownServer, url: request.surface.toolUrl, headers: [{ name: "Authorization", value: `Bearer ${request.grantToken}` }], oauth: false }] } });
 });
 
 /**

@@ -400,7 +400,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // A schedule's script wakes its harness through the same starts a room and a Channel use, in the script's folder.
     // The room wake form sets the work level itself: read only, or file changes when the person allowed them.
     // Read only also keeps the tool servers to Connect's own.
-    // The certified headless form follows the harness's own permission settings, so it runs only when changes are allowed.
+    // The certified headless form runs only when changes are allowed. Most harnesses there follow their own permission
+    // settings. Connect hosts Droid, so each of its asks follows the owner's trust setting or waits for the person.
     startScheduleRunner(clock, database.database, localCatalogue, async (agentId, prompt, key, place) => {
       const cwd = place.folder ?? homedir();
       const found = roomWakeCertified(agentId) ? agentAccess.roomWakeInstallation?.(agentId) : undefined;
