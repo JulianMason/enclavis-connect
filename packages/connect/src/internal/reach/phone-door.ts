@@ -23,7 +23,8 @@ export interface PhoneDoor {
   setAwake(on: boolean): void;
   /** One request from a paired phone, its body whole, with the passkey answer when the phone sent one. Gives back a stop for a request still answering. */
   request(deviceId: string, method: string, target: URL, body: Buffer, reply: PhoneReply, presence?: string): () => void;
-  close(): void;
+  /** Done once Connect's OpenCode server has ended. */
+  close(): Promise<void>;
 }
 
 export interface PhoneDoorOptions {
@@ -90,7 +91,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
 
   return {
     on: () => phoneRemoteOn(database),
-    set: (on) => { setPhoneRemote(database, on, new Date().toISOString()); awakeNow(); if (!on) { wire.close(); serve.stop(); } },
+    set: (on) => { setPhoneRemote(database, on, new Date().toISOString()); awakeNow(); if (!on) { wire.close(); void serve.stop(); } },
     awake: () => phoneKeepAwake(database),
     setAwake: (on) => { setPhoneKeepAwake(database, on, new Date().toISOString()); awakeNow(); },
     request: (deviceId, method, target, body, reply, presence) => {
@@ -112,6 +113,6 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
       if (path.startsWith("/api/")) return wire.request(deviceId, method, target, body, reply, presence);
       return refuse(403, "phone_not_allowed", "A phone cannot reach that. It stays in Connect on your Mac.");
     },
-    close: () => { clearInterval(awakeTimer); keepAwake.close(); wire.close(); serve.stop(); },
+    close: () => { clearInterval(awakeTimer); keepAwake.close(); wire.close(); return serve.stop(); },
   };
 };

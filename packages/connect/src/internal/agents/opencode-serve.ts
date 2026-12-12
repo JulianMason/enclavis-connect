@@ -42,12 +42,21 @@ const stopLeftOver = async (file: string): Promise<void> => {
   await rm(file, { force: true });
 };
 
+/** Ends our own server: SIGTERM, then SIGKILL if it is still there after five seconds, since a busy OpenCode can miss SIGTERM. */
+const end = (child: ChildProcess): Promise<void> => new Promise((resolve) => {
+  if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
+  const timer = setTimeout(() => child.kill("SIGKILL"), stopWithinMs);
+  child.once("exit", () => { clearTimeout(timer); resolve(); });
+  child.kill("SIGTERM");
+});
+
 export interface OpenCodeServer { readonly origin: string; readonly authorization: string }
 
 export interface OpenCodeServe {
   /** The running server, started when needed, held until release. Undefined when OpenCode is missing, out of range or will not start. */
   hold(): Promise<{ readonly server: OpenCodeServer; readonly release: () => void } | undefined>;
-  stop(): void;
+  /** Stops the server; done once its process has ended. */
+  stop(): Promise<void>;
 }
 
 const inRange = (text: string | undefined): boolean => { const version = versionOf(text ?? ""); return version !== undefined && atLeast(version, provedFrom) && !atLeast(version, provedBelow); };
@@ -85,7 +94,7 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
   const health = origin === undefined ? undefined : await sendOutbound({ url: `${origin}/global/health`, method: "GET", headers: { authorization: server.authorization }, timeoutMs: 5_000, maximumBytes: 64 * 1024, proxy: "direct", quiet: true })
     .then((answer) => { detail = `status ${answer.status}`; return JSON.parse(answer.body) as { healthy?: unknown; version?: unknown }; })
     .catch((error: unknown) => { detail ??= String((error as { code?: unknown }).code ?? (error as Error).name); return undefined; });
-  if (origin === undefined || health?.healthy !== true || !inRange(String(health.version))) { child.kill(); return unavailable(origin !== undefined ? "unhealthy" : ended ? "stopped_while_starting" : "slow_to_start", health === undefined ? detail : `version ${String(health.version)}`); }
+  if (origin === undefined || health?.healthy !== true || !inRange(String(health.version))) { void end(child); return unavailable(origin !== undefined ? "unhealthy" : ended ? "stopped_while_starting" : "slow_to_start", health === undefined ? detail : `version ${String(health.version)}`); }
   await record(Number(new URL(origin).port));
   return { server, child };
 };
@@ -97,11 +106,14 @@ export const createOpenCodeServe = (dataDirectory: string): OpenCodeServe => {
   let running: ReturnType<typeof start> | undefined;
   let holders = 0;
   let idle: NodeJS.Timeout | undefined;
-  const stop = (): void => {
+  // Every server still ending, so Connect's own close waits for one the switch began to stop.
+  let ending: Promise<unknown> = Promise.resolve();
+  const stop = async (): Promise<void> => {
     clearTimeout(idle);
     const was = running;
     running = undefined;
-    void was?.then((held) => held?.child.kill());
+    ending = Promise.all([ending, was?.then((held) => held === undefined ? undefined : end(held.child)).catch(() => undefined)]);
+    await ending;
   };
   return {
     hold: async () => {
