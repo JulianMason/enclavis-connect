@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 73 covered, 58 missing.
+Totals: 76 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -92,7 +92,10 @@ Totals: 73 covered, 58 missing.
 | Kimi Code attached to Connect uses a tool | Kimi Code 2.x | kimi-tool-call | covered |
 | Hermes attached to Connect uses a tool, on the gateway its checks started and on one the person started | Hermes 1.x | hermes-tool-call | covered |
 | Codex attached to Connect uses a tool, on a Mac user with no default keychain | Codex 0.177.x | codex-tool-call | covered |
-| Droid attached to Connect uses a tool, run with --auto high. That flag also lets Droid run its own shell commands and edits without asking; Connect still holds its own change calls for the owner | Droid 1.x | droid-tool-call | covered |
+| Droid attached to Connect uses a tool. Connect hosts Droid with no --auto flag, so Droid asks before each of its own commands and changes, and Connect answers; Connect still holds its own change calls for the owner | Droid 1.x | droid-tool-call | covered |
+| A Droid command of a kind the owner's setting allows runs with no ask, and Activity says the setting allowed it | Droid 1.x | droid-asks | covered |
+| With that kind set to ask, Droid's ask waits for the person in Connect, and Deny blocks it | Droid 1.x, owner terminal | droid-asks | covered |
+| A Droid change to a file outside the project asks the person, even with every kind allowed | Droid 1.x, owner terminal | droid-asks | covered |
 | A Skill added in Connect reaches an attached harness at a new version | Pi 1.x | pi-tool-call | covered |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
 | A harness saves a new login straight into Logins | OpenCode on its own free model | logins-save | covered |

@@ -3,6 +3,7 @@ import { holdGrant, PROJECT_SEAT_ENV } from "../control/control-client.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
 import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments } from "../agents/adapters/codex.js";
+import { hostDroid } from "./droid-host.js";
 
 /** `enclavis-connect run <harness> [arguments]`, also served by connectd so Connect can start a harness in a Terminal window. */
 export const runAgentCommand = async (given: readonly string[]): Promise<void> => {
@@ -42,6 +43,12 @@ export const runAgentCommand = async (given: readonly string[]): Promise<void> =
                 try {
                   const codexSeat = agentId === "codex" ? held.project?.seat : undefined;
                   const env = launchEnvironmentFor(launch, held.token, { ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), ...(held.project === undefined ? {} : { [PROJECT_SEAT_ENV]: `${agentId}:${held.project.seat}` }), ...(codexSeat === undefined ? {} : { [CODEX_PROJECT_TOKEN_ENV]: codexSeat }) }, ["ENCLAVIS_CONNECT_PI_EXTENSION", PROJECT_SEAT_ENV, CODEX_PROJECT_TOKEN_ENV]);
+                  // Connect hosts Droid, so it answers each ask Droid makes before a command or a change.
+                  if (agentId === "droid") {
+                    handedOver = true;
+                    void hostDroid(launch.argv, env, process.cwd()).then((code) => { held.release(); process.exitCode = code; });
+                    return;
+                  }
                   // The harness works in the folder the person ran this from, as if they had started it themselves.
                   const child = spawn(launch.argv[0], [...codexSeat === undefined ? [] : codexProjectArguments, ...launch.argv.slice(1)], { stdio: "inherit", cwd: process.cwd(), env });
                   handedOver = true;

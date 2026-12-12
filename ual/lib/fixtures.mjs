@@ -3,6 +3,7 @@
 //   model would, and otherwise echoes what it was sent, so a resumed session shows its history.
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
 //   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x.
+//   Asked to "Create the file `x` that says `y`", it calls Droid's Create tool once.
 //   Asked to "Use the read tool to read `x`", it calls the read tool with x, then streams the file's lines back.
 //   Asked to "Write a N word story about x", it streams about N words, one at a time, until stopped.
 // notes: a small OpenAPI tool service that counts every call it serves.
@@ -100,8 +101,12 @@ const replyDirect = (sent, model) => {
   const loaded = messages.at(-1)?.role === "tool" && messages.at(-2)?.tool_calls?.some((call) => call.function?.name === "ToolSearch");
   if (tool && invoke && !model.skipToolCheck && (messages.at(-1)?.role === "user" || loaded)) return { call: callOf(invoke, parse(tool[1])) };
   const shell = /Run the shell command `([^`]+)`/.exec(asked.at(-1) ?? "");
-  const shellTool = tools.map((each) => each.name).find((each) => ["exec_command", "shell", "bash"].includes(each));
-  if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellTool === "exec_command" ? { cmd: shell[1] } : shellTool === "shell" ? { command: ["bash", "-lc", shell[1]] } : { command: shell[1], description: shell[1] }) } };
+  const shellTool = tools.map((each) => each.name).find((each) => ["exec_command", "shell", "bash", "Execute"].includes(each));
+  // Droid's Execute refuses a call with no riskLevel.
+  const shellInput = (command) => shellTool === "exec_command" ? { cmd: command } : shellTool === "shell" ? { command: ["bash", "-lc", command] } : shellTool === "Execute" ? { command, riskLevel: "low", summary: "Run the command asked for" } : { command, description: command };
+  if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellInput(shell[1])) } };
+  const create = /Create the file `([^`]+)` that says `([^`]+)`/.exec(asked.at(-1) ?? "");
+  if (create && tools.some((each) => each.name === "Create") && messages.at(-1)?.role === "user") return { call: { name: "Create", arguments: JSON.stringify({ file_path: create[1], content: create[2] }) } };
   const read = /Use the read tool to read `([^`]+)`/.exec(asked.at(-1) ?? "");
   const readTool = (sent.tools ?? []).find((each) => (each.function?.name ?? each.name) === "read");
   if (read && readTool && messages.at(-1)?.role === "user") {

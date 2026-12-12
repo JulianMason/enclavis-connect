@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { basename } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ApprovalCardV1, InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { BackgroundClock } from "../background-clock.js";
@@ -19,19 +19,20 @@ import { carrierState, codexHooksText, refreshCodexHooks } from "./harness-hook-
  * harness makes itself. A carrier hook sends each call here before and after it runs; the gate
  * writes it to the one ledger, so Activity shows it. It decides only a harness's own ask: yes at
  * once when the owner's trust setting allows that kind of call, else held while the owner has
- * the phone remote on. No model is involved.
+ * the phone remote on. Droid is the one harness Connect hosts, so every ask it makes waits for the
+ * person in Connect, phone remote or not. No model is involved.
  */
 
 export const HARNESS_TOOL_SCHEMA = "HarnessToolAddressV1";
-const names: Readonly<Record<string, string>> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
+const names: Readonly<Record<string, string>> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", droid: "Droid" };
 export const harnessHookIds = Object.keys(names);
 /** The words invocation-store.ts keeps for the person's own Deny. */
 const OWNER_DENIED = "the owner denied this invocation";
 
 type Kind = "read" | "change" | "delete" | "shell" | "network" | "mcp";
-const shells = new Set(["Bash", "bash", "shell", "exec_command", "local_shell", "unified_exec", "PowerShell"]);
-const changes = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "edit", "write", "patch", "apply_patch", "multiedit"]);
-const network = new Set(["WebFetch", "WebSearch", "webfetch", "websearch", "web_search"]);
+const shells = new Set(["Bash", "bash", "shell", "exec_command", "local_shell", "unified_exec", "PowerShell", "Execute"]);
+const changes = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "edit", "write", "patch", "apply_patch", "multiedit", "Create", "ApplyPatch"]);
+const network = new Set(["WebFetch", "WebSearch", "webfetch", "websearch", "web_search", "FetchUrl"]);
 const openCodeOwn = new Set(["read", "grep", "glob", "list", "todoread", "todowrite", "task", "skill", "lsp", "codesearch", "question", "invalid"]);
 const verbs: Readonly<Record<Kind, readonly [string, string]>> = { read: ["Read", "read"], change: ["Change", "changed"], delete: ["Delete", "deleted"], shell: ["Run", "ran"], network: ["Fetch", "fetched"], mcp: ["Use", "used"] };
 
@@ -49,7 +50,8 @@ const kindOf = (harness: string, tool: string, input: Record<string, unknown>): 
   if (shells.has(tool)) return /^\s*rm\s/.test(said(input.command) ?? said(input.cmd) ?? "") ? "delete" : "shell";
   if (changes.has(tool)) return /\*\*\* Delete File:/.test(said(input.command) ?? said(input.patch) ?? said(input.patchText) ?? said(input.input) ?? "") ? "delete" : "change";
   if (network.has(tool)) return "network";
-  if (tool.startsWith("mcp__") || (harness === "opencode" && !openCodeOwn.has(tool))) return "mcp";
+  // Droid 1.32 and later names a tool server's tool server__tool.
+  if (tool.startsWith("mcp__") || (harness === "opencode" && !openCodeOwn.has(tool)) || (harness === "droid" && tool.includes("__"))) return "mcp";
   return "read";
 };
 const previewOf = (tool: string, kind: Kind, input: Record<string, unknown>, cwd: string): string => {
@@ -63,13 +65,13 @@ const previewOf = (tool: string, kind: Kind, input: Record<string, unknown>, cwd
   return short(inFolder ?? (kind === "mcp" ? tool.replace(/^mcp__/, "").replace(/__/g, " ") : tool));
 };
 
-interface HookEvent { readonly event: string; readonly session: string; readonly cwd: string; readonly tool: string; readonly input: Record<string, unknown>; readonly callId?: string; readonly response?: unknown; readonly error?: unknown; readonly reviewOnly: boolean }
+interface HookEvent { readonly event: string; readonly session: string; readonly cwd: string; readonly tool: string; readonly input: Record<string, unknown>; readonly callId?: string; readonly response?: unknown; readonly error?: unknown; readonly reviewOnly: boolean; readonly askType?: string; readonly askPaths?: readonly string[] }
 const eventOf = (raw: string): HookEvent | undefined => {
   let body: Record<string, unknown>;
   try { body = record(JSON.parse(raw) as unknown); } catch { return undefined; }
   const event = said(body.hook_event_name); const tool = said(body.tool_name);
   if (event === undefined || tool === undefined) return undefined;
-  return { event, session: said(body.session_id) ?? "none", cwd: said(body.cwd) ?? "", tool, input: record(body.tool_input), ...(said(body.tool_use_id) === undefined ? {} : { callId: said(body.tool_use_id)! }), response: body.tool_response, error: body.error, reviewOnly: body.review_only === true };
+  return { event, session: said(body.session_id) ?? "none", cwd: said(body.cwd) ?? "", tool, input: record(body.tool_input), ...(said(body.tool_use_id) === undefined ? {} : { callId: said(body.tool_use_id)! }), response: body.tool_response, error: body.error, reviewOnly: body.review_only === true, ...(said(body.ask_type) === undefined ? {} : { askType: said(body.ask_type)! }), ...(Array.isArray(body.ask_paths) ? { askPaths: body.ask_paths.filter((path): path is string => typeof path === "string") } : {}) };
 };
 
 /** A call to Connect's own tool server is already in the ledger through Connect itself. */
@@ -133,13 +135,22 @@ const deny = (event: string): string => JSON.stringify({ hookSpecificOutput: { h
 const waitingCall = (db: DatabaseSync, harness: string, call: HookEvent, digest: string): string | undefined =>
   (db.prepare(`SELECT invocation_id FROM invocations WHERE attachment_id = ? AND input_digest = ? AND lifecycle_state = 'accepted' AND approval_decision IS NULL AND json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}' AND json_extract(resource_address, '$.session') = ? ORDER BY created_at DESC LIMIT 1`).get(attachmentOf(db, harness), digest, call.session.slice(0, 128)) as { invocation_id: string } | undefined)?.invocation_id;
 
+/*
+ * Droid's own ask types that name one call Connect can sort into a trust category. Any other type,
+ * and a file outside the folder Droid works in, goes to the person even with every kind allowed.
+ */
+const droidAskTypes = new Set(["exec", "edit", "create", "apply_patch", "mcp_tool"]);
+const inFolder = (cwd: string, path: string): boolean => { const step = relative(cwd, resolve(cwd, path)); return cwd.length > 0 && step !== ".." && !step.startsWith("../") && !isAbsolute(step); };
+const settingMayAnswer = (harness: string, call: HookEvent): boolean =>
+  harness !== "droid" || (call.askType !== undefined && droidAskTypes.has(call.askType) && (call.askPaths ?? []).every((path) => inFolder(call.cwd, path)));
+
 /**
  * The owner's trust setting allows this kind of call for this harness: the harness gets yes at once,
  * so neither a card nor its own prompt shows. The call's ledger row says the setting allowed it.
  */
 const allowedBySetting = (db: DatabaseSync, harness: string, call: HookEvent): string | undefined => {
   const built = identityOf(db, harness, call, "probe");
-  if (!harnessAskAllowed(db, harness, built.kind)) return undefined;
+  if (!settingMayAnswer(harness, call) || !harnessAskAllowed(db, harness, built.kind)) return undefined;
   const waiting = waitingCall(db, harness, call, built.identity.inputDigest);
   if (waiting !== undefined) { noteAllowedBySetting(db, waiting, new Date().toISOString()); projectionChanged(db); }
   console.log(`${built.name} may ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}, as your setting allows`);
@@ -150,11 +161,14 @@ const allowedBySetting = (db: DatabaseSync, harness: string, call: HookEvent): s
  * The harness's own ask, as a normal approval in Connect, only while the phone remote is on: then the
  * window or the phone answers it. It never waits past the harness's hook timeout. With the phone remote
  * off, or no answer, the harness gets no decision and asks the person itself, as it would without Connect.
+ * Droid, which Connect hosts, has no prompt of its own behind this: its ask always waits for the person
+ * in Connect, for as long as an approval lasts, and no answer means no.
  */
 const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: () => boolean): Promise<string> => {
   const allowed = allowedBySetting(db, harness, call);
   if (allowed !== undefined) return allowed;
-  if (!phoneRemoteOn(db)) return "";
+  const hosted = harness === "droid";
+  if (!hosted && !phoneRemoteOn(db)) return "";
   const built = identityOf(db, harness, call, `ask:${randomBytes(8).toString("hex")}`);
   const digest = built.identity.inputDigest;
   const waiting = waitingCall(db, harness, call, digest);
@@ -166,18 +180,18 @@ const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: (
   projectionChanged(db);
   console.log(`${built.name} asks to ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}. Waiting for an answer in Connect.`);
   // The same hold as a call to Connect's own tools: past it the call goes back to the harness, which asks itself.
-  const deadline = Date.now() + Math.min(approvalLifetimeMs(db) ?? HARNESS_HOLD_MS, HARNESS_HOLD_MS);
+  const deadline = Date.now() + (hosted ? approvalLifetimeMs(db) ?? Number.POSITIVE_INFINITY : Math.min(approvalLifetimeMs(db) ?? HARNESS_HOLD_MS, HARNESS_HOLD_MS));
   for (;;) {
     const row = db.prepare("SELECT lifecycle_state, approval_decision, failure_message FROM invocations WHERE invocation_id = ?").get(invocationId) as { lifecycle_state: string; approval_decision: string | null; failure_message: string | null };
     if (row.lifecycle_state === "accepted" && row.approval_decision === "approve") return allow(call.event);
     // Only the person's own Deny answers no. An ask that expired or that a restart closed leaves the harness to ask itself.
-    if (row.lifecycle_state !== "approval_pending") return row.failure_message === OWNER_DENIED ? deny(call.event) : "";
-    if (Date.now() >= deadline || gone() || !phoneRemoteOn(db)) break;
+    if (row.lifecycle_state !== "approval_pending") return row.failure_message === OWNER_DENIED || hosted ? deny(call.event) : "";
+    if (Date.now() >= deadline || gone() || (!hosted && !phoneRemoteOn(db))) break;
     await invocationMoved(invocationId, Math.min(1_000, deadline - Date.now()));
   }
-  refusePendingApprovals(db, `${phoneRemoteOn(db) ? "Nobody answered in Connect in time" : "The phone remote went off"}, so ${built.name} asked in its own window.`, new Date().toISOString(), invocationId, "cancelled");
+  refusePendingApprovals(db, hosted ? `Nobody answered in Connect in time, so ${built.name} did not run it.` : `${phoneRemoteOn(db) ? "Nobody answered in Connect in time" : "The phone remote went off"}, so ${built.name} asked in its own window.`, new Date().toISOString(), invocationId, "cancelled");
   projectionChanged(db);
-  return "";
+  return hosted ? deny(call.event) : "";
 };
 
 /*

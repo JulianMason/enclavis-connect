@@ -17,7 +17,8 @@ const readInput = async (): Promise<string> => {
   try { const { tool_response: _response, ...rest } = JSON.parse(body) as Record<string, unknown>; return JSON.stringify({ ...rest, tool_response: "(too large to keep)" }); } catch { return ""; }
 };
 
-const send = (harness: string, socketPath: string, body: string, timeoutMs: number): Promise<string> => new Promise((resolve) => {
+/** One hook call to Connect. Empty when Connect gives no decision, is not running, or takes longer than timeoutMs. 0 waits as long as Connect does. */
+export const sendHarnessHook = (harness: string, socketPath: string, body: string, timeoutMs: number): Promise<string> => new Promise((resolve) => {
   const req = request({ agent: false, socketPath: controlEndpoint(socketPath), path: `/v1/control/harness-hook?harness=${encodeURIComponent(harness)}`, method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } }, (res) => {
     let answer = ""; res.setEncoding("utf8");
     res.on("data", (chunk: string) => { answer += chunk; });
@@ -37,7 +38,7 @@ export const runHarnessHook = async (args: readonly string[]): Promise<void> => 
   if (harness !== undefined && body.length > 0) {
     // A harness's own ask may wait for the person; every other hook only records, so it never slows the call.
     const asks = /"hook_event_name"\s*:\s*"PermissionRequest"/.test(body);
-    const answer = await send(harness, socketAt < 0 ? controlSocketPath() : args[socketAt + 1] ?? controlSocketPath(), body, asks ? 55_000 : 5_000);
+    const answer = await sendHarnessHook(harness, socketAt < 0 ? controlSocketPath() : args[socketAt + 1] ?? controlSocketPath(), body, asks ? 55_000 : 5_000);
     if (answer.length > 0) process.stdout.write(answer);
   }
   process.exitCode = 0;

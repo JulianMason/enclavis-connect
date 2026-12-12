@@ -9,6 +9,6 @@ const version = process.env.UAL_DROID_VERSION ?? "1.33.0";
 export const steps = harnessToolSteps({
   name: "Droid", agentId: "droid", version, how: "with npm, under their own Node in their home",
   install: (ctx) => npmInstall(ctx, "droid", `droid@${version}`, version),
-  // Droid exec is read only by default and rates a tool with no safety hints as high impact, so the person passes --auto high as Droid asks.
-  ask: (words) => `enclavis-connect run droid --auto high "${words}"`,
+  // Connect hosts Droid and answers its asks, so the person passes no --auto flag.
+  ask: (words) => `enclavis-connect run droid "${words}"`,
 });
