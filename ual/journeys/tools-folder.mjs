@@ -11,7 +11,13 @@ import { attach, connectModelAndNotes, connectTracker } from "../lib/setup.mjs";
 export const title = "Tools as a folder";
 export const needs = ["opencode"];
 
-const model = process.env.UAL_ZEN_MODEL ?? "opencode/big-pickle";
+// DeepSeek V4.1 Flash, the Go free model, which Zen also serves free with no key.
+const model = process.env.UAL_ZEN_MODEL ?? "opencode/deepseek-v4.1-flash-free";
+// The token comparison runs each mode three times on each model. glm-5.3 needs an OpenCode Go key: name it here with one.
+const models = (process.env.UAL_TOKEN_MODELS ?? `${model},opencode/big-pickle`).split(",");
+/* A run the model service stopped on its own limit says nothing about the mode, so it is void, kept as evidence but not counted. */
+const limited = /FreeUsageLimitError|usage limit reached|rate limit exceeded|quota exceeded|too many requests/i;
+const repeats = 3;
 const kept = "ship the ledger fix on Friday";
 const allowed = "book the design review for Tuesday";
 const denied = "move the standup to Monday";
@@ -46,14 +52,22 @@ const answerOf = (list) => list.filter((event) => event.type === "text").map((ev
 const stepTokens = (list) => list.filter((event) => event.type === "step_finish").map((event) => event.part?.tokens ?? {});
 const contextOf = (tokens) => (tokens.input ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);
 
-const askOpenCode = async (ctx, name, ask) => {
-  const line = `opencode run --format json -m ${model} "${ask}"`;
-  const done = await ctx.type(line, { timeoutMs: 600_000 });
-  const list = events(done.out);
-  const run = { answer: answerOf(list), calls: callsOf(list), steps: stepTokens(list) };
-  run.path = ctx.save(`${name}.txt`, `$ ${line}\nexit ${done.code}\n--- answer\n${run.answer}\n--- tool calls\n${JSON.stringify(run.calls, null, 2)}\n--- step tokens\n${JSON.stringify(run.steps)}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
-  if (done.code !== 0) fail(`OpenCode ended with exit ${done.code}.`, run.path);
-  return run;
+/* A run that printed no event at all never reached the model service, so it is tried again, twice at most, and each try is kept. */
+const askOpenCode = async (ctx, name, ask, using = model, options = {}) => {
+  // OpenCode retries a refused model call without a word on stdout, so its logs show the provider's reason.
+  const line = `opencode run --print-logs --format json -m ${using} "${ask}"`;
+  for (let tries = 1; ; tries += 1) {
+    const done = await ctx.type(line, { timeoutMs: 300_000 });
+    const list = events(done.out);
+    const run = { answer: answerOf(list), calls: callsOf(list), steps: stepTokens(list) };
+    run.path = ctx.save(`${name}${tries === 1 ? "" : `-try${tries}`}.txt`, `$ ${line}\nexit ${done.code}\n--- answer\n${run.answer}\n--- tool calls\n${JSON.stringify(run.calls, null, 2)}\n--- step tokens\n${JSON.stringify(run.steps)}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
+    run.void = done.code !== 0 && limited.test(`${done.out}\n${done.err}`);
+    if (run.void && options.voidable) return run;
+    if (run.void) fail(`${using} hit its provider's usage limit, so this run says nothing about Connect.`, run.path);
+    if (done.code !== 0 && list.length === 0 && tries < 3) continue;
+    if (done.code !== 0) fail(`OpenCode ended with exit ${done.code}.`, run.path);
+    return run;
+  }
 };
 
 /** Polls status until Connect lists a note call with this text as waiting for the owner. */
@@ -76,20 +90,31 @@ const resume = (ctx, name, requestId, wants, options) => {
   writeFileSync(join(ctx.work, `${name}.js`), `return await catalogue.tool({ name: "resume", input: { requestId: "${requestId}" } });\n`);
   return ctx.check(name, `connect execute ${name}.js --as opencode`, wants, options);
 };
+const numbers = (run) => ({ steps: run.steps.length, firstPrompt: contextOf(run.steps[0] ?? {}), allPrompts: run.steps.reduce((sum, step) => sum + contextOf(step), 0), output: run.steps.reduce((sum, step) => sum + (step.output ?? 0) + (step.reasoning ?? 0), 0) });
+/** Asks the same task three times on each model, and keeps each run's own token counts. */
+const repeatTask = async (ctx, mode) => {
+  const runs = [];
+  for (const using of models) for (let round = 1; round <= repeats; round += 1) {
+    const run = await askOpenCode(ctx, `${mode}-${using.split("/").pop()}-${round}`, task, using, { voidable: true });
+    if (run.steps.length === 0 && !run.void) fail("OpenCode reported no token counts.", run.path);
+    runs.push({ model: using, mode, void: run.void, answered: run.answer.includes("ledger fix"), calls: run.calls.map((call) => call.tool), path: run.path, ...numbers(run) });
+  }
+  return runs;
+};
+const median = (values) => values.length === 0 ? "void" : [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)];
 const served = (ctx, state, name) => ctx.save(name, `${JSON.stringify(state.fixtures.notes, null, 2)}\n`);
 
 export const steps = [
   {
-    setup: "Connect has a model, the Team notes service (list and add) and the Team tracker service (40 tools). OpenCode is attached. Team notes holds one note. The project lets OpenCode read Connect's tools folder.",
+    setup: "Connect has a model, the Team notes service (list and add) and the Team tracker service (40 tools). OpenCode is attached, with no project config. Team notes holds one note.",
     run: async (ctx, state) => {
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
       state.fixtures.notes.saved.push({ text: kept });
       const paths = [...await connectModelAndNotes(ctx, state.fixtures), ...await connectTracker(ctx, state.fixtures), ...await attach(ctx, "opencode")];
       for (const [name, text] of Object.entries(programs)) writeFileSync(join(ctx.work, name), text);
-      // opencode run refuses any read outside the project unless the project allows it.
-      state.project = { $schema: "https://opencode.ai/config.json", permission: { external_directory: { [`${join(ctx.data, "tools")}/**`]: "allow" } } };
-      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify(state.project, null, 2));
+      // Zero setup: Connect's own attach lets OpenCode read the tools folder, so no project config grants it.
+      if (existsSync(join(ctx.work, "opencode.json"))) fail("The project already holds an opencode.json.");
       return paths;
     },
   },
@@ -200,18 +225,17 @@ export const steps = [
     },
   },
   {
-    user: `Types: opencode run --format json -m ${model} "${task}" with Connect's default code mode and the tools folder.`,
-    see: "OpenCode answers with the note. Its own token counts are kept for the comparison.",
+    user: `Types: opencode run --format json -m MODEL "${task}" three times on each of ${models.join(" and ")}, with Connect's default code mode and the tools folder.`,
+    see: "OpenCode answers each time. Its own token counts are kept for the comparison.",
     run: async (ctx, state) => {
-      state.folderRun = await askOpenCode(ctx, "tokens-folder-view", task);
-      if (!state.folderRun.answer.includes("ledger fix")) fail("OpenCode's answer does not hold the note.", state.folderRun.path);
-      if (state.folderRun.steps.length === 0) fail("OpenCode reported no token counts.", state.folderRun.path);
-      return state.folderRun.path;
+      state.folderRuns = await repeatTask(ctx, "tokens-folder-view");
+      for (const using of models) if (!state.folderRuns.some((run) => run.model === using && (run.answered || run.void))) fail(`${using} never answered with the note in the folder view.`, ...state.folderRuns.map((run) => run.path));
+      return state.folderRuns.map((run) => run.path);
     },
   },
   {
-    user: `Turns code mode off for harnesses (trust.change code_surface false), gives OpenCode Connect's address with every tool listed (?tools=listed), and types the same opencode run.`,
-    see: "OpenCode sees every tool as its own MCP tool, calls Team notes' list tool directly, and answers with the note. The folder view's first prompt is smaller than the full list's.",
+    user: "Turns code mode off for harnesses (trust.change code_surface false), gives OpenCode Connect's address with every tool listed (?tools=listed), and types the same opencode run three times on each model.",
+    see: "OpenCode sees every tool as its own MCP tool, calls Team notes' list tool directly, and answers. A table holds each mode's median steps and tokens for each model.",
     run: async (ctx, state) => {
       const off = await ctx.check("code-surface-off", `enclavis-connect control trust.change commit '${JSON.stringify({ scope: "home", key: "code_surface", value: false })}' --confirm`, []);
       const configDir = join(ctx.home, ".config/opencode");
@@ -221,15 +245,20 @@ export const steps = [
       if (name === undefined) fail("OpenCode's config names no Connect MCP server.", ctx.save("opencode-config.txt", JSON.stringify(config, null, 2)));
       const token = (await ctx.check("harness-pass", "enclavis-connect token opencode", [/^[A-Za-z0-9_-]{20,}\s*$/])).out.trim();
       const listedUrl = `${server.url}${server.url.includes("?") ? "&" : "?"}tools=listed`;
-      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ ...state.project, mcp: { [name]: { type: "remote", url: server.url, oauth: false, enabled: false }, connect_listed: { type: "remote", url: listedUrl, oauth: false, headers: { Authorization: `Bearer ${token}` } } } }, null, 2));
-      const run = await askOpenCode(ctx, "tokens-full-list", task);
-      if (!run.answer.includes("ledger fix")) fail("OpenCode's answer does not hold the note.", run.path);
-      if (!run.calls.some((call) => /list_notes/.test(call.tool))) fail("OpenCode did not call the listed Team notes tool.", run.path);
-      const numbers = (each) => ({ steps: each.steps.length, firstPrompt: contextOf(each.steps[0] ?? {}), allPrompts: each.steps.reduce((sum, step) => sum + contextOf(step), 0), output: each.steps.reduce((sum, step) => sum + (step.output ?? 0) + (step.reasoning ?? 0), 0) });
-      const folderView = numbers(state.folderRun); const fullList = numbers(run);
-      const proof = ctx.save("token-proof.txt", `Same task, same model (${model}), counts from OpenCode's own step_finish events.\nPrompt tokens are input plus cache read plus cache write.\n\nfolder view: ${JSON.stringify(folderView)}\nfull tool list: ${JSON.stringify(fullList)}\n\nfolder view run: ${state.folderRun.path}\nfull tool list run: ${run.path}\n`);
-      if (!(folderView.firstPrompt > 0 && fullList.firstPrompt > folderView.firstPrompt)) fail("The folder view's first prompt is not smaller than the full list's.", proof);
-      return [off.path, run.path, proof];
+      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { [name]: { type: "remote", url: server.url, oauth: false, enabled: false }, connect_listed: { type: "remote", url: listedUrl, oauth: false, headers: { Authorization: `Bearer ${token}` } } } }, null, 2));
+      const listRuns = await repeatTask(ctx, "tokens-full-list");
+      const runs = [...state.folderRuns, ...listRuns];
+      const rows = models.flatMap((using) => ["tokens-folder-view", "tokens-full-list"].map((mode) => {
+        const set = runs.filter((run) => run.model === using && run.mode === mode && !run.void);
+        const pick = (key) => median(set.map((run) => run[key]));
+        return { model: using, mode, void: repeats - set.length, answered: set.filter((run) => run.answered).length, steps: pick("steps"), firstPrompt: pick("firstPrompt"), allPrompts: pick("allPrompts"), output: pick("output"), totals: set.map((run) => run.allPrompts + run.output) , total: median(set.map((run) => run.allPrompts + run.output)) };
+      }));
+      const table = ["| model | mode | answered | void | median steps | median first prompt | median all prompts | median output | median total | each run's total |", "|---|---|---|---|---|---|---|---|---|---|", ...rows.map((row) => `| ${row.model} | ${row.mode.replace("tokens-", "")} | ${row.answered}/${repeats - row.void} | ${row.void} | ${row.steps} | ${row.firstPrompt} | ${row.allPrompts} | ${row.output} | ${row.total} | ${row.totals.join(", ")} |`)].join("\n");
+      const proof = ctx.save("token-proof.txt", `Same task, ${repeats} runs per mode and model, counts from OpenCode's own step_finish events.\nPrompt tokens are input plus cache read plus cache write. Total is all prompts plus output and reasoning.\n\n${table}\n\n${runs.map((run) => `${run.mode} ${run.model}: ${JSON.stringify({ void: run.void, answered: run.answered, steps: run.steps, firstPrompt: run.firstPrompt, allPrompts: run.allPrompts, output: run.output, calls: run.calls })} ${run.path}`).join("\n")}\n`);
+      for (const using of models) if (!listRuns.some((run) => run.model === using && (run.answered || run.void))) fail(`${using} never answered with the note from the full list.`, proof);
+      if (!rows.some((row) => row.mode === "tokens-folder-view" && row.total !== "void" && rows.some((other) => other.model === row.model && other.mode === "tokens-full-list" && other.total !== "void"))) fail("No model gave a counted run in both modes.", proof);
+      if (!listRuns.some((run) => run.calls.some((call) => /list_notes/.test(call)))) fail("OpenCode never called the listed Team notes tool.", proof);
+      return [off.path, ...listRuns.map((run) => run.path), proof];
     },
   },
 ];

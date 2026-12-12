@@ -13,6 +13,7 @@ import { claudeHooks, claudeWithoutHooks, ownToolsStep } from "../harness-hook-c
 import { controlSocketPath } from "../../control/control-client.js";
 import { connectDataRuntimeRoot } from "../../lifecycle/data-directory.js";
 import { connectEnvironment } from "../../lifecycle/connect-environment.js";
+import { toolsRoot } from "../../../catalogue/tools-folder.js";
 
 /**
  * What Connect knows about the Claude Code command line agent.
@@ -85,6 +86,8 @@ export const claudeConnectSettings = (modelOrigin: string, helper: readonly stri
 export const claudeConnectTools = (toolUrl: string | undefined, helper: readonly string[]): readonly string[] => ["--strict-mcp-config", ...(toolUrl === undefined || helper.length === 0 ? [] : ["--mcp-config", JSON.stringify({ mcpServers: { [ownName]: { type: "http", url: toolUrl, headersHelper: [...helper, "--format", "http-headers"].map(shellArg).join(" ") } } })])];
 /** Claude Code's permission rule for every tool of Connect's server. */
 const toolRule = `mcp__${ownName}`;
+/** The tools folder Connect writes for each harness is outside any project, so Claude Code reads it without asking. */
+const folderRule = (): string => `Read(/${toolsRoot()}/**)`;
 /**
  * A prior local CLIProxyAPI route is the one migration Connect can recognise
  * precisely.  Its complete settings are retained as the attachment's restore
@@ -220,8 +223,9 @@ const withoutConnect = (held: Record<string, unknown>, prior: unknown): Record<s
   delete kept.apiKeyHelper;
   if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
   const permissions = objectAt(held, "permissions");
-  if (permissions !== undefined && Array.isArray(permissions.allow) && !priorAllow?.includes(toolRule)) {
-    const keptPermissions: Record<string, unknown> = { ...permissions, allow: permissions.allow.filter((rule) => rule !== toolRule) };
+  const ours = [toolRule, folderRule()].filter((rule) => !priorAllow?.includes(rule));
+  if (permissions !== undefined && Array.isArray(permissions.allow) && ours.length > 0) {
+    const keptPermissions: Record<string, unknown> = { ...permissions, allow: permissions.allow.filter((rule) => !ours.includes(rule)) };
     if ((keptPermissions.allow as unknown[]).length === 0 && priorAllow === undefined) delete keptPermissions.allow;
     if (Object.keys(keptPermissions).length === 0 && !(record(prior) && "permissions" in prior)) delete kept.permissions; else kept.permissions = keptPermissions;
   }
@@ -344,7 +348,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const owner = ownerSettings(installation, source, generation);
     if (owner.clash !== undefined) return undefined;
     const { settings, held, env, proxyRoute, permissions, allow } = owner;
-    const allowsTools = surface.toolUrl !== undefined && !allow.includes(toolRule);
+    const adding = surface.toolUrl === undefined ? [] : [toolRule, folderRule()].filter((rule) => !allow.includes(rule));
     // Claude Code sends the model its own settings name, and with none its own
     // default, which Connect does not serve. So it must name one. The owner's
     // own model line is kept and used when Connect serves it. Otherwise the
@@ -356,7 +360,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       ...held,
       apiKeyHelper: [surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? [])].map(shellArg).join(" "),
       env: { ...keptEnv, ANTHROPIC_BASE_URL: surface.modelOrigin, ...(servesOwnerModel ? {} : { ANTHROPIC_MODEL: localModelAlias }), [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", ...fixedEnv },
-      ...(allowsTools ? { permissions: { ...permissions, allow: [...allow, toolRule] } } : {}),
+      ...(adding.length > 0 ? { permissions: { ...permissions, allow: [...allow, ...adding] } } : {}),
       ...claudeHooks(held),
     };
     return {
@@ -373,7 +377,8 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           ? "Keeps your own model, because Connect serves that model."
           : `${held.model === undefined ? "Claude Code needs a model" : "Connect does not serve your own model"}, so Claude Code starts on Connect's default model with a 200k context window.${held.model === undefined ? "" : " Your own model line stays as it is."}`,
         ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]),
-        ...(allowsTools ? ["Claude Code runs Connect's tools without asking first. Connect still asks you before any call that needs your yes."] : []),
+        ...(adding.includes(toolRule) ? ["Claude Code runs Connect's tools without asking first. Connect still asks you before any call that needs your yes."] : []),
+        ...(adding.includes(folderRule()) ? ["Claude Code reads the folder where Connect keeps your tools as files without asking first."] : []),
         "Claude Code gets a short lived pass from Connect each time it needs one.",
         ownToolsStep,
         "No key or password is written to any file.",
@@ -454,7 +459,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       // Nothing of either file left is no source at all, which is what reading
       // it back would say. Anything else and the two digests would never meet.
       bytes: left === undefined ? undefined : sourceBytes({ settings: left, tools: undefined }),
-      redactedChanges: ["Takes out Connect's tools from Claude Code.", "Takes out the model lines Connect added, the step that got Claude Code its pass, and the rule that let it run Connect's tools without asking.", "Your own settings stay as they are."],
+      redactedChanges: ["Takes out Connect's tools from Claude Code.", "Takes out the model lines Connect added, the step that got Claude Code its pass, and the rules that let it run Connect's tools and read their folder without asking.", "Your own settings stay as they are."],
     };
   };
 
@@ -476,6 +481,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       ...ourEnvNames.filter((name) => env[name] !== undefined).map((name) => ({ path: ["env", name], what: `the ${name} setting`, exact: exactValue(name, env[name]) })),
       ...(held.apiKeyHelper === undefined ? [] : [{ path: ["apiKeyHelper"], what: "the pass command in apiKeyHelper", exact: isConnectHelper(held.apiKeyHelper) }]),
       ...(Array.isArray(allow) && allow.includes(toolRule) ? [{ path: ["permissions", "allow"], what: `the ${toolRule} permission`, exact: true }] : []),
+      ...(Array.isArray(allow) && allow.includes(folderRule()) ? [{ path: ["permissions", "allow"], what: "the permission to read Connect's tools folder", exact: true }] : []),
     ];
     const found = pieces.flatMap((piece) => { const lines = jsonMemberLines(settings, piece.path); return lines === undefined ? [] : [{ what: piece.what, file: installation.configPath, ...lines, exact: piece.exact }]; });
     const toolLines = tools === undefined ? undefined : jsonMemberLines(readOwnedFile(toolsPathIn(installation)) ?? "", ["mcpServers", ownName]);

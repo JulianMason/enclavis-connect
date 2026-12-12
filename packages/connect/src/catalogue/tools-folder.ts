@@ -19,6 +19,33 @@ export const shownToolsFolder = (attachmentId: string): string | undefined => {
   const folder = toolsFolderOf(attachmentId);
   return existsSync(join(folder, "README.md")) ? folder : undefined;
 };
+const stemsIn = (directory: string): string[] => {
+  try { return readdirSync(directory).filter((name) => name.endsWith(".ts") && name !== "index.ts").map((name) => name.slice(0, -3)).sort(); } catch { return []; }
+};
+/** Room for the file names in the guide; past it a connection shows only its count. */
+const namesRoom = 1_500;
+/**
+ * The first thing a harness reads about calling tools, once its folder is written: the files it
+ * holds, named, and the one program shape that calls them, so it needs no search or listing first.
+ */
+export const toolsFolderGuide = (attachmentId: string): string | undefined => {
+  const folder = shownToolsFolder(attachmentId);
+  if (folder === undefined) return undefined;
+  let sources: string[];
+  try { sources = readdirSync(join(folder, "servers")).sort(); } catch { return undefined; }
+  const files = sources.map((source) => ({ source, stems: stemsIn(join(folder, "servers", source)) })).filter(({ stems }) => stems.length > 0);
+  const first = files[0];
+  if (first === undefined) return undefined;
+  let room = namesRoom;
+  const lines = files.map(({ source, stems }) => {
+    const named = `servers/${source}/: ${stems.join(", ")}`;
+    room -= named.length;
+    return room >= 0 ? named : `servers/${source}/: ${stems.length} ${stems.length === 1 ? "tool" : "tools"}, list the folder to see them`;
+  });
+  return `Your tools are typed files in ${folder}, one file for each tool. Call them first this way: send execute one program that imports the tools the work needs and returns what you want back, such as\n`
+    + `import { ${first.stems[0]} } from "./servers/${first.source}/${first.stems[0]}.ts"; return await ${first.stems[0]}({ /* its input */ });\n`
+    + `Only the returned value comes back; console.log output does not. Read a tool's file only when you need its input type. Your files: ${lines.join("; ")}.`;
+};
 
 const reserved = new Set("break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async index connect".split(" "));
 /** A file stem that is also a JavaScript name and fits the native folder grammar: lower case letters, digits and _. */

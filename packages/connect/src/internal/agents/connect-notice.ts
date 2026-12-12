@@ -22,11 +22,16 @@ const howToWork = {
   code: "How to work: search first, describe a tool to read its input, then do all tool work in one execute program: catalogue.invoke({ path, input }) calls a tool, and one program makes as many calls as the work needs, side by side with Promise.all. Connect's other tools run inside execute too, as catalogue.tool({ name, input }).",
 } as const;
 export type ToolSurface = keyof typeof howToWork;
+/** With its tools folder written, a harness is pointed at the files first; search and describe stay for the rest. */
 const header = (surface: ToolSurface, toolsFolder?: string): string => [
   "Enclavis Connect holds the tools of the connections the owner set up for you.",
-  howToWork[surface],
-  "To see the tools of one connection, pass its name below, exactly as written, as sourceLabel to search. whoami shows each connection's health.",
-  ...toolsFolder === undefined ? [] : [`Your tools are also files, one typed file for each tool: ${toolsFolder}. Read its README.md, then import the files in an execute program.`],
+  ...toolsFolder === undefined ? [
+    howToWork[surface],
+    "To see the tools of one connection, pass its name below, exactly as written, as sourceLabel to search. whoami shows each connection's health.",
+  ] : [
+    `How to work: your tools are typed files in ${toolsFolder}, and the execute tool names them. Send execute one program that imports the files the work needs and returns the result. Use search and describe only for what the files do not show.${surface === "code" ? " Connect's other tools run inside execute too, as catalogue.tool({ name, input })." : ""}`,
+    "whoami shows each connection's health.",
+  ],
 ].join("\n");
 const nothing = "Nothing is connected for you yet. If you need a service, ask_to_connect gives you a link to ask the owner.";
 
