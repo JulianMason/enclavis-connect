@@ -34,6 +34,7 @@
     "validate:c5": "node scripts/validate-c5-release.mjs",
     "package:daemon": "pnpm run build:types && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",
     "package:headless": "node scripts/package-headless.mjs",
+    "ual": "node ual/run.mjs",
     "package:npm-headless": "node scripts/package-npm-headless.mjs",
     "package:homebrew": "node scripts/fill-homebrew.mjs",
     "package:cli": "pnpm run package:daemon && pnpm --filter enclavis-connect pack --pack-destination artifacts",

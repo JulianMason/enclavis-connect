@@ -1,0 +1,109 @@
+# Connect features and their journeys
+
+Every feature a person can use, the journey that proves it, and whether that journey exists.
+A feature is not done until its journey is listed here as covered and passes in `pnpm ual`.
+
+Status: **covered** means a journey drives the feature through a real surface and checks what the
+person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
+
+Totals: 15 covered, 65 missing.
+
+## Owner terminal (enclavis-connect)
+
+| Feature | Command | Journey | Status |
+| --- | --- | --- | --- |
+| Turn session reading on for a project | `brain sessions on` | session-import | covered |
+| Import a past session into another harness | `brain import` | session-import | covered |
+| Refuse a session from another project, or with reading off | `brain import` | session-import | covered |
+| Read Activity | `log` | session-import, harness-asks-connect | covered |
+| Open the window with a one time link | `link` | repair-progress, harness-asks-connect | covered |
+| See what waits for approval | `status` | harness-asks-connect | covered |
+| Allow a waiting call once | `control invocations.resume` | harness-asks-connect | covered |
+| Repair a harness and read its progress | `control agents.attach`, `control agents.progress` | repair-progress | covered |
+| Deny, or always allow, a waiting call | `control invocations.resume` | none | missing |
+| Add a model provider | `control connections.add` | none | missing |
+| Add a tool source (OpenAPI, MCP, A2A card) | `control connections.add` | none | missing |
+| Attach a harness | `control agents.attach` | none | missing |
+| Update a harness | `control agents.update` | none | missing |
+| Import connections from a harness | `import` | none | missing |
+| Model request log | `model-log` | none | missing |
+| Guided setup | `setup` | none | missing |
+| Sign in to Enclavis | `sign-in` | none | missing |
+| Projects: add, list, use, rename, remove | `projects` | none | missing |
+| Problem reports: list, show, send, settings | `report` | none | missing |
+| Rules | `rules` | none | missing |
+| Feedback | `feedback` | none | missing |
+| Logins vault | `logins` | none | missing |
+| Skills: create, install, edit, check, roll back | `skills` | none | missing |
+| Built tools: add from GitHub, check, edit | `tools` | none | missing |
+| MCP server for a harness | `mcp` | none | missing |
+| Docs | `docs` | none | missing |
+| Credentials | `credentials` | none | missing |
+| Doctor | `doctor` | none | missing |
+| Run a harness with memory | `run` | none | missing |
+| Room wake: projects, levels, proposals, undo | `room-wake` | none | missing |
+| Harness access token | `token` | none | missing |
+| Harness port and proxy | `service get`, `service set` | none | missing |
+| LAN dashboard: on, off, pair, remove | `lan` | none | missing |
+| Remote access and relay | `remote`, `relay` | none | missing |
+| Devices and sets | `devices`, `sets` | none | missing |
+| Team: invite, uninvite, roles | `team` | none | missing |
+| Rotate the device key | `rotate-key` | none | missing |
+| Reset | `reset` | none | missing |
+| Install, start, stop, upgrade, uninstall the service | `install`, `start`, `stop`, `upgrade`, `uninstall`, `service` | none | missing (never run in a scratch; needs its own isolated plan) |
+
+## Harnesses
+
+| Feature | Surface | Journey | Status |
+| --- | --- | --- | --- |
+| A harness asks Connect in plain words and uses a connected tool | OpenCode on its own free model | harness-asks-connect | covered |
+| A tool that changes things waits for the owner and runs once when allowed | OpenCode, owner terminal | harness-asks-connect | covered |
+| An imported session shows in the harness's own list and resumes | OpenCode, Pi | session-import | covered |
+| A harness chats through a Connect model | OpenCode, Pi | none | missing |
+| Pi attached to Connect uses a tool | Pi | none | missing |
+| Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
+| Cross harness session threads | harness lists | none | missing |
+
+## Connect window
+
+| Feature | Page | Journey | Status |
+| --- | --- | --- | --- |
+| Setup guide: skip | Home | repair-progress | covered |
+| A waiting call shows on Home, and the browser tab says to answer in the app | Home, review sheet | harness-asks-connect | covered |
+| Repair a harness, watch each step and the changed file | Harnesses | repair-progress | covered |
+| A failed repair puts the file back | Harnesses | repair-progress | covered |
+| Setup guide: set up all | Home | none | missing |
+| Allow, always allow or deny in the Connect app | review sheet | none | missing (needs the desktop app window) |
+| Attach or install a harness | Harnesses | none | missing |
+| Start a harness in a terminal | Harnesses | none | missing |
+| Add a provider, enable models, pick a model, route models | Models | none | missing |
+| Add, edit, recheck, reauthorize and disconnect a connection | Connections | none | missing |
+| Tool scope, hold sends, debug log | Connections | none | missing |
+| Skills: add, enable, import | Skills | none | missing |
+| Packages: add, install, copies | Packages | none | missing |
+| Built tools: add, trial, run, restore, data, screens | Built tools | none | missing |
+| Activity page and undo of calls | Activity | none | missing |
+| Brain: memory and past sessions | Brain | none | missing |
+| Permissions: preview and change trust | Permissions | none | missing |
+| Usage, plan limits, export and share card | Usage | none | missing |
+| Logins vault | Logins | none | missing |
+| Settings: network, API, LAN, telemetry, command line, updates | Settings | none | missing |
+| Account: Enclavis sign in and out | Account | none | missing |
+| Diagnostics | Diagnostics | none | missing |
+| Needs attention list | Needs attention | none | missing |
+| Schedules | Activity | none | missing |
+| Workbench and workspaces | Workbench | none | missing |
+| MCP apps | in chat surfaces | none | missing |
+| Shared presentation surfaces | Workbench | none | missing |
+| Browser tool setup | Settings | none | missing |
+| Community and feedback | Settings | none | missing |
+| Pause Connect, hold and undo removals | Home, Settings | none | missing |
+
+## Other surfaces
+
+| Feature | Surface | Journey | Status |
+| --- | --- | --- | --- |
+| LAN dashboard in a phone browser | phone web app | none | missing |
+| Phone remote | phone web app | none | missing (not on main yet) |
+| Problem report to fix loop | hosted service | none | missing |
+| Local HTTP API | HTTP | none | missing |
