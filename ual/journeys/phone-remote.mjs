@@ -45,9 +45,14 @@ const tap = async (browser, selector, { timeoutMs = 20_000 } = {}) => {
   await pause(300);
 };
 
-/** Types a message in the composer and taps Send, as a thumb does. */
+/** Clears the composer, types a message and taps Send, as a thumb does. */
 const write = async (browser, text) => {
   await tap(browser, "[data-component=composer-editor]");
+  // A stopped prompt comes back into the composer, so a person clears it before typing anew.
+  await browser.evaluate(`(() => { const node = document.querySelector("[data-component=composer-editor]"); const range = document.createRange(); range.selectNodeContents(node); getSelection().removeAllRanges(); getSelection().addRange(range); })()`);
+  for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  const left = await browser.evaluate(`document.querySelector("[data-component=composer-editor]").innerText.trim()`);
+  if (left) fail(`The composer did not clear: ${left.slice(0, 80)}`, await browser.shot("composer-not-clear"));
   await browser.send("Input.insertText", { text });
   await browser.click("Send");
 };
@@ -74,16 +79,17 @@ export const steps = [
       await browser.send("WebAuthn.enable");
       state.authenticator = (await browser.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true } })).authenticatorId;
       // The phone app is not published yet, so the browser gets each of its files from this build.
-      browser.on("Fetch.requestPaused", ({ requestId, request }) => {
+      // Set on the whole browser, so the service worker's own script comes from the build as well.
+      browser.root.on("Fetch.requestPaused", ({ requestId, request }) => {
         const path = decodeURIComponent(new URL(request.url).pathname);
         const file = join(dist, normalize(path));
         const found = file.startsWith(dist) && existsSync(file) && statSync(file).isFile() ? file : path.startsWith("/api/") ? undefined : join(dist, "index.html");
         const answer = found === undefined
           ? { requestId, responseCode: 404, body: "" }
           : { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: types[extname(found)] ?? "application/octet-stream" }], body: readFileSync(found).toString("base64") };
-        browser.send("Fetch.fulfillRequest", answer).catch(() => {});
+        browser.root.send("Fetch.fulfillRequest", answer).catch(() => {});
       });
-      await browser.send("Fetch.enable", { patterns: [{ urlPattern: `https://${relay}/*`, requestStage: "Request" }] });
+      await browser.root.send("Fetch.enable", { patterns: [{ urlPattern: `https://${relay}/*`, requestStage: "Request" }] });
       // The app's own errors and warnings, kept as evidence.
       state.console = [];
       browser.on("Runtime.consoleAPICalled", ({ type, args }) => { if (type === "error" || type === "warning") state.console.push(`${type}: ${args.map((arg) => arg.value ?? arg.description ?? "").join(" ").slice(0, 400)}`); });
@@ -173,7 +179,10 @@ export const steps = [
       await write(browser, story);
       for (let tries = 0; tries < 100 && !await stopShown(browser); tries += 1) await pause(300);
       if (!await stopShown(browser)) fail("Stop never showed after the story was sent.", await browser.shot("no-stop"));
-      await pause(4_000);
+      // Stop once the story is on its way, so OpenCode has the prompt and stops a real run.
+      const telling = async () => { const text = await browser.text(); const at = text.indexOf(story); return at >= 0 && /light|keeper|sea|wave/i.test(text.slice(at + story.length)); };
+      for (let tries = 0; tries < 400 && !await telling(); tries += 1) await pause(300);
+      if (!await telling()) fail("The story never started to show.", await browser.shot("no-story"));
       const working = await both(browser, "story-working");
       await browser.click("Stop");
       for (let tries = 0; tries < 100 && await stopShown(browser); tries += 1) await pause(300);
@@ -202,7 +211,7 @@ export const steps = [
         const items = newest === undefined ? [] : await read("/api/session/" + encodeURIComponent(newest.id) + "/message");
         return items.flatMap((item) => item.content ?? []).some((part) => part.type === "tool" && part.name === "shell" && part.state?.status === "completed" && JSON.stringify(part.state.content ?? []).includes("phone-remote-ok"));
       })()`);
-      for (let tries = 0; tries < 400 && !(await output() && !(await browser.text()).includes("Permission required")); tries += 1) await pause(300);
+      for (let tries = 0; tries < 400 && !(await output() && !(await browser.text()).includes("Permission required") && !await stopShown(browser)); tries += 1) await pause(300);
       const after = await signs();
       const page = ctx.save("allowed-page.txt", await browser.text());
       const passkey = ctx.save("passkey-signs.txt", `passkey signatures before Allow once: ${before}\nafter: ${after}\n`);

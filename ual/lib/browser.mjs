@@ -23,28 +23,14 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
   }
   if (!port) fail("Chrome did not open its debugging port.", log);
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const socket = new WebSocket(pages.find((page) => page.type === "page").webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  let next = 0; const waiting = new Map(); const listeners = new Map(); let onLoad = () => {};
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data);
-    if (message.method === "Page.loadEventFired") onLoad();
-    listeners.get(message.method)?.(message.params);
-    const pending = waiting.get(message.id);
-    if (!pending) return;
-    waiting.delete(message.id);
-    if (message.error) pending.reject(new Error(message.error.message)); else pending.resolve(message.result);
-  };
-  // A page that stops answering ends the step with a reason, never a run that hangs.
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    next += 1; const id = next;
-    const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`The browser page did not answer ${method} in 30 seconds.`)); }, 30_000);
-    waiting.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
-    socket.send(JSON.stringify({ id, method, params }));
-  });
+  let onLoad = () => {};
+  const page = await connect(pages.find((each) => each.type === "page").webSocketDebuggerUrl, "page", (message) => { if (message.method === "Page.loadEventFired") onLoad(); });
+  // The browser itself: what it sets up reaches every page and worker, such as a service worker's script.
+  const root = await connect((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl, "browser");
+  const { send } = page;
   const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
   let shots = 0;
-  ctx.onStop(() => socket.close());
+  ctx.onStop(() => { page.close(); root.close(); });
   await send("Page.enable");
   // An iPhone screen at 2x, with touch: the size and agent a phone browser gives.
   if (phone) {
@@ -101,12 +87,35 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
       else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
       await pause(300);
     },
-    close: () => socket.close(),
-    /** The DevTools protocol itself, for what a journey sets up around the page. */
-    send, evaluate,
-    on: (method, handler) => { listeners.set(method, handler); },
+    close: () => { page.close(); root.close(); },
+    /** The DevTools protocol itself, for what a journey sets up around the page or the whole browser. */
+    send, evaluate, on: page.on, root,
   };
   return browser;
+};
+
+/** One DevTools socket: send waits for the answer, on hears one event. */
+const connect = async (url, name, hear = () => {}) => {
+  const socket = new WebSocket(url);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let next = 0; const waiting = new Map(); const listeners = new Map();
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    hear(message);
+    listeners.get(message.method)?.(message.params);
+    const pending = waiting.get(message.id);
+    if (!pending) return;
+    waiting.delete(message.id);
+    if (message.error) pending.reject(new Error(message.error.message)); else pending.resolve(message.result);
+  };
+  // A browser that stops answering ends the step with a reason, never a run that hangs.
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    next += 1; const id = next;
+    const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`The browser ${name} did not answer ${method} in 30 seconds.`)); }, 30_000);
+    waiting.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  return { send, on: (method, handler) => { listeners.set(method, handler); }, close: () => socket.close() };
 };
 
 /** Opens the Connect window the way a headless owner does: enclavis-connect link, then the link. */
