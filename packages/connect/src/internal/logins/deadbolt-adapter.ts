@@ -1,7 +1,8 @@
 import type { ProtocolAdapter } from "../protocols/registry.js";
 import type { ToolCallChannel, ToolCallResult, ToolSourceProbe } from "../upstream/mcp-client.js";
 import { deadboltEnvironment, runDeadbolt } from "./deadbolt-run.js";
-import { LOCKED, LOGIN_METHODS, sameSite, savedSite, takeClearedLogin, USE_LOGIN } from "./login-gate.js";
+import { LOCKED, LOGIN_METHODS, readSavedLogin, SAVE_LOGIN, sameSite, savedSite, takeClearedLogin, USE_LOGIN } from "./login-gate.js";
+import { saveLogin } from "./logins-browsers.js";
 import { withLoginsOpen } from "./logins-setup.js";
 
 // Tools that ask Deadbolt itself to show a window or drive a browser. Connect's own approval stands for them.
@@ -29,6 +30,24 @@ const useLoginTool = {
   deliveryRecipe: JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: USE_LOGIN }),
 };
 
+const saveLoginTool = {
+  operationKey: SAVE_LOGIN,
+  label: "Save a login",
+  description: "Saves a login you just made or changed, at a sign-up or a password change, straight into Logins. If Logins has a login with the same title and user name, its password changes. The answer names the login; the password never comes back.",
+  inputSchema: JSON.stringify({
+    type: "object",
+    additionalProperties: false,
+    required: ["url", "username", "password"],
+    properties: {
+      url: { type: "string", minLength: 1, description: "The address of the site the login is for." },
+      username: { type: "string", description: "The user name or email the site knows." },
+      password: { type: "string", minLength: 1, description: "The password you set on the site." },
+      title: { type: "string", description: "The title to save it under. The site's host when left out." },
+    },
+  }),
+  deliveryRecipe: JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: SAVE_LOGIN }),
+};
+
 const refused = (message: string): ToolCallResult => ({ outcome: "refused", message });
 // The body is cut where Connect can still return it whole; the status record after it then never arrives, and the call reports that.
 const ANSWER_BYTES = 192 * 1024;
@@ -51,10 +70,19 @@ export const createDeadboltAdapter = (probe: ToolSourceProbe, calls: ToolCallCha
   discoverTools: async (source) => {
     const found = await probe.discoverTools(source, JSON.stringify(deadboltEnvironment()));
     if (found === undefined || found.tools.length === 0) return found;
-    return { ...found, tools: [...found.tools.filter((tool) => !hidden.has(tool.operationKey)), useLoginTool] };
+    return { ...found, tools: [...found.tools.filter((tool) => !hidden.has(tool.operationKey)), useLoginTool, saveLoginTool] };
   },
   callTool: async (source, _secret, operationKey, _recipe, input, budgetMs, _audience, context) => {
     if (hidden.has(operationKey)) return refused("Connect does not offer this Deadbolt tool");
+    if (operationKey === SAVE_LOGIN) {
+      const login = readSavedLogin(input);
+      if (typeof login === "string") return refused(login);
+      return withLoginsOpen(async (): Promise<ToolCallResult> => {
+        const saved = await saveLogin(login);
+        if (saved === undefined) return refused(`Logins did not save the login for ${login.title}`);
+        return { outcome: "answered", result: { content: [{ type: "text", text: JSON.stringify({ login: login.title, origin: login.origin, status: saved }) }] } };
+      }, refused);
+    }
     if (operationKey !== USE_LOGIN) return calls.callTool(source, JSON.stringify(deadboltEnvironment()), operationKey, input, budgetMs);
     const cleared = takeClearedLogin(context?.invocationId);
     if (cleared === undefined) return refused("Connect did not check this use of a login, so it did not send it");

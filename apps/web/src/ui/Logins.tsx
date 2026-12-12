@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { LoginsStatusV1 } from "../../../../packages/connect/src/contracts/logins";
@@ -7,11 +7,13 @@ import { ICONS } from "./icons";
 import { CopyName, WarnNote } from "./Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
+import { importedLine, LoginsSources } from "./LoginsSources";
 import { Switch } from "./Switch";
 import { onLan } from "../product-control/transport";
 import { ON_HOST_ONLY } from "../product-control/plain";
 
-export type LoginsChange = { op: "create" | "unlock" | "lock" | "import" } | { op: "always" | "ask"; id: string } | { op: "allow_all"; on: boolean };
+export type LoginsChange = { op: "create" | "unlock" | "lock" | "import" | "find" | "export_cancel" } | { op: "always" | "ask"; id: string } | { op: "allow_all"; on: boolean }
+  | { op: "import_sources"; ids: string[]; primaryPassword?: string } | { op: "sync"; id: string; on: boolean } | { op: "export"; app: "passwords" | "chrome" };
 /** Reads Logins and makes one change. Each answer is the status after it. A refusal throws with Connect's reason. */
 export interface LoginsControl {
   read(): Promise<LoginsStatusV1>;
@@ -19,7 +21,6 @@ export interface LoginsControl {
 }
 
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : typeof error === "string" && error ? error : "Connect did not answer. Try again.";
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 const minutes = (seconds: number) => seconds < 90 ? "less than 2 minutes" : `about ${Math.round(seconds / 60)} minutes`;
 
 /* Shows the 24 words once. The words live only in this sheet; closing it drops them. */
@@ -41,13 +42,20 @@ function RecoveryKit({ words, onClose }: { words: string; onClose: () => void })
  * import, and how each login may be used. Making the vault, importing,
  * unlocking and less asking take this window.
  */
-export function Logins({ control }: { control?: LoginsControl }) {
+export function Logins({ control, pulse }: { control?: LoginsControl; pulse?: unknown }) {
   const [status, setStatus] = useState<LoginsStatusV1>();
   const [kit, setKit] = useState<string>();
   const [working, setWorking] = useState(false);
   const [asking, setAsking] = useState(false);
   const reread = useCallback(() => { void control?.read().then(setStatus, (error: unknown) => toast(said(error))); }, [control]);
   useEffect(reread, [reread]);
+  // A sync or an export finishes on its own. Connect's projection moves when it does, and the page reads again, at most every few seconds.
+  const lastRead = useRef(Date.now());
+  useEffect(() => {
+    if (pulse === undefined) return;
+    const timer = setTimeout(() => { lastRead.current = Date.now(); reread(); }, Math.max(0, lastRead.current + 4_000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pulse, reread]);
   const change = (next: LoginsChange, done?: (answer: LoginsStatusV1) => string | undefined) => {
     setWorking(true);
     void control?.change(next).then(({ recoveryKit, ...answer }) => {
@@ -57,7 +65,7 @@ export function Logins({ control }: { control?: LoginsControl }) {
       if (line) toast(line);
     }, (error: unknown) => toast(said(error))).finally(() => setWorking(false));
   };
-  const top = (body: ReactNode) => <div className="panel logins" key="logins"><div className="body-top"><h3 tabIndex={-1}>Logins</h3></div>{body}{kit ? <RecoveryKit words={kit} onClose={() => setKit(undefined)} /> : null}</div>;
+  const top = (body: ReactNode) => <div className="panel logins act-col" key="logins"><div className="body-top"><h3 tabIndex={-1}>Logins</h3></div>{body}{kit ? <RecoveryKit words={kit} onClose={() => setKit(undefined)} /> : null}</div>;
   if (control === undefined) return top(<p className="a-none">{onLan() ? ON_HOST_ONLY : "Logins show when Connect is running."}</p>);
   if (status === undefined) return top(<p className="a-none" role="status">Reading Logins.</p>);
 
@@ -76,22 +84,23 @@ export function Logins({ control }: { control?: LoginsControl }) {
   const logins = status.logins ?? [];
   return top(<>
     {problem}
-    <section>
+    <section className="act-col">
       <h2>Vault</h2>
-      <div className="list">
+      <div className="list act-col">
         <div className="set">{ICONS.key}<span>{open ? "Unlocked" : "Locked"}<small>{open ? (status.locksInSeconds === undefined ? "Harnesses can ask to use a login." : `Locks itself in ${minutes(status.locksInSeconds)} without use.`) : "Unlock to use or change your logins."}</small></span>
           <span className="act-row">
             {open ? <button type="button" className="btn" disabled={working} onClick={() => change({ op: "lock" }, () => "Logins is locked.")}>Lock</button>
               : <button type="button" className="btn main" disabled={working} onClick={() => change({ op: "unlock" }, () => "Logins is unlocked.")}>Unlock</button>}
-            <button type="button" className="btn" disabled={working} onClick={() => change({ op: "import" }, (answer) => answer.imported ? `Imported ${plural(answer.imported.logins, "login")}.` : undefined)}>Import</button>
+            <button type="button" className="btn" disabled={working} onClick={() => change({ op: "import" }, (answer) => answer.imported ? importedLine(answer.imported.logins, answer.imported.duplicates ?? 0, answer.imported.passkeys) : undefined)}>Import a file</button>
           </span>
         </div>
       </div>
-      <p className="line logins-note">Import takes a CSV, a Bitwarden JSON or a 1Password 1PUX file.</p>
+      <p className="line logins-note">Import a file takes a CSV, a Bitwarden JSON with passkeys, or a 1Password 1PUX file.</p>
     </section>
+    <LoginsSources status={status} working={working} change={change} />
     <section>
       <h2>Saved logins</h2>
-      {!open ? <p className="line">Unlock to see your logins.</p> : logins.length === 0 ? <p className="line">No logins yet. Import a file to add them.</p> : (
+      {!open ? <p className="line">Unlock to see your logins.</p> : logins.length === 0 ? <p className="line">No logins yet. Find your browser logins, or import a file.</p> : (
         <div className="list">
           {logins.map((login) => (
             <div key={login.id} className="set">

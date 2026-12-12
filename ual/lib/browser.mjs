@@ -8,20 +8,19 @@ import { fail } from "./scratch.mjs";
 const chromePath = () => process.env.UAL_CHROME ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"].find(existsSync);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const openBrowser = async (ctx, { width = 1280, height = 860 } = {}) => {
+export const openBrowser = async (ctx, { width = 1280, height = 860, profile = join(ctx.dir, "browser-profile"), log = join(ctx.dir, "browser.log") } = {}) => {
   const chrome = chromePath();
   if (!chrome) fail("No Chrome found. Set UAL_CHROME to a Chrome or Chromium program.");
-  const profile = join(ctx.dir, "browser-profile");
   mkdirSync(profile, { recursive: true });
   rmSync(join(profile, "DevToolsActivePort"), { force: true });
-  const child = ctx.spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${width},${height}`, "--use-mock-keychain", "--password-store=basic", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--hide-scrollbars", "about:blank"], { log: join(ctx.dir, "browser.log") });
+  const child = ctx.spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${width},${height}`, "--use-mock-keychain", "--password-store=basic", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--hide-scrollbars", "about:blank"], { log });
   let port;
   for (let i = 0; i < 80 && !port; i += 1) {
     await pause(250);
     if (existsSync(join(profile, "DevToolsActivePort"))) port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
-    if (child.exitCode !== null) fail("Chrome stopped while starting.", join(ctx.dir, "browser.log"));
+    if (child.exitCode !== null) fail("Chrome stopped while starting.", log);
   }
-  if (!port) fail("Chrome did not open its debugging port.", join(ctx.dir, "browser.log"));
+  if (!port) fail("Chrome did not open its debugging port.", log);
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const socket = new WebSocket(pages.find((page) => page.type === "page").webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -47,13 +46,14 @@ export const openBrowser = async (ctx, { width = 1280, height = 860 } = {}) => {
   await send("Page.enable");
 
   const browser = {
+    evaluate,
     /** The words on the page, as a person reads them. */
     text: () => evaluate("document.body.innerText"),
     go: async (url) => {
       const loaded = new Promise((resolve) => { onLoad = resolve; });
       // A link that differs from the open page only after # does not load the page; open it fresh.
       if (!(await send("Page.navigate", { url })).loaderId) await send("Page.reload");
-      if (!await Promise.race([loaded.then(() => true), pause(30_000).then(() => false)])) fail(`The page did not load in 30 seconds: ${new URL(url).origin}`, join(ctx.dir, "browser.log"));
+      if (!await Promise.race([loaded.then(() => true), pause(30_000).then(() => false)])) fail(`The page did not load in 30 seconds: ${new URL(url).origin}`, log);
     },
     /** Saves what the screen shows now and returns the file path. */
     shot: async (name) => {
@@ -102,8 +102,10 @@ export const openWindow = async (ctx, state, { welcome = false } = {}) => {
   const link = await ctx.check("window-link", "enclavis-connect link", "This link opens Connect once");
   state.browser ??= await openBrowser(ctx);
   await state.browser.go(link.out.trim().split("\n").at(-1));
-  // A new browser profile with nothing waiting is greeted once with the setup guide.
+  const shown = await state.browser.see(/Harnesses|Skip for now/, { name: "window-not-open" });
+  // A new browser profile with nothing waiting is greeted once with the setup guide. A Connect
+  // with no model shows only the guide; a journey that does not test the guide skips it.
   if (welcome) { await state.browser.see("Skip for now", { name: "no-welcome" }); await state.browser.click("Skip for now"); }
-  await state.browser.see("Harnesses", { name: "window-not-open" });
+  else if (!shown.includes("Harnesses")) { await state.browser.click("Skip for now"); await state.browser.see("Harnesses", { name: "window-not-open" }); }
   return link.path;
 };

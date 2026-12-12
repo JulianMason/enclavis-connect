@@ -29,6 +29,10 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
   "logins.read": { operation: "query", path: "/governance/logins", valid: (input) => keys(input, []) },
   "logins.change": { operation: "commit", path: "/governance/logins-change", valid: (input) => input.op === "create" || input.op === "lock" || input.op === "unlock" ? keys(input, ["op"])
     : input.op === "import" ? keys(input, ["op", "path"]) && text(input.path, 4096)
+    : input.op === "find" || input.op === "export_cancel" ? keys(input, ["op"])
+    : input.op === "import_sources" ? keys(input, ["op", "ids", "primaryPassword"], ["op", "ids"]) && Array.isArray(input.ids) && input.ids.length >= 1 && input.ids.length <= 64 && input.ids.every((id) => text(id, 4096)) && (input.primaryPassword === undefined || text(input.primaryPassword, 1024))
+    : input.op === "sync" ? keys(input, ["op", "id", "on"]) && text(input.id, 4096) && typeof input.on === "boolean"
+    : input.op === "export" ? keys(input, ["op", "app"]) && (input.app === "passwords" || input.app === "chrome")
     : input.op === "always" || input.op === "ask" ? keys(input, ["op", "id"]) && typeof input.id === "string" && /^[0-9a-f]{32}$/.test(input.id)
     : input.op === "allow_all" && keys(input, ["op", "on"]) && typeof input.on === "boolean" },
 };

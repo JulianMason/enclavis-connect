@@ -553,7 +553,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         ) : trusting ? (
           <Trust control={trust} opens={detail ?? undefined} />
         ) : keys ? (
-          <Logins control={logins} />
+          <Logins control={logins} pulse={world} />
         ) : brain ? (
           <Brain control={memory} modelName={(modelId) => listOf(world, "models").find((model) => model.modelControl?.operationKey === modelId)?.name} />
         ) : usage ? (

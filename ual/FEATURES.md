@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 37 covered, 66 missing.
+Totals: 48 covered, 61 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -35,7 +35,13 @@ Totals: 37 covered, 66 missing.
 | Problem reports: list, show, send, settings | `report` | none | missing |
 | Rules | `rules` | none | missing |
 | Feedback | `feedback` | none | missing |
-| Logins vault | `logins` | none | missing |
+| Logins: find the logins browsers keep and import them | `logins find`, `logins import-from` | logins-browsers, logins-firefox | covered |
+| Logins: keep imported browser logins in sync, with deletions shown first in Activity | `logins import-from`, `logins sync` | logins-browsers | covered |
+| Logins: wait for the Passwords export, import it and delete it | `logins export passwords` | logins-export | covered |
+| Logins: import a file, with passkeys from a Bitwarden export | `logins import` | logins-export | covered |
+| Logins: let logins run without asking | `logins allow-all` | logins-browsers | covered |
+| Logins: read Firefox profiles, with the primary password on standard input | `logins import-from --primary-password-stdin` | logins-firefox | covered |
+| Logins vault: lock, always, ask, Chrome export | `logins` | none | missing |
 | Skills: create, install, edit, check, roll back | `skills` | none | missing |
 | Built tools: add from GitHub, check, edit | `tools` | none | missing |
 | MCP server for a harness | `mcp` | none | missing |
@@ -77,6 +83,8 @@ Totals: 37 covered, 66 missing.
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi | none | missing |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
+| A harness saves a new login straight into Logins | OpenCode on its own free model | logins-save | covered |
+| A harness uses a login that a browser sync changed | connect command line as OpenCode | logins-browsers | covered |
 | Cross harness session threads | harness lists | none | missing |
 | Connect updates a harness by itself to the newest proved version, and shows it in Activity | OpenCode from npm, owner terminal, Activity | harness-update | covered |
 | Connect keeps a folder of typed, read only files, one for each tool a harness may call, and the harness reads it with no setup step | OpenCode on its own free model, tools folder | tools-folder | covered |
@@ -109,7 +117,10 @@ Totals: 37 covered, 66 missing.
 | Brain: memory and past sessions | Brain | none | missing |
 | Permissions: preview and change trust | Permissions | none | missing |
 | Usage, plan limits, export and share card | Usage | none | missing |
-| Logins vault | Logins | none | missing |
+| Find my logins: each place with its logo, count and tick | Logins | logins-browsers, logins-firefox | covered |
+| Saved logins follow a browser with no press | Logins | logins-browsers, logins-firefox | covered |
+| Waiting for the Passwords export, and the note on Apple passkeys | Logins | logins-export | covered |
+| Import press for ticked places, and the Firefox primary password sheet | Logins | none | missing (needs the desktop app window) |
 | Settings: network, API, LAN, telemetry, command line, updates | Settings | none | missing |
 | Account: Enclavis sign in and out | Account | none | missing |
 | Diagnostics | Diagnostics | none | missing |

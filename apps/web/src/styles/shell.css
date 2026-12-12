@@ -166,6 +166,13 @@
 .page-body > .panel.logins .set .sel { width: 160px; flex: none; }
 .page-body > .panel.logins section > .logins-note { margin: var(--space-8) 0 0; }
 .page-body > .panel.logins > section + .banner { margin-top: var(--space-24); }
+/* Logins: each browser wears its flat mark at icon size, a row is one press target for its tick box, and a problem reads in warn ink. */
+.page-body > .panel.logins .set > .logo { flex: none; width: 16px; height: 16px; color: var(--ink2); }
+.page-body > .panel.logins .logins-sources > .set { cursor: pointer; }
+.page-body > .panel.logins .set small.warn { color: var(--warn); }
+.page-body > .panel.logins section > .logins-acts { margin-top: var(--space-12); }
+.page-body > .panel.logins section > .acct-note { margin: var(--space-8) 0 0; }
+.page-body > .panel.logins section > .logins-wait { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--space-16); font-size: var(--text-body); }
 .kit-words { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-8) var(--space-16); margin: 0 0 var(--space-16); padding: var(--pad-card) var(--pad-card) var(--pad-card) var(--space-32); border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--glass); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: var(--text-label); font-variant-numeric: tabular-nums; }
 .kit-words > li::marker { color: var(--ink3); }
 

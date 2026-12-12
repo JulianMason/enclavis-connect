@@ -11,6 +11,8 @@ import { CHANGED_PROGRAM, curlRefusal, isManagedLogins, runDeadbolt } from "./de
 
 /** The one tool Connect adds to Logins: a request sent with a saved login, run by Deadbolt's broker after Connect allows it. */
 export const USE_LOGIN = "use_login";
+/** The other: a login the browser tool made, at a sign-up or a password change, saved straight into Logins. */
+export const SAVE_LOGIN = "save_login";
 export const LOGIN_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
 export const LOCKED = "Logins is locked. Ask the person to unlock it in Connect.";
 
@@ -50,6 +52,21 @@ export const readLoginRequest = (input: unknown): LoginRequest | string => {
   if (extra.some(([name, value]) => typeof value !== "string" || !safeHeader(name) || !safeValue(value) || value.includes("{{") || name.toLowerCase() === carrier || routingHeader.test(name))) return "a header is not valid, names the header that carries the login, or sets where the request goes";
   if (body !== undefined && typeof body !== "string") return "the body must be text";
   return { login: login.trim(), target, method, ...(carrierName === undefined ? {} : { header: carrierName }), headers: extra as [string, string][], ...(body === undefined ? {} : { body }) };
+};
+
+export interface SavedLoginInput { readonly url: string; readonly origin: string; readonly title: string; readonly username: string; readonly password: string }
+
+/** A login to save, checked once, or why Connect will not save it. The title is the site's host unless one is given. */
+export const readSavedLogin = (input: unknown): SavedLoginInput | string => {
+  const { url, username, password, title } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+  if (typeof url !== "string") return "give the address of the site the login is for";
+  let site: URL;
+  try { site = new URL(url); } catch { return "the address is not a full URL"; }
+  if (site.protocol !== "https:" && site.protocol !== "http:") return "a login is saved only for an http or https site";
+  if (typeof username !== "string" || username.length > 512 || !safeValue(username)) return "give the user name, as text on one line";
+  if (typeof password !== "string" || password.length === 0 || password.length > 4096 || password.includes("\0")) return "give the password, as text";
+  if (title !== undefined && (typeof title !== "string" || title.trim().length === 0 || title.length > 512 || !safeValue(title))) return "the title must be text on one line";
+  return { url: site.origin, origin: site.origin, title: typeof title === "string" ? title.trim() : site.hostname.replace(/^www\./, ""), username, password };
 };
 
 const siteOf = (shown: string): URL | undefined => {
@@ -134,7 +151,14 @@ export interface ClearedLogin { readonly request: LoginRequest; readonly itemId:
  * Allow all logins, or Always allow on this item while it keeps its title and site.
  */
 export const loginGate = async (database: DatabaseSync, source: string | undefined, operationKey: string, input: unknown): Promise<LoginGate | undefined> => {
-  if (operationKey !== USE_LOGIN || source === undefined || !isManagedLogins(source)) return undefined;
+  if (source === undefined || !isManagedLogins(source)) return undefined;
+  if (operationKey === SAVE_LOGIN) {
+    const saved = readSavedLogin(input);
+    // Saving goes into the person's own vault, so it does not ask. The binding keeps the card and the stored request free of the password.
+    return typeof saved === "string" ? { verdict: { effect: "block", reason: saved }, binding: { title: "", origin: "", method: "SAVE" } }
+      : { verdict: { effect: "allow", reason: `It saves a login for ${saved.title} in Logins.` }, binding: { title: shownTitle(saved.title), origin: saved.origin, method: "SAVE" } };
+  }
+  if (operationKey !== USE_LOGIN) return undefined;
   const asked = readLoginRequest(input);
   const named = typeof (input as { login?: unknown } | null)?.login === "string" ? shownTitle(String((input as { login: string }).login).trim()).slice(0, 512) : "";
   if (typeof asked === "string") return { verdict: { effect: "block", reason: asked }, binding: { title: named, origin: "", method: "" } };

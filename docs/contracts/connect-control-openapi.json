@@ -11022,6 +11022,96 @@
                     "description": "Every login runs without asking while this is on."
                   }
                 }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "find",
+                      "export_cancel"
+                    ],
+                    "description": "Find lists each browser profile that keeps logins, with how many, and opens no secret. Export cancel stops waiting for an export file."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "ids"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "import_sources"
+                  },
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4096
+                    },
+                    "description": "The ids of browser profiles from Find. Connect reads each in memory, imports it and keeps it in sync."
+                  },
+                  "primaryPassword": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "The Firefox primary password, used for this import alone and never kept."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "id",
+                  "on"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "sync"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "The id of an imported browser profile."
+                  },
+                  "on": {
+                    "type": "boolean",
+                    "description": "Connect applies each change the browser makes while this is on."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "app"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "export"
+                  },
+                  "app": {
+                    "enum": [
+                      "passwords",
+                      "chrome"
+                    ],
+                    "description": "Opens the app at its export step, then imports and deletes the file the person saves."
+                  }
+                }
               }
             ],
             "title": "GovernanceActionV1",
@@ -11034,7 +11124,7 @@
         },
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Trust",
-        "x-connect-window-only": "For create, import, unlock, always and turning allow_all on."
+        "x-connect-window-only": "For create, import, import_sources, export, unlock, always and turning allow_all or sync on."
       },
       "reports.read.query": {
         "type": "object",

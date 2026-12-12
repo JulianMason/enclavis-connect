@@ -11,7 +11,9 @@ import { TRUST, trustOn } from "../trust/trust-settings.js";
 import { DEADBOLT_PIN } from "../upstream/deadbolt-pin.js";
 import { fetchPinnedProgram } from "../upstream/pinned-program.js";
 import { stdioSource } from "../upstream/stdio-source.js";
-import { CHANGED_PROGRAM, deadboltEnvironment, deadboltProgram, loginsRoot, runDeadbolt } from "./deadbolt-run.js";
+import { CHANGED_PROGRAM, deadboltEnvironment, deadboltProgram, loginsRoot, runDeadbolt, type DeadboltOutcome } from "./deadbolt-run.js";
+import { createExportWatcher, type ExportApp } from "./export-watch.js";
+import { createBrowserLogins, loginsActivity } from "./logins-browsers.js";
 import { refreshLoginItems, shownTitle } from "./login-gate.js";
 
 /**
@@ -28,6 +30,14 @@ export interface Logins {
   lock(): Promise<LoginsStatusV1>;
   /** Adds the logins in a file the person chose: a CSV, a Bitwarden JSON or a 1Password 1PUX. */
   importFile(path: string): Promise<LoginsStatusV1>;
+  /** Lists each browser profile that keeps logins, with how many. Opens no secret. */
+  find(): Promise<LoginsStatusV1>;
+  /** Imports the chosen profiles and keeps them in sync. A primary password is used once and never kept. */
+  importSources(ids: readonly string[], primaryPassword?: string): Promise<LoginsStatusV1>;
+  setSync(id: string, on: boolean): Promise<LoginsStatusV1>;
+  /** Opens the app at its export step and imports the file the person saves. */
+  beginExport(app: ExportApp): Promise<LoginsStatusV1>;
+  cancelExport(): Promise<LoginsStatusV1>;
   /** Stops Deadbolt's daemon, which locks the vault. */
   close(): Promise<void>;
 }
@@ -36,6 +46,11 @@ const VAULT = "logins";
 const NETWORK = "While unlocked, Logins syncs with your other devices over the internet.";
 const UNLOCK = "Connect unlocks Logins for each use and locks it right after. Unlock opens it for you until it has been unused for 10 minutes. While unlocked, programs that run as you can read it.";
 const importable = new Set([".csv", ".json", ".1pux"]);
+const APPLE_NOTE = "Apple Passwords and Safari let no other app read their logins, so Connect opens Passwords at its export step and imports the file you save, then deletes it. Apple passkeys cannot move to Connect on a Mac today. Passkeys come in from a Bitwarden JSON export.";
+const importCounts = (ran: DeadboltOutcome): { logins: number; cards: number; total: number; duplicates: number; passkeys: number } => {
+  const count = (pattern: RegExp): number => Number(pattern.exec(ran.stdout)?.[1] ?? 0);
+  return { logins: count(/logins (\d+)/), cards: count(/cards (\d+)/), total: count(/^imported (\d+)/m), duplicates: count(/^skipped (\d+) duplicate/m), passkeys: count(/passkeys (\d+)/) };
+};
 
 /*
  * Connect's own unlock for an allowed use. It opens a locked vault only after
@@ -104,27 +119,41 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
   // A Deadbolt daemon left from a crash would keep the vault open, so Connect starts with it stopped.
   if (loginVault(database) !== undefined && DEADBOLT_PIN.file !== undefined) settled = runDeadbolt(["debug", "daemon", "stop"]).catch(() => undefined);
 
-  const shown = (state: LoginsStatusV1["state"], more: Partial<LoginsStatusV1> = {}): LoginsStatusV1 => ({
-    schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), allowAllHelp: TRUST.logins_allow_all.help, network: NETWORK, unlock: UNLOCK, ...more,
+  const browsers = createBrowserLogins(database, credentials, withLoginsOpen);
+  let exported: LoginsStatusV1["exported"];
+  const exports = createExportWatcher(async (path, app) => {
+    const ran = await withLoginsOpen(() => deadbolt(["import", path]), (reason) => ({ code: -1, stdout: "", stderr: reason }));
+    const counts = importCounts(ran);
+    const from = app === "passwords" ? "the Passwords export" : "the Chrome export";
+    if (ran.code === 0) exported = { app, logins: counts.logins, duplicates: counts.duplicates, at: new Date().toISOString() };
+    loginsActivity(database, "owner", ran.code === 0 ? `Imported ${counts.logins} logins from ${from}. Skipped ${counts.duplicates} duplicates. Deleted the export file.` : `Could not import ${from}. Deleted the export file.`, ran.code !== 0);
   });
+  if (loginVault(database) !== undefined && DEADBOLT_PIN.file !== undefined) void settled.then(() => browsers.start()).catch(() => undefined);
+  const shown = (state: LoginsStatusV1["state"], more: Partial<LoginsStatusV1> = {}): LoginsStatusV1 => {
+    const wait = exports.current();
+    return { schema: "LoginsStatusV1", state, allowAll: trustOn(database, "logins_allow_all"), allowAllHelp: TRUST.logins_allow_all.help, network: NETWORK, unlock: UNLOCK, appleNote: APPLE_NOTE, ...(wait === undefined ? {} : { exportWait: wait }), ...(exported === undefined ? {} : { exported }), ...more };
+  };
   const problem = (reason: string, cause: string, fix: string): Pick<LoginsStatusV1, "problem"> => ({ problem: { reason, cause, fix } });
   const passphrase = held.passphrase;
   const deadbolt = (args: readonly string[], input?: string) => runDeadbolt(args, input);
 
-  const status = async (): Promise<LoginsStatusV1> => {
+  /** Where Logins stands. `sources` from a Find wins over the profiles already imported. */
+  const status = async (sources?: Partial<LoginsStatusV1>): Promise<LoginsStatusV1> => {
     if (process.platform === "win32" || DEADBOLT_PIN.file === undefined) return shown("unavailable", problem("Logins needs a Mac or Linux for now", "Deadbolt, which keeps Logins, has no build for this computer", "Use Logins from Connect on a Mac or on Linux"));
     if (busy) return shown("setting_up");
     if (loginVault(database) === undefined) return shown("not_set_up", failure === undefined ? {} : { problem: failure });
+    const known = sources?.sources === undefined ? await browsers.known() : [];
+    const listed = { ...sources, ...(known.length > 0 ? { sources: known } : {}) };
     const ran = await deadbolt(["status", "--json"]);
     let read: { status?: { unlocked?: unknown; locks_in_secs?: unknown } } | undefined;
     try { read = JSON.parse(ran.stdout) as typeof read; } catch { read = undefined; }
-    if (ran.stderr === CHANGED_PROGRAM) return shown("locked", problem("Logins did not run", "The Logins program on this computer is not the pinned build", "Remove Logins in Connections, then set it up again"));
-    if (ran.code !== 0 || read?.status === undefined) return shown("locked", problem("Logins did not answer", "Deadbolt did not report its state", "Choose Unlock, or restart Connect"));
+    if (ran.stderr === CHANGED_PROGRAM) return shown("locked", { ...listed, ...problem("Logins did not run", "The Logins program on this computer is not the pinned build", "Remove Logins in Connections, then set it up again") });
+    if (ran.code !== 0 || read?.status === undefined) return shown("locked", { ...listed, ...problem("Logins did not answer", "Deadbolt did not report its state", "Choose Unlock, or restart Connect") });
     const seconds = read.status.locks_in_secs;
-    if (read.status.unlocked !== true) return shown("locked");
+    if (read.status.unlocked !== true) return shown("locked", listed);
     const saved = await refreshLoginItems(database) ?? [];
     const logins = saved.map((login) => ({ id: login.itemId, title: shownTitle(login.title), ...(login.site === undefined ? {} : { site: login.site.origin }), always: login.site !== undefined && loginGranted(database, { vaultId: login.vaultId, itemId: login.itemId, title: login.title, site: login.site.origin }) }));
-    return shown("unlocked", { logins, ...(typeof seconds === "number" ? { locksInSeconds: seconds } : {}) });
+    return shown("unlocked", { ...listed, logins, ...(typeof seconds === "number" ? { locksInSeconds: seconds } : {}) });
   };
 
   return {
@@ -176,14 +205,35 @@ export const createLogins = (connections: Connections, credentials: CredentialSt
       const file = isAbsolute(path) && importable.has(extname(path).toLowerCase()) ? await stat(path).then((found) => found.isFile(), () => false) : false;
       if (!file) return { ...await status(), ...problem("That file cannot be imported", "Logins imports a CSV, a Bitwarden JSON or a 1Password 1PUX file you exported", "Choose an exported file") };
       const ran = await deadbolt(["import", path, "--passphrase-stdin"], secret);
-      const count = (name: string): number => Number(new RegExp(`${name} (\\d+)`).exec(ran.stdout)?.[1] ?? 0);
-      const total = Number(/imported (\d+)/.exec(ran.stdout)?.[1] ?? 0);
       const now = await status();
-      return ran.stderr === CHANGED_PROGRAM ? now : ran.code === 0 ? { ...now, imported: { logins: count("logins"), cards: count("cards"), total } } : { ...now, ...problem("The import did not finish", "Deadbolt could not read that file", "Export the file again, then import it") };
+      return ran.stderr === CHANGED_PROGRAM ? now : ran.code === 0 ? { ...now, imported: importCounts(ran) } : { ...now, ...problem("The import did not finish", "Deadbolt could not read that file", "Export the file again, then import it") };
     },
+    find: async () => {
+      if (loginVault(database) === undefined) return status();
+      return status({ sources: await browsers.find() });
+    },
+    importSources: async (ids, primaryPassword) => {
+      if (loginVault(database) === undefined) return status();
+      const done = await browsers.importSources(ids, primaryPassword);
+      const now = await status({ sources: await browsers.find() });
+      return { ...now, imported: { logins: done.imported, cards: 0, total: done.imported, duplicates: done.duplicates }, ...(done.problems.length === 0 ? {} : { sourceProblems: done.problems }) };
+    },
+    setSync: async (id, on) => {
+      await browsers.setSync(id, on);
+      return status();
+    },
+    beginExport: async (app) => {
+      if (loginVault(database) === undefined) return status();
+      exported = undefined;
+      await exports.begin(app);
+      return status();
+    },
+    cancelExport: async () => { exports.cancel(); return status(); },
     close: async () => {
       if (loginVault(database) === undefined || DEADBOLT_PIN.file === undefined) return;
       // Stopping the daemon drops every key it held, so the vault is locked and its network link closed.
+      browsers.close();
+      exports.cancel();
       await settled;
       personUnlocked = false;
       await deadbolt(["debug", "daemon", "stop"]);

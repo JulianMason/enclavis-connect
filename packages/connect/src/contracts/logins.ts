@@ -19,8 +19,31 @@ export interface LoginsStatusV1 {
   readonly problem?: { readonly reason: string; readonly cause: string; readonly fix: string };
   /** The 24 words that open the vault on a new computer. Only in the answer to Create, once. */
   readonly recoveryKit?: string;
-  /** What an import added, by kind. Only in the answer to Import. */
-  readonly imported?: { readonly logins: number; readonly cards: number; readonly total: number };
+  /** What an import added, by kind, and how many were already in Logins. Only in the answer to an import. */
+  readonly imported?: { readonly logins: number; readonly cards: number; readonly total: number; readonly duplicates?: number; readonly passkeys?: number };
+  /** The browser profiles Connect found or imported. Find fills the counts; imported ones stay listed. */
+  readonly sources?: readonly LoginsSourceV1[];
+  /** Why a chosen profile was not imported. `primaryPassword` asks for the Firefox primary password. */
+  readonly sourceProblems?: readonly { readonly label: string; readonly reason: string; readonly primaryPassword?: true }[];
+  /** A guided export Connect waits for, with the steps the page shows. */
+  readonly exportWait?: { readonly app: "passwords" | "chrome"; readonly since: string; readonly steps: string };
+  /** What the last guided export added. The export file is deleted after it. */
+  readonly exported?: { readonly app: "passwords" | "chrome"; readonly logins: number; readonly duplicates: number; readonly at: string };
+  /** What moves from Apple Passwords and what does not, in words the page shows as they are. */
+  readonly appleNote: string;
+}
+
+/** One browser profile that keeps saved logins. `id` names it for Import and Keep in sync. */
+export interface LoginsSourceV1 {
+  readonly id: string;
+  readonly label: string;
+  readonly browser: string;
+  readonly count: number;
+  readonly imported: boolean;
+  /** Connect applies each change the browser makes. On from the first import. */
+  readonly sync: boolean;
+  readonly syncedAt?: string;
+  readonly problem?: string;
 }
 
 /** The pinned Deadbolt program for each platform, so a page can tell the Logins connection from its source. */

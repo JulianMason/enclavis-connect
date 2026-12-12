@@ -10,7 +10,8 @@ import type { CommandResponse } from "./connection-commands.js";
 const answer = (value: unknown): CommandResponse => ({ status: 200, body: JSON.stringify(value) });
 const needsWindow = (): CommandResponse => ({ status: 403, body: JSON.stringify({ error: "connect_window_required", message: "This shows your recovery kit or lets logins be used with less asking, so it needs the Connect window." }) });
 // Each of these shows the recovery kit, adds logins, opens the vault or lets a login be used without asking.
-const windowOnly = (input: WireObject): boolean => input.op === "create" || input.op === "import" || input.op === "unlock" || input.op === "always" || input.op === "allow_all" && input.on === true;
+const windowOnly = (input: WireObject): boolean => input.op === "create" || input.op === "import" || input.op === "import_sources" || input.op === "export" || input.op === "unlock" || input.op === "always"
+  || (input.op === "allow_all" || input.op === "sync") && input.on === true;
 
 /**
  * Runs the Logins routes. The control action checked the input and that the
@@ -31,6 +32,11 @@ export const handleLogins = async (path: string, raw: string, database: Database
   if (input.op === "unlock") return answer(await logins.unlock());
   if (input.op === "lock") return answer(await logins.lock());
   if (input.op === "import") return answer(await logins.importFile(String(input.path)));
+  if (input.op === "find") return answer(await logins.find());
+  if (input.op === "import_sources") return answer(await logins.importSources((input.ids as readonly WireValue[]).map(String), typeof input.primaryPassword === "string" ? input.primaryPassword : undefined));
+  if (input.op === "sync") return answer(await logins.setSync(String(input.id), input.on === true));
+  if (input.op === "export") return answer(await logins.beginExport(input.app === "chrome" ? "chrome" : "passwords"));
+  if (input.op === "export_cancel") return answer(await logins.cancelExport());
   if (input.op === "always" || input.op === "ask") {
     const id = typeof input.id === "string" && /^[0-9a-f]{32}$/.test(input.id) ? input.id : undefined;
     if (id === undefined) return { status: 400, body: JSON.stringify({ error: "invalid_logins_command" }) };

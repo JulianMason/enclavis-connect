@@ -61,6 +61,8 @@ export const scratch = async (dir) => {
     ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SIDECAR: sidecar,
     ENCLAVIS_CONNECT_PI_EXTENSION: extension, ENCLAVIS_CONNECT_TEST_AGENT_PATH: "1",
     ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off",
+    // A scratch Chrome seals its logins with the mock keychain's password, never a real keychain item.
+    ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN: "mock",
     ENCLAVIS_CONNECT_HARNESS_PORT: String(await freePort()), ENCLAVIS_CONNECT_API_PORT: String(await freePort()),
   };
   let daemon;

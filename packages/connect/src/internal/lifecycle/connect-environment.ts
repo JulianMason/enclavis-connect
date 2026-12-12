@@ -21,6 +21,7 @@ const NAMES = {
   telemetryHeaders: "OTEL_EXPORTER_OTLP_HEADERS",
   headless: "ENCLAVIS_CONNECT_HEADLESS",
   credentialKeyFile: "ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE",
+  scratchKeychain: "ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN",
 } as const;
 type Setting = keyof typeof NAMES;
 const read = (setting: Setting): string | undefined => process.env[NAMES[setting]];
@@ -48,6 +49,12 @@ export const connectEnvironment = {
   headless: (): boolean => read("headless") === "on",
   /** No Mac desktop here: secrets go in a sealed file and nothing asks the Mac keychain or opens a window. */
   noMacDesktop: (): boolean => process.platform !== "darwin" || read("headless") === "on",
+  /**
+   * Set to "mock" for a scratch Connect only: a browser started with --use-mock-keychain keeps
+   * its logins under the fixed key "mock_password", so Connect reads them with that key and
+   * never asks the keychain. A Connect on its default data folder ignores it.
+   */
+  scratchKeychain: (): boolean => read("scratchKeychain") === "mock" && read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory(),
 };
 
 /** The command that starts or stops Connect: the launch agent on a Mac, the service command elsewhere (a systemd user service on Linux, the start at sign in on Windows). */

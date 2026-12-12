@@ -33,6 +33,10 @@ A journey skips when a harness it needs is not installed. You can point at progr
 | `UAL_CODEX` | the `codex` program |
 | `UAL_CHROME` | a Chrome or Chromium program for window journeys |
 | `UAL_ZEN_MODEL` | the OpenCode free model a harness journey asks (default `opencode/big-pickle`) |
+| `UAL_NSS` | the folder with NSS's `certutil` and `sdrtest`, which write the Firefox profiles (default `/opt/homebrew/opt/nss/bin`) |
+
+Logins journeys use a second scratch Chrome and scratch Firefox profiles in the scratch HOME. A
+scratch Connect reads their logins with the mock keychain password, never a real keychain item.
 
 Harness journeys use the harness's own free models or a loopback stand in. They never use local
 models and never copy your keys.
