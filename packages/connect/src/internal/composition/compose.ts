@@ -368,7 +368,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let sso: TeamSso | undefined;
     // A paired phone reaches only the phone door: its own OpenCode paths, and a short list of control actions as from a browser tab.
     let browser: BrowserServer | undefined;
-    const phone = createPhoneDoor({ database: database.database, serve: createOpenCodeServe(dataDirectory()), presence: createPhonePresence(database.database, dataDirectory()), control: async (raw) => await browser?.phoneAction(raw) ?? { status: 503, body: JSON.stringify({ error: "connect_starting" }) } });
+    const phone = createPhoneDoor({ database: database.database, serve: createOpenCodeServe(dataDirectory()), dataDirectory: dataDirectory(), presence: createPhonePresence(database.database, dataDirectory()), control: async (raw) => await browser?.phoneAction(raw) ?? { status: 503, body: JSON.stringify({ error: "connect_starting" }) } });
     lifetime.own("phone door", () => phone.close());
     const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body) });
     lifetime.own("reach", () => macLink.close());

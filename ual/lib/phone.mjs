@@ -42,11 +42,11 @@ export const home = async (browser) => {
   await tap(browser, "[data-action=mobile-tabs-home]");
   await browser.see("All projects", { name: "no-home" });
 };
-/** Each Home row with a harness logo: its words, the logo file it paints, and where it sits. */
+/** Each Home row with a harness logo: its words, its harness and session, the logo it paints, and where it sits. */
 export const rows = (browser) => browser.evaluate(`[...document.querySelectorAll("[data-slot=enclavis-harness-logo]")].filter((logo) => logo.getBoundingClientRect().height > 0).map((logo) => {
   let row = logo.parentElement; while (row.parentElement && !row.innerText.trim().includes("\\n")) row = row.parentElement;
   const box = row.getBoundingClientRect();
-  return { text: row.innerText.trim(), logo: getComputedStyle(logo).maskImage || getComputedStyle(logo).webkitMaskImage, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  return { text: row.innerText.trim(), harness: logo.dataset.harness, session: logo.dataset.session, logo: logo.localName === "svg" ? "svg" : getComputedStyle(logo).maskImage || getComputedStyle(logo).webkitMaskImage, x: box.x + box.width / 2, y: box.y + box.height / 2 };
 })`);
 /** Waits for the Home row that shows these words. */
 export const rowFor = async (browser, words, { timeoutMs = 20_000 } = {}) => {
@@ -56,6 +56,22 @@ export const rowFor = async (browser, words, { timeoutMs = 20_000 } = {}) => {
   }
   return undefined;
 };
+/** Clears the composer, types a message and taps Send, as a thumb does. */
+export const write = async (browser, text) => {
+  await tap(browser, "[data-component=composer-editor]");
+  // A stopped prompt comes back into the composer, so a person clears it before typing anew.
+  await browser.evaluate(`(() => { const node = document.querySelector("[data-component=composer-editor]"); const range = document.createRange(); range.selectNodeContents(node); getSelection().removeAllRanges(); getSelection().addRange(range); })()`);
+  for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+  const left = await browser.evaluate(`document.querySelector("[data-component=composer-editor]").innerText.trim()`);
+  if (left) fail(`The composer did not clear: ${left.slice(0, 80)}`, await browser.shot("composer-not-clear"));
+  await browser.send("Input.insertText", { text });
+  const typed = await browser.evaluate(`document.querySelector("[data-component=composer-editor]").innerText.trim()`);
+  if (typed !== text) fail(`The composer holds other words than were typed: ${typed.slice(0, 120)}`, await browser.shot("composer-mixed"));
+  await browser.click("Send");
+};
+
+/** True while the composer offers Stop: the run is busy. */
+export const stopShown = (browser) => browser.evaluate(`[...document.querySelectorAll("[data-action=composer-submit]")].some((node) => node.innerText.trim() === "Stop")`);
 /** How many times the phone's passkey has signed: it rises once for each Face ID answer. */
 export const signs = async (browser, state) => (await browser.send("WebAuthn.getCredentials", { authenticatorId: state.authenticator })).credentials.reduce((sum, each) => sum + each.signCount, 0);
 

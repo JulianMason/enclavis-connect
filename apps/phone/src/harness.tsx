@@ -23,22 +23,37 @@ export const harnessLabel = (session: SessionInfo): string | undefined => {
   return harness === undefined ? undefined : harnesses[harness]!.label
 }
 
-/** The harness logo, painted in the text colour like every logo in Connect. */
+/**
+ * The harness logo, painted in the muted ink as the Connect window paints it. OpenCode's is its own
+ * two tone mark, as OpenCode draws it, so it reads as the OpenCode O and not as a filled square.
+ */
 export function HarnessLogo(props: { session: SessionInfo }) {
   return (
     <Show when={harnessOf(props.session)}>
       {(harness) => (
-        <span
-          data-slot="enclavis-harness-logo"
-          aria-hidden="true"
-          class="block size-4 shrink-0 bg-v2-text-text-base"
-          style={{
-            "mask-image": `url(${import.meta.env.BASE_URL}harness/${harnesses[harness()]!.logo})`,
-            "mask-size": "contain",
-            "mask-repeat": "no-repeat",
-            "mask-position": "center",
-          }}
-        />
+        <Show
+          when={harness() !== "opencode"}
+          fallback={
+            <svg data-slot="enclavis-harness-logo" data-harness="opencode" data-session={props.session.id} aria-hidden="true" viewBox="0 0 16 20" class="block size-4 shrink-0 text-v2-text-text-muted">
+              <path d="M12 16H4V8H12V16Z" fill="currentColor" opacity="0.35" />
+              <path d="M12 4H4V16H12V4ZM16 20H0V0H16V20Z" fill="currentColor" />
+            </svg>
+          }
+        >
+          <span
+            data-slot="enclavis-harness-logo"
+            data-harness={harness()}
+            data-session={props.session.id}
+            aria-hidden="true"
+            class="block size-4 shrink-0 bg-v2-text-text-muted"
+            style={{
+              "mask-image": `url(${import.meta.env.BASE_URL}harness/${harnesses[harness()]!.logo})`,
+              "mask-size": "contain",
+              "mask-repeat": "no-repeat",
+              "mask-position": "center",
+            }}
+          />
+        </Show>
       )}
     </Show>
   )

@@ -3,7 +3,8 @@
 // runs, and gives back what Claude Code would read.
 import { join } from "node:path";
 
-const session = "ual-claude-session";
+/** The Claude Code session every hook call comes from. */
+export const session = "ual-claude-session";
 
 /** What Claude Code's carrier runs for one hook event, with the event's JSON on stdin. */
 export const hook = (ctx, event, { socket } = {}) => {

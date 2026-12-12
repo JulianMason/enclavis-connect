@@ -107,17 +107,29 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     if (later === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
     return later;
   };
+  /** The project id for each folder, from the last list, so every harness's session in a folder shows under one project. */
+  let folderIds = new Map<string, string>();
+  /** One project per folder. The first harness to name a folder keeps its id; the newest time wins. */
   const projects = async (signal: AbortSignal): Promise<WireItem[]> => {
     const byFolder = new Map<string, WireItem>();
     for (const project of await fromEvery((driver) => driver.projects(signal))) {
       const known = byFolder.get(String(project.canonical));
-      if (known === undefined || updated(project) > updated(known)) byFolder.set(String(project.canonical), project);
+      if (known === undefined) byFolder.set(String(project.canonical), project);
+      else if (updated(project) > updated(known)) byFolder.set(String(project.canonical), { ...known, time: project.time });
     }
+    folderIds = new Map([...byFolder].map(([folder, project]) => [folder, String(project.id)]));
     return [...byFolder.values()].sort((left, right) => updated(right) - updated(left));
+  };
+  const placed = (session: WireItem): WireItem => {
+    const id = folderIds.get(String((session.location as WireItem | undefined)?.directory));
+    return id === undefined || id === session.projectID ? session : { ...session, projectID: id };
   };
   const folderOf = async (query: URLSearchParams, signal: AbortSignal): Promise<string> => query.get("location[directory]") || String((await projects(signal))[0]?.canonical ?? homedir());
   const located = async (asked: Asked, data: unknown): Promise<Answer> => [200, { location: { directory: await folderOf(asked.query, asked.signal) }, data }];
-  const sessions = async (signal: AbortSignal): Promise<WireItem[]> => fromEvery((driver) => driver.sessions(signal));
+  const sessions = async (signal: AbortSignal): Promise<WireItem[]> => {
+    const [found] = await Promise.all([fromEvery((driver) => driver.sessions(signal)), projects(signal).catch(() => undefined)]);
+    return found.map(placed);
+  };
   const permissions = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.permissions(signal));
   const forms = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.forms(signal));
   const opencode = (): PhoneDriver | undefined => drivers.find((candidate) => candidate.harness === "opencode");
@@ -160,7 +172,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   const listeners = new Set<(frame: string) => void>();
   let following: AbortController | undefined;
   const frame = (type: string, data: WireItem, directory = ""): string => `data: ${JSON.stringify({ id: ascendingId("evt"), created: Date.now(), type, ...(directory === "" ? {} : { location: { directory } }), data })}\n\n`;
-  const emit: PhoneEmit = (type, data, directory) => { const sent = frame(type, data, directory); for (const listener of listeners) listener(sent); };
+  const emit: PhoneEmit = (type, data, directory) => { const sent = frame(type, type === "session.created" ? placed(data) : data, directory); for (const listener of listeners) listener(sent); };
   const follow = (driver: PhoneDriver, signal: AbortSignal): void => {
     void (async () => {
       while (!signal.aborted) {
@@ -252,7 +264,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
         return [200, { data: await driver.create(id, directory, choiceOf({ ...(text(input.agent, 128) ? { agent: input.agent } : {}), ...(model === undefined ? {} : { model }) }), signal) }];
       },
     },
-    { method: "GET", path: sessionPath(), name: "session.get", handle: async ({ params, signal }) => [200, { data: await (await driverOf(params[0]!, signal)).session(params[0]!, signal) }] },
+    { method: "GET", path: sessionPath(), name: "session.get", handle: async ({ params, signal }) => [200, { data: placed(await (await driverOf(params[0]!, signal)).session(params[0]!, signal)) }] },
     {
       method: "PATCH", path: sessionPath(), name: "session.update", handle: async ({ params, input, signal }) => {
         const { title, archived } = input;

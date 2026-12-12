@@ -1,0 +1,28 @@
+diff --git a/packages/app/src/session/requests/session-permission-dock.tsx b/packages/app/src/session/requests/session-permission-dock.tsx
+index 4604460..b5853f7 100644
+--- a/packages/app/src/session/requests/session-permission-dock.tsx
++++ b/packages/app/src/session/requests/session-permission-dock.tsx
+@@ -50,7 +50,7 @@ export function SessionPermissionDock(props: {
+         <>
+           <div />
+           <div data-slot="permission-footer-actions">
+-            <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
++            <Button variant="neutral" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
+               {language.t("ui.permission.deny")}
+             </Button>
+             <Show when={props.request.save?.length}>
+diff --git a/packages/session-ui/src/components/message-part.css b/packages/session-ui/src/components/message-part.css
+index 714d3a4..ee38c90 100644
+--- a/packages/session-ui/src/components/message-part.css
++++ b/packages/session-ui/src/components/message-part.css
+@@ -1869,7 +1869,9 @@
+   }
+ 
+   [data-slot="permission-footer-actions"] {
+-    display: flex;
++    display: grid;
++    grid-auto-flow: column;
++    grid-auto-columns: 1fr;
+     align-items: center;
+     gap: 8px;
+ 

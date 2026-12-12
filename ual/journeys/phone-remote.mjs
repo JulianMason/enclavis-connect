@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFixtures } from "../lib/fixtures.mjs";
-import { both, dist, pause, phoneSteps, signs, tap } from "../lib/phone.mjs";
+import { both, dist, pause, phoneSteps, signs, stopShown, tap, write } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 
 export const title = "Phone remote";
@@ -14,22 +14,6 @@ const past = "Say hello in one short sentence. Do not use any tools.";
 const followUp = "Use the read tool to read `README.txt`, then tell me in one sentence what it says.";
 const story = "Write a 600 word story about a lighthouse keeper.";
 const shell = "Run the shell command `echo phone-remote-ok`";
-
-/** Clears the composer, types a message and taps Send, as a thumb does. */
-const write = async (browser, text) => {
-  await tap(browser, "[data-component=composer-editor]");
-  // A stopped prompt comes back into the composer, so a person clears it before typing anew.
-  await browser.evaluate(`(() => { const node = document.querySelector("[data-component=composer-editor]"); const range = document.createRange(); range.selectNodeContents(node); getSelection().removeAllRanges(); getSelection().addRange(range); })()`);
-  for (const type of ["keyDown", "keyUp"]) await browser.send("Input.dispatchKeyEvent", { type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
-  const left = await browser.evaluate(`document.querySelector("[data-component=composer-editor]").innerText.trim()`);
-  if (left) fail(`The composer did not clear: ${left.slice(0, 80)}`, await browser.shot("composer-not-clear"));
-  await browser.send("Input.insertText", { text });
-  const typed = await browser.evaluate(`document.querySelector("[data-component=composer-editor]").innerText.trim()`);
-  if (typed !== text) fail(`The composer holds other words than were typed: ${typed.slice(0, 120)}`, await browser.shot("composer-mixed"));
-  await browser.click("Send");
-};
-
-const stopShown = (browser) => browser.evaluate(`[...document.querySelectorAll("[data-action=composer-submit]")].some((node) => node.innerText.trim() === "Stop")`);
 
 export const steps = [
   {

@@ -9,11 +9,14 @@ import type { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WaitingDecisionV1, WaitingItemV1 } from "../../contracts/types.js";
+import { askWants, HARNESS_TOOL_SCHEMA } from "../agents/harness-tool-gate.js";
 import { listWaitingItems, waitingReply } from "../control/waiting-items.js";
 import { PhoneRefusal, type PhoneDriver, type WireItem } from "./phone-wire.js";
 
 /** The door's control path: the passkey check, then the control action. A yes to a harness's own ask always needs the passkey, as any harness permission from the phone does. */
 export type PhoneResume = (deviceId: string, envelope: WireItem, harnessAsk: boolean) => Promise<{ readonly status: number; readonly body: string }>;
+/** The name of a harness session the phone lists, by its wire id, when a harness on this Mac knows it. */
+export type PhoneSessionName = (wireId: string, signal: AbortSignal) => Promise<string | undefined>;
 
 const prefix = "ses_wait";
 const harnessKeys: Readonly<Record<string, string>> = { "Claude Code": "claude", Codex: "codex", OpenCode: "opencode", Pi: "pi" };
@@ -22,9 +25,19 @@ const sessionOf = (id: string): string => `${prefix}${id.slice(0, 32)}`;
 const requestOf = (id: string): string => `per_wait${id.slice(0, 32)}`;
 const refused = (): never => { throw new PhoneRefusal(403, "phone_not_allowed", "Answer this ask with Allow or Deny."); };
 
-interface Shown { readonly item: WaitingItemV1; readonly directory: string; readonly projectID: string; readonly action: string; archived?: number }
+/** A harness's own ask: what it wants to do, the command or file, the folder, and its session. */
+interface Ask { readonly wants: string; readonly preview: string; readonly folder: string; readonly session: string }
+interface Shown { readonly item: WaitingItemV1; readonly directory: string; readonly projectID: string; readonly action: string; readonly ask?: Ask; title: string; archived?: number }
 
-export const createWaitingDriver = (database: DatabaseSync, projects: (signal: AbortSignal) => Promise<WireItem[]>, resume: PhoneResume): PhoneDriver => {
+const askOf = (item: WaitingItemV1, raw: string | null | undefined): Ask | undefined => {
+  let address: Record<string, unknown>;
+  try { address = JSON.parse(raw ?? "") as Record<string, unknown>; } catch { return undefined; }
+  if (item.kind !== "harness_ask" || address.schema !== HARNESS_TOOL_SCHEMA) return undefined;
+  const said = (value: unknown): string => typeof value === "string" ? value : "";
+  return { wants: askWants(said(address.tool), said(address.kind)), preview: said(address.preview), folder: said(address.folder) || "this folder", session: said(address.session) };
+};
+
+export const createWaitingDriver = (database: DatabaseSync, projects: (signal: AbortSignal) => Promise<WireItem[]>, resume: PhoneResume, sessionName: PhoneSessionName = async () => undefined): PhoneDriver => {
   /** Every item seen, so an answered one still opens; it moves to the archive once it no longer waits. */
   const seen = new Map<string, Shown>();
   /**
@@ -40,12 +53,21 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
     const items = listWaitingItems(database);
     if (items.some((item) => !seen.has(sessionOf(item.id)))) await Promise.race([learn(signal), delay(5_000, undefined, { signal }).catch(() => undefined)]);
     const now = Date.now();
+    const naming: Promise<void>[] = [];
     for (const item of items) {
       if (seen.has(sessionOf(item.id))) continue;
-      const row = database.prepare("SELECT json_extract(resource_address, '$.folder') AS folder, json_extract(resource_address, '$.tool') AS tool FROM invocations WHERE invocation_id = ?").get(item.id) as { folder: string | null; tool: string | null } | undefined;
+      const row = database.prepare("SELECT resource_address AS address, json_extract(resource_address, '$.folder') AS folder, json_extract(resource_address, '$.tool') AS tool FROM invocations WHERE invocation_id = ?").get(item.id) as { address: string | null; folder: string | null; tool: string | null } | undefined;
       const project = known.find((candidate) => String(candidate.canonical).split("/").at(-1) === row?.folder);
-      seen.set(sessionOf(item.id), { item, directory: String(project?.canonical ?? homedir()), projectID: String(project?.id ?? "global"), action: String(row?.tool ?? item.tool).toLowerCase() });
+      const ask = askOf(item, row?.address);
+      // The header names the harness session the ask came from, as the session list does; the ask itself is in the dock.
+      const shown: Shown = { item, directory: String(project?.canonical ?? homedir()), projectID: String(project?.id ?? "global"), action: String(row?.tool ?? item.tool).toLowerCase(), ...(ask === undefined ? {} : { ask }), title: ask === undefined ? item.summary : `${item.harness} in ${ask.folder}` };
+      seen.set(sessionOf(item.id), shown);
+      const harness = harnessKeys[item.harness];
+      if (ask !== undefined && harness !== undefined && ask.session !== "" && ask.session !== "none") {
+        naming.push(Promise.race([sessionName(`ses.${harness}.${ask.session}`, signal).catch(() => undefined), delay(3_000, undefined, { signal }).catch(() => undefined)]).then((name) => { if (name) shown.title = name; }));
+      }
     }
+    await Promise.all(naming);
     const waiting = new Set(items.map((item) => sessionOf(item.id)));
     for (const shown of seen.values()) if (!waiting.has(sessionOf(shown.item.id))) shown.archived ??= now;
     // The newest hundred answered asks stay to open; older ones go.
@@ -58,12 +80,14 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
     if (shown === undefined) throw new PhoneRefusal(404, "phone_not_found", "That ask is not on this Mac.");
     return shown;
   };
-  const sessionInfo = ({ item, directory, projectID, archived }: Shown): WireItem => {
+  const sessionInfo = ({ item, directory, projectID, title, archived }: Shown): WireItem => {
     const at = Date.parse(item.createdAt);
-    return { id: sessionOf(item.id), projectID, cost: 0, tokens: zero, title: item.summary, metadata: { harness: harnessKeys[item.harness] ?? "connect" }, location: { directory }, time: { created: at, updated: archived ?? at, ...(archived === undefined ? {} : { archived }) } };
+    return { id: sessionOf(item.id), projectID, cost: 0, tokens: zero, title, metadata: { harness: harnessKeys[item.harness] ?? "connect" }, location: { directory }, time: { created: at, updated: archived ?? at, ...(archived === undefined ? {} : { archived }) } };
   };
-  const permissionOf = ({ item, action }: Shown): WireItem => ({
-    id: requestOf(item.id), sessionID: sessionOf(item.id), action, resources: [], save: [], message: item.summary,
+  /** A harness's ask says what it wants in words, and shows the command or file on its own line, as OpenCode shows a pattern. */
+  const permissionOf = ({ item, action, ask }: Shown): WireItem => ({
+    id: requestOf(item.id), sessionID: sessionOf(item.id), action, resources: ask?.preview ? [ask.preview] : [], save: [],
+    message: ask === undefined ? item.summary : `${item.harness} wants to ${ask.wants} in ${ask.folder}`,
     metadata: { harness: harnessKeys[item.harness] ?? "connect", harnessLabel: item.harness, ...(item.expiresAt === undefined ? {} : { expiresAt: Date.parse(item.expiresAt) }) },
   });
 
@@ -108,7 +132,7 @@ export const createWaitingDriver = (database: DatabaseSync, projects: (signal: A
           if (shown.archived === undefined && !told.has(id)) {
             told.add(id);
             const session = sessionInfo(shown);
-            emit("session.created", { sessionID: id, projectID: shown.projectID, location: session.location as WireItem, slug: "", version: "", title: shown.item.summary, metadata: session.metadata as WireItem }, shown.directory);
+            emit("session.created", { sessionID: id, projectID: shown.projectID, location: session.location as WireItem, slug: "", version: "", title: shown.title, metadata: session.metadata as WireItem }, shown.directory);
             emit("permission.asked", permissionOf(shown), shown.directory);
           } else if (shown.archived !== undefined && told.delete(id)) {
             emit("permission.replied", { sessionID: id, requestID: requestOf(shown.item.id) }, shown.directory);

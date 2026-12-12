@@ -1,10 +1,14 @@
 // Phone held asks: while the phone remote is on, Claude Code's own ask is held for the phone. The
-// owner sees it in the phone's list under the Claude logo, allows it once with the passkey or denies
-// it there, and both show in Activity. With the phone remote off, the ask goes back to Claude Code's
-// own prompt at once. Claude Code is never run: ual/lib/claude-hook.mjs feeds its hook. No model runs.
-import { bash, behavior, hook, saved } from "../lib/claude-hook.mjs";
-import { both, home, pause, phoneSteps, rowFor, rows, signs } from "../lib/phone.mjs";
+// owner sees it in the phone's list under the Claude logo and the session's name, allows it once with
+// the passkey or denies it there, and both show in Activity. With the phone remote off, the ask goes
+// back to Claude Code's own prompt at once. Claude Code is never run: ual/lib/claude-hook.mjs feeds
+// its hook, and ual/lib/sessions.mjs writes the session's transcript. No model runs.
+import { bash, behavior, hook, saved, session } from "../lib/claude-hook.mjs";
+import { both, home, pause, phoneSteps, rows, signs } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
+import { claudeCodeSession } from "../lib/sessions.mjs";
+
+const named = "Tidy the work folder";
 
 export const title = "Phone held asks";
 export const needs = ["opencode"];
@@ -26,49 +30,82 @@ const heldAsk = async (ctx, state, words) => {
   }
   fail(`Connect did not hold Claude Code's ask to run ${words}.`, saved(ctx, "hook-not-held.txt", ask, await asking));
 };
+/** The Home rows of held asks: the waiting driver's sessions. */
+const heldRows = async (browser) => (await rows(browser)).filter((each) => each.session?.startsWith("ses_wait"));
+/** Waits for the one held ask row in the list. */
+const heldRow = async (browser) => {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline; await pause(300)) {
+    const found = await heldRows(browser);
+    if (found.length === 1) return found[0];
+  }
+  return undefined;
+};
+/** The open ask as the phone shows it: the header, the dock's words, its mono lines, and its two buttons' widths. */
+const dockNow = (browser) => browser.evaluate(`(() => {
+  const dock = document.querySelector("[data-component=dock-prompt]") ?? document.body;
+  const width = (words) => [...dock.querySelectorAll("button")].find((each) => each.innerText.trim() === words)?.getBoundingClientRect().width;
+  return { header: [...document.querySelectorAll("[data-slot=mobile-tabs-trigger], .session-header-title")].map((each) => each.innerText.trim()).join(" | "), text: dock.innerText, mono: [...dock.querySelectorAll("code")].map((each) => each.innerText.trim()), deny: width("Deny"), allow: width("Allow once") };
+})()`);
+/** The dock says what Claude Code wants in words, shows the command on its own mono line, and keeps the session's name above it. */
+const checkDock = (ctx, name, dock, command) => {
+  const path = ctx.save(`${name}.json`, JSON.stringify(dock, null, 2));
+  if (!dock.text.includes("Claude Code wants to run a shell command in work")) fail("The dock does not say what Claude Code wants in words.", path);
+  if (!dock.mono.includes(command)) fail(`The dock does not show ${command} on its own mono line.`, path);
+  if (/asks to delete|Delete rm/.test(dock.text)) fail("The dock still shows the command as prose.", path);
+  if (!dock.header.includes(named)) fail("The header does not show the session's name.", path);
+  if (!(dock.deny > 0) || Math.abs(dock.deny - dock.allow) > 1) fail("Deny and Allow once are not one width.", path);
+  return path;
+};
 
 export const steps = [
   ...phoneSteps,
   {
     user: "Types the six digits on the Mac: enclavis-connect devices phone confirm <code>.",
-    see: "Connect says the phone is paired, and the phone opens its list.",
+    see: "Connect says the phone is paired, and the phone opens its list. The list shows the Claude Code session under the Claude logo.",
     run: async (ctx, state) => {
+      claudeCodeSession(ctx.home, ctx.work, session, named, "The folder is tidy.");
       const confirmed = await ctx.check("phone-confirm", `enclavis-connect devices phone confirm ${state.code} --confirm`, "The phone is paired");
       await state.browser.see("All projects", { timeoutMs: 60_000, name: "no-list" });
+      const listed = async () => (await rows(state.browser)).some((each) => each.harness === "claude" && each.text.includes(named));
+      for (let tries = 0; tries < 200 && !await listed(); tries += 1) await pause(300);
+      if (!await listed()) fail("The Claude Code session does not show in the list.", ctx.save("list.txt", JSON.stringify(await rows(state.browser), null, 2)), await state.browser.shot("no-session-row"));
       return [confirmed.path, ...await both(state.browser, "list")];
     },
   },
   {
     user: "Claude Code, in the project, wants to run rm old.txt and asks. Its PermissionRequest hook runs while the phone remote is on.",
-    see: "Connect holds the ask. The phone's list, empty before, shows it with the Claude logo and the label Claude Code.",
+    see: "Connect holds the ask. The phone's list, with no held ask before, shows it under the Claude logo and the session's name.",
     run: async (ctx, state) => {
       const { browser } = state;
       state.rmPre = { hook_event_name: "PreToolUse", ...bash("rm old.txt"), tool_use_id: "toolu_ual_phone_rm" };
       saved(ctx, "hook-pre-rm.txt", state.rmPre, await hook(ctx, state.rmPre));
       const before = ctx.save("list-before.txt", JSON.stringify(await rows(browser), null, 2));
-      // The control: before the ask, no row paints the Claude logo.
-      if ((await rows(browser)).some((each) => each.logo.includes("claude.svg"))) fail("A Claude row shows before Claude Code asked.", before);
+      // The control: before the ask, the session's own row shows and no held ask does.
+      if (!(await rows(browser)).some((each) => each.harness === "claude" && each.text.includes(named))) fail("The Claude Code session does not show in the list.", before);
+      if ((await heldRows(browser)).length > 0) fail("A held ask shows before Claude Code asked.", before);
       state.rm = await heldAsk(ctx, state, "rm old.txt");
-      const found = await rowFor(browser, "rm old.txt");
+      const found = await heldRow(browser);
       const listed = ctx.save("held-list.txt", JSON.stringify(await rows(browser), null, 2));
       if (!found) fail("The held ask did not show in the phone's list.", listed, await browser.shot("no-held-row"));
-      if (!found.logo.includes("claude.svg") || !found.text.includes("Claude Code")) fail("The held ask's row does not show the Claude logo and label.", listed);
+      if (found.harness !== "claude" || !found.logo.includes("claude.svg") || !found.text.includes(named)) fail("The held ask's row does not show the Claude logo and the session's name.", listed);
+      state.rmRow = found.session;
       return [before, state.rm.path, listed, ...await both(browser, "held-list")];
     },
   },
   {
     user: "Taps the ask.",
-    see: "Permission required, what Claude Code wants to do, and a countdown to when Claude Code asks on the Mac. Only Deny and Allow once: a phone never remembers an answer.",
+    see: "The session's name in the header. Permission required, Claude Code wants to run a shell command in work, rm old.txt on its own mono line, and a countdown to when Claude Code asks on the Mac. Only Deny and Allow once, one width: a phone never remembers an answer.",
     run: async (ctx, state) => {
       const { browser } = state;
-      const found = await rowFor(browser, "rm old.txt");
+      const found = await heldRow(browser);
       for (const [type, touchPoints] of [["touchStart", [found]], ["touchEnd", []]]) await browser.send("Input.dispatchTouchEvent", { type, touchPoints });
       await browser.see("Permission required", { name: "no-held-dock" });
       const shown = await browser.see(/Answer within \d+ seconds?, or Claude Code asks on your Mac\./, { timeoutMs: 5_000, name: "no-countdown" });
       const page = ctx.save("held-dock-page.txt", shown);
       if (!/Allow once/.test(shown) || !/Deny/.test(shown)) fail("The dock does not offer Allow once and Deny.", page);
       if (/Allow always/.test(shown)) fail("The dock offers Allow always for a harness's own ask.", page);
-      return [page, ...await both(browser, "held-dock")];
+      const dock = checkDock(ctx, "held-dock", await dockNow(browser), "rm old.txt");
+      return [page, dock, ...await both(browser, "held-dock")];
     },
   },
   {
@@ -101,13 +138,15 @@ export const steps = [
       const { browser } = state;
       const notes = await heldAsk(ctx, state, "rm notes.md");
       await home(browser);
-      const found = await rowFor(browser, "rm notes.md");
+      // One held row: the answered rm old.txt ask left the list, and the rm notes.md ask is in it.
+      const found = await heldRow(browser);
       const listed = ctx.save("deny-list.txt", JSON.stringify(await rows(browser), null, 2));
-      if (!found) fail("The second held ask did not show in the phone's list.", listed, ctx.save("phone-console.txt", state.console.join("\n")), await browser.shot("no-deny-row"));
-      if ((await rows(browser)).some((each) => each.text.includes("rm old.txt"))) fail("The answered ask is still in the phone's list.", listed);
+      if (!found) fail("The list does not show one held ask: the answered one stayed, or the new one did not show.", listed, ctx.save("phone-console.txt", state.console.join("\n")), await browser.shot("no-deny-row"));
+      if (found.session === state.rmRow) fail("The answered ask is still in the phone's list.", listed);
       const listShots = await both(browser, "deny-list");
       for (const [type, touchPoints] of [["touchStart", [found]], ["touchEnd", []]]) await browser.send("Input.dispatchTouchEvent", { type, touchPoints });
       await browser.see("Permission required", { name: "no-deny-dock" });
+      const dock = checkDock(ctx, "deny-dock", await dockNow(browser), "rm notes.md");
       const before = await signs(browser, state);
       await browser.click("Deny");
       const asked = await notes.asking;
@@ -119,7 +158,7 @@ export const steps = [
       const { items, path: waitingPath } = await waitingNow(ctx, "after-deny");
       if (items.some((each) => each.id === notes.item.id)) fail("The denied ask still waits.", waitingPath);
       const log = await ctx.check("activity-deny", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Delete rm notes\.md in work {2}\| {2}Claude Code's own tools {2}\|.*denied by you/);
-      return [notes.path, listed, ...listShots, askPath, passkey, waitingPath, log.path, ...await both(browser, "held-denied")];
+      return [notes.path, listed, ...listShots, dock, askPath, passkey, waitingPath, log.path, ...await both(browser, "held-denied")];
     },
   },
   {

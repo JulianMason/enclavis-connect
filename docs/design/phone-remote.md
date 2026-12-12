@@ -102,9 +102,22 @@ The phone app is the OpenCode 2.x web app, so the Mac answers OpenCode's 2.x `/a
 is the one wire for every harness. Each harness has a driver in Connect that reads and drives its
 own sessions and turns them into 2.x shapes; the phone never talks to a harness. A session id names
 its harness: `ses.opencode.<id>` for a session OpenCode made, or the `ses_` id the phone gave a
-session it started, kept in that session's metadata. Every session carries
-`metadata.harness`, which the app shows as a logo and label on its row. The first driver is
-OpenCode 1.x, through Connect's own OpenCode server (below).
+session it started, kept in that session's metadata; `ses.codex.<thread id>`, `ses.claude.<session
+id>` and `ses.pi.<session id>` for the other harnesses. Every session carries `metadata.harness`,
+which the app shows as a logo and label on its row. A project is one folder: when two harnesses
+worked in the same folder, their sessions sit in one project.
+
+| Harness | Reads from | Sends and stops |
+|---|---|---|
+| OpenCode 1.x | Connect's own OpenCode server (below) | that server |
+| Codex | `codex app-server` over stdio: `thread/list`, `thread/read`, `thread/resume` | `turn/start`, `turn/interrupt` on the same app server. Its approval asks come to the phone as permission requests |
+| Claude Code | the transcripts in `~/.claude/projects` (or `CLAUDE_CONFIG_DIR`) | one headless turn per message: `claude -p --resume <id> --output-format stream-json`. Stop sends it SIGINT. Its own asks reach the phone through the PermissionRequest hook, as held asks (below) |
+| Pi | the session files in `~/.pi/agent/sessions` (or `PI_CODING_AGENT_DIR`) | `pi --mode rpc --session <file>`: `prompt`, `abort` |
+
+New sessions, going back, and questions stay with OpenCode: the other drivers refuse them with
+`403` and a plain message that names the harness. Claude Code renames with a `custom-title` row, as
+its own rename does. Claude Code and Pi have no archive. The model, provider and agent lists are
+OpenCode's only.
 
 The Mac never passes a phone body through. It reads the fields below and builds the harness's own
 request. A body field it does not know is dropped; a bad value gets `400` `phone_bad_request`.
@@ -156,9 +169,12 @@ output to the phone, so the dock never offers the move.
 Each item of `listWaitingItems` (a Connect approval, or a harness's own ask that Connect holds
 while the phone remote is on) shows in the phone's list as one session with one permission request.
 The session id is `ses_wait` and the item's id; the request id is `per_wait` and the item's id. The
-row carries `metadata.harness` (`claude`, `codex`, `opencode` or `pi`) for the logo, the item's plain
-summary as its title and message, and sits in the project whose folder name matches the folder the
-harness worked in, else the home folder. The dock never offers "Allow always": the phone never
+row carries `metadata.harness` (`claude`, `codex`, `opencode` or `pi`) for the logo, and sits in the
+project whose folder name matches the folder the harness worked in, else the home folder. A Connect
+approval shows its plain summary as title and message. A harness's own ask is titled with the name
+of the harness session it came from, when that harness's driver knows it, else "<harness> in
+<folder>". Its message says what the harness wants in words ("Claude Code wants to run a shell
+command in work") and the command or file shows under it on its own mono line. The dock never offers "Allow always": the phone never
 remembers an answer. When the item has `expiresAt`, the dock counts down to it
 and says the harness asks on the Mac after that.
 

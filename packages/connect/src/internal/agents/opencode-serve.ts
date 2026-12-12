@@ -23,14 +23,14 @@ const run = promisify(execFile);
 interface Recorded { readonly pid: number; readonly started: string; readonly args: string; readonly port?: number }
 
 /** How the system shows a process now: when it started and its whole command line. Undefined when it is gone or the system cannot tell. */
-const seen = async (pid: number): Promise<{ readonly started: string; readonly args: string } | undefined> => {
+export const seen = async (pid: number): Promise<{ readonly started: string; readonly args: string } | undefined> => {
   if (process.platform === "win32") return windowsProcess(pid);
   const column = async (name: string): Promise<string> => (await run("/bin/ps", ["-o", `${name}=`, "-p", String(pid)], { timeout: 5_000, encoding: "utf8" })).stdout.trim();
   try { const started = await column("lstart"); const args = await column("args"); return started === "" || args === "" ? undefined : { started, args }; } catch { return undefined; }
 };
 
 /** Stops the server a crashed Connect left, only while that pid is still the same process: same start time, same command line. Then forgets it. */
-const stopLeftOver = async (file: string): Promise<void> => {
+export const stopLeftOver = async (file: string): Promise<void> => {
   let recorded: Recorded;
   try { recorded = JSON.parse(await readFile(file, "utf8")) as Recorded; } catch { return; }
   const same = async (): Promise<boolean> => { const now = Number.isInteger(recorded.pid) && recorded.pid > 0 ? await seen(recorded.pid) : undefined; return now !== undefined && now.started === recorded.started && now.args === recorded.args; };
@@ -43,7 +43,7 @@ const stopLeftOver = async (file: string): Promise<void> => {
 };
 
 /** Ends our own server: SIGTERM, then SIGKILL if it is still there after five seconds, since a busy OpenCode can miss SIGTERM. */
-const end = (child: ChildProcess): Promise<void> => new Promise((resolve) => {
+export const end = (child: ChildProcess): Promise<void> => new Promise((resolve) => {
   if (child.exitCode !== null || child.signalCode !== null) { resolve(); return; }
   const timer = setTimeout(() => child.kill("SIGKILL"), stopWithinMs);
   child.once("exit", () => { clearTimeout(timer); resolve(); });

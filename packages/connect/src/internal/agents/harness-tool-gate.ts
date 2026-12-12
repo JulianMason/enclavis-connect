@@ -36,6 +36,10 @@ const network = new Set(["WebFetch", "WebSearch", "webfetch", "websearch", "web_
 const openCodeOwn = new Set(["read", "grep", "glob", "list", "todoread", "todowrite", "task", "skill", "lsp", "codesearch", "question", "invalid"]);
 const verbs: Readonly<Record<Kind, readonly [string, string]>> = { read: ["Read", "read"], change: ["Change", "changed"], delete: ["Delete", "deleted"], shell: ["Run", "ran"], network: ["Fetch", "fetched"], mcp: ["Use", "used"] };
 
+const wants: Readonly<Record<Kind, string>> = { read: "read files", change: "change a file", delete: "delete a file", shell: "run a shell command", network: "fetch from the web", mcp: "use a tool" };
+/** What a held ask wants to do, for the phone: "run a shell command", "change a file". A shell call is a shell command, even one that deletes. */
+export const askWants = (tool: string, kind: string): string => shells.has(tool) ? wants.shell : wants[kind as Kind] ?? wants.mcp;
+
 const record = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 const said = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : Array.isArray(value) && value.every((item) => typeof item === "string") ? value.join(" ") : undefined;

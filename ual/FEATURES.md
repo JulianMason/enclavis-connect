@@ -156,9 +156,12 @@ Totals: 76 covered, 58 missing.
 | --- | --- | --- | --- |
 | LAN dashboard in a phone browser | phone web app | none | missing |
 | Phone remote: pair with a passkey, see sessions with their harness logo, open a thread, send a follow-up that streams with its tool rows, Stop, and allow a shell command with the passkey | phone web app | phone-remote | covered |
-| Phone remote: a harness's own ask held for the phone shows in its list with the harness logo and a countdown, Allow once with the passkey runs it, Deny blocks it, and the remote off hands the ask back at once | phone web app, Claude Code hook input | phone-held-asks | covered |
+| Phone remote: a harness's own ask held for the phone shows in its list with the harness logo and the session's name, says what the harness wants with the command on its own line, has a countdown and two buttons of one width, Allow once with the passkey runs it, Deny blocks it, and the remote off hands the ask back at once | phone web app, Claude Code hook input | phone-held-asks | covered |
 | Phone remote: rename a session with a long press, find project files and folders with @ and send them, archive and bring back a session with Command Shift S, and plain refusals for a search or file outside any project and for attachments | phone web app | phone-files | covered |
 | Phone remote: an OpenCode prompt for a kind of call the owner's setting allows is answered by Connect and never reaches the phone, Activity says the setting allowed it and names the session's project folder, the prompt reaches the phone again with that kind turned off and a call denied there shows in Activity as denied, and a file outside the project still asks with everything allowed | phone web app, OpenCode | phone-ask-categories | covered |
+| Phone remote, Codex: a past Codex thread shows under the Codex logo, opens, takes a message, asks to run a command outside its sandbox and runs it after Allow once with the passkey, and a long answer stops with Stop | phone web app | phone-codex | covered |
+| Phone remote, Pi: a past Pi session shows under the Pi logo, opens, takes a message that runs a shell command, and a long answer stops with Stop | phone web app | phone-pi | covered |
+| Phone remote, Claude Code: a past Claude Code session shows under the Claude logo, opens, takes a message run as a headless turn, and a long answer stops with Stop | phone web app, stand in claude | phone-claude | covered |
 | Problem report to fix loop | hosted service | none | missing |
 | Local HTTP API | HTTP | none | missing |
 | A Send press in Enclavis approves one call | Enclavis socket | today-press | covered |

@@ -8,7 +8,10 @@ import { noteOpenCodeAllowed, openCodeAskAllowed } from "../agents/harness-tool-
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
 import type { PhonePresence } from "./phone-presence.js";
 import { createPhoneAwake } from "./phone-awake.js";
+import { createClaudeDriver } from "./phone-claude.js";
+import { createCodexDriver } from "./phone-codex.js";
 import { createOpenCodeDriver } from "./phone-opencode.js";
+import { createPiDriver } from "./phone-pi.js";
 import { createWaitingDriver } from "./phone-waiting.js";
 import { createPhoneWire, type PhoneReply, type WireItem } from "./phone-wire.js";
 import { phoneKeepAwake, phoneRemoteOn, phoneWantsAwake, recordPhoneAction, setPhoneKeepAwake, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
@@ -17,20 +20,22 @@ export type { PhoneReply } from "./phone-wire.js";
 
 export interface PhoneDoor {
   on(): boolean;
-  /** Turns the remote on or off. Off stops Connect's OpenCode server; the link ends the phone links. */
+  /** Turns the remote on or off. Off stops the harnesses Connect runs for the phone; the link ends the phone links. */
   set(on: boolean): void;
   /** Whether this Mac stays awake on power while the remote is on and a phone is paired. */
   awake(): boolean;
   setAwake(on: boolean): void;
   /** One request from a paired phone, its body whole, with the passkey answer when the phone sent one. Gives back a stop for a request still answering. */
   request(deviceId: string, method: string, target: URL, body: Buffer, reply: PhoneReply, presence?: string): () => void;
-  /** Done once Connect's OpenCode server has ended. */
+  /** Done once every harness Connect runs for the phone has ended. */
   close(): Promise<void>;
 }
 
 export interface PhoneDoorOptions {
   readonly database: DatabaseSync;
   readonly serve: OpenCodeServe;
+  /** Where the harnesses Connect runs for the phone are written down. */
+  readonly dataDirectory: string;
   /** A Connect control envelope from a phone, checked against the phone's own list. */
   readonly control: (raw: string) => Promise<{ readonly status: number; readonly body: string }>;
   /** The owner's re-check, a fresh passkey assertion, for a yes the window would ask Touch ID for. */
@@ -73,8 +78,16 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
 
   // OpenCode's own prompt that the owner's trust setting allows is answered once here, as its hook asks are.
   const opencode = createOpenCodeDriver(serve, { allows: (ask) => openCodeAskAllowed(database, ask), answered: (ask) => noteOpenCodeAllowed(database, ask) });
-  const waiting = createWaitingDriver(database, (signal) => opencode.projects(signal), (deviceId, envelope, harnessAsk) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope, harnessAsk));
-  const wire = createPhoneWire({ database, presence: options.presence, drivers: [opencode, waiting] });
+  const others = [createCodexDriver(options.dataDirectory), createClaudeDriver(options.dataDirectory), createPiDriver(options.dataDirectory)];
+  const harnesses = [opencode, ...others];
+  const allProjects = async (signal: AbortSignal): Promise<WireItem[]> => (await Promise.allSettled(harnesses.map((driver) => driver.projects(signal)))).flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  const sessionName = async (wireId: string, signal: AbortSignal): Promise<string | undefined> => {
+    const title = (await harnesses.find((driver) => driver.owns(wireId))?.session(wireId, signal))?.title;
+    return typeof title === "string" ? title : undefined;
+  };
+  const waiting = createWaitingDriver(database, allProjects, (deviceId, envelope, harnessAsk) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope, harnessAsk), sessionName);
+  const wire = createPhoneWire({ database, presence: options.presence, drivers: [...harnesses, waiting] });
+  const stopHarnesses = async (): Promise<void> => { await Promise.all([serve.stop(), ...others.map((driver) => driver.close())]); };
 
   /** Answers, and writes the answered row with the status the phone got. */
   const answering = (action: PhoneActionV1, reply: PhoneReply) => (status: number, value?: unknown): void => {
@@ -93,7 +106,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
 
   return {
     on: () => phoneRemoteOn(database),
-    set: (on) => { setPhoneRemote(database, on, new Date().toISOString()); awakeNow(); if (!on) { wire.close(); void serve.stop(); } },
+    set: (on) => { setPhoneRemote(database, on, new Date().toISOString()); awakeNow(); if (!on) { wire.close(); void stopHarnesses(); } },
     awake: () => phoneKeepAwake(database),
     setAwake: (on) => { setPhoneKeepAwake(database, on, new Date().toISOString()); awakeNow(); },
     request: (deviceId, method, target, body, reply, presence) => {
@@ -115,6 +128,6 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
       if (path.startsWith("/api/")) return wire.request(deviceId, method, target, body, reply, presence);
       return refuse(403, "phone_not_allowed", "A phone cannot reach that. It stays in Connect on your Mac.");
     },
-    close: () => { clearInterval(awakeTimer); keepAwake.close(); wire.close(); return serve.stop(); },
+    close: () => { clearInterval(awakeTimer); keepAwake.close(); wire.close(); return stopHarnesses(); },
   };
 };

@@ -2,7 +2,7 @@
 // model: an OpenAI compatible chat and Responses server. It answers Connect's own attach checks the way a working
 //   model would, and otherwise echoes what it was sent, so a resumed session shows its history.
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
-//   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x.
+//   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x; "outside the sandbox" makes Codex ask first.
 //   Asked to "Create the file `x` that says `y`", it calls Droid's Create tool once.
 //   Asked to "Use the read tool to read `x`", it calls the read tool with x, then streams the file's lines back.
 //   Asked to "Write a N word story about x", it streams about N words, one at a time, until stopped.
@@ -102,8 +102,10 @@ const replyDirect = (sent, model) => {
   if (tool && invoke && !model.skipToolCheck && (messages.at(-1)?.role === "user" || loaded)) return { call: callOf(invoke, parse(tool[1])) };
   const shell = /Run the shell command `([^`]+)`/.exec(asked.at(-1) ?? "");
   const shellTool = tools.map((each) => each.name).find((each) => ["exec_command", "shell", "bash", "Execute"].includes(each));
+  // Asked to run it "outside the sandbox", Codex's shell asks the person first.
+  const outside = /outside the sandbox/.test(asked.at(-1) ?? "") ? { sandbox_permissions: "require_escalated", justification: `Run ${shell?.[1]} outside the sandbox?` } : {};
   // Droid's Execute refuses a call with no riskLevel.
-  const shellInput = (command) => shellTool === "exec_command" ? { cmd: command } : shellTool === "shell" ? { command: ["bash", "-lc", command] } : shellTool === "Execute" ? { command, riskLevel: "low", summary: "Run the command asked for" } : { command, description: command };
+  const shellInput = (command) => shellTool === "exec_command" ? { cmd: command, ...outside } : shellTool === "shell" ? { command: ["bash", "-lc", command] } : shellTool === "Execute" ? { command, riskLevel: "low", summary: "Run the command asked for" } : { command, description: command };
   if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellInput(shell[1])) } };
   const create = /Create the file `([^`]+)` that says `([^`]+)`/.exec(asked.at(-1) ?? "");
   if (create && tools.some((each) => each.name === "Create") && messages.at(-1)?.role === "user") return { call: { name: "Create", arguments: JSON.stringify({ file_path: create[1], content: create[2] }) } };
@@ -147,7 +149,7 @@ const asChat = (sent) => ({ ...sent, messages: [...(sent.instructions ? [{ role:
   : item.type === "function_call" ? { role: "assistant", content: "", tool_calls: [{ id: item.call_id, type: "function", function: { name: item.name, arguments: item.arguments } }] }
   : { role: item.role === "developer" ? "system" : item.role, content: typeof item.content === "string" ? item.content : (item.content ?? []).map((part) => ({ text: part.text ?? "" })) })] });
 const answerResponses = (response, sent, model, state) => {
-  const { say, call } = reply(asChat(sent), state);
+  const { say, call, everyMs } = reply(asChat(sent), state);
   const id = `resp_${Date.now()}`;
   const item = call ? { type: "function_call", id: `fc_${Date.now()}`, call_id: `call_${Date.now()}`, name: call.name, ...(call.namespace ? { namespace: call.namespace } : {}), arguments: call.arguments, status: "completed" }
     : { type: "message", id: `msg_${Date.now()}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: say, annotations: [] }] };
@@ -155,11 +157,23 @@ const answerResponses = (response, sent, model, state) => {
   if (!sent.stream) return json(response, 200, done);
   const event = (type, body) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
   response.writeHead(200, { "content-type": "text/event-stream" });
-  response.end(event("response.created", { response: { ...done, status: "in_progress", output: [] } })
-    + event("response.output_item.added", { output_index: 0, item: call ? { ...item, arguments: "" } : { ...item, content: [] } })
+  const opening = event("response.created", { response: { ...done, status: "in_progress", output: [] } })
+    + event("response.output_item.added", { output_index: 0, item: call ? { ...item, arguments: "" } : { ...item, content: [] } });
+  const closing = event("response.output_item.done", { output_index: 0, item }) + event("response.completed", { response: done });
+  if (everyMs && !call) {
+    // A slow reply streams one word at a time, as a model does, until it is done or the harness stops it.
+    response.write(opening);
+    const words = say.split(" ");
+    const timer = setInterval(() => {
+      if (words.length === 0) { clearInterval(timer); return response.end(event("response.output_text.done", { output_index: 0, item_id: item.id, content_index: 0, text: say }) + closing); }
+      response.write(event("response.output_text.delta", { output_index: 0, item_id: item.id, content_index: 0, delta: `${words.shift()}${words.length > 0 ? " " : ""}` }));
+    }, everyMs);
+    return response.on("close", () => clearInterval(timer));
+  }
+  response.end(opening
     + (call ? event("response.function_call_arguments.delta", { output_index: 0, item_id: item.id, delta: call.arguments }) + event("response.function_call_arguments.done", { output_index: 0, item_id: item.id, arguments: call.arguments })
       : event("response.output_text.delta", { output_index: 0, item_id: item.id, content_index: 0, delta: say }) + event("response.output_text.done", { output_index: 0, item_id: item.id, content_index: 0, text: say }))
-    + event("response.output_item.done", { output_index: 0, item }) + event("response.completed", { response: done }));
+    + closing);
 };
 
 const notesApi = (origin) => ({
