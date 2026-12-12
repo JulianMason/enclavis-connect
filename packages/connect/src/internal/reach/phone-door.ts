@@ -6,6 +6,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
+import type { PhonePresence } from "./phone-presence.js";
 import { phoneRemoteOn, recordPhoneAction, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
 
 export interface PhoneReply { head(status: number, contentType: string): void; body(chunk: Buffer): void; end(): void; reset(): void }
@@ -24,6 +25,8 @@ export interface PhoneDoorOptions {
   readonly serve: OpenCodeServe;
   /** A Connect control envelope from a phone, checked against the phone's own list. */
   readonly control: (raw: string) => Promise<{ readonly status: number; readonly body: string }>;
+  /** The owner's re-check, a fresh passkey assertion, for a yes the window would ask Touch ID for. */
+  readonly presence: PhonePresence;
 }
 
 type Input = Record<string, unknown>;
@@ -129,12 +132,24 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
       if (!path.startsWith("/phone/")) return refuse(403, "connect_window_required", "This needs the Connect window on your Mac. A phone reaches the phone remote only.");
       if (!phoneRemoteOn(database)) return refuse(409, "phone_remote_off", "The phone remote is off on this Mac.");
       if (path === "/phone/control" && method === "POST") {
-        let actionId = "";
-        let invocationId = "";
-        try { const sent = JSON.parse(body.toString("utf8")) as { actionId?: unknown; input?: { invocationId?: unknown } }; actionId = String(sent.actionId ?? "").slice(0, 100); invocationId = typeof sent.input?.invocationId === "string" ? sent.input.invocationId.slice(0, 64) : ""; } catch { /* the list refuses it */ }
-        const action = { deviceId, operation: `control:${actionId}`, target: invocationId === "" ? actionId : `${actionId} ${invocationId}`, body };
+        let sent: { actionId?: unknown; input?: { invocationId?: unknown; continuationId?: unknown; decision?: unknown }; presence?: unknown } = {};
+        try { const parsed = JSON.parse(body.toString("utf8")) as unknown; if (typeof parsed === "object" && parsed !== null) sent = parsed as typeof sent; } catch { /* the list refuses it */ }
+        const actionId = String(sent.actionId ?? "").slice(0, 100);
+        const invocationId = typeof sent.input?.invocationId === "string" ? sent.input.invocationId.slice(0, 64) : "";
+        const continuationId = typeof sent.input?.continuationId === "string" ? sent.input.continuationId : "";
+        const action = { deviceId, operation: `control:${actionId}${sent.presence === undefined ? "" : " with passkey"}`, target: invocationId === "" ? actionId : `${actionId} ${invocationId}`, body };
         recordPhoneAction(database, action, "asked");
-        void options.control(body.toString("utf8")).then((answer) => {
+        if (actionId === "invocations.resume" && sent.input?.decision === "approve" && options.presence.needed(invocationId)) {
+          if (sent.presence === undefined) {
+            const asked = options.presence.ask(deviceId, invocationId, continuationId);
+            if (asked === undefined) answering(action, reply)(403, { error: { code: "phone_passkey_missing", message: "This phone has no passkey on this Mac. Pair it again." } });
+            else answering(action, reply)(428, { error: { code: "phone_presence_required", message: "Confirm it's you with Face ID on the phone." }, presence: asked });
+            return () => undefined;
+          }
+          if (!options.presence.check(deviceId, invocationId, continuationId, sent.presence)) { answering(action, reply)(403, { error: { code: "phone_presence_refused", message: "That Face ID answer does not check. Try again." } }); return () => undefined; }
+        }
+        // The assertion is for the door only: the control action gets the envelope without it.
+        void options.control(sent.presence === undefined ? body.toString("utf8") : JSON.stringify({ ...sent, presence: undefined })).then((answer) => {
           recordPhoneAction(database, action, "answered", answer.status);
           reply.head(answer.status, "application/json");
           reply.body(Buffer.from(answer.body));

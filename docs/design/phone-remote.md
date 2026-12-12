@@ -44,8 +44,14 @@ with `--confirm` as the headless stand in. Before, any local caller could open a
 2. The phone makes its X25519 key (from its passkey PRF, see `apps/phone`).
 3. The phone runs the existing pairing handshake: Noise `XXpsk3`, prologue
    `enclavis-connect-pair-v1`, psk and meeting route from `pairingKeys(code)` (`link.ts`). It dials
-   the meeting route. Message three carries `{"name": "..."}`. The phone checks that the Mac
-   static key in the handshake equals `macKey` from the QR, and stops if not.
+   the meeting route. Message three carries `{"name": "...", "passkey": {"id", "publicKey"}}`.
+   `id` is the passkey credential id (`rawId`), base64url. `publicKey` is its COSE_Key, base64url:
+   ES256 on P-256 only, the map `{1: 2, 3: -7, -1: 1, -2: x, -3: y}` with x and y of 32 bytes, as
+   in the attested credential data of the registration. The passkey's rp id is
+   `relay.enclavis.io`. The Mac keeps it with the phone when the owner confirms. A key of any other
+   shape is not kept, and that phone cannot give the re-check in "The re-check for a yes". The
+   phone checks that the Mac static key in the handshake equals `macKey` from the QR, and stops if
+   not.
 4. Both sides derive a six digit matching code from the handshake hash `h` (32 bytes, as
    `Handshake.finish().handshakeHash`):
    - `okm = HKDF-SHA256(ikm = h, salt = zero length, info = ASCII "enclavis phone pair v1", L = 32)`
@@ -114,6 +120,41 @@ except `project` and `events` must name `?directory=D`.
   invocation.
 - Anything else under `/phone/` gets `403` `phone_not_allowed`.
 
+### The re-check for a yes
+
+When the Connect window would ask for Touch ID or the owner's own press before a yes, the phone
+must give a fresh Face ID for that one call. That is when "A yes needs your own click or key" is
+on, or when "Touch ID for approvals" is on and the call sends or changes something outside (a call
+Connect cannot name counts as one). A deny never asks. With neither switch on, nothing changes.
+
+1. The phone sends the resume as usual:
+   `{"schema":"connect.control.v1","actionId":"invocations.resume","operation":"resume","input":{"invocationId","continuationId","decision":"approve"}}`.
+2. The Mac answers `428` with a one time challenge, bound to the invocation, the continuation and
+   this phone, good for 60 seconds:
+   `{"error":{"code":"phone_presence_required","message"},"presence":{"challenge","rpId":"relay.enclavis.io","credentialId","expiresAt"}}`.
+   `challenge` is 32 bytes, base64url. A phone with no passkey here gets `403`
+   `phone_passkey_missing` and must pair again.
+3. The phone runs `navigator.credentials.get({ publicKey: { challenge, rpId, allowCredentials:
+   [{ type: "public-key", id: credentialId }], userVerification: "required" } })`, with the
+   challenge and the id decoded from base64url.
+4. The phone sends the same envelope again with one more top level field:
+   `"presence":{"challenge","credentialId","clientDataJSON","authenticatorData","signature"}`.
+   `challenge` is the string from step 2. The other four are the assertion's `rawId`,
+   `response.clientDataJSON`, `response.authenticatorData` and `response.signature` (DER), each
+   base64url.
+5. The Mac uses each challenge once. It checks that the challenge is for this call and this phone
+   and has not expired; that the credential id is the phone's; that `clientDataJSON` has type
+   `webauthn.get`, this challenge and origin `https://relay.enclavis.io`; that the authenticator
+   data starts with SHA-256 of `relay.enclavis.io` and has the user present (1) and user verified
+   (4) flags; and that the ES256 signature over `authenticatorData || SHA-256(clientDataJSON)`
+   checks with the stored key. Then it resumes the call once, with the envelope less `presence`.
+   Anything else gets `403` `phone_presence_refused`, and the phone starts again at step 1.
+
+The `phone_actions` rows of a resume with an assertion have operation
+`control:invocations.resume with passkey`. The Mac keeps the passkeys in `phone_passkeys`
+(`device_id`, `credential_id`, `public_key`, `added_at`) and the challenges in memory only, so a
+restart of Connect drops open challenges.
+
 Connect runs its own OpenCode server for this: `opencode serve --hostname 127.0.0.1 --port 0`,
 with a fresh 32 byte password, the owner's HOME and the three value probe environment. It starts
 on the first phone request, checks `/global/health` and the version range of the OpenCode
@@ -121,9 +162,11 @@ adapter, and stops after ten idle minutes or when the switch goes off. If OpenCo
 out of range, the phone gets `503` `opencode_unavailable`.
 
 Connect writes the server down in `opencode-serve.json` in its data folder: the pid, the start time
-and command line `ps` shows, and the port. When Connect starts, and before it starts a server, it
-stops the recorded process only if that pid still has the same start time and command line, then
-deletes the file. So a server a crashed Connect left behind does not stay running.
+and command line the system shows, and the port. When Connect starts, and before it starts a
+server, it stops the recorded process only if that pid still has the same start time and command
+line, then deletes the file. So a server a crashed Connect left behind does not stay running. On
+macOS and Linux the start time and command line come from `ps`. On Windows they come from Windows
+PowerShell `Get-CimInstance Win32_Process` (`CreationDate` in UTC and `CommandLine`).
 
 ## The ledger
 

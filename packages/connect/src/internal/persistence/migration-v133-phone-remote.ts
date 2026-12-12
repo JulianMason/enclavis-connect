@@ -1,4 +1,4 @@
-/* Schema v133: the phone remote. Which paired devices are phones, the switch, and the record of every phone action. */
+/* Schema v133: the phone remote. Which paired devices are phones, the switch, the record of every phone action and each phone's passkey. */
 import type { MigrationStep } from "./migrations.js";
 import { pairedDevicesV119Columns } from "./migration-v119-governance.js";
 
@@ -29,6 +29,15 @@ const phoneActions = `CREATE TABLE phone_actions (
 export const phoneActionsNoUpdateTrigger = "CREATE TRIGGER phone_actions_no_update BEFORE UPDATE ON phone_actions BEGIN SELECT RAISE(ABORT, 'phone actions are append only'); END";
 export const phoneActionsNoDeleteTrigger = "CREATE TRIGGER phone_actions_no_delete BEFORE DELETE ON phone_actions BEGIN SELECT RAISE(ABORT, 'phone actions are append only'); END";
 
+/* The passkey each phone made at pairing: its credential id and its COSE P-256 public key, both base64url. */
+export const phonePasskeysColumns = ["device_id", "credential_id", "public_key", "added_at"] as const;
+const phonePasskeys = `CREATE TABLE phone_passkeys (
+  device_id     TEXT PRIMARY KEY CHECK (length(device_id) BETWEEN 1 AND 64),
+  credential_id TEXT NOT NULL CHECK (length(credential_id) BETWEEN 1 AND 1366),
+  public_key    TEXT NOT NULL CHECK (length(public_key) BETWEEN 1 AND 256),
+  added_at      TEXT NOT NULL CHECK (length(added_at) <= 64)
+) STRICT`;
+
 export const migrationV133: MigrationStep = {
   version: 133,
   statements: [
@@ -38,5 +47,6 @@ export const migrationV133: MigrationStep = {
     phoneActions,
     phoneActionsNoUpdateTrigger,
     phoneActionsNoDeleteTrigger,
+    phonePasskeys,
   ],
 };

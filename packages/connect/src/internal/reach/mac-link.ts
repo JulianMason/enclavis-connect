@@ -17,6 +17,8 @@ import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
 import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, SIGN_IN_HELLO, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, phoneMatchingCode, routeKey, type RouteKey, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 import type { PhoneDoor } from "./phone-door.js";
+import { coseP256 } from "./phone-presence.js";
+import { savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
 
 const codeLifetimeMs = 5 * 60_000;
 const oneTryEveryMs = 1_000;
@@ -106,7 +108,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   let listener: { readonly stop: () => void; listening: boolean } | undefined;
   let pairing: { readonly stop: () => void; readonly until: number } | undefined;
   // A phone that finished the pairing handshake, held until the owner types the code it shows.
-  let waiting: { readonly name: string; readonly key: string; readonly code: string; readonly route: string; readonly until: number; readonly told: SealedLink; readonly timer: NodeJS.Timeout; wrong: number } | undefined;
+  let waiting: { readonly name: string; readonly key: string; readonly passkey: PhonePasskeyV1 | undefined; readonly code: string; readonly route: string; readonly until: number; readonly told: SealedLink; readonly timer: NodeJS.Timeout; wrong: number } | undefined;
   let closed = false;
 
   const identity = (): { key_locator: string; relay_url: string | null } | undefined =>
@@ -354,7 +356,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // Message three carries the code's secret. A wrong code fails here, and counts.
       let third: Buffer;
       try { third = handshake.read(await messages.next()); } catch (error) { failed(); throw error; }
-      let offered: { name?: unknown } = {};
+      let offered: { name?: unknown; passkey?: { id?: unknown; publicKey?: unknown } } = {};
       try { offered = JSON.parse(third.toString("utf8")) as typeof offered; } catch { /* no name offered */ }
       const finished = handshake.finish();
       messages.stop();
@@ -365,7 +367,10 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         paired();
         dropWaiting();
         const told: SealedLink = sealedLink(socket, finished, [], (type) => { if (type === Frame.Ping) told.send(Frame.Pong, 0); }, () => { if (waiting?.told === told) { clearTimeout(waiting.timer); waiting = undefined; } });
-        waiting = { name: name ?? plain(offered.name) ?? "Phone", key, code: phoneMatchingCode(finished.handshakeHash), route: own.route, until, told, timer: setTimeout(dropWaiting, Math.max(0, until - Date.now())), wrong: 0 };
+        // The passkey came inside the sealed handshake. A key that is not COSE P-256 is not kept, and that phone cannot give the re-check.
+        const { id, publicKey } = offered.passkey ?? {};
+        const passkey = typeof id === "string" && /^[A-Za-z0-9_-]{1,1366}$/.test(id) && typeof publicKey === "string" && /^[A-Za-z0-9_-]{1,256}$/.test(publicKey) && coseP256(Buffer.from(publicKey, "base64url")) !== undefined ? { credentialId: id, publicKey } : undefined;
+        waiting = { name: name ?? plain(offered.name) ?? "Phone", key, passkey, code: phoneMatchingCode(finished.handshakeHash), route: own.route, until, told, timer: setTimeout(dropWaiting, Math.max(0, until - Date.now())), wrong: 0 };
         log({ event: "reach_phone_waiting" });
         return;
       }
@@ -405,7 +410,9 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (code !== held.code) { held.wrong += 1; if (held.wrong >= failuresEndCode) dropWaiting(); throw new Error("That code is not the one the phone shows."); }
       waiting = undefined;
       clearTimeout(held.timer);
-      const deviceId = addPairedDevice(database, held.name, held.key, new Date().toISOString(), undefined, "phone");
+      const at = new Date().toISOString();
+      const deviceId = addPairedDevice(database, held.name, held.key, at, undefined, "phone");
+      if (held.passkey !== undefined) savePhonePasskey(database, deviceId, held.passkey, at);
       held.told.send(Frame.Hello, 0, Buffer.from(JSON.stringify({ deviceId, route: held.route })));
       held.told.end();
       log({ event: "reach_device_paired" });
