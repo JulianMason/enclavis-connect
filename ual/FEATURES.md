@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 61 covered, 59 missing.
+Totals: 63 covered, 59 missing.
 
 ## Owner terminal (enclavis-connect)
 
