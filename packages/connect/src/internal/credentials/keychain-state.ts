@@ -77,3 +77,14 @@ export const requireUsableKeychain = async (keychain?: string): Promise<void> =>
   const state = await probe(keychain);
   if (state !== "ready") throw new KeychainUnavailableError(state);
 };
+
+/**
+ * Resolves when a harness can read its own sign ins without a dialog. With no
+ * default keychain it keeps none there, and a read finds none without asking,
+ * since macOS asks to create a keychain only to store an item. So only a
+ * locked or unchecked keychain stops a read; a write still needs one ready.
+ */
+export const requireReadableKeychain = async (): Promise<void> => {
+  const state = await probe();
+  if (state !== "ready" && state !== "missing") throw new KeychainUnavailableError(state);
+};

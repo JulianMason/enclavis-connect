@@ -345,7 +345,7 @@ export interface AgentAdapter {
    */
   stopBackgroundServer?(installation: AgentInstallationV1): Promise<boolean>;
   /**
-   * Its binary may open the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow.
+   * Its binary may read its own sign ins in the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow.
    * A function answers for one change: the bytes Connect writes (undefined removes the file) over the file there now.
    */
   readonly opensKeychain?: true | ((installation: AgentInstallationV1, bytes: string | undefined, source: string | undefined) => boolean);

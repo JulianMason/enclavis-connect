@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentRepairNeedV1 } from "../../../contracts/types.js";
-import { requireUsableKeychain } from "../../credentials/keychain-state.js";
+import { checkKeychain, requireReadableKeychain, requireUsableKeychain } from "../../credentials/keychain-state.js";
 import { itemPresent } from "../../credentials/os-credential-store.js";
 import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, removeCanaryFolder, versionOf } from "./agent-binary.js";
@@ -303,6 +303,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   const writesHelper = (bytes: string | undefined): bytes is string => bytes !== undefined && tomlValueAt(bytes, helperKey) !== undefined;
   // With both stores "file", Codex reads a tool sign in only from its file, so the logout is needed only when the file holds one.
   const logsOut = (bytes: string | undefined): bytes is string => writesHelper(bytes) && (!fileOnly(bytes) || heldInFile(bytes));
+  // Codex's keyring opens only the default keychain (keyring 3.6 macos.rs), so with none it keeps no sign in there.
+  // Then only one in its file needs the logout.
+  const clearsLogin = async (bytes: string | undefined): Promise<boolean> => logsOut(bytes) && (heldInFile(bytes) || await checkKeychain() !== "missing");
 
   // The logout always tries the keychain first (rmcp-client oauth.rs, 0.172.0).
   // Codex keeps both its sign ins in files only when the file it
@@ -319,8 +322,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
-    const logout = logsOut(bytes);
-    if (logout) await requireUsableKeychain();
+    // Unless both stores are "file", a keychain it cannot open fails the logout (oauth.rs), so then it needs one ready.
+    const logout = await clearsLogin(bytes);
+    if (logout) await (fileOnly(bytes ?? "") ? requireReadableKeychain() : requireUsableKeychain());
     replaceOwnedFile(installation.configPath, bytes, expected);
     await followHooks(installation, bytes);
     if (!logout) return;
@@ -373,7 +377,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // that OpenAI signed read an item a Codex made, but asks the owner about an
   // item another program made. So the plan says so before the owner confirms.
   const clearsEarlierLogin = async (bytes: string | undefined): Promise<string | undefined> => {
-    if (!logsOut(bytes)) return undefined;
+    if (!await clearsLogin(bytes)) return undefined;
     const line = "Clears any earlier Connect sign in that Codex kept.";
     return await keptLogin(bytes) === "keychain" ? `${line} That sign in is in your keychain, so macOS may ask you to let Codex use it. Allow it so Codex can clear it.` : line;
   };

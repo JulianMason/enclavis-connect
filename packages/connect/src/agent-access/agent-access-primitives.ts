@@ -12,7 +12,7 @@ import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import type { AttachmentApplyFailure, CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { type KeychainState, KeychainUnavailableError, requireUsableKeychain } from "../internal/credentials/keychain-state.js";
+import { type KeychainState, KeychainUnavailableError, requireReadableKeychain, requireUsableKeychain } from "../internal/credentials/keychain-state.js";
 import { connectEnvironment } from "../internal/lifecycle/connect-environment.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -249,10 +249,13 @@ export const passesInKeychain = (): boolean => !connectEnvironment.noMacDesktop(
 export const opensKeychain = (adapter: AgentAdapter, installation: AgentInstallationV1, bytes: string | undefined, source: string | undefined): boolean =>
   typeof adapter.opensKeychain === "function" ? adapter.opensKeychain(installation, bytes, source) : adapter.opensKeychain === true;
 
-/** The keychain answer when an apply that uses the keychain cannot use it now; nothing when it can or when the apply does not use it. */
-const keychainRefusal = async (planId: string, displayName: string, usesKeychain: boolean): Promise<AgentResultV1 | undefined> => {
-  if (!usesKeychain) return undefined;
-  try { await requireUsableKeychain(); return undefined; }
+/**
+ * The keychain answer when an apply that uses the keychain cannot use it now; nothing when it can or when the apply does not use it.
+ * reads: the harness reads its own sign ins there. writes: Connect stores or removes its pass there.
+ */
+const keychainRefusal = async (planId: string, displayName: string, reads: boolean, writes: boolean): Promise<AgentResultV1 | undefined> => {
+  if (!reads && !writes) return undefined;
+  try { await (writes ? requireUsableKeychain() : requireReadableKeychain()); return undefined; }
   catch (error) { return keychainRefused(planId, displayName, error instanceof KeychainUnavailableError ? error.state : "unchecked"); }
 };
 

@@ -21,7 +21,7 @@ const canaryError = (value: string, grantToken: string): string => value.trim().
 // current Droid CLI line. A future major is refused until its files have been
 // exercised; this is deliberately not a claim that an unrun binary is safe.
 const provedFrom = [0, 36, 0] as const;
-const provedBelow = [1, 0, 0] as const;
+const provedBelow = [2, 0, 0] as const;
 
 export interface DroidAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly settingsPath?: string; readonly mcpPath?: string }
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;

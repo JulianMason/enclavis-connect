@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { requireUsableKeychain } from "../../credentials/keychain-state.js";
+import { requireReadableKeychain } from "../../credentials/keychain-state.js";
 import { codexHooksPath, connectHookGroup, hookEvents } from "../harness-hook-carriers.js";
 import { probeEnvironment } from "./agent-binary.js";
 import { readOwnedFile } from "./owned-file.js";
@@ -77,7 +77,7 @@ const keychainRefusal = async (configPath: string): Promise<string | undefined> 
   let bytes: string | undefined;
   try { bytes = readOwnedFile(configPath); } catch { /* read as not file only */ }
   if (bytes !== undefined && codexFileOnly(bytes)) return undefined;
-  try { await requireUsableKeychain(); return undefined; } catch { return "Connect cannot use your keychain now, so it did not ask Codex to trust its hook."; }
+  try { await requireReadableKeychain(); return undefined; } catch { return "Connect cannot use your keychain now, so it did not ask Codex to trust its hook."; }
 };
 
 export type CodexTrustResult = { readonly wrote: boolean } | { readonly refused: string };

@@ -287,10 +287,70 @@ const records: readonly AgentAcquisition[] = ([{
   executableRelativePath: "kimi",
   installer: "official_archive",
   detectionBinary: "kimi"
-
-
-
-
+}, {
+  agentId: "codex",
+  distribution: "npm",
+  displayName: "Codex CLI",
+  officialUrl: "https://github.com/openai/codex",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "darwin",
+  architecture: "arm64",
+  packageIdentity: "@openai/codex",
+  packageVersion: "0.177.3",
+  packageIntegrity: "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
+  platformPackageIdentity: "@openai/codex",
+  platformPackageVersion: "0.177.3-darwin-arm64",
+  platformPackageIntegrity: "sha512-/4rFPacshtHKmpRinmg62hWbwsz0B6Wyg9obRGdqMxrRzMMIGIgaqudqZ7mJQY2GbOa7dG251WDX8Lwq1zGEow==",
+  installer: "official_npm_package",
+  detectionBinary: "codex"
+}, {
+  agentId: "codex",
+  distribution: "npm",
+  displayName: "Codex CLI",
+  officialUrl: "https://github.com/openai/codex",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "linux",
+  architecture: "x64",
+  packageIdentity: "@openai/codex",
+  packageVersion: "0.177.3",
+  packageIntegrity: "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
+  platformPackageIdentity: "@openai/codex",
+  platformPackageVersion: "0.177.3-linux-x64",
+  platformPackageIntegrity: "sha512-l6avzBA53njl5CfebGNa2PN/sYb7QrNMgb598P9SRgpGmemNGVrt3IeW8Ov4ZCsZdMzkoZvl897mBzR+RjzRmg==",
+  installer: "official_npm_package",
+  detectionBinary: "codex"
+}, {
+  agentId: "codex",
+  distribution: "npm",
+  displayName: "Codex CLI",
+  officialUrl: "https://github.com/openai/codex",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "linux",
+  architecture: "arm64",
+  packageIdentity: "@openai/codex",
+  packageVersion: "0.177.3",
+  packageIntegrity: "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
+  platformPackageIdentity: "@openai/codex",
+  platformPackageVersion: "0.177.3-linux-arm64",
+  platformPackageIntegrity: "sha512-UKpOueFYuSQzb9g004tLHgrGbTTBSQ9NVU5AOLxI+urQkaXayKKrEUj5SJtnmdmm8ADSboSICNIT3EUplwoXPA==",
+  installer: "official_npm_package",
+  detectionBinary: "codex"
+}, {
+  agentId: "codex",
+  distribution: "npm",
+  displayName: "Codex CLI",
+  officialUrl: "https://github.com/openai/codex",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "darwin",
+  architecture: "x64",
+  packageIdentity: "@openai/codex",
+  packageVersion: "0.177.3",
+  packageIntegrity: "sha512-BsV11FZ+jcJCSurNPJjNBellFaer9zdc9V4U5JWDnxWuwxIyk7BiC3oVY8GSk4qF0Byewn3qf55TEDUqb98LPw==",
+  platformPackageIdentity: "@openai/codex",
+  platformPackageVersion: "0.177.3-darwin-x64",
+  platformPackageIntegrity: "sha512-ofzyeHvPpOqMtcl0W1pz3SqaC4mPsHNUe+w5agMqPE+ru1exL+w3JWpvoyxUCo5X/koE7LwvvWW0zbJPtVSR+A==",
+  installer: "official_npm_package",
+  detectionBinary: "codex"
 }, {
   agentId: "pi", displayName: "Pi", officialUrl: "https://github.com/badlogic/pi-mono", platform: "darwin", architecture: "arm64", detectionBinary: "pi",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/badlogic/pi-mono#installation", journey: "Pi's official installation journey", detection: "Connect re-runs Pi's version probe after the vendor journey."
