@@ -115,7 +115,11 @@ const npmReleases = async (name: string, stop: AbortSignal): Promise<readonly st
   // The short form of the package document lists every version and nothing a person wrote.
   const answer = await sendOutbound({ url: `https://registry.npmjs.org/${name.replace("/", "%2F")}`, method: "GET", headers: { accept: "application/vnd.npm.install-v1+json" }, timeoutMs: 60_000, overallTimeoutMs: 300_000, maximumBytes: 96 << 20, stop, quiet: true });
   if (answer.status !== 200) throw new Error(`The npm registry answered ${answer.status}.`);
-  return Object.keys((JSON.parse(answer.body) as { versions?: Record<string, unknown> }).versions ?? {});
+  const document = JSON.parse(answer.body) as { "dist-tags"?: { latest?: string }; versions?: Record<string, unknown> };
+  // Nothing past the release the vendor marks latest: a newer number can be a release it has not let out yet.
+  const latest = /^\d+\.\d+\.\d+$/.test(document["dist-tags"]?.latest ?? "") ? versionOf(document["dist-tags"]!.latest!) : undefined;
+  if (latest === undefined) return [];
+  return Object.keys(document.versions ?? {}).filter((release) => /^\d+\.\d+\.\d+$/.test(release) && atLeast(latest, versionOf(release)!));
 };
 
 /** How this copy was installed, and that installer's own way to update it. */

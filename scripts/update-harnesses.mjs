@@ -60,7 +60,8 @@ const look = async (agentId) => {
   const range = provedRange(harness.adapter);
   if (harness.feed === undefined) return { harness, range };
   const { versions, latest } = await harness.feed();
-  return { harness, range, latest, inRange: newest(versions.filter(range.holds)) };
+  // Nothing past the vendor's latest, the same rule Connect follows when it updates by itself.
+  return { harness, range, latest, inRange: newest(versions.filter((version) => range.holds(version) && !newer(version, latest))) };
 };
 
 // The registry is an array of records split by "}, {" lines. The last record for a platform wins.
