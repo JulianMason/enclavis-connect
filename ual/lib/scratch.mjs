@@ -45,6 +45,9 @@ export const scratch = async (dir) => {
   const runtime = join(data, "runtime"); const evidence = join(dir, "evidence"); const work = join(home, "work");
   if (join(data, "connectd.sock").length > 103) throw new Error(`The run folder path is too long for Connect's socket. Pass a shorter one with --dir.`);
   for (const path of [home, runtime, bin, evidence, work, join(dir, "tmp")]) mkdirSync(path, { recursive: true, mode: 0o700 });
+  // The work folder is its own git project, so a harness that looks for project files in the
+  // folders above stops here and never reads the person's own home folder.
+  execFileSync("/usr/bin/git", ["init", "-q"], { cwd: work, env: { HOME: home, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" }, stdio: "ignore" });
   const sidecar = join(runtime, "connectd");
   copyFileSync(sidecarBuild, sidecar); chmodSync(sidecar, 0o755);
   for (const name of ["conductor-runtime.cjs", "conductor-runtime-manifest.json"]) copyFileSync(join(artifacts, name), join(runtime, name));
@@ -59,6 +62,8 @@ export const scratch = async (dir) => {
     XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache"),
     PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
     OPENCODE_DISABLE_AUTOUPDATE: "1", PI_OFFLINE: "1",
+    // OpenCode never loads skills or CLAUDE.md from any .claude or .agents folder, the person's own included.
+    OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
     ENCLAVIS_CONNECT_HEADLESS: "on", ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SIDECAR: sidecar,
     ENCLAVIS_CONNECT_PI_EXTENSION: extension, ENCLAVIS_CONNECT_TEST_AGENT_PATH: "1",
     ENCLAVIS_CONNECT_SCRATCH_PRICE_FEED: "off",
