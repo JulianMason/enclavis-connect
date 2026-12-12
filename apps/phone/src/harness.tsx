@@ -1,0 +1,76 @@
+/*
+ * Which agent a session belongs to. The Mac names it in the session's metadata, so one list holds every
+ * harness's sessions: each row shows the harness logo and name, and the list can show one harness only.
+ */
+import type { SessionInfo } from "@opencode/client/promise"
+import { SegmentedControl, SegmentedControlItem } from "@opencode/ui/segmented-control"
+import { createSignal, For, Show } from "solid-js"
+
+const harnesses: Record<string, { readonly label: string; readonly logo: string }> = {
+  opencode: { label: "OpenCode", logo: "opencode.svg" },
+  codex: { label: "Codex", logo: "openai.svg" },
+  claude: { label: "Claude Code", logo: "claude.svg" },
+  pi: { label: "Pi", logo: "pi.svg" },
+}
+
+export const harnessOf = (session: SessionInfo): string | undefined => {
+  const named = (session.metadata as { harness?: unknown } | undefined)?.harness
+  return typeof named === "string" && named in harnesses ? named : undefined
+}
+
+export const harnessLabel = (session: SessionInfo): string | undefined => {
+  const harness = harnessOf(session)
+  return harness === undefined ? undefined : harnesses[harness]!.label
+}
+
+/** The harness logo, painted in the text colour like every logo in Connect. */
+export function HarnessLogo(props: { session: SessionInfo }) {
+  return (
+    <Show when={harnessOf(props.session)}>
+      {(harness) => (
+        <span
+          data-slot="enclavis-harness-logo"
+          aria-hidden="true"
+          class="block size-4 shrink-0 bg-v2-text-text-base"
+          style={{
+            "mask-image": `url(${import.meta.env.BASE_URL}harness/${harnesses[harness()]!.logo})`,
+            "mask-size": "contain",
+            "mask-repeat": "no-repeat",
+            "mask-position": "center",
+          }}
+        />
+      )}
+    </Show>
+  )
+}
+
+const [shown, setShown] = createSignal<string | null>(localStorage.getItem("enclavis.harness") || null)
+const [listed, noteSessions] = createSignal<readonly SessionInfo[]>([])
+
+/** The home list tells the filter every session it holds, before the filter applies. */
+export { noteSessions }
+
+/** True when the session's harness is the one picked, or when no harness is picked. */
+export const harnessShown = (session: SessionInfo): boolean => {
+  const picked = shown()
+  return picked === null || harnessOf(session) === picked
+}
+
+/** All, or one harness. Shown once the list holds sessions of some harness. */
+export function HarnessFilter() {
+  const present = () => Object.keys(harnesses).filter((harness) => listed().some((session) => harnessOf(session) === harness))
+  const pick = (value: string | null) => {
+    const next = value === "all" ? null : value
+    setShown(next)
+    if (next === null) localStorage.removeItem("enclavis.harness")
+    else localStorage.setItem("enclavis.harness", next)
+  }
+  return (
+    <Show when={present().length > 0}>
+      <SegmentedControl data-slot="enclavis-harness-filter" aria-label="Agent" value={shown() ?? "all"} onChange={pick} class="mb-3">
+        <SegmentedControlItem value="all">All</SegmentedControlItem>
+        <For each={present()}>{(harness) => <SegmentedControlItem value={harness}>{harnesses[harness]!.label}</SegmentedControlItem>}</For>
+      </SegmentedControl>
+    </Show>
+  )
+}

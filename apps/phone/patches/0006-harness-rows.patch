@@ -1,0 +1,160 @@
+diff --git a/packages/app/src/home/sessions/controller.tsx b/packages/app/src/home/sessions/controller.tsx
+index c7f1266..4256b6e 100644
+--- a/packages/app/src/home/sessions/controller.tsx
++++ b/packages/app/src/home/sessions/controller.tsx
+@@ -25,6 +25,7 @@ import { errorMessage } from "@/shell/layout/helpers"
+ import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
+ import { sessionTreeIDs } from "@/session/requests/session-request-tree"
+ import { pathKey } from "@/workspaces/path-key"
++import { getFilename } from "@opencode/util/path"
+ import { createSessionExporter } from "@/session/commands/export-session"
+ import { useSessionTitleRegenerator } from "@/session/commands/regenerate-title"
+ import {
+@@ -55,9 +56,10 @@ import type { HomeController } from "../model"
+ import { buildHomeSessionRecords, homeProjectForSession, homeSessionLocation, type HomeSessionRecord } from "./records"
+ 
+ export type { HomeSessionRecord } from "./records"
++import { harnessShown, noteSessions } from "@/enclavis/harness"
+ 
+ export type HomeSessionGroup = {
+-  id: "today" | "yesterday" | "older"
++  id: string
+   title: string
+   sessions: HomeSessionRecord[]
+ }
+@@ -277,7 +279,12 @@ export function createHomeSessionsController(home: HomeController) {
+     return recordsFor(() => [...matches, ...indexedSessions()])
+   }
+ 
+-  const records = createMemo(() => allRecords().slice(0, HOME_SESSION_LIMIT))
++  createEffect(() => noteSessions(allRecords().map((record) => record.session)))
++  const records = createMemo(() =>
++    allRecords()
++      .filter((record) => harnessShown(record.session))
++      .slice(0, HOME_SESSION_LIMIT),
++  )
+   const groups = createMemo(() => groupSessions(records(), language))
+   const prefetched = new Set<string>()
+ 
+@@ -605,36 +612,21 @@ export function homeSessionSearchKey(record: HomeSessionRecord) {
+   return `${pathKey(record.session.location.directory)}:${record.session.id}`
+ }
+ 
+-// Calendar day in the local time zone, comparable as a number.
+-function localDay(date: Date) {
+-  return date.getFullYear() * 10_000 + date.getMonth() * 100 + date.getDate()
+-}
+-
++// Enclavis Connect groups the list by project or worktree, newest first, in place of by day.
+ export function groupSessions(
+   records: HomeSessionRecord[],
+-  language: ReturnType<typeof useLanguage>,
++  _language: ReturnType<typeof useLanguage>,
+ ): HomeSessionGroup[] {
+-  const now = new Date()
+-  const today = localDay(now)
+-  const yesterday = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))
+-
+-  const day = (record: HomeSessionRecord) =>
+-    localDay(new Date(record.session.time.updated ?? record.session.time.created))
+-
+-  const todaySessions = records.filter((record) => day(record) === today)
+-  const yesterdaySessions = records.filter((record) => day(record) === yesterday)
+-  const olderSessions = records.filter((record) => day(record) !== today && day(record) !== yesterday)
+-
+-  const olderTitle =
+-    todaySessions.length === 0 && yesterdaySessions.length === 0
+-      ? language.t("sidebar.project.recentSessions")
+-      : language.t("home.sessions.group.older")
+-
+-  return [
+-    { id: "today" as const, title: language.t("home.sessions.group.today"), sessions: todaySessions },
+-    { id: "yesterday" as const, title: language.t("home.sessions.group.yesterday"), sessions: yesterdaySessions },
+-    { id: "older" as const, title: olderTitle, sessions: olderSessions },
+-  ].filter((group) => group.sessions.length > 0)
++  const groups = new Map<string, HomeSessionGroup>()
++
++  for (const record of records) {
++    const id = pathKey(record.session.location.directory)
++    const group = groups.get(id) ?? { id, title: record.projectName || getFilename(id) || id, sessions: [] }
++    group.sessions.push(record)
++    groups.set(id, group)
++  }
++
++  return [...groups.values()]
+ }
+ 
+ export type HomeSessionsController = ReturnType<typeof createHomeSessionsController>
+diff --git a/packages/app/src/home/sessions/view.tsx b/packages/app/src/home/sessions/view.tsx
+index da11f7d..d5bf938 100644
+--- a/packages/app/src/home/sessions/view.tsx
++++ b/packages/app/src/home/sessions/view.tsx
+@@ -27,6 +27,7 @@ import { Tooltip } from "@opencode/ui/tooltip"
+ import { useLanguage } from "@/runtime/i18n/language"
+ import { ServerConnection } from "@/runtime/server/registry"
+ import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
++import { HarnessFilter, HarnessLogo, harnessLabel } from "@/enclavis/harness"
+ import { showToast } from "@/shell/notifications/toast"
+ import { sessionLabel } from "@/session/title"
+ import { SessionCopyMenu } from "@/session/session-copy-menu"
+@@ -285,6 +286,9 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
+             desktop={props.desktop}
+           />
+         </Show>
++        <div class="pt-1 md:pt-3">
++          <HarnessFilter />
++        </div>
+         <Switch>
+           <Match when={props.listView.status === "error" && props.listView.failure} keyed>
+             {(failure) => (
+@@ -420,11 +424,18 @@ function HomeSessionLeading(props: { record: HomeSessionRecord; open: boolean; u
+           style={{ right: "calc(100% + 4px)" }}
+         />
+       </Show>
+-      <SessionTabAvatarView
+-        project={props.record.project}
+-        directory={props.record.session.location.directory}
+-        unread={props.unread}
+-      />
++      <Show
++        when={harnessLabel(props.record.session)}
++        fallback={
++          <SessionTabAvatarView
++            project={props.record.project}
++            directory={props.record.session.location.directory}
++            unread={props.unread}
++          />
++        }
++      >
++        <HarnessLogo session={props.record.session} />
++      </Show>
+     </div>
+   )
+ }
+@@ -716,7 +727,7 @@ function HomeSessionRow(
+ ) {
+   const title = createMemo(() => sessionLabel(props.record.session))
+   const location = createMemo(() => props.location(props.record))
+-  const showProjectName = () => props.showProjectName && props.record.projectName
++  const showProjectName = () => harnessLabel(props.record.session) ?? (props.showProjectName && props.record.projectName)
+   const sessionID = () => props.record.session.id
+   const menu = () => selectRowMenu(props.rowState, sessionID())
+   const editor = () => selectRowEditor(props.rowState, sessionID())
+@@ -795,7 +806,7 @@ function HomeSessionRow(
+                 onBlur={() => props.onRowEvent({ type: "editor.cancel", sessionID: sessionID(), reason: "blur" })}
+               />
+               <Show when={showProjectName()}>
+-                <HomeSessionProjectName name={props.record.projectName} />
++                <HomeSessionProjectName name={showProjectName() || ""} />
+               </Show>
+             </div>
+           </div>
+@@ -873,7 +884,7 @@ function HomeSessionRow(
+           >
+             <HomeSessionTitle title={title()} showProjectName={!!showProjectName()} />
+             <Show when={showProjectName()}>
+-              <HomeSessionProjectName name={props.record.projectName} />
++              <HomeSessionProjectName name={showProjectName() || ""} />
+             </Show>
+             <HomeSessionLocation
+               location={location()}

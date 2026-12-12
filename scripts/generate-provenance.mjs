@@ -7,6 +7,7 @@ const root = new URL("..", import.meta.url).pathname;
 const runtime = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).node;
 const rustInventoryPath = join(root, "docs/source/tauri-rust-license-inventory.json");
 const rustInventory = readFileSync(rustInventoryPath, "utf8");
+const phoneUpstream = JSON.parse(readFileSync(join(root, "vendor/opencode/UPSTREAM.json"), "utf8"));
 const output = {
   schema: "SourceProvenanceV1",
   generated_at: "2026-08-14",
@@ -29,6 +30,11 @@ const notices = [
   "Each SEA distribution also includes the exact verified Node runtime LICENSE as NODE_RUNTIME_LICENSE. The Enclavis MIT license is shipped as LICENSE.",
   "",
   "Apache-2.0 sources remain metadata/conformance references in C0 and are not included as dependencies.",
+  "",
+  "The phone app (apps/phone):",
+  `- It is built from the OpenCode web app, vendored in vendor/opencode: ${phoneUpstream.license}; ${phoneUpstream.repository}; tag ${phoneUpstream.tag}; commit ${phoneUpstream.commit}; LICENSE sha256=${createHash("sha256").update(readFileSync(join(root, "vendor/opencode/LICENSE"))).digest("hex")}. Our changes are the numbered patches in apps/phone/patches. OpenCode is a trademark of its owners; Enclavis Connect is not OpenCode.`,
+  "- The build bundles what the OpenCode web app bundles, among them @pierre/diffs (Apache-2.0, with its NOTICE), and its fonts and Nerd Fonts glyphs (SIL Open Font License 1.1, MIT and others; texts in vendor/opencode/packages/app/src/settings/about/notices).",
+  "- Each phone app build ships these licence texts as THIRD_PARTY_NOTICES.txt beside the app, and the app's About page lists them.",
   "",
 ].join("\n");
 writeFileSync(join(root, "THIRD_PARTY_NOTICES"), notices);

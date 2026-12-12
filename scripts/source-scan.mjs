@@ -309,11 +309,13 @@ for (const path of files) {
   const relativePath = relative(root, path);
   if (relativePath === "scripts/source-scan.mjs" || relativePath === "tests/conformance/guards.test.ts") continue;
   for (const pattern of blocked) { const match = content.match(pattern); if (match) failures.push(`${relativePath}: ${match[0]}`); }
+  for (const literal of scanOAuthAssignments(content)) if (!permittedOAuthFixture(relativePath, literal)) failures.push(`${relativePath}: ${literal}`);
+  // Vendored upstream source keeps its own example paths (fixtures, docs); secrets are still refused above.
+  if (relativePath.startsWith("vendor/")) continue;
   const privatePathContent = historicalPrivatePathScan(relativePath, content);
   const withoutPublicHttpUrls = maskHttpUrls(privatePathContent);
   for (const pattern of privatePathPatterns) for (const match of withoutPublicHttpUrls.matchAll(pattern)) failures.push(`${relativePath}: ${match[0]}`);
   for (const pattern of filePrivatePathPatterns) for (const match of privatePathContent.matchAll(pattern)) failures.push(`${relativePath}: ${match[0]}`);
-  for (const literal of scanOAuthAssignments(content)) if (!permittedOAuthFixture(relativePath, literal)) failures.push(`${relativePath}: ${literal}`);
 }
 if (failures.length) { console.error(failures.join("\n")); process.exit(1); }
 console.log(`source scan clean: ${files.length} files`);

@@ -26,7 +26,7 @@ export const CHUNK = 60_000;
 const utf8 = (text: string): Bytes => new TextEncoder().encode(text);
 const fromUtf8 = (bytes: Bytes): string => new TextDecoder().decode(bytes);
 export const toBase64url = (bytes: Bytes): string => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-export const fromBase64url = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (letter) => letter.charCodeAt(0));
+export const fromBase64url = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text.replace(/[-_]/g, (letter) => (letter === "-" ? "+" : "/"))), (letter) => letter.charCodeAt(0));
 
 export const derive = (secret: Bytes, info: string): Bytes => hkdf(sha256, secret, new Uint8Array(0), utf8(info), 32);
 /** A relay route: the fingerprint of the Ed25519 key text that claims it (relay.ts routeOf). */
@@ -261,12 +261,12 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   globalThis.document?.addEventListener("visibilitychange", onVisible);
 
   /** Sends one request on its own stream; the answer arrives through open as the Mac streams it. */
-  const send = async (method: string, path: string, body: Bytes | undefined, open: Open): Promise<() => void> => {
+  const send = async (method: string, path: string, body: Bytes | undefined, open: Open, headers: JsonRecord = body === undefined ? {} : { "content-type": "application/json" }): Promise<() => void> => {
     const current = await connect();
     const stream = nextStream;
     nextStream = nextStream >= 0x7fffffff ? 1 : nextStream + 1;
     streams.set(stream, open);
-    current.send(Frame.RequestHead, stream, utf8(JSON.stringify({ method, path, headers: body === undefined ? {} : { "content-type": "application/json" } })));
+    current.send(Frame.RequestHead, stream, utf8(JSON.stringify({ method, path, headers })));
     for (let at = 0; body !== undefined && at < body.length; at += CHUNK) current.send(Frame.RequestBody, stream, body.subarray(at, at + CHUNK));
     current.send(Frame.RequestEnd, stream);
     return () => { if (streams.delete(stream)) current.send(Frame.Reset, stream); };
@@ -318,10 +318,45 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     return () => { over = true; followers.delete(follow); cancel?.(); };
   };
 
+  /**
+   * fetch over the link, for the OpenCode app's /api calls. The body streams as the Mac sends it, so
+   * an event stream reads as it would from a server. Aborting the request resets its stream. Only the
+   * content type and the passkey answer go to the Mac; the phone door ignores every other header.
+   */
+  const fetchOver = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const asked = new Request(input, init);
+    const url = new URL(asked.url);
+    const body = asked.method === "GET" || asked.method === "HEAD" ? undefined : new Uint8Array(await asked.arrayBuffer());
+    const headers: Record<string, string> = {};
+    for (const name of ["content-type", "x-enclavis-presence"]) { const value = asked.headers.get(name); if (value !== null) headers[name] = value; }
+    const aborted = (): DOMException => new DOMException("The request was stopped.", "AbortError");
+    if (asked.signal.aborted) throw aborted();
+    return new Promise<Response>((resolve, reject) => {
+      let flow: ReadableStreamDefaultController<Bytes> | undefined;
+      let stop: (() => void) | undefined;
+      let done = false;
+      const fail = (error: Error): void => { if (!done) { done = true; reject(error); } else flow?.error(error); };
+      asked.signal.addEventListener("abort", () => { stop?.(); fail(aborted()); }, { once: true });
+      const answer = new ReadableStream<Bytes>({ start: (controller) => { flow = controller; }, cancel: () => stop?.() });
+      void send(asked.method, url.pathname + url.search, body, {
+        head: (status, said) => {
+          done = true;
+          const empty = status === 101 || status === 204 || status === 205 || status === 304 || asked.method === "HEAD";
+          if (empty) flow?.close();
+          resolve(new Response(empty ? null : answer, { status, headers: Object.entries(said).flatMap(([name, value]) => isText(value) ? [[name, value] as [string, string]] : []) }));
+        },
+        body: (chunk) => flow?.enqueue(chunk.slice()),
+        end: () => { try { flow?.close(); } catch { /* already closed */ } },
+        fail,
+      }, headers).then((cancel) => { stop = cancel; if (asked.signal.aborted) cancel(); }, fail);
+    });
+  };
+
   return {
     connect,
     request,
     events,
+    fetch: fetchOver,
     get state(): LinkState { return removed ? "removed" : link !== undefined && !link.ended ? "linked" : "offline"; },
     close: (): void => { stopped = true; clearTimeout(retry); clearInterval(ping); globalThis.document?.removeEventListener("visibilitychange", onVisible); link?.end(); },
   };

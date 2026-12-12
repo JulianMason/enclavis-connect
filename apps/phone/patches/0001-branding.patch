@@ -1,0 +1,112 @@
+diff --git a/packages/app/index.html b/packages/app/index.html
+index c9c930a..5ac333f 100644
+--- a/packages/app/index.html
++++ b/packages/app/index.html
+@@ -7,11 +7,11 @@
+       content="width=device-width, initial-scale=1, interactive-widget=resizes-content, viewport-fit=cover"
+     />
+     <!-- data-sm lets the MetaProvider replace this pre-load title with the app's <Title> tags. -->
+-    <title data-sm>OpenCode</title>
+-    <link rel="icon" type="image/x-icon" href="%OPENCODE_FAVICON%" />
++    <title data-sm>Enclavis Connect</title>
++    <link rel="icon" type="image/png" href="%OPENCODE_FAVICON%" />
+     <link rel="apple-touch-icon" sizes="180x180" href="%OPENCODE_APPLE_TOUCH_ICON%" />
+     <link rel="manifest" href="%BASE_URL%site.webmanifest" crossorigin="use-credentials" />
+-    <meta name="theme-color" content="#fafafa" />
++    <meta name="theme-color" content="#f2f2ef" />
+     <meta name="mobile-web-app-capable" content="yes" />
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+diff --git a/packages/app/manifest.json b/packages/app/manifest.json
+index d3dff46..9c38c17 100644
+--- a/packages/app/manifest.json
++++ b/packages/app/manifest.json
+@@ -1,6 +1,6 @@
+ {
+-  "name": "OpenCode",
+-  "short_name": "OpenCode",
++  "name": "Enclavis Connect",
++  "short_name": "Connect",
+   "id": "/",
+   "start_url": "/",
+   "scope": "/",
+@@ -30,7 +30,7 @@
+       "purpose": "maskable"
+     }
+   ],
+-  "theme_color": "#080808",
+-  "background_color": "#080808",
++  "theme_color": "#f2f2ef",
++  "background_color": "#f2f2ef",
+   "display": "standalone"
+ }
+diff --git a/packages/app/src/app.tsx b/packages/app/src/app.tsx
+index 4af7e15..f66580d 100644
+--- a/packages/app/src/app.tsx
++++ b/packages/app/src/app.tsx
+@@ -75,7 +75,7 @@ export function AppBaseProviders(
+ 
+   return (
+     <MetaProvider>
+-      <Title>OpenCode</Title>
++      <Title>Enclavis Connect</Title>
+       <Font />
+       <ThemeProvider onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
+         <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
+diff --git a/packages/app/src/runtime/platform/web.ts b/packages/app/src/runtime/platform/web.ts
+index 562e7fd..ee00fc9 100644
+--- a/packages/app/src/runtime/platform/web.ts
++++ b/packages/app/src/runtime/platform/web.ts
+@@ -40,7 +40,7 @@ export function createWebPlatform(version: string) {
+ 
+       const notification = new Notification(title, {
+         body: description ?? "",
+-        icon: "https://opencode.ai/favicon-96x96-v3.png",
++        icon: `${import.meta.env.BASE_URL}icons/web-app-manifest-192x192.png`,
+       })
+ 
+       notification.onclick = () => {
+diff --git a/packages/app/vite.icons.ts b/packages/app/vite.icons.ts
+index 5d589a3..2a5d35a 100644
+--- a/packages/app/vite.icons.ts
++++ b/packages/app/vite.icons.ts
+@@ -2,20 +2,21 @@ import { readFileSync } from "node:fs"
+ import type { Plugin } from "vite"
+ import manifest from "./manifest.json" with { type: "json" }
+ 
+-export function icons(channel: string): Plugin {
+-  const selected = channel === "beta" || channel === "prod" ? channel : "dev"
+-  const prefix = `icons/${selected}`
++// Enclavis Connect: the phone app's own icons, from the folder the phone build names.
++export function icons(_channel: string): Plugin {
++  const prefix = "icons"
++  const folder = process.env.ENCLAVIS_PHONE_ICONS ?? ""
+ 
+   const iconFiles = [
+     ...Object.entries({
+-      "favicon.ico": "icon.ico",
+-      "apple-touch-icon.png": "ios/AppIcon-60x60@3x.png",
+-      "web-app-manifest-192x192.png": "android/mipmap-xxxhdpi/ic_launcher.png",
+-      "web-app-manifest-512x512.png": "icon.png",
++      "favicon.png": "favicon.png",
++      "apple-touch-icon.png": "apple-touch-icon.png",
++      "web-app-manifest-192x192.png": "icon-192.png",
++      "web-app-manifest-512x512.png": "icon-512.png",
+     }).map(([name, source]) => ({
+       fileName: `${prefix}/${name}`,
+-      source: readFileSync(new URL(`../desktop/icons/${selected}/${source}`, import.meta.url)),
+-      type: name.endsWith(".ico") ? "image/x-icon" : "image/png",
++      source: readFileSync(`${folder}/${source}`),
++      type: "image/png",
+     })),
+   ]
+ 
+@@ -57,7 +58,7 @@ export function icons(channel: string): Plugin {
+       order: "pre",
+       handler(html) {
+         return html
+-          .replace("%OPENCODE_FAVICON%", `${base}${prefix}/favicon.ico`)
++          .replace("%OPENCODE_FAVICON%", `${base}${prefix}/favicon.png`)
+           .replace("%OPENCODE_APPLE_TOUCH_ICON%", `${base}${prefix}/apple-touch-icon.png`)
+       },
+     },

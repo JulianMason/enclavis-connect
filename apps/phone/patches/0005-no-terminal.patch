@@ -1,0 +1,28 @@
+diff --git a/packages/gui-plugins/src/renderer.ts b/packages/gui-plugins/src/renderer.ts
+index db83556..0951274 100644
+--- a/packages/gui-plugins/src/renderer.ts
++++ b/packages/gui-plugins/src/renderer.ts
+@@ -5,8 +5,6 @@ import btw from "./btw"
+ import btwRenderer from "./btw/renderer"
+ import debug from "./debug"
+ import debugRenderer from "./debug/renderer"
+-import terminal from "./terminal"
+-import terminalRenderer from "./terminal/renderer"
+ import file from "./file"
+ import fileRenderer from "./file/renderer"
+ import review from "./review"
+@@ -37,12 +35,12 @@ import mcpAppRenderer from "./mcp-app/renderer"
+ const eager = (setup: Awaited<ReturnType<NonNullable<Entry["windowEntry"]>>>["default"]) => () =>
+   Promise.resolve({ default: setup })
+ 
+-/** Built-in plugins with their window entries, by id. The only place host builds name built-ins. */
++/** Built-in plugins with their window entries, by id. The only place host builds name built-ins. The phone app has
++ * no terminal: it reaches the Mac over a sealed link that carries requests and events, not a terminal socket. */
+ export const builtins = compose({
+   context: { ...context, windowEntry: eager(contextRenderer) },
+   btw: { ...btw, windowEntry: eager(btwRenderer) },
+   debug: { ...debug, windowEntry: eager(debugRenderer) },
+-  terminal: { ...terminal, windowEntry: eager(terminalRenderer) },
+   file: { ...file, windowEntry: eager(fileRenderer) },
+   review: { ...review, windowEntry: eager(reviewRenderer) },
+   details: { ...details, windowEntry: eager(detailsRenderer) },

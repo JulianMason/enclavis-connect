@@ -1,0 +1,144 @@
+diff --git a/packages/app/public/oc-theme-preload.js b/packages/app/public/oc-theme-preload.js
+index 7a2e217..7345871 100644
+--- a/packages/app/public/oc-theme-preload.js
++++ b/packages/app/public/oc-theme-preload.js
+@@ -1,6 +1,6 @@
+ ;(function () {
+   var key = "opencode-theme-id"
+-  var themeId = localStorage.getItem(key) || "oc-2"
++  var themeId = localStorage.getItem(key) || "enclavis"
+ 
+   var scheme = localStorage.getItem("opencode-color-scheme") || "system"
+   var isDark = scheme === "dark" || (scheme === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+@@ -8,7 +8,7 @@
+ 
+   // A custom theme's cached background, so the page keeps its colour until the bundle applies the theme.
+   var cachedBg = themeId === "oc-2" ? null : localStorage.getItem("opencode-theme-bg-" + mode)
+-  var bg = cachedBg || (isDark ? "#080808" : "#fafafa")
++  var bg = cachedBg || (isDark ? "#0a0b0a" : "#f2f2ef")
+ 
+   document.documentElement.dataset.theme = themeId
+   document.documentElement.dataset.colorScheme = mode
+diff --git a/packages/app/src/app.tsx b/packages/app/src/app.tsx
+index f66580d..159e91a 100644
+--- a/packages/app/src/app.tsx
++++ b/packages/app/src/app.tsx
+@@ -77,7 +77,7 @@ export function AppBaseProviders(
+     <MetaProvider>
+       <Title>Enclavis Connect</Title>
+       <Font />
+-      <ThemeProvider onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
++      <ThemeProvider defaultTheme="enclavis" onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
+         <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
+           <UiI18nBridge>
+             <ErrorBoundary
+diff --git a/packages/ui/src/theme/context.tsx b/packages/ui/src/theme/context.tsx
+index 40dc8b0..828e44d 100644
+--- a/packages/ui/src/theme/context.tsx
++++ b/packages/ui/src/theme/context.tsx
+@@ -77,6 +77,7 @@ function knownThemes() {
+ const names = new Map(
+   Object.entries({
+     "oc-2": "OpenCode",
++    enclavis: "Enclavis",
+     alabaster: "Alabaster",
+     amoled: "AMOLED",
+     aura: "Aura",
+diff --git a/packages/ui/src/theme/themes/enclavis.json b/packages/ui/src/theme/themes/enclavis.json
+new file mode 100644
+index 0000000..d483964
+--- /dev/null
++++ b/packages/ui/src/theme/themes/enclavis.json
+@@ -0,0 +1,92 @@
++{
++  "$schema": "https://opencode.ai/desktop-theme.json",
++  "name": "Enclavis",
++  "id": "enclavis",
++  "light": {
++    "palette": {
++      "neutral": "#f2f2ef",
++      "ink": "#101110",
++      "primary": "#14713f",
++      "accent": "#7a3e8f",
++      "success": "#14713f",
++      "warning": "#a8471f",
++      "error": "#8c2f2f",
++      "info": "#2f5f8a",
++      "interactive": "#14713f",
++      "diffAdd": "#14713f",
++      "diffDelete": "#8c2f2f"
++    },
++    "overrides": {
++      "text-strong": "#101110",
++      "text-base": "#4b504b",
++      "text-weak": "#5e635e",
++      "syntax-comment": "#5e635e",
++      "syntax-string": "#14713f",
++      "syntax-keyword": "#7a3e8f",
++      "syntax-primitive": "#a8471f",
++      "syntax-property": "#2f5f8a",
++      "syntax-type": "#6b5a12",
++      "syntax-constant": "#00707a",
++      "syntax-info": "#2f5f8a",
++      "syntax-critical": "#8c2f2f",
++      "syntax-diff-add": "#14713f",
++      "syntax-diff-delete": "#8c2f2f",
++      "syntax-diff-unknown": "#6a4fa0",
++      "text-interactive-base": "#14713f",
++      "markdown-heading": "#101110",
++      "markdown-link": "#14713f",
++      "markdown-code": "#14713f",
++      "markdown-strong": "#101110",
++      "markdown-emph": "#4b504b",
++      "syntax-success": "#14713f",
++      "syntax-warning": "#a8471f",
++      "background-base": "#f2f2ef"
++    },
++    "v2Overrides": {
++      "v2-agent-build-solid": "#2f5f8a"
++    }
++  },
++  "dark": {
++    "palette": {
++      "neutral": "#0a0b0a",
++      "ink": "#eaeee9",
++      "primary": "#74d9a0",
++      "accent": "#d6a3e3",
++      "success": "#74d9a0",
++      "warning": "#e08b62",
++      "error": "#d9736f",
++      "info": "#8fbbe8",
++      "interactive": "#74d9a0",
++      "diffAdd": "#74d9a0",
++      "diffDelete": "#d9736f"
++    },
++    "overrides": {
++      "text-strong": "#eaeee9",
++      "text-base": "#a0a6a0",
++      "text-weak": "#888e88",
++      "syntax-comment": "#888e88",
++      "syntax-string": "#74d9a0",
++      "syntax-keyword": "#d6a3e3",
++      "syntax-primitive": "#e08b62",
++      "syntax-property": "#8fbbe8",
++      "syntax-type": "#d9c77a",
++      "syntax-constant": "#7fd6d9",
++      "syntax-info": "#8fbbe8",
++      "syntax-critical": "#d9736f",
++      "syntax-diff-add": "#74d9a0",
++      "syntax-diff-delete": "#d9736f",
++      "syntax-diff-unknown": "#b9a3f0",
++      "text-interactive-base": "#74d9a0",
++      "markdown-heading": "#eaeee9",
++      "markdown-link": "#74d9a0",
++      "markdown-code": "#74d9a0",
++      "markdown-strong": "#eaeee9",
++      "markdown-emph": "#a0a6a0",
++      "syntax-success": "#74d9a0",
++      "syntax-warning": "#e08b62"
++    },
++    "v2Overrides": {
++      "v2-agent-build-solid": "#8fbbe8"
++    }
++  }
++}

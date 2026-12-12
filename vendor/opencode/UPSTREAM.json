@@ -1,0 +1,25 @@
+{
+  "repository": "https://github.com/anomalyco/opencode",
+  "tag": "v2.5.1",
+  "commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2",
+  "license": "MIT",
+  "packages": [
+    "packages/ai",
+    "packages/app",
+    "packages/client",
+    "packages/gui-plugins",
+    "packages/http-recorder",
+    "packages/httpapi-codegen",
+    "packages/patchmark",
+    "packages/plugin",
+    "packages/plugin-browser",
+    "packages/protocol",
+    "packages/schema",
+    "packages/script",
+    "packages/session-ui",
+    "packages/theme",
+    "packages/ui",
+    "packages/util"
+  ],
+  "removed": "tests, end to end suites and examples; bun.lock pruned to these packages"
+}

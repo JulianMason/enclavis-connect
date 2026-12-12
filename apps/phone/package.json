@@ -4,9 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "typecheck": "tsc -b --noEmit"
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@noble/ciphers": "2.5.0",
