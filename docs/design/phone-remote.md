@@ -250,8 +250,11 @@ The `phone_actions` rows of a resume with an assertion have operation
 restart of Connect drops open challenges.
 
 Connect runs its own OpenCode server for this: `opencode serve --hostname 127.0.0.1 --port 0`,
-with a fresh 32 byte password, the owner's HOME and the three value probe environment. It starts
-on the first phone request, checks `/global/health` and the version range of the OpenCode
+with a fresh 32 byte password, the owner's HOME and the three value probe environment, plus
+`npm_config_audit=false`. On first use OpenCode installs its plugin package into its config folder
+with npm inside its own process, and on a cold npm cache npm's audit of that install holds the
+server for minutes, so it answers nothing. OpenCode never reads the audit. The server
+starts on the first phone request, checks `/global/health` and the version range of the OpenCode
 adapter, and stops after ten idle minutes or when the switch goes off. If OpenCode is missing or
 out of range, the phone gets `503` `agent_unavailable`.
 

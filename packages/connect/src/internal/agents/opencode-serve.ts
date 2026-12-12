@@ -71,7 +71,10 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
   if (!inRange(await ask(binary, ["--version"], 10_000, probeEnvironment()))) return unavailable("version_out_of_range");
   const password = randomBytes(32).toString("base64url");
   const environment = probeEnvironment();
-  const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", "0"], { cwd: homedir(), stdio: ["ignore", "pipe", "ignore"], env: { ...environment, PATH: [dirname(binary), environment.PATH].join(delimiter), OPENCODE_SERVER_PASSWORD: password } });
+  // OpenCode installs its plugin package into its config folder on first use, with npm inside its own
+  // process. npm's audit of that install holds OpenCode's one thread for minutes on a cold npm cache,
+  // and the server answers nothing until it ends. OpenCode never reads the audit, so skip it.
+  const child = spawn(binary, ["serve", "--hostname", "127.0.0.1", "--port", "0"], { cwd: homedir(), stdio: ["ignore", "pipe", "ignore"], env: { ...environment, PATH: [dirname(binary), environment.PATH].join(delimiter), OPENCODE_SERVER_PASSWORD: password, npm_config_audit: "false" } });
   const pid = child.pid;
   const identity = pid === undefined ? undefined : await seen(pid);
   const record = async (port?: number): Promise<void> => { if (pid !== undefined && identity !== undefined) await writeFile(file, JSON.stringify({ pid, ...identity, ...(port === undefined ? {} : { port }) } satisfies Recorded), { mode: 0o600 }); };
