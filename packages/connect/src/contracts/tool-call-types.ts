@@ -22,7 +22,7 @@ export interface ToolCallLogEntryV1 {
   readonly durationMs?: number;
   /** Of that time, how long the call waited on the tool itself. */
   readonly upstreamMs?: number;
-  readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered"; readonly via?: "notification" | "harness" | "model" | "press" };
+  readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered"; readonly via?: "notification" | "harness" | "model" | "press" | "setting" };
   readonly parentInvocationId?: string;
   /** The project the harness was started in with enclavis-connect run, by the name it had then. */
   readonly project?: string;

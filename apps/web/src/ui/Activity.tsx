@@ -50,7 +50,8 @@ const when = (iso: string): string => {
 const about = (entry: Entry, kid?: boolean): string => [
   kid ? undefined : entry.startedBy ? `${STARTED[entry.startedBy]}, as ${entry.agent.label}` : entry.scheduled ? `A schedule, as ${entry.agent.label}` : entry.agent.label,
   entry.account?.label,
-  entry.approval && !(entry.approval.status === "not_answered" && byHarness(entry)) ? `${APPROVAL[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : entry.approval.via === "press" ? " by your press in Enclavis" : ""}` : undefined,
+  entry.approval?.via === "setting" ? "Allowed by your setting"
+    : entry.approval && !(entry.approval.status === "not_answered" && byHarness(entry)) ? `${APPROVAL[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : entry.approval.via === "press" ? " by your press in Enclavis" : ""}` : undefined,
   entry.builtTool ? `Version ${entry.builtTool.version}` : undefined,
 ].filter(Boolean).join(" · ");
 
@@ -201,7 +202,7 @@ function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => voi
     ["Harness", entry.agent.label],
     ["Started by", entry.startedBy ? STARTED[entry.startedBy] : entry.scheduled ? "A schedule" : undefined],
     ["Connection", entry.account?.label],
-    ["Approval", entry.approval && entry.approval.status !== "pending" ? APPROVAL[entry.approval.status] : undefined],
+    ["Approval", entry.approval?.via === "setting" ? "Allowed by your setting" : entry.approval && entry.approval.status !== "pending" ? APPROVAL[entry.approval.status] : undefined],
     ["When", when(entry.occurredAt)],
     ["Took", entry.durationMs === undefined || outcome.denied ? undefined : secs(entry.durationMs)],
     ["Waiting on the tool", entry.upstreamMs === undefined ? undefined : secs(entry.upstreamMs)],

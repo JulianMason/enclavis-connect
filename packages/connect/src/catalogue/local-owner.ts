@@ -25,7 +25,7 @@ import { heldLabel } from "../internal/persistence/connect-hold-store.js";
 import { heldCallOutcome, holdThenRun, runHeldAfterRestart, SEND_HOLD_MS } from "./held-calls.js";
 import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } from "./trust-gates.js";
 import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
-import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
+import { approvalRemembered, noteAllowedBySetting } from "../internal/persistence/approval-rule-store.js";
 import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, answeredApproval, waitingProgramOf } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
@@ -358,13 +358,16 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         // A use of a saved login is judged on the login itself before anything waits: an input rule may add a block or an ask, never waive the login's.
         const login = await loginGate(database, source, address.operationKey, input);
         const verdict = withLoginVerdict(judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input), login);
-        const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow"), requiredCapabilityFor(address, capabilities), verdict, login?.binding);
+        const trusted = trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow");
+        const policy = policyForAttachment(request.attachmentId, address, trusted, requiredCapabilityFor(address, capabilities), verdict, login?.binding);
         const lineage = conductorInvocationLineage.get(lineageKey(request));
         const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
         conductorInvocationLineage.delete(lineageKey(request));
         if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
         if (started.status === "replay") return started.outcome;
         if (trial !== undefined) markTrial(database, given.clientRequestId, invocationId);
+        // A call that asks by its source, let through by the owner's trust settings, says so in Activity.
+        if (sourcePolicyFor(address, policies) === "require_approval" && trusted === "allow" && policy.action === "allow") noteAllowedBySetting(database, invocationId, new Date().toISOString());
         const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => {
           if (outcome.status === "continuation") return outcome;
           return settleInvocation(database, outcome, new Date().toISOString());

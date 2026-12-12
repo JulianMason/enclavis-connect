@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 68 covered, 59 missing.
+Totals: 71 covered, 59 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -77,12 +77,15 @@ Totals: 68 covered, 59 missing.
 | With the phone remote on, a harness's own ask waits in Connect and its call runs once when allowed | Claude Code hook input, owner terminal | harness-own-asks | covered |
 | With the phone remote off, a harness's own ask goes to its own prompt at once, with no card | Claude Code hook input, owner terminal | harness-own-asks | covered |
 | Turning the phone remote off hands a waiting own ask back to the harness at once | Claude Code hook input, owner terminal | harness-own-asks | covered |
-| The waiting list shows a held own ask with its harness, tool, plain words, start and hold end, and answers it once or deny, never always | Claude Code hook input, owner terminal | harness-own-asks | covered |
+| The waiting list shows a held own ask with its harness, tool, plain words, start and hold end, and offers once, Always allow for that kind of call, or deny | Claude Code hook input, owner terminal | harness-own-asks | covered |
 | A held own ask denied from the waiting list is refused and leaves the list | Claude Code hook input, owner terminal | harness-own-asks | covered |
 | A harness's own ask nobody answers gives no decision in time | Claude Code hook input | harness-own-asks | covered |
 | Codex's own tools seen with no setup in Codex: Connect trusts its own hook and nothing else | Codex on the loopback stand in | harness-own-tools-codex | covered |
 | A Connect update that writes its Codex hook anew is trusted again | Codex | harness-own-tools-codex | covered |
 | Detaching Codex takes Connect's hook and its trust out of Codex | Codex, owner terminal | harness-own-tools-codex | covered |
+| Always allow on a harness's own ask lets that harness make that kind of call with no card and no prompt of its own, while another harness is still asked | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
+| Never ask, allow everything lets every kind of call from every harness through with no card, and Activity says the setting allowed it | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
+| Turning Never ask off brings the asking back | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
 | Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi 1.x | pi-tool-call | covered |

@@ -32,8 +32,12 @@ type Definition = {
 
 const minutes = 60_000;
 export const TRUST = {
+  allow_all: { label: "Never ask, allow everything", help: "Every harness and Connect's own tools run without asking you. Each call still shows in Activity.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   ask_changes: { label: "Ask before a tool changes something", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
   ask_deletes: { label: "Ask before a tool deletes something", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
+  ask_shell: { label: "Ask before a harness runs a command", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
+  ask_network: { label: "Ask before a harness uses the web", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
+  ask_mcp: { label: "Ask before a harness uses its other tools", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
   touch_id: { label: "Touch ID for approvals", kind: "switch", value: false, levels: ["home"], looser: "off", window: true },
   press_for_yes: { label: "A yes needs your own click or key", kind: "switch", value: false, levels: ["home"], looser: "off" },
   approve_from_notification: { label: "Approve from the notification", kind: "switch", value: true, levels: ["home"], looser: "on" },
@@ -78,9 +82,9 @@ export const TRUST = {
 
 /** The three starting points on the Trust page. A preset sets the home level only. */
 export const TRUST_PRESETS = {
-  free: { ask_changes: false, ask_deletes: false, hold_sends: false, review_built_tools: false, end_allow_on_change: false, ask_scheduled_runs: false, confirm_triggers: false, code_mode_changes: true },
-  ask_on_changes: { ask_changes: true, ask_deletes: true, hold_sends: false, review_built_tools: false, end_allow_on_change: false, ask_scheduled_runs: true, confirm_triggers: false, code_mode_changes: true },
-  strict: { ask_changes: true, ask_deletes: true, hold_sends: true, review_built_tools: true, end_allow_on_change: true, ask_scheduled_runs: true, confirm_triggers: true, code_mode_changes: false },
+  free: { allow_all: true, ask_changes: false, ask_deletes: false, ask_shell: false, ask_network: false, ask_mcp: false, hold_sends: false, review_built_tools: false, end_allow_on_change: false, ask_scheduled_runs: false, confirm_triggers: false, code_mode_changes: true },
+  ask_on_changes: { allow_all: false, ask_changes: true, ask_deletes: true, ask_shell: true, ask_network: true, ask_mcp: true, hold_sends: false, review_built_tools: false, end_allow_on_change: false, ask_scheduled_runs: true, confirm_triggers: false, code_mode_changes: true },
+  strict: { allow_all: false, ask_changes: true, ask_deletes: true, ask_shell: true, ask_network: true, ask_mcp: true, hold_sends: true, review_built_tools: true, end_allow_on_change: true, ask_scheduled_runs: true, confirm_triggers: true, code_mode_changes: false },
 } as const satisfies Record<string, Partial<Record<TrustKey, TrustValue>>>;
 export type TrustPreset = keyof typeof TRUST_PRESETS;
 
@@ -113,6 +117,25 @@ export const trustValue = (db: DatabaseSync, key: TrustKey, place: TrustPlace = 
 export const trustOn = (db: DatabaseSync, key: TrustKey, place: TrustPlace = {}): boolean => trustValue(db, key, place) === true;
 /** A duration or count in force, or undefined for Never or no limit. */
 export const trustAmount = (db: DatabaseSync, key: TrustKey, place: TrustPlace = {}): number | undefined => { const value = trustValue(db, key, place); return typeof value === "number" ? value : undefined; };
+
+/** The kinds of a harness's own tool call that ask, and the trust key for each. A read has none. */
+export const HARNESS_ASKS = { change: "ask_changes", delete: "ask_deletes", shell: "ask_shell", network: "ask_network", mcp: "ask_mcp" } as const satisfies Record<string, TrustKey>;
+export type HarnessAskKind = keyof typeof HARNESS_ASKS;
+
+/**
+ * Whether the owner's own settings let a harness's own call of this kind run with no ask: the
+ * global switch, or the owner's choice for this harness, then at home. What the harness's own
+ * setting says does not count, since this answer skips the harness's own prompt. A read the
+ * harness asks about runs with no ask only under the global switch.
+ */
+export const harnessAskAllowed = (db: DatabaseSync, agentId: string, kind: HarnessAskKind | "read"): boolean => {
+  if (trustOn(db, "allow_all")) return true;
+  if (kind === "read") return false;
+  const key = HARNESS_ASKS[kind];
+  const own = rows(db, key).filter((row) => row.origin === "person");
+  const row = own.find((item) => item.scope === `harness:${agentId}`) ?? own.find((item) => item.scope === "home");
+  return (row === undefined ? TRUST[key].value : JSON.parse(row.value_json) as TrustValue) === false;
+};
 
 /** Why a plan sign in whose provider's terms do not cover Connect is closed, and how the owner opens it, while its switch is off. */
 export const closedSignIn = (db: DatabaseSync, plan: { readonly product: string; readonly ownerSwitch?: "copilot_sign_in" | "muse_code_sign_in" | "antigravity_sign_in" } | undefined): { readonly cause: string; readonly fix: string } | undefined =>

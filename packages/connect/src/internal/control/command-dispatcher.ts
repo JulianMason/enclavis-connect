@@ -25,6 +25,7 @@ import { createSetupAsk } from "./setup-ask.js";
 import { createDelegationAsk } from "./delegation-ask.js";
 import { handleReports } from "./report-commands.js";
 import { handleHarnessUpdates } from "../agents/harness-updates.js";
+import { rememberHarnessAsk } from "../agents/harness-tool-gate.js";
 import { readRepairProgress } from "../../agent-access/repair-progress.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
@@ -152,7 +153,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
     if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredVia(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
-    if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
+    if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; if (!rememberHarnessAsk(database, asked.invocationId, new Date().toISOString())) rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
     if (path === "/pause") return held === undefined ? unavailable("pause_unavailable") : held.pause((JSON.parse(raw) as { paused: boolean }).paused);
     if (path === "/removals/hold") return held === undefined ? unavailable("removals_unavailable") : held.hold(JSON.parse(raw) as HeldRemovalRequestV1);

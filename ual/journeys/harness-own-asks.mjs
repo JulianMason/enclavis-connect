@@ -51,7 +51,7 @@ const listed = async (ctx, name, words, invocationId) => {
   const item = JSON.parse(typed.out || "[]").find((each) => each.id === invocationId);
   if (item === undefined) fail(`The waiting list has no item for "${words}".`, path);
   const held = Date.parse(item.expiresAt) - Date.parse(item.createdAt);
-  if (item.kind !== "harness_ask" || item.harness !== "Claude Code" || item.tool !== "Claude Code's own Bash tool" || !item.summary.includes(words) || held !== 45_000 || item.decisions.join(",") !== "once,deny") fail(`The waiting item for "${words}" is not the held ask the phone should show.`, path);
+  if (item.kind !== "harness_ask" || item.harness !== "Claude Code" || item.tool !== "Claude Code's own Bash tool" || !item.summary.includes(words) || held !== 45_000 || item.decisions.join(",") !== "once,always,deny" || item.always !== "Always allow Claude Code to delete files") fail(`The waiting item for "${words}" is not the held ask the phone should show.`, path);
   return { item, path };
 };
 /** One answer to a waiting item, as the phone gives it, from the owner terminal. */
@@ -93,7 +93,7 @@ export const steps = [
   },
   {
     user: "Claude Code wants to run rm old.txt and asks the person. Its PermissionRequest hook runs and waits.",
-    see: "Connect lists the ask as an approval: Claude Code's own Bash tool, what it does, and the folder. The waiting list shows it with its harness, tool, plain words, start, a 45 second hold, and once or deny.",
+    see: "Connect lists the ask as an approval: Claude Code's own Bash tool, what it does, and the folder. The waiting list shows it with its harness, tool, plain words, start, a 45 second hold, and once, Always allow Claude Code to delete files, or deny.",
     run: async (ctx, state) => {
       state.rmPre = { hook_event_name: "PreToolUse", ...bash("rm old.txt"), tool_use_id: "toolu_ual_rm" };
       state.rmAsk = { hook_event_name: "PermissionRequest", ...bash("rm old.txt") };
@@ -107,12 +107,9 @@ export const steps = [
     },
   },
   {
-    user: "Tries Always allow on it, then allows it once from the owner terminal: enclavis-connect waiting reply with --confirm.",
-    see: "Always allow is refused, since a harness's own ask never offers it. Allow once goes through: Claude Code's hook answers allow, Claude Code runs rm once, and the owner's answer shows it completed.",
+    user: "Allows it once from the owner terminal: enclavis-connect waiting reply with --confirm.",
+    see: "Claude Code's hook answers allow, Claude Code runs rm once, and the owner's answer shows it completed.",
     run: async (ctx, state) => {
-      const always = await reply(ctx, state.waiting.invocationId, "always");
-      const alwaysPath = replied(ctx, "always-refused.txt", always);
-      if (always.code !== 1 || !always.err.includes("That answer is not offered for this one.")) fail("Always allow was not refused for a harness's own ask.", alwaysPath);
       const answering = reply(ctx, state.waiting.invocationId, "once");
       const asked = await state.asking;
       const askPath = saved(ctx, "hook-ask-rm.txt", state.rmAsk, asked);
@@ -122,7 +119,7 @@ export const steps = [
       const answered = await answering;
       const answerPath = replied(ctx, "allow-once.txt", answered);
       if (!answered.out.includes("\"completed\"")) fail("The owner's answer does not show the call completed.", answerPath);
-      return [alwaysPath, askPath, postPath, answerPath];
+      return [askPath, postPath, answerPath];
     },
   },
   {

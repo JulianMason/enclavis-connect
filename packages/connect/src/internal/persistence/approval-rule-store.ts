@@ -49,6 +49,11 @@ export const noteAnsweredVia = (db: DatabaseSync, invocationId: string, at: stri
   db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, ?, ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(via, at, invocationId);
 };
 
+/** Notes that the owner's trust setting let this call through with no card, so Activity says so. */
+export const noteAllowedBySetting = (db: DatabaseSync, invocationId: string, at: string): void => {
+  db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) VALUES (?, 'setting', ?) ON CONFLICT (invocation_id) DO NOTHING").run(invocationId, at);
+};
+
 /** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended, and is removed here. */
 export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string, lifetimeMs?: number): boolean => {
   if (sessionRules.has(sessionKey(attachmentId, connectionId, operationKey))) return true;

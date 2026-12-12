@@ -33,7 +33,7 @@ export const listWaitingItems = (db: DatabaseSync): readonly WaitingItemV1[] => 
     // A held ask waits as long as the hook holds it; an approval as long as the owner's approval lifetime.
     const lasts = ask ? Math.min(lifetime ?? HARNESS_HOLD_MS, HARNESS_HOLD_MS) : lifetime;
     const decisions: readonly WaitingDecisionV1[] = approval.card?.remember === true ? ["once", "always", "deny"] : ["once", "deny"];
-    return [{ schema: "WaitingItemV1", id: approval.invocationId, continuationId: approval.continuationId, kind: ask ? "harness_ask" : "approval", harness: approval.card?.harness ?? "A harness", tool: approval.card?.tool ?? "A tool", summary: approval.prompt, createdAt: row.updated_at, ...(lasts === undefined ? {} : { expiresAt: later(row.updated_at, lasts) }), decisions }];
+    return [{ schema: "WaitingItemV1", id: approval.invocationId, continuationId: approval.continuationId, kind: ask ? "harness_ask" : "approval", harness: approval.card?.harness ?? "A harness", tool: approval.card?.tool ?? "A tool", summary: approval.prompt, createdAt: row.updated_at, ...(lasts === undefined ? {} : { expiresAt: later(row.updated_at, lasts) }), decisions, ...(approval.card?.remember === true && approval.card.rememberLabel !== undefined ? { always: approval.card.rememberLabel } : {}) }];
   });
 };
 

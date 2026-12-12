@@ -585,7 +585,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
           {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused || retry ? "Try again" : actLabel(intent, signIn && intent.kind === "add_model" ? intent.signIn?.profile : undefined))}</button>}
-          {intent.kind === "resume_approval" && intent.card?.remember ? <Menu>
+          {/* Always allow on a harness's own ask covers that kind of call for that harness, and says so. */}
+          {intent.kind === "resume_approval" && intent.card?.remember && intent.card.rememberLabel ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("approve", true))}>{intent.card.rememberLabel}</button>
+            : intent.kind === "resume_approval" && intent.card?.remember ? <Menu>
             <MenuTrigger asChild><button className="pill" type="button" disabled={busy || working}>Always allow</button></MenuTrigger>
             <MenuContent align="start">
               <MenuItem onSelect={() => once(() => direct("approve", "session"))}>For this session</MenuItem>

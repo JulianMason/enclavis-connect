@@ -53,7 +53,7 @@ export const trustRows = (read: TrustReadV1, change: Change, open: (agentId: str
     return {
       id: `trust:${scope}:${setting.key}`, name: setting.label, icon: "trust", also: "permissions trust",
       say: `Permissions, ${label}${setting.kind === "switch" ? "" : `: ${words(setting, choice.value)}`}`,
-      ...(scope === "home" && setting.kind === "switch" && setting.key === "ask_changes" ? { lead: true as const } : {}),
+      ...(scope === "home" && setting.kind === "switch" && (setting.key === "allow_all" || setting.key === "ask_changes") ? { lead: true as const } : {}),
       ...turn, open: () => open(agentId, setting.key),
     };
   };

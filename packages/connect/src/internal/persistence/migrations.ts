@@ -57,6 +57,7 @@ import { migrationV129 } from "./migration-v129-harness-updates.js";
 import { migrationV130 } from "./migration-v130-program-code-forget.js";
 import { migrationV132 } from "./migration-v132-press-answers.js";
 import { migrationV133 } from "./migration-v133-phone-remote.js";
+import { migrationV134 } from "./migration-v134-allowed-by-setting.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -135,6 +136,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   ] },
   migrationV132,
   migrationV133,
+  migrationV134,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

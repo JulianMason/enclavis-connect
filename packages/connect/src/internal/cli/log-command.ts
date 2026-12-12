@@ -20,7 +20,8 @@ const line = (entry: ToolCallLogEntryV1): string => {
   const parts = [at, entry.agent.label, toolCallName(entry.tool), entry.account?.label ?? "no account", outcomeWords[entry.outcome]];
   if (entry.project !== undefined) parts.push(`in project ${entry.project}`);
   if (entry.durationMs !== undefined) parts.push(`${entry.durationMs} ms`);
-  if (entry.approval !== undefined) parts.push(entry.approval.via === "harness" || entry.approval.via === "model" || entry.approval.via === "press" ? `${entry.approval.status} ${answeredWhere[entry.approval.via]}` : `${approvalWords[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : ""}`);
+  if (entry.approval?.via === "setting") parts.push("allowed by your setting");
+  else if (entry.approval !== undefined) parts.push(entry.approval.via === "harness" || entry.approval.via === "model" || entry.approval.via === "press" ? `${entry.approval.status} ${answeredWhere[entry.approval.via]}` : `${approvalWords[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : ""}`);
   if (entry.failure !== undefined) parts.push(entry.failure.message);
   return `${entry.parentInvocationId === undefined ? "" : "  inside code: "}${parts.join("  |  ")}`;
 };

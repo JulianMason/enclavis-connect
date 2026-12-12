@@ -115,8 +115,9 @@ export function Amount({ setting, value, label, said, onSave, act, quiet }: { se
 }
 
 /* The page in the order a person reads it: who asks first, what waits, built tools, limits, then notifications. Any key not named here is a limit. */
+const ASKS = ["ask_changes", "ask_deletes", "ask_shell", "ask_network", "ask_mcp"];
 const SECTIONS: readonly (readonly [string, readonly string[]])[] = [
-  ["Approvals", ["ask_changes", "ask_deletes", "touch_id", "press_for_yes", "approve_from_notification"]],
+  ["Approvals", ["allow_all", ...ASKS, "touch_id", "press_for_yes", "approve_from_notification"]],
   ["Sending", ["hold_sends", "hold_time"]],
   ["Built tools", ["review_built_tools", "end_allow_on_change", "ask_scheduled_runs", "confirm_triggers", "window_for_power", "webhooks_from_internet", "code_mode_changes", "code_surface"]],
   ["Connections", ["ask_to_connect", "copilot_sign_in", "muse_code_sign_in"]],
@@ -181,7 +182,9 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
     );
     const choice = choiceAt(read, setting, scope!, label);
     const set = (value: TrustValueV1 | "inherit") => change({ scope: scope!, key: setting.key, value }, value === "inherit" ? `${setting.label}: back to ${choice.follows ? `${label}'s own setting` : "every harness"}.` : `${setting.label}${setting.levels.length === 1 ? "" : ` for ${label}`}: ${words(setting, value)}.`);
-    const from = !choice.mine && scope !== "home" && choice.said !== "Same as every harness." ? choice.said : undefined;
+    /* Never ask covers every kind of call, so a row for one kind says so while it is on. */
+    const from = ASKS.includes(setting.key) && read.home.allow_all === true ? "Never ask is on, so this does not ask."
+      : !choice.mine && scope !== "home" && choice.said !== "Same as every harness." ? choice.said : undefined;
     return (
       <div key={setting.key} className="set wrap" data-find={`trust:${setting.key}`}>
         <span>{setting.label}{setting.help === undefined ? null : <small>{setting.help}</small>}</span>

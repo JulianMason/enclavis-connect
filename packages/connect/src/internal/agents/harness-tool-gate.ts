@@ -6,8 +6,10 @@ import type { BackgroundClock } from "../background-clock.js";
 import { policyContext } from "../../catalogue/frozen-policy.js";
 import { canonicalJson } from "../canonical-json.js";
 import { approvalLifetimeMs, beginInvocation, claimInvocation, invocationMoved, refusePendingApprovals, replayInvocation, requestInvocationApproval, settleInvocation, stillRunning } from "../persistence/invocation-store.js";
+import { noteAllowedBySetting } from "../persistence/approval-rule-store.js";
 import { phoneRemoteOn } from "../persistence/phone-action-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
+import { HARNESS_ASKS, harnessAskAllowed, setTrust } from "../trust/trust-settings.js";
 import { HARNESS_HOLD_MS } from "./approval-wait.js";
 import { trustConnectHooks } from "./adapters/codex-hook-trust.js";
 import { carrierState, codexHooksText, refreshCodexHooks } from "./harness-hook-carriers.js";
@@ -15,8 +17,9 @@ import { carrierState, codexHooksText, refreshCodexHooks } from "./harness-hook-
 /*
  * One deterministic gate for every harness's own tool calls: the shell, file, web and MCP calls a
  * harness makes itself. A carrier hook sends each call here before and after it runs; the gate
- * writes it to the one ledger, so Activity shows it. It decides nothing, except a harness's own
- * ask while the owner has the phone remote on. No model is involved.
+ * writes it to the one ledger, so Activity shows it. It decides only a harness's own ask: yes at
+ * once when the owner's trust setting allows that kind of call, else held while the owner has
+ * the phone remote on. No model is involved.
  */
 
 export const HARNESS_TOOL_SCHEMA = "HarnessToolAddressV1";
@@ -121,18 +124,36 @@ const after = (db: DatabaseSync, harness: string, call: HookEvent, failed: boole
 const allow = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "allow" } } });
 const deny = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "deny", message: "Denied in Connect." } } });
 
+/* The ask names no call id. It is the newest call of this session with this input that has not yet run. */
+const waitingCall = (db: DatabaseSync, harness: string, call: HookEvent, digest: string): string | undefined =>
+  (db.prepare(`SELECT invocation_id FROM invocations WHERE attachment_id = ? AND input_digest = ? AND lifecycle_state = 'accepted' AND approval_decision IS NULL AND json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}' AND json_extract(resource_address, '$.session') = ? ORDER BY created_at DESC LIMIT 1`).get(attachmentOf(db, harness), digest, call.session.slice(0, 128)) as { invocation_id: string } | undefined)?.invocation_id;
+
+/**
+ * The owner's trust setting allows this kind of call for this harness: the harness gets yes at once,
+ * so neither a card nor its own prompt shows. The call's ledger row says the setting allowed it.
+ */
+const allowedBySetting = (db: DatabaseSync, harness: string, call: HookEvent): string | undefined => {
+  const built = identityOf(db, harness, call, "probe");
+  if (!harnessAskAllowed(db, harness, built.kind)) return undefined;
+  const waiting = waitingCall(db, harness, call, built.identity.inputDigest);
+  if (waiting !== undefined) { noteAllowedBySetting(db, waiting, new Date().toISOString()); projectionChanged(db); }
+  console.log(`${built.name} may ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}, as your setting allows`);
+  return allow(call.event);
+};
+
 /**
  * The harness's own ask, as a normal approval in Connect, only while the phone remote is on: then the
  * window or the phone answers it. It never waits past the harness's hook timeout. With the phone remote
  * off, or no answer, the harness gets no decision and asks the person itself, as it would without Connect.
  */
 const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: () => boolean): Promise<string> => {
+  const allowed = allowedBySetting(db, harness, call);
+  if (allowed !== undefined) return allowed;
   if (!phoneRemoteOn(db)) return "";
-  const digest = identityOf(db, harness, call, "probe").identity.inputDigest;
-  // The ask names no call id. It is the newest call of this session with this input that has not yet run.
-  const waiting = db.prepare(`SELECT invocation_id FROM invocations WHERE attachment_id = ? AND input_digest = ? AND lifecycle_state = 'accepted' AND approval_decision IS NULL AND json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}' AND json_extract(resource_address, '$.session') = ? ORDER BY created_at DESC LIMIT 1`).get(attachmentOf(db, harness), digest, call.session.slice(0, 128)) as { invocation_id: string } | undefined;
   const built = identityOf(db, harness, call, `ask:${randomBytes(8).toString("hex")}`);
-  const invocationId = waiting?.invocation_id ?? built.identity.invocationId;
+  const digest = built.identity.inputDigest;
+  const waiting = waitingCall(db, harness, call, digest);
+  const invocationId = waiting ?? built.identity.invocationId;
   if (waiting === undefined && beginInvocation(db, built.identity, new Date().toISOString()).status !== "accepted") return "";
   const continuationId = randomBytes(32).toString("hex");
   const pending = requestInvocationApproval(db, invocationId, { continuationId, continuationDigest: sha256(`${invocationId}:${continuationId}:${digest}`), prompt: short(`${built.name} asks to ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}`, 2_000) }, new Date().toISOString());
@@ -168,12 +189,31 @@ export const harnessHook = async (db: DatabaseSync, harness: string, raw: string
   return "";
 };
 
-/** The card for a harness's own ask: which harness, what it runs, and where. It never offers Always allow. */
+/* What Always allow on a harness's own ask covers, in the owner's words. */
+const kindWords: Readonly<Record<keyof typeof HARNESS_ASKS, string>> = { change: "change files", delete: "delete files", shell: "run commands", network: "use the web", mcp: "use its other tools" };
+
+/** The trust key Always allow on a harness's own ask sets, for that harness only. A read has none. */
+export const harnessAlwaysKey = (address: Record<string, unknown>): { readonly agentId: string; readonly key: (typeof HARNESS_ASKS)[keyof typeof HARNESS_ASKS] } | undefined =>
+  typeof address.harness === "string" && Object.hasOwn(names, address.harness) && typeof address.kind === "string" && Object.hasOwn(HARNESS_ASKS, address.kind)
+    ? { agentId: address.harness, key: HARNESS_ASKS[address.kind as keyof typeof HARNESS_ASKS] } : undefined;
+
+/** The card for a harness's own ask: which harness, what it runs, and where. Always allow covers this kind of call for this harness. */
 export const harnessToolCard = (address: Record<string, unknown>, fallback: string, requestInline: string | null): ApprovalCardV1 => {
   const harness = names[String(address.harness)] ?? fallback;
+  const always = harnessAlwaysKey(address) === undefined ? undefined : `Always allow ${harness} to ${kindWords[address.kind as keyof typeof HARNESS_ASKS]}`;
   const shown = typeof address.preview === "string" ? address.preview : "";
   const tool = (() => { try { return String((JSON.parse(requestInline ?? "{}") as { tool?: unknown }).tool ?? address.tool); } catch { return String(address.tool); } })();
-  return { harness, tool: `${harness}'s own ${tool} tool`, fields: [{ label: "What it does", value: shown }, { label: "Folder", value: String(address.folder ?? "") }], remember: false, sends: true, ...(address.kind === "delete" ? { destructive: true as const } : {}) };
+  return { harness, tool: `${harness}'s own ${tool} tool`, fields: [{ label: "What it does", value: shown }, { label: "Folder", value: String(address.folder ?? "") }], remember: always !== undefined, ...(always === undefined ? {} : { rememberLabel: always }), sends: true, ...(address.kind === "delete" ? { destructive: true as const } : {}) };
+};
+
+/** Always allow on a harness's own waiting ask: the owner's choice for that kind of call, for that harness, so it does not ask again. */
+export const rememberHarnessAsk = (db: DatabaseSync, invocationId: string, at: string): boolean => {
+  const row = db.prepare(`SELECT resource_address FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}'`).get(invocationId) as { resource_address: string } | undefined;
+  const always = row === undefined ? undefined : harnessAlwaysKey(record(JSON.parse(row.resource_address) as unknown));
+  if (always === undefined) return false;
+  setTrust(db, `harness:${always.agentId}`, always.key, false, at);
+  projectionChanged(db);
+  return true;
 };
 
 /** After Allow, the harness runs the call itself. The answer waits a little for it to finish; a call still running reads as not known yet. */

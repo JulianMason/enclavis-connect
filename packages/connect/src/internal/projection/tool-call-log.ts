@@ -15,7 +15,7 @@ import { HARNESS_TOOL_SCHEMA } from "../agents/harness-tool-gate.js";
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
   readonly failure_reason: string | null; readonly failure_message: string | null; readonly effect_reason: string | null; readonly continuation_kind: "approval" | "authorization" | null;
-  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | "harness" | "model" | "press" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null; readonly policy_context: string;
+  readonly approval_decision: "approve" | "deny" | null; readonly answered_via: "notification" | "harness" | "model" | "press" | "setting" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string; readonly upstream_ms: number | null; readonly policy_context: string;
 };
 /** The project a call was made in, by the name it had then, from the call's own ledger row. */
 const projectNamed = (context: string): string | undefined => { try { const name = (JSON.parse(context) as { projectName?: unknown }).projectName; return typeof name === "string" ? name : undefined; } catch { return undefined; } };
@@ -34,7 +34,8 @@ const terminal = new Set(["succeeded", "failed", "effect_unknown"]);
 const outcomeOf = (state: string): ToolCallOutcomeV1 =>
   state === "succeeded" || state === "failed" || state === "effect_unknown" ? state : state === "approval_pending" ? "waiting_for_approval" : "running";
 const approvalOf = (row: Row): ToolCallLogEntryV1["approval"] => {
-  if (row.continuation_kind === null) return undefined;
+  // A call the owner's trust setting let through with no card reads as allowed by that setting.
+  if (row.continuation_kind === null) return row.answered_via === "setting" ? { kind: "approval", status: "approved", via: "setting" } : undefined;
   // An approval that expired, or that Connect closed on a restart or a stop, is stored as deny; only the owner's own Deny reads as denied.
   const status = row.approval_decision === "approve" ? "approved" : row.approval_decision === "deny" && row.failure_message === "the owner denied this invocation" ? "denied" : terminal.has(row.lifecycle_state) ? "not_answered" : "pending";
   return { kind: row.continuation_kind, status, ...(row.answered_via !== null && (status === "approved" || status === "denied") ? { via: row.answered_via } : {}) };

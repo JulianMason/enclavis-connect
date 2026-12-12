@@ -10,9 +10,11 @@ import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js"
  * asks still asks, since it is resolved after this, and so does an input
  * rule that asks. Enclavis chat calls from
  * the cloud, so a change from it always asks, whatever these switches say.
+ * The one global switch lets every other call through.
  */
 export const trustedSourcePolicy = (database: DatabaseSync, source: ToolPolicy, recipe: string | undefined, place: TrustPlace, inputAllowed = false): ToolPolicy => {
   if (source !== "require_approval" || place.agentId === enclavisChatAgentId) return source;
+  if (trustOn(database, "allow_all")) return "allow";
   // The owner's allow rule on this input stands for "do not ask" on this change. A delete still asks.
   if (inputAllowed && !isDestructiveToolRecipe(recipe)) return "allow";
   if (place.scheduleId !== undefined && !trustOn(database, "ask_scheduled_runs", place)) return "allow";
