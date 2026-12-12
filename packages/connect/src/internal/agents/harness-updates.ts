@@ -71,9 +71,13 @@ const run = (file: string, args: readonly string[], environment: NodeJS.ProcessE
 const executable = async (pid: string): Promise<string> =>
   (await run("/usr/sbin/lsof", ["-a", "-p", pid, "-d", "txt", "-Fn"], probeEnvironment())).split("\n").find((line) => line.startsWith("n"))?.slice(1) ?? "";
 
+/** A process that only asks a program its version, as Connect and other tools do, and ends at once. */
+const versionProbe = (words: readonly string[]): boolean => words.length <= 3 && /^(?:--)?version$/.test(words.at(-1) ?? "");
+
 /**
  * Whether any process on this machine runs this copy: one started by its path,
  * or one started by its bare name whose program file is inside this install.
+ * A process that is ending, or only asks the version, is not a session.
  * Anything Connect cannot read counts as running, so an update waits rather than run under a session.
  */
 const running = async (binaryPath: string): Promise<boolean> => {
@@ -85,9 +89,13 @@ const running = async (binaryPath: string): Promise<boolean> => {
     try { const found = realpathSync(file); return found === real || found.startsWith(root + sep); } catch { return true; }
   };
   try {
-    const listed = await run("/bin/ps", ["-Ao", "pid=,args="], probeEnvironment());
-    for (const line of listed.split("\n")) {
-      const [pid = "", first = "", second = ""] = line.trim().split(/\s+/);
+    const listed = await run("/bin/ps", ["-Ao", "pid=,stat=,args="], probeEnvironment());
+    for (const row of listed.split("\n")) {
+      const [pid = "", state = "", ...words] = row.trim().split(/\s+/);
+      // E is a process the system is ending and Z one that has ended. Neither can be a session, even when the system cannot remove it.
+      if (/[EZ]/.test(state) || versionProbe(words)) continue;
+      const line = words.join(" ");
+      const [first = "", second = ""] = words;
       if (line.includes(real) || line.includes(binaryPath)) return true;
       if (!isAbsolute(binaryPath) && (first === name || second === name)) return true;
       if (isAbsolute(binaryPath) && basename(first) === name && !isAbsolute(first) && inside(await executable(pid))) return true;

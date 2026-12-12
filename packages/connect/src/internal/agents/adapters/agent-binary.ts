@@ -5,7 +5,7 @@
  * where the binary is, and which version it is. The answers are the same shape
  * for all of them, so they are written once here rather than once per agent.
  */
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -89,6 +89,16 @@ export const onPath = (name: string, searchPath: string, isolated = process.env.
   return undefined;
 };
 
+/**
+ * Stops a program Connect started in its own process group, and every program it started.
+ * An npm launcher such as Grok's runs the real program as its child, which outlives the launcher otherwise.
+ */
+export const stopAll = (child: ChildProcess): void => {
+  // ponytail: on Windows only the program itself stops; `taskkill /T` would reach its children too.
+  if (process.platform !== "win32" && child.pid !== undefined) { try { process.kill(-child.pid, "SIGKILL"); return; } catch { /* the group has ended */ } }
+  child.kill("SIGKILL");
+};
+
 /** Runs a command and gives back what it printed, or nothing when it would not run. */
 export const ask = (binaryPath: string, args: readonly string[], budgetMs: number, environment?: NodeJS.ProcessEnv): Promise<string | undefined> =>
   new Promise((resolve) => {
@@ -97,8 +107,9 @@ export const ask = (binaryPath: string, args: readonly string[], budgetMs: numbe
     const finish = (value: string | undefined): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
     // A tool from nvm or volta starts with `#!/usr/bin/env node`, so its own folder goes first on PATH.
     const env = environment === undefined ? undefined : { ...environment, PATH: [dirname(binaryPath), environment.PATH].filter(Boolean).join(delimiter) };
-    const child = spawn(binaryPath, [...args], { stdio: ["ignore", "pipe", "pipe"], ...(env === undefined ? {} : { env }) });
-    const clock = setTimeout(() => { child.kill("SIGKILL"); finish(undefined); }, budgetMs);
+    // Its own process group, so a time limit stops the launcher and the program it started together.
+    const child = spawn(binaryPath, [...args], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", ...(env === undefined ? {} : { env }) });
+    const clock = setTimeout(() => { stopAll(child); finish(undefined); }, budgetMs);
     clock.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });
     child.stderr.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });

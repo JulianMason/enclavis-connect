@@ -5,6 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sendOutbound } from "../internal/upstream/http-request.js";
+import { stopAll } from "../internal/agents/adapters/agent-binary.js";
 import type { ConnectManagedAgentAcquisitionPlanV1, AcquiredAgentResultV1, UpdatedAgentResultV1 } from "../contracts/types.js";
 import { acquisitionPlatforms, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease, isSafeArchiveExecutablePath, type ConnectManagedAgentAcquisition } from "./acquisition-registry.js";
 import { ownershipMarker } from "../internal/lifecycle/data-directory.js";
@@ -124,13 +125,14 @@ const validatePackage = (directory: string, identity: string, version: string): 
 
 const runVersion = (binary: string, expected: string): Promise<void> => new Promise((resolvePromise, reject) => {
   let output = "";
-  const process = spawn(binary, ["--version"], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: "/usr/bin:/bin", HOME: "/tmp", TMPDIR: "/tmp" } });
-  const timer = setTimeout(() => { process.kill("SIGKILL"); reject(new Error("acquired harness version check timed out")); }, versionBudgetMs);
+  // Its own process group, so a time limit stops a launcher and the program it started together.
+  const child = spawn(binary, ["--version"], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", env: { PATH: "/usr/bin:/bin", HOME: "/tmp", TMPDIR: "/tmp" } });
+  const timer = setTimeout(() => { stopAll(child); reject(new Error("acquired harness version check timed out")); }, versionBudgetMs);
   timer.unref();
-  process.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
-  process.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
-  process.on("error", reject);
-  process.on("close", (code) => {
+  child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
+  child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
+  child.on("error", reject);
+  child.on("close", (code) => {
     clearTimeout(timer);
     const version = /(?:^|\s)v?(\d+\.\d+\.\d+)(?:\s|$)/m.exec(output)?.[1];
     if (code !== 0 || version !== expected) reject(new Error("acquired harness failed its exact version check")); else resolvePromise();
