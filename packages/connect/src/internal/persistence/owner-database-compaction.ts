@@ -17,7 +17,8 @@ const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads");
 const database = new DatabaseSync(workerData.path, { timeout: 5000 });
 try {
-  database.exec("PRAGMA trusted_schema = OFF; VACUUM;");
+  // secure_delete as on the daemon's own connection, so no page VACUUM frees keeps old bytes.
+  database.exec("PRAGMA trusted_schema = OFF; PRAGMA secure_delete = ON; VACUUM;");
   let checkpoint;
   for (let attempt = 0; attempt < 10; attempt++) {
     checkpoint = database.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();

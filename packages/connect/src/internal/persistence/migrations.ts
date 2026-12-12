@@ -54,7 +54,7 @@ import { migrationV125 } from "./migration-v125-logins.js";
 import { migrationV126 } from "./migration-v126-login-grants.js";
 import { migrationV127 } from "./migration-v127-login-items.js";
 import { migrationV129 } from "./migration-v129-harness-updates.js";
-import { migrationV130 } from "./migration-v130-saved-login-programs.js";
+import { migrationV130 } from "./migration-v130-program-code-forget.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {

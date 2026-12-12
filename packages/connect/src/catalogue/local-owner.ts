@@ -38,8 +38,9 @@ import type { CredentialEgress } from "../internal/upstream/credential-egress.js
 import { withCall } from "../internal/upstream/call-trace.js";
 import { isBrowseSource } from "../internal/upstream/browse-pin.js";
 import { bindingChanged, clearLogin, loginGate, settleLoginAnswer, withLoginVerdict, type LoginBindingV1 } from "../internal/logins/login-gate.js";
+import { isLoginCall, loginInputDigest } from "../internal/logins/login-input-digest.js";
 import { locateTool, toolPath } from "./tool-path.js";
-import { addressText, asRecord, compactSearchSummary, digest, failed, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
+import { addressText, asRecord, compactSearchSummary, digest, failed, invocationName, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
 import { sessionHistory } from "../internal/agents/session-history.js";
 import { toolFiles, toolScreens, toolSkills } from "./built-tool-folder.js";
@@ -318,9 +319,18 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       invoke: async (given: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
         const input = given.input ?? {};
         const canonicalInput = canonicalJson(input);
-        const inputDigest = canonicalInput === undefined ? "" : digest(canonicalInput);
+        const named = given.address as Partial<ResourceAddressV1> | undefined;
+        const source = listToolConnections(database).find((row) => row.connectionId === named?.connectionId && row.generation === named?.connectionGeneration)?.source;
+        const loginCall = isLoginCall(source, named?.operationKey);
+        let inputDigest = "";
+        let asked = given;
+        try {
+          if (canonicalInput !== undefined) inputDigest = loginCall ? await loginInputDigest(credentials, canonicalInput) : digest(canonicalInput);
+          // A harness that sent no request id gets one digested from the whole call, password included: key that one too.
+          if (loginCall && /^[0-9a-f]{64}$/.test(given.clientRequestId)) asked = { ...given, clientRequestId: await loginInputDigest(credentials, given.clientRequestId) };
+        } catch { return failed(invocationName(given, ""), "dispatch_failed", "Connect could not read its key for calls to Logins from the keychain"); }
         // A call that ended before it ran with no answer from the person answers nothing later: the same call asks again.
-        const { request, invocationId } = nextAttempt(database, given, inputDigest);
+        const { request, invocationId } = nextAttempt(database, asked, inputDigest);
         if (request.schema !== "InvocationRequestV1" || typeof request.clientRequestId !== "string" || request.clientRequestId.length === 0 || request.clientRequestId.length > maximumRequestIdLength || typeof request.attachmentId !== "string" || request.attachmentId.length === 0) {
           return failed(invocationId, "invalid_request", "the call did not name who is asking");
         }
@@ -346,7 +356,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const place = trustPlaceFor(database, request.attachmentId, scheduleId === undefined ? {} : { scheduleId });
         const recipe = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.deliveryRecipe;
         // A use of a saved login is judged on the login itself before anything waits: an input rule may add a block or an ask, never waive the login's.
-        const login = await loginGate(database, listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration)?.source, address.operationKey, input);
+        const login = await loginGate(database, source, address.operationKey, input);
         const verdict = withLoginVerdict(judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input), login);
         const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow"), requiredCapabilityFor(address, capabilities), verdict, login?.binding);
         const lineage = conductorInvocationLineage.get(lineageKey(request));

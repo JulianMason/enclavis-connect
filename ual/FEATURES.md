@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 48 covered, 61 missing.
+Totals: 49 covered, 61 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -84,6 +84,7 @@ Totals: 48 covered, 61 missing.
 | Pi attached to Connect uses a tool | Pi | none | missing |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
 | A harness saves a new login straight into Logins | OpenCode on its own free model | logins-save | covered |
+| A program saves a login, then waits on its use; after Allow it runs again and the save is not made twice. Nothing on disk keeps the password | OpenCode's side, connect command line | logins-save-direct | covered |
 | A harness uses a login that a browser sync changed | connect command line as OpenCode | logins-browsers | covered |
 | Cross harness session threads | harness lists | none | missing |
 | Connect updates a harness by itself to the newest proved version, and shows it in Activity | OpenCode from npm, owner terminal, Activity | harness-update | covered |

@@ -29,7 +29,7 @@ import { loginChoicesColumns, loginVaultColumns } from "./migration-v125-logins.
 import { loginGrantsColumns, loginRequestsForgetTrigger } from "./migration-v126-login-grants.js";
 import { loginItemsColumns } from "./migration-v127-login-items.js";
 import { harnessUpdateEventsColumns, harnessUpdatesColumns } from "./migration-v129-harness-updates.js";
-import { savedLoginProgramForgetTrigger } from "./migration-v130-saved-login-programs.js";
+import { programCodeForgetTrigger } from "./migration-v130-program-code-forget.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -645,7 +645,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v127Expectation,
   v128Expectation,
   v129Expectation,
-  { ...v129Expectation, version: 130, triggers: [...(v129Expectation.triggers ?? []), { name: "saved_login_program_forget", table: "invocations", statement: savedLoginProgramForgetTrigger }] },
+  { ...v129Expectation, version: 130, triggers: [...(v129Expectation.triggers ?? []), { name: "program_code_forget", table: "invocations", statement: programCodeForgetTrigger }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
