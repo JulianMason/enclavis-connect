@@ -16,6 +16,8 @@ import type { AgentAccess } from "../../packages/connect/src/agent-access/index.
 import { nativeProjectionHome } from "../../packages/connect/src/agent-access/agent-access-primitives.js";
 import { findPackageInstallation, findPackageRevision, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, movePackageInstallation, settlePackageProjectionReceipt, stagePackageInstallation, stagePackageProjectionReceipt, upsertPackageProjectionIntent } from "../../packages/connect/src/internal/persistence/package-store.js";
 import { createProjectionOnlyAgentAccess, createUnavailableAgentAccess } from "./support/package-agent-access.js";
+import { createPiAdapter } from "../../packages/connect/src/internal/agents/adapters/pi.js";
+import { writeFakeBinary } from "../support/fake-binary.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const undo of cleanup.splice(0).reverse()) undo(); });
@@ -493,7 +495,7 @@ describe("C2 Package and native projection foundation", () => {
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "unknown" }, "/tmp/claude")).toBeUndefined();
   });
 
-  it("claims Pi 0.80.3's own Skills root in its agent folder", () => {
+  it("claims Pi's own Skills root in its agent folder across the versions Connect attaches", async () => {
     const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: "/tmp/custom-pi-agent/models.json", supported: true };
     const leaf = createPiNativeSkillsLeaf(installation, "/tmp/shared-home");
     expect(leaf?.discoveryRoot).toBe(join("/tmp/custom-pi-agent/skills"));
@@ -501,9 +503,17 @@ describe("C2 Package and native projection foundation", () => {
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.invocation).toBe("agent_prompt");
     expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe(join("/tmp/custom-pi-agent/skills/portable/SKILL.md"));
-    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.2" }, "/tmp/shared-home")).toBeUndefined();
-    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.4" }, "/tmp/shared-home")).toBeUndefined();
     expect(createPiNativeSkillsLeaf({ ...installation, supported: false }, "/tmp/shared-home")).toBeUndefined();
+    expect(createPiNativeSkillsLeaf({ ...installation, agentId: "opencode" }, "/tmp/shared-home")).toBeUndefined();
+    // The leaf follows Pi's proved attach range, which Pi's own detection decides from the binary.
+    const root = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-skills-"));
+    try {
+      for (const [printed, claimed] of [["0.80.3", true], ["1.10.0", true], ["0.79.9", false], ["2.0.0", false], ["pi dev build", false]] as const) {
+        writeFakeBinary(join(root, "pi"), `#!/bin/sh\necho "${printed}"\n`);
+        const found = createPiNativeSkillsLeaf((await createPiAdapter({ searchPath: root, agentDir: root }).detect())!, "/tmp/shared-home");
+        expect([found?.binaryVersion, found?.discoveryRoot], printed).toEqual(claimed ? [printed, join(root, "skills")] : [undefined, undefined]);
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("claims OpenCode's own global Skills root across the loader's version range", () => {
