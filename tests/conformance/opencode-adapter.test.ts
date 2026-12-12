@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, materializeOpenCodePluginRuntime, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import { controlSocketPath } from "../../packages/connect/src/internal/control/control-client.js";
+import { windowsProcessOf } from "../../packages/connect/src/internal/lifecycle/windows-host.js";
 import { writeFakeBinary } from "../support/fake-binary.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
@@ -309,5 +310,15 @@ describe("the OpenCode configuration Connect writes", () => {
     const ownerEntry = JSON.stringify({ model: "enclavis-connect/small", provider: { "enclavis-connect": { name: "Enclavis Connect", npm: "other-provider", options: { baseURL: "http://127.0.0.1:43121/v1", apiKey: "{env:ENCLAVIS_CONNECT_TOKEN}" }, models: { small: { name: "small" } } } }, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:43121/mcp", headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } } } });
     expect(adapter.holdsOwnFragment(ownerEntry)).toBe(false);
     expect(adapter.removeManagedFragment(installation("/tmp/opencode.jsonc"), ownerEntry, { fileExistedBefore: true })).toBeUndefined();
+  });
+});
+
+describe("the OpenCode server a crashed Connect left behind, on Windows", () => {
+  it("reads the start time and command line Windows PowerShell prints, and nothing for a process that is gone", () => {
+    // Windows PowerShell 5.1 prints the hashtable keys in any order and escapes quotes, backslashes and the apostrophe.
+    const printed = String.raw`{"args":"\"C:\\Users\\ada\\AppData\\Roaming\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe\" serve --hostname 127.0.0.1 --port 0 --label \u0027x\u0027","started":"2026-12-11T23:49:21.1234567Z"}`;
+    expect(windowsProcessOf(printed)).toEqual({ started: "2026-12-11T23:49:21.1234567Z", args: String.raw`"C:\Users\ada\AppData\Roaming\npm\node_modules\opencode-ai\bin\opencode.exe" serve --hostname 127.0.0.1 --port 0 --label 'x'` });
+    expect(windowsProcessOf("")).toBeUndefined();
+    expect(windowsProcessOf(`{"started":"2026-12-11T23:49:21.1234567Z","args":""}`)).toBeUndefined();
   });
 });

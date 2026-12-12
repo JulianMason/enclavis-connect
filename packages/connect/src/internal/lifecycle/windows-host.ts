@@ -35,6 +35,24 @@ const dpapiScript = (verb: "Protect" | "Unprotect"): string => [
 export const dpapiProtect = (bytes: Buffer): Buffer => Buffer.from(runPowerShell(dpapiScript("Protect"), bytes.toString("base64")), "base64");
 export const dpapiUnprotect = (bytes: Buffer): Buffer => Buffer.from(runPowerShell(dpapiScript("Unprotect"), bytes.toString("base64")), "base64");
 
+const processScript = [
+  "$ErrorActionPreference = 'Stop'",
+  "$found = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + [int]$env:CONNECT_PROCESS_ID)",
+  "if ($found) { [Console]::Out.Write((ConvertTo-Json -Compress @{ started = $found.CreationDate.ToUniversalTime().ToString('o'); args = [string]$found.CommandLine })) }",
+].join("\n");
+
+/** Reads what the process script prints: the start time and whole command line, or nothing for a process that is gone. */
+export const windowsProcessOf = (printed: string): { readonly started: string; readonly args: string } | undefined => {
+  if (printed.trim() === "") return undefined;
+  const found = JSON.parse(printed) as { started?: unknown; args?: unknown };
+  return typeof found.started === "string" && found.started !== "" && typeof found.args === "string" && found.args !== "" ? { started: found.started, args: found.args } : undefined;
+};
+
+/** When Windows says this process started, and its whole command line. Undefined when it is gone or Windows cannot tell. */
+export const windowsProcess = (pid: number): { readonly started: string; readonly args: string } | undefined => {
+  try { return windowsProcessOf(runPowerShell(processScript, "", { CONNECT_PROCESS_ID: String(pid) })); } catch { return undefined; }
+};
+
 /** What Windows says a drive is: Fixed, Removable, Network, CDRom, Ram, NoRootDirectory or Unknown. */
 const driveTypes = new Map<string, string>();
 export const windowsDriveType = (letter: string): string => {
