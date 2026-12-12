@@ -1,0 +1,21 @@
+--- a/packages/app/src/home/sessions/view.tsx
++++ b/packages/app/src/home/sessions/view.tsx
+@@ -920,7 +920,17 @@
+         />
+         <Menu.Portal>
+           <Menu.Content
+-            onInteractOutside={() => props.onRowEvent({ type: "menu.interact-outside", sessionID: sessionID() })}
++            onInteractOutside={(event) => {
++              // Chrome focuses the row on a long press's release, which would close the menu that press opened.
++              const target = event.detail.originalEvent.target
++              const release =
++                event.detail.originalEvent.type === "focusin" &&
++                menu()?.suppressClick &&
++                target instanceof Element &&
++                target.closest("[data-component=home-session-row-container]")?.getAttribute("data-session-id") === sessionID()
++              if (release) return event.preventDefault()
++              props.onRowEvent({ type: "menu.interact-outside", sessionID: sessionID() })
++            }}
+             // The trigger is an invisible positioning span, so Kobalte's close focus restore has no useful target;
+             // closing the menu restores focus to the row instead.
+             onCloseAutoFocus={(event) => event.preventDefault()}
