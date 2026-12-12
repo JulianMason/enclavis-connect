@@ -7,7 +7,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
 import type { PhonePresence } from "./phone-presence.js";
 import { createOpenCodeDriver } from "./phone-opencode.js";
-import { createPhoneWire, type PhoneReply } from "./phone-wire.js";
+import { createWaitingDriver } from "./phone-waiting.js";
+import { createPhoneWire, type PhoneReply, type WireItem } from "./phone-wire.js";
 import { phoneRemoteOn, recordPhoneAction, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
 
 export type { PhoneReply } from "./phone-wire.js";
@@ -34,7 +35,39 @@ const json = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
 
 export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
   const { database, serve } = options;
-  const wire = createPhoneWire({ database, presence: options.presence, drivers: [createOpenCodeDriver(serve)] });
+
+  /**
+   * A Connect control envelope from the phone, from its own list or a reply to a waiting ask. A yes
+   * the window would ask Touch ID for, and every yes to a harness's own ask, needs a fresh passkey
+   * answer first; the action itself never sees it.
+   */
+  const control = async (deviceId: string, body: Buffer, sent: WireItem, harnessAsk = false): Promise<{ readonly status: number; readonly body: string }> => {
+    const input = (typeof sent.input === "object" && sent.input !== null ? sent.input : {}) as { invocationId?: unknown; continuationId?: unknown; decision?: unknown };
+    const actionId = String(sent.actionId ?? "").slice(0, 100);
+    const invocationId = typeof input.invocationId === "string" ? input.invocationId.slice(0, 64) : "";
+    const continuationId = typeof input.continuationId === "string" ? input.continuationId : "";
+    const action = { deviceId, operation: `control:${actionId}${sent.presence === undefined ? "" : " with passkey"}`, target: invocationId === "" ? actionId : `${actionId} ${invocationId}`, body };
+    const answered = (status: number, value: unknown): { readonly status: number; readonly body: string } => { recordPhoneAction(database, action, "answered", status); return { status, body: JSON.stringify(value) }; };
+    recordPhoneAction(database, action, "asked");
+    if (actionId === "invocations.resume" && input.decision === "approve" && (harnessAsk || options.presence.needed(invocationId))) {
+      if (sent.presence === undefined) {
+        const asked = options.presence.ask(deviceId, invocationId, continuationId);
+        if (asked === undefined) return answered(403, { error: { code: "phone_passkey_missing", message: "This phone has no passkey on this Mac. Pair it again." } });
+        return answered(428, { error: { code: "phone_presence_required", message: "Confirm it's you with Face ID on the phone." }, presence: asked });
+      }
+      if (!options.presence.check(deviceId, invocationId, continuationId, sent.presence)) return answered(403, { error: { code: "phone_presence_refused", message: "That Face ID answer does not check. Try again." } });
+    }
+    try {
+      // The assertion is for the door only: the control action gets the envelope without it.
+      const answer = await options.control(JSON.stringify({ ...sent, presence: undefined }));
+      recordPhoneAction(database, action, "answered", answer.status);
+      return answer;
+    } catch { return answered(500, { error: { code: "control_failed", message: "Connect could not do that." } }); }
+  };
+
+  const opencode = createOpenCodeDriver(serve);
+  const waiting = createWaitingDriver(database, (signal) => opencode.projects(signal), (deviceId, envelope, harnessAsk) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope, harnessAsk));
+  const wire = createPhoneWire({ database, presence: options.presence, drivers: [opencode, waiting] });
 
   /** Answers, and writes the answered row with the status the phone got. */
   const answering = (action: PhoneActionV1, reply: PhoneReply) => (status: number, value?: unknown): void => {
@@ -58,29 +91,9 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
       if (!path.startsWith("/phone/") && !path.startsWith("/api/")) return refuse(403, "connect_window_required", "This needs the Connect window on your Mac. A phone reaches the phone remote only.");
       if (!phoneRemoteOn(database)) return refuse(409, "phone_remote_off", "The phone remote is off on this Mac.");
       if (path === "/phone/control" && method === "POST") {
-        let sent: { actionId?: unknown; input?: { invocationId?: unknown; continuationId?: unknown; decision?: unknown }; presence?: unknown } = {};
-        try { const parsed = JSON.parse(body.toString("utf8")) as unknown; if (typeof parsed === "object" && parsed !== null) sent = parsed as typeof sent; } catch { /* the list refuses it */ }
-        const actionId = String(sent.actionId ?? "").slice(0, 100);
-        const invocationId = typeof sent.input?.invocationId === "string" ? sent.input.invocationId.slice(0, 64) : "";
-        const continuationId = typeof sent.input?.continuationId === "string" ? sent.input.continuationId : "";
-        const action = { deviceId, operation: `control:${actionId}${sent.presence === undefined ? "" : " with passkey"}`, target: invocationId === "" ? actionId : `${actionId} ${invocationId}`, body };
-        recordPhoneAction(database, action, "asked");
-        if (actionId === "invocations.resume" && sent.input?.decision === "approve" && options.presence.needed(invocationId)) {
-          if (sent.presence === undefined) {
-            const asked = options.presence.ask(deviceId, invocationId, continuationId);
-            if (asked === undefined) answering(action, reply)(403, { error: { code: "phone_passkey_missing", message: "This phone has no passkey on this Mac. Pair it again." } });
-            else answering(action, reply)(428, { error: { code: "phone_presence_required", message: "Confirm it's you with Face ID on the phone." }, presence: asked });
-            return () => undefined;
-          }
-          if (!options.presence.check(deviceId, invocationId, continuationId, sent.presence)) { answering(action, reply)(403, { error: { code: "phone_presence_refused", message: "That Face ID answer does not check. Try again." } }); return () => undefined; }
-        }
-        // The assertion is for the door only: the control action gets the envelope without it.
-        void options.control(sent.presence === undefined ? body.toString("utf8") : JSON.stringify({ ...sent, presence: undefined })).then((answer) => {
-          recordPhoneAction(database, action, "answered", answer.status);
-          reply.head(answer.status, "application/json");
-          reply.body(Buffer.from(answer.body));
-          reply.end();
-        }, () => answering(action, reply)(500, { error: { code: "control_failed", message: "Connect could not do that." } }));
+        let sent: WireItem = {};
+        try { const parsed = JSON.parse(body.toString("utf8")) as unknown; if (typeof parsed === "object" && parsed !== null) sent = parsed as WireItem; } catch { /* the list refuses it */ }
+        void control(deviceId, body, sent).then((answer) => { reply.head(answer.status, "application/json"); reply.body(Buffer.from(answer.body)); reply.end(); });
         return () => undefined;
       }
       if (path.startsWith("/api/")) return wire.request(deviceId, method, target, body, reply, presence);

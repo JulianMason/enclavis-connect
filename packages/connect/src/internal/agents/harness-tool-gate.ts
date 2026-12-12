@@ -6,6 +6,7 @@ import type { BackgroundClock } from "../background-clock.js";
 import { policyContext } from "../../catalogue/frozen-policy.js";
 import { canonicalJson } from "../canonical-json.js";
 import { approvalLifetimeMs, beginInvocation, claimInvocation, invocationMoved, refusePendingApprovals, replayInvocation, requestInvocationApproval, settleInvocation, stillRunning } from "../persistence/invocation-store.js";
+import { phoneRemoteOn } from "../persistence/phone-action-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { HARNESS_HOLD_MS } from "./approval-wait.js";
 import { trustConnectHooks } from "./adapters/codex-hook-trust.js";
@@ -119,12 +120,6 @@ const after = (db: DatabaseSync, harness: string, call: HookEvent, failed: boole
 
 const allow = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "allow" } } });
 const deny = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "deny", message: "Denied in Connect." } } });
-
-/** The owner's phone remote switch. A Connect without the phone remote reads as off. */
-const phoneRemoteOn = (db: DatabaseSync): boolean => {
-  try { return (db.prepare("SELECT on_flag FROM phone_remote WHERE settings_id = 1").get() as { on_flag: number } | undefined)?.on_flag === 1; }
-  catch { return false; }
-};
 
 /**
  * The harness's own ask, as a normal approval in Connect, only while the phone remote is on: then the

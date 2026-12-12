@@ -1,0 +1,16 @@
+diff --git a/packages/app/src/session/requests/model.ts b/packages/app/src/session/requests/model.ts
+index 3b5ef72..c88a540 100644
+--- a/packages/app/src/session/requests/model.ts
++++ b/packages/app/src/session/requests/model.ts
+@@ -243,8 +243,9 @@ export function createSessionRequestModel() {
+     jobs: runningJobs,
+   })
+ 
+-  // Moving to the background and the plugins' background list stay with the primary session's own work.
+-  const blocking = createMemo(() => (primary() ? running.blocking() : []))
++  // Moving to the background and the plugins' background list stay with the primary session's own work. The phone
++  // app cannot move a harness's shell to the background, so it offers no move: nothing it shows blocks.
++  const blocking = createMemo((): ReturnType<typeof running.blocking> => [])
+   const tasks = createMemo(() => (primary() ? running.tasks() : []))
+   const scripts = createMemo(() => (primary() ? running.scripts() : []))
+ 

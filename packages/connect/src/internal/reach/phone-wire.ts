@@ -17,6 +17,7 @@ export interface PhoneReply { head(status: number, contentType: string): void; b
 export interface PhoneChoice { readonly agent?: string; readonly model?: { readonly id: string; readonly providerID: string } }
 export interface PhoneCatalog { readonly models: WireItem[]; readonly model: WireItem | null; readonly providers: WireItem[]; readonly agents: WireItem[] }
 type Located = { readonly directory: string; readonly item: WireItem }[];
+export type Answer = readonly [status: number, value?: unknown];
 
 /** A request the phone wire answers with a plain refusal. */
 export class PhoneRefusal extends Error {
@@ -44,6 +45,8 @@ export interface PhoneDriver {
   forms(signal: AbortSignal): Promise<Located>;
   answer(sessionId: string, formId: string, answer: WireItem | undefined, signal: AbortSignal): Promise<void>;
   catalog(directory: string, signal: AbortSignal): Promise<PhoneCatalog>;
+  /** A driver whose replies take the owner's passkey through Connect's own control path answers a reply whole, the passkey answer included. */
+  decide?(deviceId: string, sessionId: string, requestId: string, decision: string, presence: string | undefined, signal: AbortSignal): Promise<Answer>;
   /** Follows the harness's live events until the signal stops it or the stream ends. */
   events(emit: PhoneEmit, signal: AbortSignal): Promise<void>;
 }
@@ -57,7 +60,6 @@ export interface PhoneWire {
 export interface PhoneWireOptions { readonly database: DatabaseSync; readonly presence: PhonePresence; readonly drivers: readonly PhoneDriver[] }
 
 interface Asked { readonly deviceId: string; readonly params: string[]; readonly query: URLSearchParams; readonly input: WireItem; readonly signal: AbortSignal; readonly presence?: string }
-type Answer = readonly [status: number, value?: unknown];
 interface Route { readonly method: string; readonly path: RegExp; readonly name: string; handle(asked: Asked): Promise<Answer> }
 
 const base62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -289,6 +291,8 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
         const decision = input.decision;
         if (decision !== "once" && decision !== "always" && decision !== "reject") throw bad("Answer once, always or reject.");
         if (input.message !== undefined && !text(input.message, 4096)) throw bad("That note is too long.");
+        const driver = await driverOf(sessionId, signal);
+        if (driver.decide !== undefined) return await driver.decide(deviceId, sessionId, requestId, decision, answered, signal);
         // Every yes, "always" too, needs a fresh passkey answer for exactly this request.
         if (decision !== "reject") {
           if (answered === undefined) {
@@ -300,7 +304,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
           try { assertion = JSON.parse(Buffer.from(answered, "base64url").toString("utf8")); } catch { assertion = undefined; }
           if (!presence.check(deviceId, sessionId, requestId, assertion)) throw new PhoneRefusal(403, "phone_presence_refused", "That Face ID answer does not check. Try again.");
         }
-        await (await driverOf(sessionId, signal)).reply(sessionId, requestId, decision, input.message as string | undefined, signal);
+        await driver.reply(sessionId, requestId, decision, input.message as string | undefined, signal);
         return [204];
       },
     },
@@ -322,9 +326,9 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     { method: "DELETE", path: sessionPath("/form/([^/]+)"), name: "form.cancel", handle: async ({ params, signal }) => { await (await driverOf(params[0]!, signal)).answer(params[0]!, params[1]!, undefined, signal); return [204]; } },
   ];
 
-  /** Writes the answered row, when the request has one, and answers. */
-  const answer = (reply: PhoneReply, action: PhoneActionV1 | undefined, status: number, value?: unknown): void => {
-    if (action !== undefined) recordPhoneAction(database, action, "answered", status);
+  /** Writes the answered row and answers. */
+  const answer = (reply: PhoneReply, action: PhoneActionV1, status: number, value?: unknown): void => {
+    recordPhoneAction(database, action, "answered", status);
     reply.head(status, "application/json");
     if (value !== undefined) reply.body(Buffer.from(JSON.stringify(value)));
     reply.end();
@@ -352,9 +356,9 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
         answer(reply, action, 403, refusal("phone_not_allowed", "A phone cannot reach that. It stays in Connect on your Mac."));
         return () => undefined;
       }
-      // Reads are not written down: the app polls them. Each change is, before and after.
-      const action = method === "GET" ? undefined : { deviceId, operation: `${route.name}${answered === undefined ? "" : " with passkey"}`, target: `${method} ${path}`, body };
-      if (action !== undefined) recordPhoneAction(database, action, "asked");
+      // Every request is written down, a read too, before and after.
+      const action = { deviceId, operation: `${route.name}${answered === undefined ? "" : " with passkey"}`, target: `${method} ${path}`, body };
+      recordPhoneAction(database, action, "asked");
       let input: WireItem = {};
       if (body.length > 0) {
         try { const parsed = JSON.parse(body.toString("utf8")) as unknown; if (!record(parsed)) throw new Error("shape"); input = parsed; } catch { answer(reply, action, 400, refusal("phone_bad_request", "That request is not one Connect can send on.")); return () => undefined; }
@@ -365,9 +369,7 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
         (error: unknown) => {
           if (stop.signal.aborted) return;
           if (!(error instanceof PhoneRefusal)) { answer(reply, action, 502, refusal("agent_unavailable", "The agent on this Mac did not answer.")); return; }
-          const refused = action ?? { deviceId, operation: "refused", target: `${method} ${path}`, body };
-          if (action === undefined) recordPhoneAction(database, refused, "asked");
-          answer(reply, refused, error.status, refusal(error.code, error.message));
+          answer(reply, action, error.status, refusal(error.code, error.message));
         },
       );
       return () => stop.abort();

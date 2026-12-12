@@ -1,0 +1,122 @@
+/*
+ * What waits for the owner on this Mac, as the phone shows it: each Connect approval and each
+ * harness's own ask held while the phone remote is on is one session with one permission request,
+ * under the harness's logo and in its project. A reply is never a new path: it becomes the same
+ * invocations.resume envelope the window sends, through the phone door's control path and its
+ * passkey check. See docs/design/phone-remote.md.
+ */
+import type { DatabaseSync } from "node:sqlite";
+import { homedir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import type { WaitingDecisionV1, WaitingItemV1 } from "../../contracts/types.js";
+import { listWaitingItems, waitingReply } from "../control/waiting-items.js";
+import { PhoneRefusal, type PhoneDriver, type WireItem } from "./phone-wire.js";
+
+/** The door's control path: the passkey check, then the control action. A yes to a harness's own ask always needs the passkey, as any harness permission from the phone does. */
+export type PhoneResume = (deviceId: string, envelope: WireItem, harnessAsk: boolean) => Promise<{ readonly status: number; readonly body: string }>;
+
+const prefix = "ses_wait";
+const harnessKeys: Readonly<Record<string, string>> = { "Claude Code": "claude", Codex: "codex", OpenCode: "opencode", Pi: "pi" };
+const zero = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+const sessionOf = (id: string): string => `${prefix}${id.slice(0, 32)}`;
+const requestOf = (id: string): string => `per_wait${id.slice(0, 32)}`;
+const refused = (): never => { throw new PhoneRefusal(403, "phone_not_allowed", "Answer this ask with Allow or Deny."); };
+
+interface Shown { readonly item: WaitingItemV1; readonly directory: string; readonly projectID: string; readonly action: string; archived?: number }
+
+export const createWaitingDriver = (database: DatabaseSync, projects: (signal: AbortSignal) => Promise<WireItem[]>, resume: PhoneResume): PhoneDriver => {
+  /** Every item seen, so an answered one still opens; it moves to the archive once it no longer waits. */
+  const seen = new Map<string, Shown>();
+  /**
+   * The projects, asked of OpenCode in the background. The list never waits on a slow OpenCode: a
+   * new ask waits at most a few seconds for its project, then shows under the home folder.
+   */
+  let known: WireItem[] = [];
+  let asking: Promise<void> | undefined;
+  const learn = (signal: AbortSignal): Promise<void> => asking ??= projects(signal).then((found) => { known = found; }, () => undefined).finally(() => { asking = undefined; });
+
+  /** The items waiting now, each placed in the project whose folder the harness worked in. */
+  const read = async (signal: AbortSignal): Promise<Shown[]> => {
+    const items = listWaitingItems(database);
+    if (items.some((item) => !seen.has(sessionOf(item.id)))) await Promise.race([learn(signal), delay(5_000, undefined, { signal }).catch(() => undefined)]);
+    const now = Date.now();
+    for (const item of items) {
+      if (seen.has(sessionOf(item.id))) continue;
+      const row = database.prepare("SELECT json_extract(resource_address, '$.folder') AS folder, json_extract(resource_address, '$.tool') AS tool FROM invocations WHERE invocation_id = ?").get(item.id) as { folder: string | null; tool: string | null } | undefined;
+      const project = known.find((candidate) => String(candidate.canonical).split("/").at(-1) === row?.folder);
+      seen.set(sessionOf(item.id), { item, directory: String(project?.canonical ?? homedir()), projectID: String(project?.id ?? "global"), action: String(row?.tool ?? item.tool).toLowerCase() });
+    }
+    const waiting = new Set(items.map((item) => sessionOf(item.id)));
+    for (const shown of seen.values()) if (!waiting.has(sessionOf(shown.item.id))) shown.archived ??= now;
+    // The newest hundred answered asks stay to open; older ones go.
+    const answered = [...seen.entries()].filter(([, shown]) => shown.archived !== undefined).sort(([, left], [, right]) => right.archived! - left.archived!);
+    for (const [id] of answered.slice(100)) seen.delete(id);
+    return [...seen.values()];
+  };
+  const found = async (sessionId: string, signal: AbortSignal): Promise<Shown> => {
+    const shown = seen.get(sessionId) ?? (await read(signal)).find((each) => sessionOf(each.item.id) === sessionId);
+    if (shown === undefined) throw new PhoneRefusal(404, "phone_not_found", "That ask is not on this Mac.");
+    return shown;
+  };
+  const sessionInfo = ({ item, directory, projectID, archived }: Shown): WireItem => {
+    const at = Date.parse(item.createdAt);
+    return { id: sessionOf(item.id), projectID, cost: 0, tokens: zero, title: item.summary, metadata: { harness: harnessKeys[item.harness] ?? "connect" }, location: { directory }, time: { created: at, updated: archived ?? at, ...(archived === undefined ? {} : { archived }) } };
+  };
+  const permissionOf = ({ item, action }: Shown): WireItem => ({
+    id: requestOf(item.id), sessionID: sessionOf(item.id), action, resources: [], save: [], message: item.summary,
+    metadata: { harness: harnessKeys[item.harness] ?? "connect", harnessLabel: item.harness, ...(item.expiresAt === undefined ? {} : { expiresAt: Date.parse(item.expiresAt) }) },
+  });
+
+  return {
+    harness: "waiting",
+    owns: (id) => id.startsWith(prefix),
+    projects: async () => [],
+    sessions: async (signal) => (await read(signal)).map(sessionInfo),
+    active: async () => [],
+    session: async (sessionId, signal) => sessionInfo(await found(sessionId, signal)),
+    messages: async () => [],
+    create: refused, prompt: refused, interrupt: async () => undefined, busy: async () => false, revert: refused,
+    diff: async () => [],
+    permissions: async (signal) => (await read(signal)).filter((shown) => shown.archived === undefined).map((shown) => ({ directory: shown.directory, item: permissionOf(shown) })),
+    reply: refused,
+    decide: async (deviceId, sessionId, requestId, decision, presence, signal) => {
+      const shown = await found(sessionId, signal);
+      if (requestOf(shown.item.id) !== requestId) throw new PhoneRefusal(404, "phone_not_found", "That ask was already answered.");
+      // The phone never remembers an answer, so it offers no "Allow always".
+      if (decision === "always") throw new PhoneRefusal(403, "phone_not_allowed", "Allow always is only in the Connect window.");
+      const answer: WaitingDecisionV1 = decision === "reject" ? "deny" : "once";
+      const envelope = waitingReply(listWaitingItems(database), shown.item.id, answer);
+      if ("refused" in envelope) throw new PhoneRefusal(409, "phone_not_waiting", envelope.refused === "not_waiting" ? "That ask no longer waits. It was answered or went back to the harness." : "That answer is not offered for this ask.");
+      let assertion: unknown;
+      if (presence !== undefined) { try { assertion = JSON.parse(Buffer.from(presence, "base64url").toString("utf8")); } catch { assertion = null; } }
+      const answered = await resume(deviceId, { ...envelope, ...(assertion === undefined ? {} : { presence: assertion }) }, shown.item.kind === "harness_ask");
+      if (answered.status >= 200 && answered.status < 300) return [204];
+      let value: unknown;
+      try { value = JSON.parse(answered.body); } catch { value = { error: { code: "control_failed", message: "Connect could not do that." } }; }
+      return [answered.status, value];
+    },
+    forms: async () => [],
+    answer: refused,
+    catalog: async () => ({ models: [], model: null, providers: [], agents: [] }),
+    /** Looks each second while a phone listens: a new ask shows at once, an answered one leaves the list. */
+    events: async (emit, signal) => {
+      void learn(signal);
+      const told = new Set<string>();
+      while (!signal.aborted) {
+        for (const shown of await read(signal)) {
+          const id = sessionOf(shown.item.id);
+          if (shown.archived === undefined && !told.has(id)) {
+            told.add(id);
+            const session = sessionInfo(shown);
+            emit("session.created", { sessionID: id, projectID: shown.projectID, location: session.location as WireItem, slug: "", version: "", title: shown.item.summary, metadata: session.metadata as WireItem }, shown.directory);
+            emit("permission.asked", permissionOf(shown), shown.directory);
+          } else if (shown.archived !== undefined && told.delete(id)) {
+            emit("permission.replied", { sessionID: id, requestID: requestOf(shown.item.id) }, shown.directory);
+            emit("session.archived", { sessionID: id }, shown.directory);
+          }
+        }
+        await delay(1_000, undefined, { signal }).catch(() => undefined);
+      }
+    },
+  };
+};

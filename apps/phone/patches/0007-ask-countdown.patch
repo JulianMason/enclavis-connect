@@ -1,0 +1,21 @@
+diff --git a/packages/app/src/session/requests/session-permission-dock.tsx b/packages/app/src/session/requests/session-permission-dock.tsx
+index 12a9094..4604460 100644
+--- a/packages/app/src/session/requests/session-permission-dock.tsx
++++ b/packages/app/src/session/requests/session-permission-dock.tsx
+@@ -5,6 +5,7 @@ import { Button } from "@opencode/ui/button"
+ import { DockPrompt } from "@opencode/session-ui/dock-prompt"
+ import { Icon } from "@opencode/ui/icon"
+ import { useLanguage } from "@/runtime/i18n/language"
++import { AskCountdown } from "@/enclavis/ask-countdown"
+ 
+ const decodeToolInput = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+ 
+@@ -85,6 +86,8 @@ export function SessionPermissionDock(props: {
+         )}
+       </Show>
+ 
++      <AskCountdown metadata={props.request.metadata} />
++
+       <Show when={input().length > 0}>
+         <div data-slot="permission-row">
+           <span data-slot="permission-spacer" aria-hidden="true" />

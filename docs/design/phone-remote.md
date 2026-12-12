@@ -106,7 +106,7 @@ request. A body field it does not know is dropped; a bad value gets `400` `phone
 | `POST /api/session/S/prompt` | `{"id"?,"text","metadata"?:{"agent"?,"model"?:{"providerID","modelID"}}}`. No files |
 | `POST /api/session/S/interrupt` | stops the turn |
 | `POST /api/session/S/revert/stage`, `/revert/commit`, `DELETE /revert` | takes back a prompt the model has not answered |
-| `GET /api/session/S/permission`, `GET /api/permission/request` | the waiting permission requests |
+| `GET /api/session/S/permission`, `GET /api/permission/request` | the waiting permission requests, and what waits for the owner (below) |
 | `POST /api/session/S/permission/P/reply` | `{"decision":"once"\|"always"\|"reject","message"?}`. A yes needs Face ID, below |
 | `GET /api/session/S/form`, `GET /api/form`; `POST .../form/F/reply`, `DELETE .../form/F` | the harness's questions, answered or dismissed |
 | `GET /api/model`, `/api/model/default`, `/api/provider`, `/api/agent` | the harness's models, providers and agents. Keys and provider settings never leave the Mac |
@@ -127,6 +127,26 @@ empty answer. Any other `/api/` path gets `403` `phone_not_allowed`. Refusals ca
   A Connect approval from the phone is never remembered. The `phone_actions` target names the
   invocation.
 - Anything else under `/phone/` gets `403` `phone_not_allowed`.
+
+The phone offers no "Move to background" for a running shell: the Mac does not stream a shell's
+output to the phone, so the dock never offers the move.
+
+### What waits for the owner
+
+Each item of `listWaitingItems` (a Connect approval, or a harness's own ask that Connect holds
+while the phone remote is on) shows in the phone's list as one session with one permission request.
+The session id is `ses_wait` and the item's id; the request id is `per_wait` and the item's id. The
+row carries `metadata.harness` (`claude`, `codex`, `opencode` or `pi`) for the logo, the item's plain
+summary as its title and message, and sits in the project whose folder name matches the folder the
+harness worked in, else the home folder. The dock never offers "Allow always": the phone never
+remembers an answer. When the item has `expiresAt`, the dock counts down to it
+and says the harness asks on the Mac after that.
+
+A reply to such a request is never a new path. The Mac turns it into the item's own
+`invocations.resume` envelope (`replyToWaiting`) and sends it through the `/phone/control` path
+above, so the same passkey check applies. A yes to a harness's own ask always needs the passkey, as
+every yes to a harness permission from the phone does. An item that no longer waits gets `409`
+`phone_not_waiting`. Once an item stops waiting, its session moves to the archive.
 
 ### The re-check for a yes
 
@@ -183,9 +203,8 @@ PowerShell `Get-CimInstance Win32_Process` (`CreationDate` in UTC and `CommandLi
 
 ## The ledger
 
-Table `phone_actions` is append only. Triggers refuse every update and delete. Each phone request
-that changes something, each event stream and each refusal writes two rows (the app polls its
-reads, so a read that succeeds writes none):
+Table `phone_actions` is append only. Triggers refuse every update and delete. Each phone request,
+a read too, writes two rows: one before the Mac acts and one after.
 
 | Column | Meaning |
 |---|---|
