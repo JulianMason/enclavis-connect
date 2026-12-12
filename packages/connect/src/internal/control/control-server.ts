@@ -28,6 +28,7 @@ import type { AgentImports } from "../agents/agent-imports.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import { peerIsConnectWindow } from "./window-peer.js";
+import { appFrames, redactText } from "../reports/report-redact.js";
 import { watchWindow } from "./browser-access.js";
 import { sendLoopback } from "../upstream/http-request.js";
 import type { ProductState } from "./product-state.js";
@@ -69,7 +70,12 @@ const answerCommand = async (request: IncomingMessage, response: ServerResponse,
     if (outcome === undefined) { fail(404, "not_found"); return; }
     response.writeHead(outcome.status, { "content-type": "application/json", "content-length": Buffer.byteLength(outcome.body) });
     response.end(outcome.body);
-  } catch { fail(500, "internal_error"); }
+  } catch (error) {
+    // The caller hears internal_error only. The daemon log keeps the cause, scrubbed as a report is, and never the request.
+    const thrown = error instanceof Error ? error : undefined;
+    console.error(JSON.stringify({ event: "control_command_failed", error: thrown?.name ?? typeof error, message: redactText(thrown?.message ?? String(error)).slice(0, 600), frames: appFrames(thrown?.stack) }));
+    fail(500, "internal_error");
+  }
 };
 
 export interface ControlServer {

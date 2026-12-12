@@ -1,7 +1,7 @@
 // A harness saves a new login straight into Logins: the person asks OpenCode, in plain words, to
 // keep the login it just made. Connect keeps the password in the vault and nowhere else.
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fail } from "../lib/scratch.mjs";
@@ -75,7 +75,7 @@ export const steps = [
     },
   },
   {
-    setup: "Afterwards: Connect's stored request for the call keeps the login, the site and the method, never the password. Each file in Connect's data folder is also read for the password's bytes.",
+    setup: "Afterwards: Connect's stored request for the call keeps the login, the site and the method, never the password. No file in Connect's data folder, the database, its log and its shared memory file included, holds the password's bytes.",
     run: async (ctx) => {
       const database = new DatabaseSync(join(ctx.data, "connect.sqlite"), { readOnly: true });
       let stored;
@@ -83,9 +83,27 @@ export const steps = [
       const saved = ctx.save("stored-requests.txt", `${stored.map((request) => request.includes(password) ? "[holds the password]" : request).join("\n")}\n`);
       if (stored.some((request) => request.includes(password))) fail("A stored request still holds the password.", saved);
       if (!stored.some((request) => request.includes("\"method\":\"SAVE\""))) fail("No stored request names the saved login.", saved);
-      // Pages SQLite has not yet reused can still hold old bytes; this records where, as a finding.
-      const holding = files(ctx.data).filter((path) => statSync(path).size < 256 * 1024 * 1024 && readFileSync(path).includes(password)).map((path) => path.slice(ctx.data.length + 1));
-      return [saved, ctx.save("password-bytes.txt", holding.length === 0 ? "No file in Connect's data folder holds the password's bytes.\n" : `Files that still hold the password's bytes:\n${holding.join("\n")}\n`)];
+      const holding = (folder) => files(folder).filter((path) => statSync(path).size < 256 * 1024 * 1024 && readFileSync(path).includes(password)).map((path) => path.slice(folder.length + 1));
+      // The scan must see the bytes where they are known to be: a canary file, and OpenCode's own session store, which keeps the code the model wrote.
+      const canary = join(ctx.dir, "canary");
+      mkdirSync(canary, { recursive: true });
+      writeFileSync(join(canary, "written.bin"), Buffer.concat([randomBytes(64), Buffer.from(password), randomBytes(64)]));
+      const control = { canary: holding(canary), opencode: holding(join(ctx.home, ".local/share/opencode")) };
+      // Connect empties its log once the call ends; give that a few seconds before the scan reads the files.
+      const sqlite = ["connect.sqlite", "connect.sqlite-wal", "connect.sqlite-shm"];
+      let found = holding(ctx.data);
+      for (let tries = 0; found.length > 0 && tries < 20; tries += 1) { await pause(500); found = holding(ctx.data); }
+      const present = sqlite.filter((name) => existsSync(join(ctx.data, name))).map((name) => `${name} ${statSync(join(ctx.data, name)).size} bytes`);
+      const report = ctx.save("password-bytes.txt", [
+        `Positive control, canary file: ${control.canary.length > 0 ? "found" : "NOT found"}`,
+        `Positive control, OpenCode session store: ${control.opencode.length > 0 ? `found in ${control.opencode.join(", ")}` : "not found"}`,
+        `Connect database files scanned: ${present.join(", ")}`,
+        found.length === 0 ? "No file in Connect's data folder holds the password's bytes." : `Files in Connect's data folder that hold the password's bytes:\n${found.join("\n")}`,
+      ].join("\n") + "\n");
+      if (control.canary.length === 0) fail("The byte scan did not find the canary, so it proves nothing.", report);
+      if (!existsSync(join(ctx.data, "connect.sqlite"))) fail("The scan found no Connect database.", report);
+      if (found.length > 0) fail("A file in Connect's data folder still holds the password's bytes.", report);
+      return [saved, report];
     },
   },
 ];

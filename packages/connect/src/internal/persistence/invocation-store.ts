@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ModelRouteGenerationRow } from "./model-route-store.js";
 import { currentModelRoute } from "./model-switch-store.js";
 import { durableLifecycle } from "./durable-lifecycle.js";
+import { flushLoginPages } from "./login-pages-flush.js";
 import { modelRouteTargetIsEligible, noteModelRouteAdmission, selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
@@ -158,7 +159,12 @@ const transitions = {
   reconcile: [["effect_unknown", "succeeded"], ["effect_unknown", "failed"]],
 } as const satisfies Record<string, readonly (readonly [LifecycleState, LifecycleState])[]>;
 const lifecycle = durableLifecycle<LifecycleState, keyof typeof transitions>({ table: "invocations", key: "invocation_id", state: "lifecycle_state", noun: "an invocation", transitions });
-const move = lifecycle.move;
+const ended = new Set<LifecycleState>(["succeeded", "failed", "effect_unknown"]);
+const move: typeof lifecycle.move = (db, cause, from, to, ...rest) => {
+  const moved = lifecycle.move(db, cause, from, to, ...rest);
+  if (ended.has(to)) flushLoginPages(db, moved);
+  return moved;
+};
 /** Resolves when the call's lifecycle next moves, or after `ms`, whichever comes first. */
 export const invocationMoved = lifecycle.moved;
 

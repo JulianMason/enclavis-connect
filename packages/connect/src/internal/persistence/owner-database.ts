@@ -230,7 +230,8 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
       throw error;
     }
   }
-  db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA application_id = ${applicationId};`);
+  // secure_delete zeroes the bytes a rewritten or deleted row leaves behind, such as a forgotten login request.
+  db.exec(`PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA application_id = ${applicationId};`);
   chmodSync(path, 0o600);
   try {
     migrateOwnerDatabase(db, Math.max(versionBefore, 1));
