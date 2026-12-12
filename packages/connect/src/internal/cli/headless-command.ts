@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { isSea } from "node:sea";
 import { promisify } from "node:util";
 import { controlCommandOperations, controlSocketPath, requestControl, type ControlCommandOperation } from "../control/control-client.js";
+import type { RepairProgressV1, RepairStepEventV1, RepairStepV1 } from "../../contracts/types.js";
 import { otherServerText } from "../credentials/oauth-callback-server.js";
 import { connectEnvironment, serviceLogDirectory } from "../lifecycle/connect-environment.js";
 import { dataDirectory } from "../persistence/owner-database.js";
@@ -20,14 +21,55 @@ export const said = (error: unknown): string => {
   return /"message":"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? text;
 };
 
-/** enclavis-connect control <action> <query|prepare|commit|resume|cancel|retry> [input as JSON] [--confirm]. An approval is invocations.resume resume. */
+const repairStepNames: Record<RepairStepV1, string> = {
+  copy: "Keep a copy of your settings",
+  write: "Write the Connect settings",
+  start: "Start a test copy of the harness",
+  model: "Test a model reply",
+  tool: "Test that the harness can use Connect tools",
+  check: "Check the settings file once more",
+  restore: "Put your settings back",
+};
+const repairStepOrder: readonly RepairStepV1[] = ["copy", "write", "start", "model", "tool", "check"];
+const stateWords: Record<RepairStepEventV1["state"], string> = { started: "working", done: "done", failed: "failed", skipped: "skipped" };
+
+/** A repair's steps as a person reads them: each step's latest state, the files written, and how it ended. */
+export const repairProgressText = (progress: RepairProgressV1): string => {
+  const latest = new Map<RepairStepV1, RepairStepEventV1>();
+  for (const event of progress.events) latest.set(event.step, event);
+  const lines = [...repairStepOrder, "restore" as const].flatMap((step) => {
+    const event = latest.get(step);
+    if (event === undefined) return [];
+    const number = repairStepOrder.indexOf(step);
+    return [
+      `${number < 0 ? "" : `${String(number + 1)}. `}${repairStepNames[step]}: ${stateWords[event.state]}.${event.say === undefined ? "" : ` ${event.say}`}`,
+      ...(event.files ?? []).map((file) => `   ${file.path}: ${String(file.added)} added, ${String(file.removed)} removed${file.fresh ? ", new file" : ""}.`),
+    ];
+  });
+  const failed = repairStepOrder.find((step) => latest.get(step)?.state === "failed");
+  const putBack = latest.get("restore")?.state === "done";
+  const finished = repairStepOrder.filter((step) => latest.get(step)?.state === "done" || latest.get(step)?.state === "skipped").length;
+  const end = !progress.ended ? (progress.events.length === 0 ? "This repair has not started yet, or Connect restarted since it ran." : "Still working. Run this again to see the next steps.")
+    : failed !== undefined ? `Stopped at step ${String(repairStepOrder.indexOf(failed) + 1)}.${putBack ? " Your settings are back as they were." : ""}`
+    : finished === repairStepOrder.length ? `Repaired. ${String(finished)} of ${String(repairStepOrder.length)} steps done.` : "Stopped.";
+  return [...lines, end].join("\n");
+};
+
+/** enclavis-connect control <action> <query|prepare|commit|resume|cancel|retry> [input as JSON] [--confirm] [--json]. An approval is invocations.resume resume. */
 export const runControlCommand = async (args: readonly string[]): Promise<number> => {
   const confirm = args.includes("--confirm");
-  const [actionId, operation, input = "{}"] = args.filter((arg) => arg !== "--confirm");
-  if (actionId === undefined || !controlCommandOperations.includes(operation as ControlCommandOperation)) { console.error(`Usage: enclavis-connect control <action> <${controlCommandOperations.join("|")}> [input as JSON] [--confirm]`); return 2; }
+  const json = args.includes("--json");
+  const [actionId, operation, input = "{}"] = args.filter((arg) => arg !== "--confirm" && arg !== "--json");
+  if (actionId === undefined || !controlCommandOperations.includes(operation as ControlCommandOperation)) { console.error(`Usage: enclavis-connect control <action> <${controlCommandOperations.join("|")}> [input as JSON] [--confirm] [--json]`); return 2; }
   let value: object;
   try { value = JSON.parse(input) as object; } catch { console.error("The input is not JSON."); return 2; }
-  try { process.stdout.write(`${JSON.stringify(await requestControl(actionId, operation as ControlCommandOperation, value, undefined, undefined, confirm), null, 2)}\n`); return 0; } catch (error) { console.error(said(error)); return 1; }
+  try {
+    const answer = await requestControl(actionId, operation as ControlCommandOperation, value, undefined, undefined, confirm);
+    // A repair's progress is for a person; every other answer, and this one with --json, stays JSON for scripts.
+    const progress = actionId === "agents.progress" && !json ? answer as RepairProgressV1 : undefined;
+    process.stdout.write(`${progress?.schema === "RepairProgressV1" ? repairProgressText(progress) : JSON.stringify(answer, null, 2)}\n`);
+    return 0;
+  } catch (error) { console.error(said(error)); return 1; }
 };
 
 /**
