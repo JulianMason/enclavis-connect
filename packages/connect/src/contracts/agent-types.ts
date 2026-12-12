@@ -34,7 +34,7 @@ export interface AgentSummaryV1 {
   readonly installed: boolean;
   /** This machine can acquire a pinned official build with an explicit approval. */
   readonly acquisitionAvailable?: true;
-  /** An explicit owner-bound update is available; it is never implicit. */
+  /** A newer pinned release is available. Connect applies it by itself while Harness updates is on in Settings. */
   readonly updateAvailable?: true;
   readonly update?: { readonly management: "connect_managed" | "vendor_managed"; readonly targetVersion?: string; readonly journeyUrl?: string };
   /** The certified acquisition outcome for this platform leaf. */

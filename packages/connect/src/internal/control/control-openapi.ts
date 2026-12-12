@@ -22,6 +22,7 @@ const b = "b".repeat(64);
  */
 const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly example: { readonly [key: string]: WireValue } } } = {
   "product.pause commit": { schema: shape({ paused: { type: "boolean" } }), example: { paused: true } },
+  "product.harness_updates commit": { schema: shape({ on: { type: "boolean", description: "Whether Connect updates each harness by itself, inside the versions it has proved." } }), example: { on: false } },
   "product.lifecycle commit": { schema: shape({ action: { enum: ["stop", "uninstall-preserve", "uninstall-remove"] } }), example: { action: "stop" } },
   "product.command_line commit": { schema: shape({ op: { enum: ["link", "shell", "remove"] } }), example: { op: "remove" } },
   "product.changes query": { schema: shape({ after: shape({ boot: text(), revision: { type: "integer", minimum: 0 } }) }, []), example: { after: { boot: "boot", revision: 0 } } },
@@ -95,6 +96,7 @@ const WINDOW: { readonly [key: string]: string } = {
   "product.command_line commit": "For link and shell.",
   "product.api commit": "For on and replace, which answer the new key once. Off works from any caller on this Mac.",
   "product.lan commit": "For on and pair, which let a new device in. Off and removing a device work from any caller on this machine.",
+  "product.harness_updates commit": "For on. Off works from any caller on this machine.",
   "devices.reach commit": "To let a device reach more than read tools.",
   "team.sso.change commit": "Always.",
   "trust.change commit": "For a change that gives less protection.",

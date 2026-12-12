@@ -108,6 +108,7 @@ import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { createHostLifetime } from "./host-lifetime.js";
 import { createBackgroundClock } from "../background-clock.js";
 import { startModelPriceFeed } from "../upstream/model-price-feed.js";
+import { startHarnessUpdates } from "../agents/harness-updates.js";
 import { createReports, type ReportsV1 } from "../reports/reports.js";
 import { noteFault, watchForCrashes } from "../reports/report-faults.js";
 
@@ -406,6 +407,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     if (hosted !== undefined) startCatalogueFeed(clock, hosted.deployment);
     console.error(JSON.stringify({ event: "go_plan_billing_backfill", billed: billEarlierGoAttemptsAsPlan(database.database) }));
     startModelPriceFeed(clock, database.database);
+    startHarnessUpdates(clock, { database: database.database, adapters, agentAccess, acquisitionRoot, ready: agentsRecovered });
     startMemoryRunner(clock, database.database, () => startedAgent.origin, grants);
     startEventSender(clock, database.database, credentials);
     await startTelemetryExport(clock, database.database, credentials);

@@ -1,7 +1,9 @@
 name: Pin updates
 
-# Once a day, checks each pinned upstream for a newer release. For node, browse and deadbolt it
-# opens one pull request per upstream, or updates the open one. Nothing merges by itself.
+# Once a day, checks each pinned upstream for a newer release. For node, browse and deadbolt, and
+# for the harnesses Connect installs (codex, kimi-code), it opens one pull request per upstream, or
+# updates the open one. For each harness past the range its adapter has proved, it keeps one issue
+# open. Nothing merges by itself.
 on:
   schedule:
     - cron: "23 6 * * *"
@@ -14,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Every pin, the reference corpora included, in the run summary. Changes nothing.
+  # Every pin, the reference corpora and every harness in the run summary. Changes nothing.
   report:
     runs-on: ubuntu-24.04
     permissions:
@@ -34,8 +36,48 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/update-pins.mjs > "$RUNNER_TEMP/report.txt"
+          node scripts/update-harnesses.mjs >> "$RUNNER_TEMP/report.txt"
           cat "$RUNNER_TEMP/report.txt"
           { echo '```'; cat "$RUNNER_TEMP/report.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/gaps"
+          node scripts/update-harnesses.mjs --gaps --out "$RUNNER_TEMP/gaps/gaps.json"
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: harness-gaps
+          path: ${{ runner.temp }}/gaps
+          retention-days: 7
+
+  # One open issue for each harness whose newest release is past its proven range. Closes the issue
+  # once the range covers it. Only reads the report job's file; it handles no outside bytes.
+  gaps:
+    needs: report
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      # actions/download-artifact v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: harness-gaps
+          path: ${{ runner.temp }}/gaps
+      - name: Open, update or close the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gaps="$RUNNER_TEMP/gaps/gaps.json"
+          suffix=" is past its proven range"
+          gh issue list --state open --search "\"$suffix\" in:title" --json number,title --limit 100 > "$RUNNER_TEMP/open.json"
+          jq -c '.[]' "$gaps" | while read -r issue; do
+            title=$(jq -r .title <<< "$issue")
+            jq -r .body <<< "$issue" > "$RUNNER_TEMP/body.md"
+            number=$(jq -r --arg title "$title" '.[] | select(.title == $title) | .number' "$RUNNER_TEMP/open.json")
+            if [ -n "$number" ]; then gh issue edit "$number" --body-file "$RUNNER_TEMP/body.md"; else gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"; fi
+          done
+          jq -r --slurpfile gaps "$gaps" --arg suffix "$suffix" '.[] | select(.title | endswith($suffix)) | select(.title as $title | $gaps[0] | map(.title) | index($title) | not) | .number' "$RUNNER_TEMP/open.json" | while read -r number; do
+            gh issue close "$number" --comment "The proven range now covers the newest release."
+          done
 
   # Downloads and checks the newer release with a read only token, and rebuilds the files made from
   # the pins. The change leaves this job as a patch; no write token is present while outside bytes are handled.
@@ -43,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        upstream: [node, browse, deadbolt]
+        upstream: [node, browse, deadbolt, codex, kimi-code]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -65,11 +107,18 @@ jobs:
           out="$RUNNER_TEMP/out"
           mkdir -p "$out"
           echo "$UPSTREAM" > "$out/upstream.txt"
-          node scripts/update-pins.mjs --write "$UPSTREAM" --out "$out/pr.json"
+          case "$UPSTREAM" in
+            codex|kimi-code) node scripts/update-harnesses.mjs --write "$UPSTREAM" --out "$out/pr.json" ;;
+            *)
+              node scripts/update-pins.mjs --write "$UPSTREAM" --out "$out/pr.json"
+              if [ -f "$out/pr.json" ]; then
+                node scripts/fetch-public-sources.mjs
+                node scripts/generate-provenance.mjs
+                node scripts/generate-source-admission-artifacts.mjs
+              fi
+              ;;
+          esac
           if [ -f "$out/pr.json" ]; then
-            node scripts/fetch-public-sources.mjs
-            node scripts/generate-provenance.mjs
-            node scripts/generate-source-admission-artifacts.mjs
             git add -A
             git diff --cached --stat
             git diff --cached --binary > "$out/change.patch"
@@ -89,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        upstream: [node, browse, deadbolt]
+        upstream: [node, browse, deadbolt, codex, kimi-code]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

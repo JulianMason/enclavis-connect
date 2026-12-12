@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 15 covered, 65 missing.
+Totals: 18 covered, 65 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -63,6 +63,7 @@ Totals: 15 covered, 65 missing.
 | Pi attached to Connect uses a tool | Pi | none | missing |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
 | Cross harness session threads | harness lists | none | missing |
+| Connect updates a harness by itself to the newest proved version, and shows it in Activity | OpenCode from npm, owner terminal, Activity | harness-update | covered |
 
 ## Connect window
 
@@ -83,6 +84,8 @@ Totals: 15 covered, 65 missing.
 | Packages: add, install, copies | Packages | none | missing |
 | Built tools: add, trial, run, restore, data, screens | Built tools | none | missing |
 | Activity page and undo of calls | Activity | none | missing |
+| A harness update shows in Activity | Activity | harness-update | covered |
+| Turn harness updates off | Settings | harness-update | covered |
 | Brain: memory and past sessions | Brain | none | missing |
 | Permissions: preview and change trust | Permissions | none | missing |
 | Usage, plan limits, export and share card | Usage | none | missing |

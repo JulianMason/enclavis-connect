@@ -53,6 +53,7 @@ import { migrationV124 } from "./migration-v124-approval-rules-ended.js";
 import { migrationV125 } from "./migration-v125-logins.js";
 import { migrationV126 } from "./migration-v126-login-grants.js";
 import { migrationV127 } from "./migration-v127-login-items.js";
+import { migrationV129 } from "./migration-v129-harness-updates.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -123,6 +124,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     "CREATE TABLE session_projects (project TEXT PRIMARY KEY CHECK (length(project) BETWEEN 1 AND 1024)) STRICT",
     "CREATE TABLE session_reads (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, attachment TEXT NOT NULL, agent TEXT NOT NULL, action TEXT NOT NULL, label TEXT NOT NULL, refused INTEGER NOT NULL) STRICT",
   ] },
+  migrationV129,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

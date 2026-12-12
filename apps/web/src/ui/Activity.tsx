@@ -74,7 +74,7 @@ const outcomeOf = (entry: Entry): { word: string; tone: string; denied: boolean 
   // A call you denied, or nobody answered in time, did not fail; it never ran, and its detail says why.
   const denied = !harness && (entry.approval?.status === "denied" || entry.approval?.status === "not_answered");
   const change = entry.trust ? "Changed" : entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
-  const said = entry.webhook ? entry.webhook.accepted ? { word: "Accepted", tone: "" } : { word: "Refused", tone: " warn" } : change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : harness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
+  const said = entry.harnessUpdate ? entry.outcome === "succeeded" ? { word: "Updated", tone: "" } : { word: "Not updated", tone: " warn" } : entry.webhook ? entry.webhook.accepted ? { word: "Accepted", tone: "" } : { word: "Refused", tone: " warn" } : change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : harness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
   return { ...said, denied };
 };
 
@@ -95,7 +95,7 @@ export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boole
         <span className="named">
           <h4>{toolCallName(entry.tool)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
-          {entry.trust ? <span className="s">{entry.trust.said}</span> : entry.webhook?.accepted === false ? <span className="s">{entry.webhook.said}</span> : null}
+          {(entry.trust ?? entry.harnessUpdate) ? <span className="s">{(entry.trust ?? entry.harnessUpdate)!.said}</span> : entry.webhook?.accepted === false ? <span className="s">{entry.webhook.said}</span> : null}
           {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended at version {entry.builtTool.version}</span> : null}
         </span>
       </Face>
@@ -103,7 +103,7 @@ export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boole
         <span className={`state${outcome.tone}`}>{outcome.word}</span>
         <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined || denied ? "" : ` · ${secs(entry.durationMs)}`}</span>
         {/* The reference a harness was told finds this run in the search box; it is copied, never shown. */}
-        {(entry.outcome === "failed" || entry.outcome === "effect_unknown") && !denied && !entry.invocationId.startsWith("revoke-") && !entry.webhook ? <CopyName name={entry.invocationId} label="Copy reference" className="pill" /> : null}
+        {(entry.outcome === "failed" || entry.outcome === "effect_unknown") && !denied && !entry.invocationId.startsWith("revoke-") && !entry.webhook && !entry.harnessUpdate ? <CopyName name={entry.invocationId} label="Copy reference" className="pill" /> : null}
         {entry.stoppable && onStop ? <button type="button" className="pill" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping" : "Stop"}</button> : null}
       </span>
     </li>
@@ -212,11 +212,11 @@ function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => voi
       <div className="panel acct-sheet">
         <div className="body-top"><h3>{name}</h3></div>
         <div className="scroll">
-          {why ? <WarnNote role="status">{why}</WarnNote> : (entry.trust ?? entry.webhook)?.said ? <p className="line">{(entry.trust ?? entry.webhook)!.said}</p> : null}
+          {why ? <WarnNote role="status">{why}</WarnNote> : (entry.trust ?? entry.webhook ?? entry.harnessUpdate)?.said ? <p className="line">{(entry.trust ?? entry.webhook ?? entry.harnessUpdate)!.said}</p> : null}
           <dl className="fields">{facts.filter(([, value]) => value).map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
         </div>
         <div className="acct-foot"><div className="note-acts">
-          {entry.invocationId.startsWith("revoke-") || entry.webhook ? null : <CopyName name={entry.invocationId} label="Copy reference" className="btn" />}
+          {entry.invocationId.startsWith("revoke-") || entry.webhook || entry.harnessUpdate ? null : <CopyName name={entry.invocationId} label="Copy reference" className="btn" />}
           <button type="button" className="btn" onClick={onClose}>Close</button>
           {onGo && attach ? <button type="button" className="btn main" onClick={() => { onClose(); onGo("agents", entry.agent.label); seek("attach", true); }}>Attach {entry.agent.label} again</button>
             : to && onGo ? <button type="button" className="btn main" onClick={() => { onClose(); onGo(to[0], to[1]); }}>Open {to[2]}</button> : null}

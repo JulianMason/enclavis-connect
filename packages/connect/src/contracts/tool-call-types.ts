@@ -40,6 +40,8 @@ export interface ToolCallLogEntryV1 {
   readonly login?: { readonly title: string };
   /** A call Enclavis forwarded to a webhook trigger: whether Connect took it, and why not, in the person's words. */
   readonly webhook?: { readonly accepted: boolean; readonly said: string };
+  /** A harness Connect updated on its own, or tried to, said in the person's words. The harness is the row's agent. */
+  readonly harnessUpdate?: { readonly said: string };
 }
 
 export interface ToolCallLogQueryV1 { readonly limit?: number; readonly offset?: number; readonly tool?: string; readonly failed?: boolean; readonly waiting?: boolean }

@@ -102,7 +102,7 @@ type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocati
 type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string; readonly authorityId?: "local" | "enclavis"; readonly sha256?: string; readonly mediaType?: string; readonly size?: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] };
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
-type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[]; readonly always?: readonly string[] };
+type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "harness_updates"; readonly on?: boolean } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[]; readonly always?: readonly string[] };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "notices_read" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 } | { readonly kind: "repair_progress"; readonly planId: string; readonly after?: number };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "network_port_set"; readonly port: number } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 } | { readonly kind: "telemetry_status" | "telemetry_test" } | { readonly kind: "telemetry_set"; readonly setting: { readonly endpoint: string; readonly headers?: string } | null } | { readonly kind: "api_status" } | { readonly kind: "api_change"; readonly op: "on" | "replace" | "off" } | { readonly kind: "lan_status" } | { readonly kind: "lan_change"; readonly change: LanDashboardChangeV1 };
 type CommandLineActionV1 = { readonly kind: "command_line" } | { readonly kind: "command_line_change"; readonly op: "link" | "shell" | "remove" };
@@ -211,6 +211,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "mcp_apps.open", version: 1, effect: "presentation.intent", owner: "McpApps", legalOperations: ["present"], inputContract: "McpAppOpenV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "product.pause", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit", "query"], inputContract: "ConnectPauseV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/pause" },
+  { actionId: "product.harness_updates", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["query", "commit"], inputContract: "HarnessUpdatesV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/harness-updates" },
   { actionId: "removals.hold", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalRequestV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/hold" },
   { actionId: "removals.undo", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalUndoV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/undo" },
   { actionId: "calls.undo", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["commit"], inputContract: "HeldCallUndoV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/calls/undo" },
@@ -246,9 +247,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "presentation.receive", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationReceiveV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
 ] as const);
 export const PRODUCT_CONTROL_DESCRIPTORS = descriptors;
-
 const workbenchSnapshot = (herdr: HerdrHost): Promise<WorkbenchSnapshotV1> => herdr.snapshot();
-
 /** The sole Product Control read boundary for the projection's owner facts. */
 export const createProductControlQueryDispatcher = (parts: ProductControlQueryOwners): ProductControlQuery["query"] => {
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.connections, input?: ConnectionQueryV1): Promise<ConnectionSnapshotV1>;
@@ -289,7 +288,6 @@ export const createProductControlQueryDispatcher = (parts: ProductControlQueryOw
   return query;
 };
 export const createProductControlQuery = (parts: ProductControlQueryOwners): ProductControlQuery => ({ query: createProductControlQueryDispatcher(parts) });
-
 type ControlWire = { readonly schema?: WireValue; readonly operation?: WireValue; readonly actionId?: WireValue; readonly input?: WireValue };
 type AjvSchema = { readonly type?: string; readonly required?: readonly string[]; readonly additionalProperties?: boolean; readonly properties?: Readonly<{ [key: string]: AjvSchema }>; readonly const?: string; readonly enum?: readonly string[]; readonly pattern?: string };
 type AjvValidator = (value: WireObject) => boolean;
@@ -491,6 +489,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
   if (id === "product.pause" && operation === "query" && exact(item, [])) return { kind: "connect_paused" };
   if (id === "product.pause" && operation === "commit" && exact(item, ["paused"]) && typeof item.paused === "boolean") return { kind: "connect_pause", paused: item.paused };
+  if (id === "product.harness_updates" && (operation === "query" && exact(item, []) || operation === "commit" && exact(item, ["on"]) && typeof item.on === "boolean")) return { kind: "harness_updates", ...(operation === "commit" ? { on: item.on === true } : {}) };
   if (id === "removals.hold" && operation === "commit" && exact(item, ["kind", "itemId", "label", "input"]) && HELD_REMOVAL_KINDS.includes(item.kind as HeldRemovalKindV1) && boundedId(item.itemId) && isWireText(item.label) && item.label.length > 0 && item.label.length <= 200 && isWireObject(item.input)) return { kind: "removal_hold", hold: { kind: item.kind as HeldRemovalKindV1, itemId: item.itemId, label: item.label, input: item.input } };
   if (id === "removals.undo" && operation === "commit" && exact(item, ["holdId"]) && boundedId(item.holdId)) return { kind: "removal_undo", holdId: item.holdId };
   if (id === "calls.undo" && operation === "commit" && exact(item, ["invocationId"]) && typeof item.invocationId === "string" && /^[0-9a-f]{64}$/.test(item.invocationId)) return { kind: "call_undo", invocationId: item.invocationId };
@@ -775,6 +774,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "models_switch") return (await execute("/models/switch", JSON.stringify(typed.switch))) ?? error(404, "not_found");
   // Just the pause, read from the owner database, so the menu bar row never waits on a full status.
   if (typed.kind === "connect_paused") return (await execute("/paused", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "harness_updates") return typed.on === true && !seat ? error(403, "connect_window_required") : typed.on === undefined || caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined ? (await execute("/harness-updates", JSON.stringify(typed.on === undefined ? {} : { on: typed.on }))) ?? error(404, "not_found") : error(403, "local_user_required");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
   if (typed.kind === "notices_read") return (await execute("/notices", "{}")) ?? error(404, "not_found");
   if (typed.kind === "repair_progress") return caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined ? (await execute("/agents/progress", JSON.stringify({ planId: typed.planId, after: typed.after ?? 0 }))) ?? error(404, "not_found") : error(403, "local_user_required");

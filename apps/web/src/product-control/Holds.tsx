@@ -50,6 +50,10 @@ export interface Holds {
   changeLan(change: { readonly op: "on" | "off" | "pair" } | { readonly op: "remove"; readonly deviceId: string }): Promise<{ readonly code?: string; readonly links?: readonly string[]; readonly refused?: string }>;
   /** The versions Connect keeps from before its updates, newest first, with when each was set aside, and the other service version it can switch to in one step. */
   updates(): Promise<{ readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: { readonly version: string; readonly newer: boolean; readonly refused?: string } | null }>;
+  /** Whether Connect updates each harness by itself, inside the versions it has proved. */
+  harnessUpdates(): Promise<boolean>;
+  /** Turns that on or off; answers Connect's reason when it did not. */
+  setHarnessUpdates(on: boolean): Promise<string | undefined>;
   /** Switches the service to that other version; answers the reason when it did not. */
   switchVersion(): Promise<string | undefined>;
   /** Whether connect and enclavis-connect are linked in ~/.local/bin, and whether the shell looks there. */
@@ -190,6 +194,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       catch (error) { return { refused: said(error) }; }
     },
     updates: async () => transport.action({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} }),
+    harnessUpdates: async () => (await transport.action<{ on: boolean }>({ schema: "connect.control.v1", actionId: "product.harness_updates", operation: "query", input: {} })).on,
+    setHarnessUpdates: async (on) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "product.harness_updates", operation: "commit", input: { on } }); return undefined; }
+      catch (error) { return said(error); }
+    },
     switchVersion: async () => {
       try { return (await transport.action<{ status?: string }>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "rollback" } })).status === "failed" ? "Connect could not switch versions." : undefined; }
       catch (error) { return said(error); }

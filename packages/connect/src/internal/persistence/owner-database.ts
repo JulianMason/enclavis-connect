@@ -141,6 +141,8 @@ export const plannedTableNames = [
   "login_items",
   "session_projects",
   "session_reads",
+  "harness_updates",
+  "harness_update_events",
 ] as const;
 
 export const dataDirectory = (): string =>

@@ -102,8 +102,8 @@ export const openWindow = async (ctx, state, { welcome = false } = {}) => {
   const link = await ctx.check("window-link", "enclavis-connect link", "This link opens Connect once");
   state.browser ??= await openBrowser(ctx);
   await state.browser.go(link.out.trim().split("\n").at(-1));
-  await state.browser.see("Harnesses", { name: "window-not-open" });
   // A new browser profile with nothing waiting is greeted once with the setup guide.
   if (welcome) { await state.browser.see("Skip for now", { name: "no-welcome" }); await state.browser.click("Skip for now"); }
+  await state.browser.see("Harnesses", { name: "window-not-open" });
   return link.path;
 };

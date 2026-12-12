@@ -8,6 +8,7 @@ import { withBuiltToolEvents } from "./built-tool-activity.js";
 import { trustActivity } from "./trust-activity.js";
 import { agentLabelFor as sessionAgent } from "./agent-label.js";
 import { webhookActivity } from "./webhook-activity.js";
+import { harnessUpdateActivity } from "../agents/harness-updates.js";
 import { frozenLoginBinding } from "../../catalogue/frozen-policy.js";
 
 type Row = {
@@ -116,6 +117,6 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       invocationId: `session-${row.seq}`, occurredAt: String(row.at), agent: { attachmentId: String(row.attachment), label: row.agent === "owner" ? "You" : sessionAgent(agents, String(row.agent)) },
       tool: { kind: "tool", operationKey: String(row.action), label: String(row.label) }, account: { connectionId: "sessions", label: "Past sessions" }, outcome: row.refused ? "failed" : "succeeded",
     }));
-  const all = [...sessions, ...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query), ...webhookActivity(database, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
+  const all = [...sessions, ...withBuiltToolEvents(database, agents, entries, query), ...unrevoked, ...trustActivity(database, agents, query), ...webhookActivity(database, query), ...harnessUpdateActivity(database, query)].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
   return { schema: "ToolCallLogV1", matched: all.length, entries: all.slice(offset, offset + limit) };
 };

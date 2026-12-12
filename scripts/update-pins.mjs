@@ -304,7 +304,11 @@ const write = async (key, out) => {
   console.log(`${key}: ${from} to ${to}; changed ${changed.join(", ")}`);
 };
 
-const args = process.argv.slice(2);
-const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-if (args.includes("--write")) await write(option("--write"), option("--out"));
-else await report();
+export { checkRegistrySignature, fail, get, getJson, gh, newer, root, run, save, sha256, zipMember };
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  if (args.includes("--write")) await write(option("--write"), option("--out"));
+  else await report();
+}

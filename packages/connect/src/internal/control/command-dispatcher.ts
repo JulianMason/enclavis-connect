@@ -23,6 +23,7 @@ import { handleLogins } from "./logins-commands.js";
 import { handleBrowserAccess } from "./browser-access.js";
 import { createSetupAsk } from "./setup-ask.js";
 import { handleReports } from "./report-commands.js";
+import { handleHarnessUpdates } from "../agents/harness-updates.js";
 import { readRepairProgress } from "../../agent-access/repair-progress.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
@@ -183,6 +184,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/governance/logins" || path === "/governance/logins-change") return internal ? handleLogins(path, raw, database, imports?.logins, source, registrationsChanged) : undefined;
     if (path.startsWith("/governance/")) return internal ? handleGovernance(path, raw, database) : undefined;
     if (path.startsWith("/reports/")) return internal ? handleReports(path, raw) : undefined;
+    if (path === "/harness-updates") return !internal ? undefined : database === undefined ? unavailable("harness_updates_unavailable") : handleHarnessUpdates(database, raw);
     // A repair's steps show the owner's settings files, so only the person reads them, never a harness or a paired device.
     if (path === "/agents/progress") { if (!internal) return undefined; const asked = JSON.parse(raw) as { planId: string; after: number }; return { status: 200, body: JSON.stringify(await readRepairProgress(asked.planId, asked.after)) }; }
     if (path.startsWith("/skills/")) return internal ? handleSkills(path, raw, database, webhooks?.credentials) : undefined;

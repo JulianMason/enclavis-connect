@@ -16,6 +16,7 @@ const answeredWhere = { harness: "in the harness's own prompt", model: "by the h
 
 const line = (entry: ToolCallLogEntryV1): string => {
   const at = entry.occurredAt.replace("T", " ").slice(0, 19);
+  if (entry.harnessUpdate !== undefined) return [at, entry.agent.label, entry.harnessUpdate.said].join("  |  ");
   const parts = [at, entry.agent.label, toolCallName(entry.tool), entry.account?.label ?? "no account", outcomeWords[entry.outcome]];
   if (entry.project !== undefined) parts.push(`in project ${entry.project}`);
   if (entry.durationMs !== undefined) parts.push(`${entry.durationMs} ms`);

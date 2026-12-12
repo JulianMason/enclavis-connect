@@ -346,6 +346,12 @@
                     "$ref": "#/components/schemas/product.pause.query"
                   },
                   {
+                    "$ref": "#/components/schemas/product.harness_updates.query"
+                  },
+                  {
+                    "$ref": "#/components/schemas/product.harness_updates.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/removals.hold.commit"
                   },
                   {
@@ -8208,6 +8214,82 @@
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Lifecycle"
       },
+      "product.harness_updates.query": {
+        "type": "object",
+        "title": "product.harness_updates query",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "query"
+          },
+          "actionId": {
+            "const": "product.harness_updates"
+          },
+          "input": {
+            "type": "object",
+            "title": "HarnessUpdatesV1",
+            "description": "An empty object is a complete input.",
+            "examples": [
+              {}
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle"
+      },
+      "product.harness_updates.commit": {
+        "type": "object",
+        "title": "product.harness_updates commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "product.harness_updates"
+          },
+          "input": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "on"
+            ],
+            "properties": {
+              "on": {
+                "type": "boolean",
+                "description": "Whether Connect updates each harness by itself, inside the versions it has proved."
+              }
+            },
+            "title": "HarnessUpdatesV1",
+            "examples": [
+              {
+                "on": false
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Lifecycle",
+        "x-connect-window-only": "For on. Off works from any caller on this machine."
+      },
       "removals.hold.commit": {
         "type": "object",
         "title": "removals.hold commit",
@@ -11263,6 +11345,7 @@
               "mcp_apps.open",
               "mcp_apps.read",
               "product.pause",
+              "product.harness_updates",
               "removals.hold",
               "removals.undo",
               "calls.undo",

@@ -174,6 +174,23 @@ function CommandLine({ off }: { off?: string }) {
   );
 }
 
+/** Harness updates: Connect updates each harness by itself, inside the versions it has proved. On until the person turns it off. */
+function HarnessUpdates() {
+  const holds = useHolds();
+  const [on, setOn] = useState<boolean>();
+  const [refused, setRefused] = useState<string>();
+  const ready = holds !== null;
+  useEffect(() => { if (holds) void holds.harnessUpdates().then(setOn, () => undefined); }, [ready]);
+  if (!holds || on === undefined) return null;
+  const flip = async (next: boolean) => { setRefused(await holds.setHarnessUpdates(next)); setOn(await holds.harnessUpdates()); };
+  const line = refused ?? (on ? "Once a day, Connect updates each harness to the newest version it has tested. It waits while a harness runs, and shows each update in Activity." : "Harnesses stay on the version they have until you update them.");
+  return (
+    <div className="set" data-find="set-harness-updates">{ICONS.fresh}<span>Harness updates<small>{line}</small></span>
+      <Switch aria-label="Harness updates" checked={on} onCheckedChange={(next) => void flip(next)} />
+    </div>
+  );
+}
+
 /** Everything the old corner menu held, as one page of settings. Each row runs
  *  the same action the menu row ran, so its guards and its flows are unchanged. */
 /** The Updates row: what Connect kept from before updates, and one step to the other service version it keeps. */
@@ -266,6 +283,7 @@ export function Settings({ actions, health, onAction }: {
           <ControlApi />
           <LanDashboard off={off} />
           <Updates off={update?.off} hostOff={restart?.off} check={button(update, "Check for updates")} />
+          <HarnessUpdates />
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from {THIS_MAC}</span><span className="act-row">{button(remove, "Remove Connect", "danger")}</span></div> : null}
         </div>
       </section>
