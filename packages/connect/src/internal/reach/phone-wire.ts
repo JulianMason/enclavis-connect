@@ -7,6 +7,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
+import { sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PhonePresence } from "./phone-presence.js";
 import { recordPhoneAction, type PhoneActionV1 } from "../persistence/phone-action-store.js";
@@ -15,6 +17,8 @@ export type WireItem = Record<string, unknown>;
 export type PhoneEmit = (type: string, data: WireItem, directory: string) => void;
 export interface PhoneReply { head(status: number, contentType: string): void; body(chunk: Buffer): void; end(): void; reset(): void }
 export interface PhoneChoice { readonly agent?: string; readonly model?: { readonly id: string; readonly providerID: string } }
+/** A project file the phone mentions in a prompt: its file: URL, a line range kept, and its path on this Mac. */
+export interface PhoneFile { readonly url: string; readonly name: string; readonly path: string }
 export interface PhoneCatalog { readonly models: WireItem[]; readonly model: WireItem | null; readonly providers: WireItem[]; readonly agents: WireItem[] }
 type Located = { readonly directory: string; readonly item: WireItem }[];
 export type Answer = readonly [status: number, value?: unknown];
@@ -34,7 +38,9 @@ export interface PhoneDriver {
   session(sessionId: string, signal: AbortSignal): Promise<WireItem>;
   messages(sessionId: string, signal: AbortSignal): Promise<WireItem[]>;
   create(sessionId: string, directory: string, choice: PhoneChoice, signal: AbortSignal): Promise<WireItem>;
-  prompt(sessionId: string, messageId: string, text: string, choice: PhoneChoice, signal: AbortSignal): Promise<void>;
+  prompt(sessionId: string, messageId: string, text: string, choice: PhoneChoice, files: readonly PhoneFile[], signal: AbortSignal): Promise<void>;
+  /** Renames or archives a session. A driver without it leaves that to the harness on the Mac. */
+  update?(sessionId: string, change: { readonly title?: string; readonly archived?: boolean }, signal: AbortSignal): Promise<void>;
   interrupt(sessionId: string, signal: AbortSignal): Promise<void>;
   busy(sessionId: string, signal: AbortSignal): Promise<boolean>;
   /** Takes the session back to before a message, or undoes that when no message is named. */
@@ -45,6 +51,8 @@ export interface PhoneDriver {
   forms(signal: AbortSignal): Promise<Located>;
   answer(sessionId: string, formId: string, answer: WireItem | undefined, signal: AbortSignal): Promise<void>;
   catalog(directory: string, signal: AbortSignal): Promise<PhoneCatalog>;
+  /** Project files and folders whose path matches the words, best first, paths relative to the folder. */
+  find?(directory: string, query: string, type: "file" | undefined, limit: number, signal: AbortSignal): Promise<WireItem[]>;
   /** A driver whose replies take the owner's passkey through Connect's own control path answers a reply whole, the passkey answer included. */
   decide?(deviceId: string, sessionId: string, requestId: string, decision: string, presence: string | undefined, signal: AbortSignal): Promise<Answer>;
   /** Follows the harness's live events until the signal stops it or the stream ends. */
@@ -112,8 +120,30 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   const sessions = async (signal: AbortSignal): Promise<WireItem[]> => fromEvery((driver) => driver.sessions(signal));
   const permissions = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.permissions(signal));
   const forms = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.forms(signal));
+  const opencode = (): PhoneDriver | undefined => drivers.find((candidate) => candidate.harness === "opencode");
+  /** The project folder a request names. The phone reaches project folders only. */
+  const projectFolder = async (query: URLSearchParams, signal: AbortSignal): Promise<string> => {
+    const directory = await folderOf(query, signal);
+    if (!(await projects(signal)).some((project) => project.canonical === directory)) throw new PhoneRefusal(403, "phone_not_allowed", "That folder is not a project on this Mac.");
+    return directory;
+  };
+  /** The files a prompt mentions. Each must be a file: URL inside a project folder; pasted files and pictures wait for later. */
+  const filesOf = async (value: unknown, signal: AbortSignal): Promise<PhoneFile[]> => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || value.length > 64) throw bad("That message names too many files.");
+    if (value.length === 0) return [];
+    const folders = (await projects(signal)).map((project) => String(project.canonical));
+    return value.map((file): PhoneFile => {
+      if (!record(file) || !text(file.uri, 8192)) throw bad("That file is not one Connect can send on.");
+      if (!file.uri.startsWith("file:")) throw bad("The phone cannot send attachments yet.");
+      let path: string;
+      try { path = fileURLToPath(new URL(file.uri)); } catch { throw bad("That file is not one Connect can send on."); }
+      if (!folders.some((folder) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`))) throw new PhoneRefusal(403, "phone_not_allowed", "That file is not in a project on this Mac.");
+      return { url: file.uri, name: text(file.name, 512) ? file.name : path.slice(path.lastIndexOf(sep) + 1), path };
+    });
+  };
   const catalog = async (asked: Asked): Promise<PhoneCatalog> => {
-    const driver = drivers.find((candidate) => candidate.harness === "opencode") ?? drivers[0];
+    const driver = opencode() ?? drivers[0];
     if (driver === undefined) return { models: [], model: null, providers: [], agents: [] };
     return driver.catalog(await folderOf(asked.query, asked.signal), asked.signal);
   };
@@ -161,7 +191,18 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     { method: "GET", path: /^\/api\/model\/default$/, name: "model.default", handle: async (asked) => located(asked, (await catalog(asked)).model) },
     { method: "GET", path: /^\/api\/provider$/, name: "provider.list", handle: async (asked) => located(asked, (await catalog(asked)).providers) },
     { method: "GET", path: /^\/api\/agent$/, name: "agent.list", handle: async (asked) => located(asked, (await catalog(asked)).agents) },
-    ...["integration", "mcp", "reference", "shell", "skill", "command", "fs/find"].map((name): Route => ({ method: "GET", path: new RegExp(`^/api/${name}$`), name, handle: empty })),
+    ...["integration", "mcp", "reference", "shell", "skill", "command"].map((name): Route => ({ method: "GET", path: new RegExp(`^/api/${name}$`), name, handle: empty })),
+    {
+      method: "GET", path: /^\/api\/fs\/find$/, name: "fs.find", handle: async ({ query, signal }) => {
+        const directory = await projectFolder(query, signal);
+        const words = query.get("query") ?? "";
+        if (words.length > 512) throw bad("Search for fewer words.");
+        const limit = Math.min(Math.max(Number(query.get("limit") ?? 50) || 50, 1), 200);
+        const finder = opencode();
+        const found = finder?.find === undefined ? [] : await finder.find(directory, words, query.get("type") === "file" ? "file" : undefined, limit, signal);
+        return [200, { location: { directory }, data: found }];
+      },
+    },
     { method: "GET", path: /^\/api\/mcp\/resource$/, name: "mcp.resource", handle: (asked) => located(asked, { resources: [], templates: [] }) },
     { method: "GET", path: /^\/api\/vcs$/, name: "vcs", handle: (asked) => located(asked, { branch: {} }) },
     { method: "GET", path: /^\/api\/experimental\/flag$/, name: "flag", handle: (asked) => located(asked, {}) },
@@ -212,7 +253,17 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
       },
     },
     { method: "GET", path: sessionPath(), name: "session.get", handle: async ({ params, signal }) => [200, { data: await (await driverOf(params[0]!, signal)).session(params[0]!, signal) }] },
-    { method: "PATCH", path: sessionPath(), name: "session.update", handle: async () => { throw new PhoneRefusal(403, "phone_not_allowed", "Rename and archive this session in the harness on your Mac."); } },
+    {
+      method: "PATCH", path: sessionPath(), name: "session.update", handle: async ({ params, input, signal }) => {
+        const { title, archived } = input;
+        if (title !== undefined && !(typeof title === "string" && title.trim().length >= 1 && title.length <= 512)) throw bad("Write a title of up to 512 characters.");
+        if (archived !== undefined && typeof archived !== "boolean") throw bad("That change is not one Connect can make.");
+        const driver = await driverOf(params[0]!, signal);
+        if (driver.update === undefined) throw new PhoneRefusal(403, "phone_not_allowed", "Rename and archive this session in the harness on your Mac.");
+        await driver.update(params[0]!, { ...(title === undefined ? {} : { title: title.trim() }), ...(archived === undefined ? {} : { archived }) }, signal);
+        return [204];
+      },
+    },
     {
       method: "GET", path: sessionPath("/message"), name: "session.messages", handle: async ({ params, query, signal }) => {
         const items = await (await driverOf(params[0]!, signal)).messages(params[0]!, signal);
@@ -232,13 +283,13 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     {
       method: "POST", path: sessionPath("/prompt"), name: "session.prompt", handle: async ({ params, input, signal }) => {
         if (!text(input.text, 65_536)) throw bad("Write a message of up to 65536 characters.");
-        if (Array.isArray(input.files) && input.files.length > 0) throw bad("The phone cannot send files yet.");
+        const files = await filesOf(input.files, signal);
         const id = input.id ?? ascendingId("msg");
         if (typeof id !== "string" || !/^msg_[A-Za-z0-9]{1,64}$/.test(id)) throw bad("That message id is not one Connect can use.");
         const choice = choiceOf(input.metadata);
-        await (await driverOf(params[0]!, signal)).prompt(params[0]!, id, input.text, choice, signal);
+        await (await driverOf(params[0]!, signal)).prompt(params[0]!, id, input.text, choice, files, signal);
         const delivery = input.delivery === "queue" ? "queue" : "steer";
-        return [200, { data: { id, sessionID: params[0], time: { created: Date.now() }, type: "user", payload: { text: input.text, files: [], agents: [], metadata: record(input.metadata) ? input.metadata : {} }, delivery } }];
+        return [200, { data: { id, sessionID: params[0], time: { created: Date.now() }, type: "user", payload: { text: input.text, files: Array.isArray(input.files) ? input.files : [], agents: [], metadata: record(input.metadata) ? input.metadata : {} }, delivery } }];
       },
     },
     {

@@ -4,10 +4,11 @@
  * keeps the id the phone gave it, stored in the session's metadata. Provider settings and keys never
  * leave this file. See docs/design/phone-remote.md.
  */
+import { stat } from "node:fs/promises";
 import { request, type IncomingMessage } from "node:http";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
 import { sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
-import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
+import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type PhoneFile, type WireItem } from "./phone-wire.js";
 
 type V1 = Record<string, any>;
 const prefix = "ses.opencode.";
@@ -66,6 +67,8 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
   const wireIds = new Map<string, string>();
   const folders = new Map<string, string>();
   const inputs = new Map<string, WireItem>();
+  /** The sessions last seen archived, so a change shows on the phone as it happens. */
+  const archived = new Set<string>();
   const wireOf = (native: string): string => wireIds.get(native) ?? `${prefix}${native}`;
 
   /** One call to Connect's OpenCode, in a project folder when named. */
@@ -97,11 +100,15 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
   // Every session in every folder, a folder outside git included. An OpenCode without that list gives each project's.
   // ponytail: the newest 1000, page with its cursor when that falls short.
   const everySession = async (signal: AbortSignal): Promise<V1[]> => {
-    try { return (await call("/experimental/session?limit=1000", signal)) as V1[]; }
+    try { return (await call("/experimental/session?limit=1000&archived=true", signal)) as V1[]; }
     catch (error) { if (!(error instanceof PhoneRefusal && error.status === 404)) throw error; }
     return (await Promise.all((await projects(signal)).map((project) => call("/session", signal, project.worktree) as Promise<V1[]>))).flat();
   };
-  const listed = async (signal: AbortSignal): Promise<V1[]> => (await everySession(signal)).map((session) => { learn(session); return session; });
+  const listed = async (signal: AbortSignal): Promise<V1[]> => (await everySession(signal)).map((session) => {
+    learn(session);
+    if (session.time?.archived) archived.add(session.id); else archived.delete(session.id);
+    return session;
+  });
   /** Each project folder, and each folder outside git that holds a session: where OpenCode answers status, permissions and forms. */
   const everyFolder = async (signal: AbortSignal): Promise<string[]> => {
     const [found, sessions] = await Promise.all([projects(signal), listed(signal)]);
@@ -220,6 +227,8 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
         learn(info);
         if (type === "session.created") { titles.set(info.id, info.title ?? ""); emit("session.created", { sessionID: wireOf(info.id), projectID: info.projectID, location: { directory: info.directory }, slug: info.slug ?? "", version: info.version ?? "", ...(info.title ? { title: info.title } : {}), metadata: { ...info.metadata, harness: "opencode" }, ...(info.parentID ? { parentID: wireOf(info.parentID) } : {}) }, directory); return; }
         if (titles.get(info.id) !== info.title && typeof info.title === "string") { titles.set(info.id, info.title); emit("session.renamed", { sessionID: wireOf(info.id), title: info.title }, directory); }
+        if (info.time?.archived && !archived.has(info.id)) { archived.add(info.id); emit("session.archived", { sessionID: wireOf(info.id) }, directory); }
+        if (!info.time?.archived && archived.delete(info.id)) emit("session.unarchived", { sessionID: wireOf(info.id) }, directory);
         return;
       }
       if (type === "session.deleted") { emit("session.deleted", { sessionID: wireOf((properties.info as V1)?.id ?? properties.sessionID) }, directory); return; }
@@ -282,10 +291,20 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
       learn({ ...session, metadata: { ...session.metadata, phoneID: wireId } });
       return sessionInfo({ ...session, metadata: { ...session.metadata, phoneID: wireId } });
     },
-    prompt: async (wireId, messageId, text, choice, signal) => {
+    prompt: async (wireId, messageId, text, choice, files, signal) => {
       const { id, directory } = await native(wireId, signal);
-      await call(`/session/${id}/prompt_async`, signal, directory, "POST", { messageID: messageId, parts: [{ type: "text", text }], ...(choice.agent === undefined ? {} : { agent: choice.agent }), ...(choice.model === undefined ? {} : { model: { providerID: choice.model.providerID, modelID: choice.model.id } }) });
+      // OpenCode reads a mentioned file or lists a mentioned folder into the prompt itself, so it needs to know which.
+      const mentioned = await Promise.all(files.map(async (file: PhoneFile) => ({ type: "file", mime: (await stat(file.path).catch(() => undefined))?.isDirectory() === true ? "application/x-directory" : "text/plain", url: file.url, filename: file.name })));
+      await call(`/session/${id}/prompt_async`, signal, directory, "POST", { messageID: messageId, parts: [{ type: "text", text }, ...mentioned], ...(choice.agent === undefined ? {} : { agent: choice.agent }), ...(choice.model === undefined ? {} : { model: { providerID: choice.model.providerID, modelID: choice.model.id } }) });
     },
+    update: async (wireId, change, signal) => {
+      const { id, directory } = await native(wireId, signal);
+      // OpenCode 1.x cannot clear an archive time, so a restore sets it to zero: not archived here, still out of OpenCode's own recent list.
+      await call(`/session/${id}`, signal, directory, "PATCH", { ...(change.title === undefined ? {} : { title: change.title }), ...(change.archived === undefined ? {} : { time: { archived: change.archived ? Date.now() : 0 } }) });
+    },
+    find: async (directory, query, type, limit, signal) => ((await call(`/find/file?${new URLSearchParams({ query, dirs: type === "file" ? "false" : "true", limit: String(limit) })}`, signal, directory)) as string[] ?? [])
+      .filter((path) => path !== "/" && path !== "")
+      .map((path) => path.endsWith("/") ? { path: path.slice(0, -1), type: "directory" } : { path, type: "file" }),
     interrupt: async (wireId, signal) => { const { id, directory } = await native(wireId, signal); await call(`/session/${id}/abort`, signal, directory, "POST"); },
     busy: async (wireId, signal) => { const { id, directory } = await native(wireId, signal); const status = ((await call("/session/status", signal, directory)) as V1)[id]; return status !== undefined && status.type !== "idle"; },
     revert: async (wireId, messageId, signal) => {

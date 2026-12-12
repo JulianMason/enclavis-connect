@@ -111,7 +111,9 @@ request. A body field it does not know is dropped; a bad value gets `400` `phone
 | `GET /api/session/S`, `/message`, `/message/M`, `/diff` | the session, its transcript newest first, one item, its file changes |
 | `GET /api/session/active` | the sessions running now |
 | `POST /api/session` | `{"id"?,"location"?:{"directory"},"agent"?,"model"?}`. The folder must be a project. New sessions go to OpenCode |
-| `POST /api/session/S/prompt` | `{"id"?,"text","metadata"?:{"agent"?,"model"?:{"providerID","modelID"}}}`. No files |
+| `POST /api/session/S/prompt` | `{"id"?,"text","files"?:[{"uri","name"?}],"metadata"?:{"agent"?,"model"?:{"providerID","modelID"}}}`. Each file is a `file://` path inside a project; the harness reads it. A `data:` file gets `400` "The phone cannot send attachments yet." |
+| `PATCH /api/session/S` | `{"title"?,"archived"?:true\|false}`. Renames, archives, or brings back a session, in the harness's own record |
+| `GET /api/fs/find` | `location[directory]`, `query`, `type`, `limit`. The harness's file search in one project folder |
 | `POST /api/session/S/interrupt` | stops the turn |
 | `POST /api/session/S/revert/stage`, `/revert/commit`, `DELETE /revert` | takes back a prompt the model has not answered |
 | `GET /api/session/S/permission`, `GET /api/permission/request` | the waiting permission requests, and what waits for the owner (below) |
@@ -122,7 +124,7 @@ request. A body field it does not know is dropped; a bad value gets `400` `phone
 | `POST /phone/control` | a control envelope, checked below |
 
 The app's other startup reads (`/api/info`, `vcs`, `config`, `command`, `skill`, `mcp`,
-`integration`, `reference`, `shell`, `fs/find`, `worktree`, `rpc` and the experimental lists) get an
+`integration`, `reference`, `shell`, `worktree`, `rpc` and the experimental lists) get an
 empty answer. Any other `/api/` path gets `403` `phone_not_allowed`. Refusals carry
 `{"error":{"code","message"},"message"}`.
 
@@ -135,6 +137,11 @@ empty answer. Any other `/api/` path gets `403` `phone_not_allowed`. Refusals ca
   A Connect approval from the phone is never remembered. The `phone_actions` target names the
   invocation.
 - Anything else under `/phone/` gets `403` `phone_not_allowed`.
+
+A folder or file outside every project gets `403` "That folder is not a project on this Mac." or
+"That file is not in a project on this Mac." A harness whose driver cannot rename or archive gets
+`403` "Rename and archive this session in the harness on your Mac." OpenCode 1.x has no unarchive,
+so bringing a session back sets its archived time to 0.
 
 The phone offers no "Move to background" for a running shell: the Mac does not stream a shell's
 output to the phone, so the dock never offers the move.
