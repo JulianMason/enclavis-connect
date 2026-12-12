@@ -14,7 +14,7 @@ address for this feature.
 
 ## The switch
 
-The switch is off by default. It lives in table `phone_remote`, one row, migration v130.
+The switch is off by default. It lives in table `phone_remote`, one row, migration v132.
 
 - `enclavis-connect devices phone on` turns it on. It needs the window. On a headless install,
   `--confirm` stands in for the window press.
