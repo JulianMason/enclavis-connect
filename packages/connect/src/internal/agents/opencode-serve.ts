@@ -12,6 +12,7 @@ import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./adapters/agent-binary.js";
 import { provedBelow, provedFrom } from "./adapters/opencode.js";
+import { windowsProcess } from "../lifecycle/windows-host.js";
 
 const idleMs = 10 * 60_000;
 const startWithinMs = 20_000;
@@ -20,8 +21,9 @@ const run = promisify(execFile);
 
 interface Recorded { readonly pid: number; readonly started: string; readonly args: string; readonly port?: number }
 
-/** How ps shows a process now: when it started and its whole command line. Undefined when it is gone or ps cannot tell. */
+/** How the system shows a process now: when it started and its whole command line. Undefined when it is gone or the system cannot tell. */
 const seen = async (pid: number): Promise<{ readonly started: string; readonly args: string } | undefined> => {
+  if (process.platform === "win32") return windowsProcess(pid);
   const column = async (name: string): Promise<string> => (await run("/bin/ps", ["-o", `${name}=`, "-p", String(pid)], { timeout: 5_000, encoding: "utf8" })).stdout.trim();
   try { const started = await column("lstart"); const args = await column("args"); return started === "" || args === "" ? undefined : { started, args }; } catch { return undefined; }
 };
