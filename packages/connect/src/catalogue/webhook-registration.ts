@@ -54,7 +54,8 @@ type Made = { readonly hook: string; readonly secret?: string };
 type Registrar = {
   /** What the person names at the provider, if anything, and the words for the field. */
   readonly target: RegExp;
-  make(token: string, target: string, url: string, secret: string): Promise<Made | string>;
+  /** previous is the hook this one replaces when Connect makes it again. */
+  make(token: string, target: string, url: string, secret: string, previous?: string): Promise<Made | string>;
   drop(token: string, target: string, hook: string): Promise<string | undefined>;
   /** Whether the provider still sends to url; a string when it could not tell. */
   holds(token: string, target: string, hook: string, url: string, now: number): Promise<boolean | string>;
@@ -157,13 +158,15 @@ const REGISTRARS: Readonly<Partial<Record<WebhookProvider, Registrar>>> = {
    * A watch on the inbox. Gmail tells the owner's Pub/Sub topic, named as the
    * target, and the topic's push subscription sends to the public address. The
    * hook keeps the last history id read and when the watch ends. Gmail ends a
-   * watch after a week, so it is made again a day before.
+   * watch after a week, so it is made again a day before. A watch made again
+   * keeps the last history id read, so mail whose push Enclavis still holds is read too.
    */
   gmail: {
     target: /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][\w.~+%-]{2,200}$/,
-    make: async (token, target) => {
+    make: async (token, target, _url, _secret, previous) => {
       const answer = await call("gmail", token, "POST", "/gmail/v1/users/me/watch", { topicName: target, labelIds: ["INBOX"], labelFilterBehavior: "INCLUDE" });
-      return ok(answer) && /^\d{1,20}$/.test(String(answer.json?.historyId)) && /^\d{1,15}$/.test(String(answer.json?.expiration)) ? { hook: `${answer.json.historyId} ${answer.json.expiration}` } : refused("gmail", answer);
+      const read = previous?.split(" ")[0];
+      return ok(answer) && /^\d{1,20}$/.test(String(answer.json?.historyId)) && /^\d{1,15}$/.test(String(answer.json?.expiration)) ? { hook: `${read !== undefined && /^\d{1,20}$/.test(read) ? read : answer.json.historyId} ${answer.json.expiration}` } : refused("gmail", answer);
     },
     // ponytail: Gmail stops every watch of the account at once; a second Gmail trigger on the same account would lose its watch until its own check makes it again.
     drop: async (token) => { const answer = await call("gmail", token, "POST", "/gmail/v1/users/me/stop", {}); return ok(answer) || gone(answer) ? undefined : refused("gmail", answer); },
@@ -211,11 +214,11 @@ const sweep = async (database: DatabaseSync, credentials: CredentialStore, route
 };
 
 /* Makes the hook for the route's address, kept only while the route is as read; a hook it may not keep is taken away again. The secret already held is used again, so calls signed with it keep passing; Stripe gives its own. */
-const make = async (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute, registrar: Registrar, pasted?: string): Promise<string | undefined> => {
+const make = async (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute, registrar: Registrar, pasted?: string, previous?: string): Promise<string | undefined> => {
   const held = pasted ?? (await webhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), undefined))?.secret;
   if (route.provider === "slack" && held === undefined) return "Paste the signing secret Slack shows for the app.";
   const secret = held ?? randomBytes(32).toString("hex");
-  const made = await reached(async () => registrar.make(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", route.publicUrl, secret), route.provider);
+  const made = await reached(async () => registrar.make(await tokenOf(database, credentials, route.setupConnection!), route.setupTarget ?? "", route.publicUrl, secret, previous), route.provider);
   if (typeof made === "string") return made;
   if (!setupHeld(database, route) || (await keepWebhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), made.secret ?? secret), !moveSetup(database, route, "register", "registered", { hook: made.hook, said: null, tries: 0, next: Date.now() + CHECK_MS }))) {
     const now = routeOfSchedule(database, route.scheduleId);
@@ -319,13 +322,15 @@ export const reconcileHooks = async (database: DatabaseSync, credentials: Creden
       console.error(JSON.stringify({ event: "webhook_hook_lost", provider: route.provider }));
     }
     let said: string | undefined;
+    // ponytail: a remake that fails once retries from Gmail's newest history id; keep the read id apart from the hook if that ever loses mail.
+    const previous = route.setupHook;
     if (route.setupHook !== undefined) {
       // The old hook sends to an address that is gone or lost; it is taken away before the new one is made.
       await drop(database, credentials, route, registrar, route.setupHook);
       if (!moveSetup(database, route, "lose", "retrying", { hook: null })) continue;
       route = routeOfSchedule(database, scheduleId)!;
     } else said = await sweep(database, credentials, route, registrar);
-    said ??= await make(database, credentials, route, registrar);
+    said ??= await make(database, credentials, route, registrar, undefined, previous);
     if (said === undefined || said === CHANGED) continue;
     const tries = route.setupTries + 1;
     moveSetup(database, route, "retry", tries >= TRIES ? "failed" : "retrying", { said, tries, next: tries >= TRIES ? null : now + later(tries) });
