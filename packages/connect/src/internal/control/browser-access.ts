@@ -15,6 +15,8 @@
  * plan at once (setup-ask.ts). The window shows the same prompt in Connect's own words, and on Approve
  * Connect itself commits exactly what it showed, once. The program only reads the answer.
  * `enclavis-connect delegate` asks the same way for one model delegation (delegation-ask.ts).
+ * While the phone remote is on, a paired phone may answer a program's ask too, with a fresh passkey
+ * bound to that ask and its plan (phone-program.ts). The first answer wins and the other side clears.
  *
  * Enclavis asks the same way for the owner's decision on a room change (room-wake-decide.ts). The
  * window shows who asked and Connect's own words for the change, and only Approve runs it.
@@ -62,10 +64,16 @@ export type ProgramPlan = { readonly digest: string; readonly lines: readonly st
 export type ProgramSetup<P extends ProgramPlan = ProgramPlan, A = boolean> = {
   /** Connect's own plan for what the program asked now, or why it cannot ask: a code, or Connect's own reason. */
   readonly name: (asked: A) => Promise<P | string | { readonly refused: string }>;
-  /** Commits the approved plan, or nothing when the plan is no longer the one approved. A method, so a setup's own plan type fits. */
-  run(plan: P): Promise<unknown>;
+  /** Commits the approved plan, or nothing when the plan is no longer the one approved, and says in Activity who approved it. A method, so a setup's own plan type fits. */
+  run(plan: P, by: string): Promise<unknown>;
 };
-type ProgramAsk = Ask & { readonly run: () => Promise<unknown>; outcome?: "running" | "done" | "changed"; result?: unknown };
+type ProgramAsk = Ask & { readonly run: (by: string) => Promise<unknown>; outcome?: "running" | "done" | "changed"; result?: unknown };
+const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
+/** Writes one change a program asked for to Activity, with who approved it: `by` is "in the app" or on which phone. */
+export const noteProgramChange = (database: DatabaseSync, label: string, words: string, by: string, at = new Date().toISOString()): void => {
+  database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('program', 'browser_change', ?, 'person', ?, ?)")
+    .run(JSON.stringify(label), `${words.slice(0, 200)}. Asked by a program on ${HERE}, approved by you ${by}`, at);
+};
 type Plan = { readonly planDigest: string; readonly lines: readonly string[] };
 const linked = new Map<string, number>();
 /** What each session's prepared plans and import list will do, in the window's words, by plan id or item id. */
@@ -80,8 +88,11 @@ let program: ProgramAsk | undefined;
 let changedAsk: string | undefined;
 let naming = false;
 let windowOpen = (): boolean => false;
+let phoneOn = (): boolean => false;
 /** The control server says whether the window holds its seat, so a tab knows whether an ask can be answered now. */
 export const watchWindow = (open: () => boolean): void => { windowOpen = open; };
+/** The phone door says whether a paired phone can answer a program's ask now. */
+export const watchPhone = (on: () => boolean): void => { phoneOn = on; };
 
 /*
  * A setup commit, with what it will do. A commit names its plan by id and digest, and the window's words
@@ -190,22 +201,43 @@ const programAsk = async <P extends ProgramPlan, A>(setup: ProgramSetup<P, A> | 
     const plan = await setup.name(asked);
     if (typeof plan === "string") return json(409, { error: plan });
     if ("refused" in plan) return json(409, { error: "ask_refused", message: plan.refused });
-    program = { actionId: what.toLowerCase(), digest: plan.digest, lines: plan.lines, run: () => setup.run(plan), askId: randomBytes(12).toString("base64url"), asker: "program", at: Date.now(), state: "waiting" };
+    program = { actionId: what.toLowerCase(), digest: plan.digest, lines: plan.lines, run: (by) => setup.run(plan, by), askId: randomBytes(12).toString("base64url"), asker: "program", at: Date.now(), state: "waiting" };
     console.log(`${what} ask: a program on this computer asks for ${plan.lines.length} ${plan.lines.length === 1 ? "change" : "changes"}`);
-    return json(200, { schema: "BrowserAccessV1", asked: "waiting", askId: program.askId });
+    return json(200, { schema: "BrowserAccessV1", asked: "waiting", askId: program.askId, ...phoneOn() ? { phone: true } : {} });
   } finally { naming = false; }
 };
 
 /* On Approve Connect commits the plan it showed, by itself, while the program waits for the answer. */
-const runApproved = (ask: ProgramAsk): void => {
+const runApproved = (ask: ProgramAsk, by: string): void => {
   ask.outcome = "running";
-  void ask.run().then((result) => result, (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })).then((result) => {
+  void ask.run(by).then((result) => result, (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })).then((result) => {
     ask.outcome = result === "changed" ? "changed" : "done";
     if (result === "changed") changedAsk = ask.askId;
     ask.result = result === "changed" ? undefined : result;
     // The program has five minutes from the end of the run to read the answer.
     ask.at = Date.now();
   });
+};
+
+/** The program's ask that waits now, as a phone shows it. */
+export const programWaiting = (now = Date.now()): { readonly askId: string; readonly digest: string; readonly what: string; readonly lines: readonly string[]; readonly at: number } | undefined =>
+  program !== undefined && live(program, now) ? { askId: program.askId, digest: program.digest, what: program.actionId, lines: program.lines, at: program.at } : undefined;
+
+/** Settles a waiting ask once; the first answer wins, so the other side finds it gone. A program's Approve runs now, said in Activity as approved `by`. */
+const settle = (ask: Ask, approve: boolean, by: string, now: number): void => {
+  ask.state = approve ? "approved" : "declined";
+  // The tab has five minutes from the Approve to send its change; a program's change runs now.
+  ask.at = now;
+  if (ask === program && ask.state === "approved") runApproved(program, by);
+  if (ask === program) console.log(`${program.actionId} ask: ${ask.state} ${by}`);
+  roomAsks.get(ask.askId)?.answer(ask.state);
+};
+
+/** A phone's answer to the program's ask, after its passkey checked. Only the ask that waits now, with this plan, is answered. */
+export const answerProgramAsk = (askId: string, digest: string, approve: boolean, by: string, now = Date.now()): boolean => {
+  if (program === undefined || !live(program, now) || program.askId !== askId || program.digest !== digest) return false;
+  settle(program, approve, by, now);
+  return true;
 };
 
 /** The browser_access actions. A tab or a program reads its own ask and asks; only the window answers. */
@@ -232,10 +264,6 @@ export const handleBrowserAccess = async (path: string, raw: string, session: st
   if (window !== true) return json(403, { error: "connect_window_required" });
   const ask = waitingAsks(now).find((item) => item.askId === input.askId);
   if (ask === undefined) return json(404, { error: "not_found" });
-  ask.state = input.op === "approve" ? "approved" : "declined";
-  // The tab has five minutes from the Approve to send its change; a program's change runs now.
-  ask.at = now;
-  if (ask === program && ask.state === "approved") runApproved(program);
-  roomAsks.get(ask.askId)?.answer(ask.state);
+  settle(ask, input.op === "approve", "in the app", now);
   return json(200, { schema: "BrowserAccessV1", asks: [] });
 };

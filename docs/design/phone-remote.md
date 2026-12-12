@@ -188,6 +188,27 @@ every yes to a harness permission from the phone does. An item that no longer wa
 `phone_not_waiting`. Once an item stops waiting, its request leaves, and a `ses_wait` session moves to
 the archive.
 
+### A program's ask
+
+A program's ask the Connect window shows (`enclavis-connect delegate` and the set up plan, see
+`control/browser-access.ts`) also goes to the phone while the remote is on and a phone with its
+passkey is paired. The ask still needs the window seat: with the window closed, the program gets
+`app_closed` and nothing reaches the phone. The program's `programAsk` answer then carries
+`phone: true`, and the command says "Waiting for Approve in the Connect window or on your phone."
+
+The ask is one session `ses_prog<askId>` titled "Delegate your models" or "Set up Connect", with one
+request `per_prog<askId>.<planDigest>`, action `program`, and the lines Connect named in
+`metadata.program`. The dock shows those lines in place of a command, and two buttons of one width,
+Decline and Approve. Approve and Decline each need a fresh Face ID: the challenge is bound to the ask
+id and the plan digest, as in the re-check below, and each challenge works once. A request whose ask
+or digest does not match the waiting ask, or an ask already answered or ended, gets `409`
+`phone_not_waiting`; "Always allow" gets `403`. A removed phone's passkey no longer checks.
+
+The first answer wins, from the window or the phone; the other side clears within a second. An
+Approve writes Activity rows under "Delegate your models" or the plan's own kind that end "approved
+by you in the app" or "approved by you on your phone “<device name>”". Every phone reply is a
+`phone_actions` row, operation `permission.reply with passkey`, with the device id.
+
 ### The re-check for a yes
 
 Every yes to a harness permission from the phone, "Always allow" too, needs a fresh Face ID for

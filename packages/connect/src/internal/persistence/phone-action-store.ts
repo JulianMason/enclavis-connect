@@ -21,6 +21,10 @@ export const setPhoneKeepAwake = (db: DatabaseSync, on: boolean, at: string): vo
 export const phoneWantsAwake = (db: DatabaseSync): boolean =>
   db.prepare("SELECT 1 FROM phone_remote r WHERE r.settings_id = 1 AND r.on_flag = 1 AND r.awake_flag = 1 AND EXISTS (SELECT 1 FROM paired_devices d WHERE d.kind = 'phone' AND d.removed_at IS NULL)").get() !== undefined;
 
+/** Whether a program's ask can reach a phone now: the remote on, and a paired phone with its passkey. */
+export const phoneCanAnswer = (db: DatabaseSync): boolean =>
+  db.prepare("SELECT 1 FROM phone_remote r WHERE r.settings_id = 1 AND r.on_flag = 1 AND EXISTS (SELECT 1 FROM paired_devices d JOIN phone_passkeys k ON k.device_id = d.device_id WHERE d.kind = 'phone' AND d.removed_at IS NULL)").get() !== undefined;
+
 export interface PhoneActionV1 { readonly deviceId: string; readonly operation: string; readonly target: string; readonly body: Buffer }
 
 /** One row of the append only record. Only the digest and length of the body are kept. */
@@ -37,6 +41,7 @@ export const savePhonePasskey = (db: DatabaseSync, deviceId: string, passkey: Ph
 };
 
 export const phonePasskey = (db: DatabaseSync, deviceId: string): PhonePasskeyV1 | undefined => {
-  const row = db.prepare("SELECT credential_id, public_key FROM phone_passkeys WHERE device_id = ?").get(deviceId) as { credential_id: string; public_key: string } | undefined;
+  // A removed phone's passkey stays on record, so it is read only while the phone is still paired.
+  const row = db.prepare("SELECT k.credential_id, k.public_key FROM phone_passkeys k JOIN paired_devices d ON d.device_id = k.device_id WHERE k.device_id = ? AND d.kind = 'phone' AND d.removed_at IS NULL").get(deviceId) as { credential_id: string; public_key: string } | undefined;
   return row === undefined ? undefined : { credentialId: row.credential_id, publicKey: row.public_key };
 };

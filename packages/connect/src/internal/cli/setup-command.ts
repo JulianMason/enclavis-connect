@@ -8,7 +8,7 @@ const USAGE = "Usage: enclavis-connect setup [--dry-run] [--json] [--use-env-key
 const NAMES: Readonly<Record<SetUpLineV1["kind"], string>> = { model: "Model", harness: "Harness", server: "Tool server", skill: "Skill", plugin: "Plugin" };
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
 const ANSWERS = (again: string): Readonly<Record<string, WindowSaysV1>> => ({
-  declined: { said: "You declined in the Connect window, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
+  declined: { said: "You declined, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
   expired: { said: "Nobody answered in the Connect window in time, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
   changed: { said: "Something on this computer changed after the ask, so Connect changed nothing.", fix: `Run ${again} to see the new list.` },
   ended: { said: "The ask ended before you answered, so Connect changed nothing.", fix: `Run ${again} to ask again.` },

@@ -46,7 +46,7 @@ CONNECT="/Applications/Enclavis Connect.app/Contents/Resources/bin/enclavis-conn
    "$CONNECT" setup --json
    ```
 
-   On a Mac with the Connect app open, the window shows the person one prompt that names each change. Standard error says "Waiting for Approve in the Connect window." Tell the person "Press Approve in Connect". The command returns when they answer, or after 5 minutes with nothing changed.
+   On a Mac with the Connect app open, the window shows the person one prompt that names each change. Standard error says "Waiting for Approve in the Connect window." While the phone remote is on, it says "Waiting for Approve in the Connect window or on your phone.", and the person may answer on their paired phone. Tell the person "Press Approve in Connect". The command returns when they answer, or after 5 minutes with nothing changed.
 
 3. If a `needsPerson` item has a `run` field, run that command once, with `"$CONNECT"` in place of `enclavis-connect`. It adds `--confirm`, which stands in for the person's yes on a Connect with no window. The person asked you to set up Connect, so this is that yes. If the next report still asks for the window, tell the person.
 
@@ -94,7 +94,7 @@ A real report from a computer with Ollama, Claude Code, one tool server, one ski
 
 ## What needs the person
 
-Tell the person each `needsPerson` item in one sentence: its `said`, then its `fix`, then the `for` names. If the person declined, for example: "You declined in the Connect window, so Connect changed nothing. Run enclavis-connect setup to ask once more (localfs, tidy-notes)."
+Tell the person each `needsPerson` item in one sentence: its `said`, then its `fix`, then the `for` names. If the person declined, for example: "You declined, so Connect changed nothing. Run enclavis-connect setup to ask once more (localfs, tidy-notes)."
 
 - A key in `skipped` with "Left off": ask "Connect found `OPENAI_API_KEY`. May it use that key?" On yes, run `"$CONNECT" setup --json --use-env-keys`.
 - A tool server from one project's settings, or a model source on this computer such as Ollama: Connect never sets it up from a command, so it is not in the plan. Tell the person its `said` and `fix`. They pick it in the app if they trust it.

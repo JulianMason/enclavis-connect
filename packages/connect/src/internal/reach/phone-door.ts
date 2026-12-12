@@ -12,9 +12,11 @@ import { createClaudeDriver } from "./phone-claude.js";
 import { createCodexDriver } from "./phone-codex.js";
 import { createOpenCodeDriver } from "./phone-opencode.js";
 import { createPiDriver } from "./phone-pi.js";
+import { createProgramDriver } from "./phone-program.js";
 import { createWaitingDriver } from "./phone-waiting.js";
 import { createPhoneWire, type PhoneReply, type WireItem } from "./phone-wire.js";
-import { phoneKeepAwake, phoneRemoteOn, phoneWantsAwake, recordPhoneAction, setPhoneKeepAwake, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
+import { watchPhone } from "../control/browser-access.js";
+import { phoneCanAnswer, phoneKeepAwake, phoneRemoteOn, phoneWantsAwake, recordPhoneAction, setPhoneKeepAwake, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
 
 export type { PhoneReply } from "./phone-wire.js";
 
@@ -86,7 +88,9 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
     return typeof title === "string" ? title : undefined;
   };
   const waiting = createWaitingDriver(database, allProjects, (deviceId, envelope, harnessAsk) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope, harnessAsk), sessionName);
-  const wire = createPhoneWire({ database, presence: options.presence, drivers: [...harnesses, waiting] });
+  const wire = createPhoneWire({ database, presence: options.presence, drivers: [...harnesses, waiting, createProgramDriver(database, options.presence)] });
+  // A program's ask says a phone may answer it while the remote is on and a phone with its passkey is paired.
+  watchPhone(() => phoneCanAnswer(database));
   const stopHarnesses = async (): Promise<void> => { await Promise.all([serve.stop(), ...others.map((driver) => driver.close())]); };
 
   /** Answers, and writes the answered row with the status the phone got. */

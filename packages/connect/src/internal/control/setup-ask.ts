@@ -12,7 +12,7 @@ import type { AgentPlanSkillV1 } from "../../contracts/types.js";
 import type { AgentSummaryV1 } from "../../contracts/agent-types.js";
 import { findSetUp, picksOf, runSetUp, type ControlAsk, type SetUpLineV1, type SetUpResultV1 } from "../../contracts/set-up.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
-import { BROWSER_SETUP, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
+import { BROWSER_SETUP, noteProgramChange, type ProgramPlan, type ProgramSetup } from "./browser-access.js";
 import { importWords, planWords } from "./browser-ask-words.js";
 
 type Named = ProgramPlan & {
@@ -25,7 +25,6 @@ type Named = ProgramPlan & {
 };
 
 const object = (value: unknown): Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
-const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
 const KIND_LABEL: Readonly<Record<SetUpLineV1["kind"], string>> = { model: BROWSER_SETUP["connections.add"]!, harness: BROWSER_SETUP["agents.attach"]!, server: BROWSER_SETUP["agents.import"]!, skill: BROWSER_SETUP["agents.import"]!, plugin: BROWSER_SETUP["agents.import"]! };
 
 /**
@@ -70,7 +69,7 @@ export const createSetupAsk = (database: DatabaseSync, as: (window: boolean) => 
     return { digest: createHash("sha256").update(JSON.stringify([ids, lines, [...allowed].sort()])).digest("hex"), lines, ids, useEnvKeys, words, allowed, found };
   };
 
-  const run = async (approved: Named): Promise<unknown> => {
+  const run = async (approved: Named, by: string): Promise<unknown> => {
     const now = await name(approved.useEnvKeys);
     if (typeof now === "string" || now.digest !== approved.digest) return "changed";
     const commit = as(true);
@@ -95,13 +94,8 @@ export const createSetupAsk = (database: DatabaseSync, as: (window: boolean) => 
     };
     const result = await runSetUp(guarded, now.found, new Set(approved.ids));
     const at = new Date().toISOString();
-    const note = `Asked by a program on ${HERE}, approved by you in the app`;
     for (const line of result.lines.filter((one) => one.state === "done" && approved.words.has(one.id))) {
-      for (const words of line.kind === "harness" ? attached.get(line.agentId!) ?? [] : approved.words.get(line.id)!) {
-        database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('program', 'browser_change', ?, 'person', ?, ?)")
-          .run(JSON.stringify(KIND_LABEL[line.kind]), `${words.slice(0, 200)}. ${note}`, at);
-      }
-      console.log(`Setup change: ${line.kind}, asked by a program on ${HERE}, approved in the app`);
+      for (const words of line.kind === "harness" ? attached.get(line.agentId!) ?? [] : approved.words.get(line.id)!) noteProgramChange(database, KIND_LABEL[line.kind], words, by, at);
     }
     projectionChanged(database);
     return result;

@@ -11,7 +11,7 @@ const POSIX = process.platform !== "win32";
 type Issued = { readonly token: string; readonly delegation: ModelDelegationV1 };
 
 const ANSWERS = (again: string): Readonly<Record<string, WindowSaysV1>> => ({
-  declined: { said: "You declined in the Connect window, so Connect gave nothing.", fix: `Run ${again} to ask once more.` },
+  declined: { said: "You declined, so Connect gave nothing.", fix: `Run ${again} to ask once more.` },
   expired: { said: "Nobody answered in the Connect window in time, so Connect gave nothing.", fix: `Run ${again} to ask once more.` },
   ended: { said: "The ask ended before you answered, so Connect gave nothing.", fix: `Run ${again} to ask again.` },
   stopped: { said: "Connect stopped while it made the delegation.", fix: "Run enclavis-connect delegate list to see whether it is there." },

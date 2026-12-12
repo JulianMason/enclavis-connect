@@ -12,14 +12,16 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
  * Connect's own refusal of what was asked is thrown with its reason.
  */
 export const askWindow = async <R>(asked: Readonly<Record<string, unknown>>, answers: Readonly<Record<string, WindowSaysV1>>): Promise<R | WindowSaysV1 | undefined> => {
-  let askId: string;
-  try { askId = String((await requestControl("browser_access.change", "commit", { op: "ask", ...asked }) as { askId?: unknown }).askId); }
+  let started: { readonly askId?: unknown; readonly phone?: unknown };
+  try { started = await requestControl("browser_access.change", "commit", { op: "ask", ...asked }) as typeof started; }
   catch (error) {
     const code = /"error":"([a-z_]+)"/.exec(error instanceof Error ? error.message : "")?.[1];
     if (code === "ask_refused") throw error;
     return code === undefined ? undefined : answers[code];
   }
-  process.stderr.write("Waiting for Approve in the Connect window.\n");
+  // While the phone remote is on, a paired phone may answer too.
+  const askId = String(started.askId);
+  process.stderr.write(started.phone === true ? "Waiting for Approve in the Connect window or on your phone.\n" : "Waiting for Approve in the Connect window.\n");
   for (let missed = 0, running = false; ;) {
     await pause(1500);
     let read: { asked?: unknown; result?: R & { error?: unknown } };

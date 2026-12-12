@@ -6,12 +6,12 @@
 // passes Connect's peer check (ENCLAVIS_CONNECT_WINDOW_PATH); the journey then holds the window seat
 // on the socket and answers asks with the seat's key, as the Connect window does.
 import { lstatSync, readFileSync, readdirSync, symlinkSync, writeFileSync, chmodSync, existsSync } from "node:fs";
-import { request } from "node:http";
 import { join } from "node:path";
 import { fail } from "../lib/scratch.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { connectModelAndNotes } from "../lib/setup.mjs";
 import { openWindow } from "../lib/browser.mjs";
+import { asWindow, programAskShown, takeSeat } from "../lib/window-seat.mjs";
 
 export const title = "Delegate this Connect's models with one command and the window's Approve";
 export const needs = [];
@@ -50,34 +50,6 @@ const call = async (ctx, name, url, { token, body } = {}) => {
 };
 const expect = (result, status, what) => { if (result.status !== status) fail(`${what} answered ${result.status}, not ${status}.`, result.path); return result.path; };
 const modelCall = (ctx, state, name, token, model = state.model) => call(ctx, name, `${state.door}/v1/chat/completions`, { token, body: { model, ...ask } });
-
-/** Asks Connect for the window seat over its socket. A seat granted stays held while the answer stays open. */
-const takeSeat = (ctx) => new Promise((resolve, reject) => {
-  const req = request({ agent: false, socketPath: join(ctx.data, "connectd.sock"), path: "/v1/control/window-seat", method: "POST" }, (res) => {
-    if (res.statusCode === 200) { resolve({ status: 200, key: res.headers["x-connect-window"], release: () => req.destroy() }); return; }
-    let text = ""; res.setEncoding("utf8"); res.on("data", (chunk) => { text += chunk; }); res.on("end", () => resolve({ status: res.statusCode, text }));
-  });
-  req.on("error", reject); req.end();
-});
-
-/** One control action the way the Connect window sends it: with the seat's key. */
-const asWindow = (ctx, seat, actionId, operation, input) => new Promise((resolve, reject) => {
-  const body = JSON.stringify({ schema: "connect.control.v1", actionId, operation, input });
-  const req = request({ agent: false, socketPath: join(ctx.data, "connectd.sock"), path: "/v1/control/action", method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), "x-connect-surface": "desktop-window", "x-connect-window": seat.key } }, (res) => {
-    let text = ""; res.setEncoding("utf8"); res.on("data", (chunk) => { text += chunk; }); res.on("end", () => resolve({ status: res.statusCode, text }));
-  });
-  req.on("error", reject); req.end(body);
-});
-
-/** Waits until the window shows a program's ask, and returns it. */
-const programAskShown = async (ctx, state, name) => {
-  for (const deadline = Date.now() + 20_000; Date.now() < deadline; await pause(300)) {
-    const read = await asWindow(ctx, state.seat, "browser_access.read", "query", {});
-    const shown = read.status === 200 ? JSON.parse(read.text).asks?.find((item) => item.asker === "program") : undefined;
-    if (shown) return { ask: shown, path: ctx.save(`${name}-window-ask.txt`, JSON.stringify(shown, null, 2)) };
-  }
-  fail("The window was never asked.", ctx.save(`${name}-no-ask.txt`, "No program ask showed in 20 seconds."));
-};
 
 const delegations = async (ctx, name) => {
   const listed = await typed(ctx, name, "enclavis-connect delegate list --json");
@@ -241,7 +213,7 @@ export const steps = [
       const decline = ctx.save("denied-decline.txt", `decline answered ${declined.status}\n${declined.text}`);
       if (declined.status !== 200) fail("The window's Decline was refused.", decline);
       const ended = await running;
-      if (!ended.err.includes("You declined in the Connect window, so Connect gave nothing.")) fail("The command did not say nothing was given.", ended.path);
+      if (!ended.err.includes("You declined, so Connect gave nothing.")) fail("The command did not say nothing was given.", ended.path);
       const files = ctx.save("denied-file.txt", `denied.key exists: ${existsSync(file)}\n`);
       if (existsSync(file)) fail("A declined delegation wrote a file.", files);
       const listed = await delegations(ctx, "list-after-decline");
