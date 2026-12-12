@@ -12,11 +12,11 @@ type Issued = { readonly token: string; readonly delegation: ModelDelegationV1 }
 
 const ANSWERS = (again: string): Readonly<Record<string, WindowSaysV1>> => ({
   declined: { said: "You declined, so Connect gave nothing.", fix: `Run ${again} to ask once more.` },
-  expired: { said: "Nobody answered in the Connect window in time, so Connect gave nothing.", fix: `Run ${again} to ask once more.` },
+  expired: { said: "Nobody answered in time, so Connect gave nothing.", fix: `Run ${again} to ask once more.` },
   ended: { said: "The ask ended before you answered, so Connect gave nothing.", fix: `Run ${again} to ask again.` },
   stopped: { said: "Connect stopped while it made the delegation.", fix: "Run enclavis-connect delegate list to see whether it is there." },
   app_closed: { said: "Connect asks for your yes in its window before it lets anything use your models.", fix: `Open the Connect app on ${HERE}, then run ${again}.` },
-  ask_open: { said: "Another program already waits for your yes in the Connect window.", fix: `Answer it in the Connect window, then run ${again}.` },
+  ask_open: { said: "Another program already waits for your yes.", fix: `Answer it first, then run ${again}.` },
 });
 
 /* The credential goes only into a plain file only you can read. A new file is made 0600; an existing one must already be that, and yours. */

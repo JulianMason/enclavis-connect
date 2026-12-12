@@ -3,7 +3,7 @@
  * program sends a label, how long, and the models when it wants fewer than all. Connect checks the ask
  * as it would issue it, and the window shows Connect's own words for it. On Approve Connect issues
  * exactly that, once, and the program reads the credential once with its answer and keeps it in its
- * own file. Activity says what was given and who approved it: the window, or a paired phone.
+ * own file. Activity says what was asked and who approved or declined it: the window, or a paired phone.
  */
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -42,5 +42,9 @@ export const createDelegationAsk = (database: DatabaseSync): ProgramSetup<Named,
     noteProgramChange(database, "Delegate your models", approved.lines[0]!, by, issued.made.createdAt);
     projectionChanged(database);
     return { schema: "HarnessTokenChangedV1", op: "delegate", token: issued.token, delegation: issued.made };
+  },
+  declined(plan, by) {
+    noteProgramChange(database, "Delegate your models", plan.lines[0]!, by, undefined, "declined");
+    projectionChanged(database);
   },
 });

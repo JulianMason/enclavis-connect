@@ -9,12 +9,12 @@ const NAMES: Readonly<Record<SetUpLineV1["kind"], string>> = { model: "Model", h
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
 const ANSWERS = (again: string): Readonly<Record<string, WindowSaysV1>> => ({
   declined: { said: "You declined, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
-  expired: { said: "Nobody answered in the Connect window in time, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
+  expired: { said: "Nobody answered in time, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
   changed: { said: "Something on this computer changed after the ask, so Connect changed nothing.", fix: `Run ${again} to see the new list.` },
   ended: { said: "The ask ended before you answered, so Connect changed nothing.", fix: `Run ${again} to ask again.` },
   stopped: { said: "Connect stopped while it set up.", fix: `Run ${again} to see what is left.` },
   app_closed: { said: "Connect asks for your yes in its window before it adds or attaches anything.", fix: `Open the Connect app on ${HERE}, then run ${again}.` },
-  ask_open: { said: "Another program already waits for your yes in the Connect window.", fix: `Answer it in the Connect window, then run ${again}.` },
+  ask_open: { said: "Another program already waits for your yes.", fix: `Answer it first, then run ${again}.` },
   cannot_name: { said: "Connect could not name every change for its window, so it did not ask.", fix: "Open Connect and press Set up on Home." },
 });
 /** `run` is set when the fix is one command the caller may run itself. */

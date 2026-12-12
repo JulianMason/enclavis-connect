@@ -1,0 +1,112 @@
+diff --git a/packages/app/src/session/screen.tsx b/packages/app/src/session/screen.tsx
+--- a/packages/app/src/session/screen.tsx
++++ b/packages/app/src/session/screen.tsx
+@@ -26,6 +26,7 @@
+ import { createWebLinks, PluginLinks } from "@/runtime/plugin/render"
+ import { createPanelSidebar, createRegion, MobilePanel } from "@/runtime/plugin/panels"
+ import { createMobileViews, MobileViewTabs } from "@/runtime/plugin/mobile"
++import { connectSession, HarnessLogo } from "@/enclavis/harness"
+ import { usePluginAttachment } from "@/runtime/plugin/host-apis"
+ import { createMountedSession, type ScreenPrompt } from "@/runtime/plugin/mounted-session"
+ import { useUsageExceededDialogs } from "./usage-exceeded-dialogs"
+@@ -105,6 +106,9 @@
+ 
+   onCleanup(attachment.region(region))
+   const mobile = createMobileViews()
++  // A session Connect holds itself is one ask with no diff, so it has no Changes view.
++  const connect = createMemo(() => connectSession(session.data.info()))
++  const views = { ...mobile, tabs: createMemo(() => (connect() ? [] : mobile.tabs())) }
+ 
+   const bottomTabs = createMemo(() => region.pane("bottom").keys().length > 0)
+   const bottomOpen = createMemo(() => bottomTabs() && session.layout.view().bottom.opened())
+@@ -365,7 +369,7 @@
+         <MobileViewTabs
+           bottom={bottomMobileTabs()}
+           screen={props.screen}
+-          views={mobile}
++          views={views}
+           region={region}
+           current={mobileView()}
+           session={props.view()}
+@@ -391,17 +395,32 @@
+           data-slot="session-location-bar"
+           class="flex h-9 shrink-0 items-center border-b border-v2-border-border-base px-2"
+         >
+-          <SessionLocation
+-            project={location.project()}
+-            directory={location.directory()}
+-            compact={!!session.data.info()?.parentID}
+-            context={{
+-              get session() {
+-                return props.view()
+-              },
+-              screen: props.screen,
+-            }}
+-          />
++          <Show
++            when={connect() && session.data.info()}
++            fallback={
++              <SessionLocation
++                project={location.project()}
++                directory={location.directory()}
++                compact={!!session.data.info()?.parentID}
++                context={{
++                  get session() {
++                    return props.view()
++                  },
++                  screen: props.screen,
++                }}
++              />
++            }
++          >
++            {(info) => (
++              <span
++                data-slot="enclavis-connect-location"
++                class="flex h-7 min-w-0 items-center gap-2 px-1.5 text-[13px] leading-[var(--line-height-compact)] tracking-[-0.04px] text-v2-text-text-muted"
++              >
++                <HarnessLogo session={info()} />
++                <bdi class="min-w-0 truncate">Connect</bdi>
++              </span>
++            )}
++          </Show>
+         </div>
+       </Show>
+       {/* Surface query errors without suspending session metadata while messages load. */}
+diff --git a/packages/app/src/shell/titlebar/titlebar.tsx b/packages/app/src/shell/titlebar/titlebar.tsx
+--- a/packages/app/src/shell/titlebar/titlebar.tsx
++++ b/packages/app/src/shell/titlebar/titlebar.tsx
+@@ -52,6 +52,7 @@
+ import { TitlebarItems, useTitlebarItems } from "@/runtime/plugin/titlebar-items"
+ import { createRouteTabSync } from "./route-sync"
+ import { createAutoTabSections } from "./auto-tab-sections"
++import { connectSession, HarnessLogo } from "@/enclavis/harness"
+ import {
+   INITIAL_MOBILE_TABS_STATE,
+   selectMobileTabsOpen,
+@@ -851,11 +852,21 @@
+                                         }
+                                       >
+                                         {(value) => (
+-                                          <SessionTabAvatarView
+-                                            project={currentProject()}
+-                                            directory={value().location.directory}
+-                                            unread={currentStatus.unread() && !currentStatus.loading()}
+-                                          />
++                                          <Show
++                                            when={connectSession(value())}
++                                            fallback={
++                                              <SessionTabAvatarView
++                                                project={currentProject()}
++                                                directory={value().location.directory}
++                                                unread={currentStatus.unread() && !currentStatus.loading()}
++                                              />
++                                            }
++                                          >
++                                            <HarnessLogo
++                                              session={value()}
++                                              unread={currentStatus.unread() && !currentStatus.loading()}
++                                            />
++                                          </Show>
+                                         )}
+                                       </Show>
+                                     </span>

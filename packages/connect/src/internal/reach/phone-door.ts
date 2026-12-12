@@ -14,7 +14,7 @@ import { createOpenCodeDriver } from "./phone-opencode.js";
 import { createPiDriver } from "./phone-pi.js";
 import { createProgramDriver } from "./phone-program.js";
 import { createWaitingDriver } from "./phone-waiting.js";
-import { createPhoneWire, type PhoneReply, type WireItem } from "./phone-wire.js";
+import { createPhoneWire, withinBound, type PhoneReply, type WireItem } from "./phone-wire.js";
 import { watchPhone } from "../control/browser-access.js";
 import { phoneCanAnswer, phoneKeepAwake, phoneRemoteOn, phoneWantsAwake, recordPhoneAction, setPhoneKeepAwake, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
 
@@ -82,9 +82,11 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
   const opencode = createOpenCodeDriver(serve, { allows: (ask) => openCodeAskAllowed(database, ask), answered: (ask) => noteOpenCodeAllowed(database, ask) });
   const others = [createCodexDriver(options.dataDirectory), createClaudeDriver(options.dataDirectory), createPiDriver(options.dataDirectory)];
   const harnesses = [opencode, ...others];
-  const allProjects = async (signal: AbortSignal): Promise<WireItem[]> => (await Promise.allSettled(harnesses.map((driver) => driver.projects(signal)))).flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  // A held ask is placed and named from the harnesses, each within its own bound, so a stuck one never holds the asks list.
+  const allProjects = async (signal: AbortSignal): Promise<WireItem[]> => (await Promise.allSettled(harnesses.map((driver) => withinBound(signal, (bounded) => driver.projects(bounded))))).flatMap((result) => result.status === "fulfilled" ? result.value : []);
   const sessionName = async (wireId: string, signal: AbortSignal): Promise<string | undefined> => {
-    const title = (await harnesses.find((driver) => driver.owns(wireId))?.session(wireId, signal))?.title;
+    const driver = harnesses.find((each) => each.owns(wireId));
+    const title = driver === undefined ? undefined : (await withinBound(signal, (bounded) => driver.session(wireId, bounded)))?.title;
     return typeof title === "string" ? title : undefined;
   };
   const waiting = createWaitingDriver(database, allProjects, (deviceId, envelope, harnessAsk) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope, harnessAsk), sessionName);

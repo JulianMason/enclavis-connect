@@ -88,18 +88,37 @@ const record = (value: unknown): value is WireItem => typeof value === "object" 
 const bad = (message: string): PhoneRefusal => new PhoneRefusal(400, "phone_bad_request", message);
 const updated = (item: WireItem): number => Number((item.time as WireItem | undefined)?.updated ?? 0);
 const sessionPath = (rest = ""): RegExp => new RegExp(`^/api/session/([^/]+)${rest}$`);
+/** How long a list the phone needs at once waits on one harness. */
+const harnessListMs = 1_200;
+/** Connect's own drivers answer from Connect's own state, so a list never leaves them out. */
+const connectOwn = new Set(["waiting", "program"]);
+
+/** A harness's answer within its bound. Once the bound passes its signal stops and the answer is a failure, even from a harness that does not heed the signal. */
+export const withinBound = <T>(signal: AbortSignal, ask: (signal: AbortSignal) => Promise<T>, ms = harnessListMs): Promise<T> => {
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+  return new Promise<T>((resolve, reject) => {
+    const stopped = (): void => reject(bounded.reason);
+    if (bounded.aborted) { stopped(); return; }
+    bounded.addEventListener("abort", stopped, { once: true });
+    ask(bounded).then(resolve, reject).finally(() => bounded.removeEventListener("abort", stopped));
+  });
+};
 
 export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   const { database, presence, drivers } = options;
   const staged = new Map<string, string>();
 
-  /** Every driver's answer. A harness that fails is left out, so the others still show; when every one fails, the phone gets that failure, never an empty list. */
-  const fromEvery = async <T>(ask: (driver: PhoneDriver) => Promise<T[]>): Promise<T[]> => {
-    const results = await Promise.allSettled(drivers.map(ask));
+  /** Every driver's answer, asked in parallel. A harness that fails is left out, so the others still show; when every one fails, the phone gets that failure, never an empty list. */
+  const settled = async <T>(asked: readonly Promise<T[]>[]): Promise<T[]> => {
+    const results = await Promise.allSettled(asked);
     const failed = results.find((result) => result.status === "rejected");
     if (failed !== undefined && results.every((result) => result.status === "rejected")) throw failed.reason;
     return results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   };
+  const fromEvery = <T>(ask: (driver: PhoneDriver) => Promise<T[]>): Promise<T[]> => settled(drivers.map(ask));
+  /** The same for a list the phone needs at once: each harness gets its own bound and one that has not answered by then is left out too. Connect's own drivers always answer. */
+  const fromEveryNow = <T>(ask: (driver: PhoneDriver, signal: AbortSignal) => Promise<T[]>, signal: AbortSignal): Promise<T[]> =>
+    settled(drivers.map((driver) => connectOwn.has(driver.harness) ? ask(driver, signal) : withinBound(signal, (bounded) => ask(driver, bounded))));
   /** The driver for a session id. A session the phone has not seen yet is looked for once. */
   const driverOf = async (sessionId: string, signal: AbortSignal): Promise<PhoneDriver> => {
     const found = drivers.find((driver) => driver.owns(sessionId));
@@ -111,29 +130,34 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
   };
   /** The project id for each folder, from the last list, so every harness's session in a folder shows under one project. */
   let folderIds = new Map<string, string>();
-  /** One project per folder. The first harness to name a folder keeps its id; the newest time wins. */
-  const projects = async (signal: AbortSignal): Promise<WireItem[]> => {
+  /** One project per folder. The first harness to name a folder keeps its id; the newest time wins. `quick` leaves out a harness slow to answer, and so keeps the ids it had. */
+  const projects = async (signal: AbortSignal, quick = false): Promise<WireItem[]> => {
     const byFolder = new Map<string, WireItem>();
-    for (const project of await fromEvery((driver) => driver.projects(signal))) {
+    for (const project of await (quick ? fromEveryNow((driver, bounded) => driver.projects(bounded), signal) : fromEvery((driver) => driver.projects(signal)))) {
       const known = byFolder.get(String(project.canonical));
       if (known === undefined) byFolder.set(String(project.canonical), project);
       else if (updated(project) > updated(known)) byFolder.set(String(project.canonical), { ...known, time: project.time });
     }
-    folderIds = new Map([...byFolder].map(([folder, project]) => [folder, String(project.id)]));
+    if (!quick) folderIds = new Map([...byFolder].map(([folder, project]) => [folder, String(project.id)]));
     return [...byFolder.values()].sort((left, right) => updated(right) - updated(left));
   };
   const placed = (session: WireItem): WireItem => {
     const id = folderIds.get(String((session.location as WireItem | undefined)?.directory));
     return id === undefined || id === session.projectID ? session : { ...session, projectID: id };
   };
-  const folderOf = async (query: URLSearchParams, signal: AbortSignal): Promise<string> => query.get("location[directory]") || String((await projects(signal))[0]?.canonical ?? homedir());
-  const located = async (asked: Asked, data: unknown): Promise<Answer> => [200, { location: { directory: await folderOf(asked.query, asked.signal) }, data }];
+  const folderOf = async (query: URLSearchParams, signal: AbortSignal, quick = false): Promise<string> => query.get("location[directory]") || String((await projects(signal, quick))[0]?.canonical ?? homedir());
+  const located = async (asked: Asked, data: unknown, quick = false): Promise<Answer> => {
+    // A list still being asked for and its folder are asked for together, so neither waits on the other.
+    const [directory, value] = await Promise.all([folderOf(asked.query, asked.signal, quick), data]);
+    return [200, { location: { directory }, data: value }];
+  };
   const sessions = async (signal: AbortSignal): Promise<WireItem[]> => {
     const [found] = await Promise.all([fromEvery((driver) => driver.sessions(signal)), projects(signal).catch(() => undefined)]);
     return found.map(placed);
   };
-  const permissions = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.permissions(signal));
-  const forms = async (signal: AbortSignal): Promise<Located> => fromEvery((driver) => driver.forms(signal));
+  /* The asks the phone shows at once: a stuck harness never holds them, and a program's ask, which Connect holds itself, is always there. */
+  const permissions = async (signal: AbortSignal): Promise<Located> => fromEveryNow((driver, bounded) => driver.permissions(bounded), signal);
+  const forms = async (signal: AbortSignal): Promise<Located> => fromEveryNow((driver, bounded) => driver.forms(bounded), signal);
   const opencode = (): PhoneDriver | undefined => drivers.find((candidate) => candidate.harness === "opencode");
   /** The project folder a request names. The phone reaches project folders only. */
   const projectFolder = async (query: URLSearchParams, signal: AbortSignal): Promise<string> => {
@@ -226,8 +250,8 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     { method: "POST", path: /^\/api\/worktree\/refresh$/, name: "worktree.refresh", handle: none },
     { method: "GET", path: /^\/api\/experimental\/(automation|job)$/, name: "experimental.list", handle: async () => [200, { data: [] }] },
     { method: "POST", path: /^\/api\/rpc\/[^/]+\/[^/]+$/, name: "rpc", handle: async () => [200, { output: null }] },
-    { method: "GET", path: /^\/api\/permission\/request$/, name: "permission.list", handle: async (asked) => located(asked, (await permissions(asked.signal)).map(({ item }) => item)) },
-    { method: "GET", path: /^\/api\/form$/, name: "form.list", handle: async (asked) => located(asked, (await forms(asked.signal)).map(({ item }) => item)) },
+    { method: "GET", path: /^\/api\/permission\/request$/, name: "permission.list", handle: async (asked) => located(asked, permissions(asked.signal).then((found) => found.map(({ item }) => item)), true) },
+    { method: "GET", path: /^\/api\/form$/, name: "form.list", handle: async (asked) => located(asked, forms(asked.signal).then((found) => found.map(({ item }) => item)), true) },
     {
       method: "GET", path: /^\/api\/session$/, name: "session.list", handle: async ({ query, signal }) => {
         const parent = query.get("parentID");

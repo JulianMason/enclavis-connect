@@ -100,5 +100,11 @@ export const createSetupAsk = (database: DatabaseSync, as: (window: boolean) => 
     projectionChanged(database);
     return result;
   };
-  return { name, run };
+  const declined = (plan: Named, by: string): void => {
+    for (const line of plan.found.lines.filter((one) => plan.words.has(one.id))) {
+      for (const words of plan.words.get(line.id)!) noteProgramChange(database, KIND_LABEL[line.kind], words, by, undefined, "declined");
+    }
+    projectionChanged(database);
+  };
+  return { name, run, declined };
 };

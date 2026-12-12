@@ -66,13 +66,15 @@ export type ProgramSetup<P extends ProgramPlan = ProgramPlan, A = boolean> = {
   readonly name: (asked: A) => Promise<P | string | { readonly refused: string }>;
   /** Commits the approved plan, or nothing when the plan is no longer the one approved, and says in Activity who approved it. A method, so a setup's own plan type fits. */
   run(plan: P, by: string): Promise<unknown>;
+  /** Says in Activity that the plan was declined, and by whom. */
+  declined(plan: P, by: string): void;
 };
-type ProgramAsk = Ask & { readonly run: (by: string) => Promise<unknown>; outcome?: "running" | "done" | "changed"; result?: unknown };
+type ProgramAsk = Ask & { readonly run: (by: string) => Promise<unknown>; readonly declined: (by: string) => void; outcome?: "running" | "done" | "changed"; result?: unknown };
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
-/** Writes one change a program asked for to Activity, with who approved it: `by` is "in the app" or on which phone. */
-export const noteProgramChange = (database: DatabaseSync, label: string, words: string, by: string, at = new Date().toISOString()): void => {
+/** Writes one change a program asked for to Activity, with who answered it: `by` is "in the app" or on which phone. */
+export const noteProgramChange = (database: DatabaseSync, label: string, words: string, by: string, at = new Date().toISOString(), answer: "approved" | "declined" = "approved"): void => {
   database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('program', 'browser_change', ?, 'person', ?, ?)")
-    .run(JSON.stringify(label), `${words.slice(0, 200)}. Asked by a program on ${HERE}, approved by you ${by}`, at);
+    .run(JSON.stringify(label), `${words.slice(0, 200)}. Asked by a program on ${HERE}, ${answer} by you ${by}`, at);
 };
 type Plan = { readonly planDigest: string; readonly lines: readonly string[] };
 const linked = new Map<string, number>();
@@ -190,20 +192,21 @@ const programAnswer = (askId: unknown, now: number): CommandResponse => {
 
 /*
  * A program asks the window for its whole set up plan, or for one model delegation. Connect names the plan itself from what the program sent.
- * A headless Connect is asked only where a Connect window holds its seat; elsewhere there the owner's --confirm is the way.
+ * The ask waits while the window holds its seat or a paired phone can answer, so an owner away from the Mac answers on the phone.
+ * With neither, a headless Connect leaves it to the owner's --confirm, and a desktop one asks for its window.
  */
 const programAsk = async <P extends ProgramPlan, A>(setup: ProgramSetup<P, A> | undefined, asked: A, now: number, what: "Setup" | "Delegation"): Promise<CommandResponse> => {
-  if (setup === undefined || connectEnvironment.headless() && !windowOpen()) return json(409, { error: "nothing_to_ask" });
-  if (!windowOpen()) return json(409, { error: "app_closed" });
+  if (setup === undefined) return json(409, { error: "nothing_to_ask" });
+  if (!windowOpen() && !phoneOn()) return json(409, { error: connectEnvironment.headless() ? "nothing_to_ask" : "app_closed" });
   if (naming || program !== undefined && (live(program, now) || program.outcome === "running")) return json(409, { error: "ask_open" });
   naming = true;
   try {
     const plan = await setup.name(asked);
     if (typeof plan === "string") return json(409, { error: plan });
     if ("refused" in plan) return json(409, { error: "ask_refused", message: plan.refused });
-    program = { actionId: what.toLowerCase(), digest: plan.digest, lines: plan.lines, run: (by) => setup.run(plan, by), askId: randomBytes(12).toString("base64url"), asker: "program", at: Date.now(), state: "waiting" };
+    program = { actionId: what.toLowerCase(), digest: plan.digest, lines: plan.lines, run: (by) => setup.run(plan, by), declined: (by) => setup.declined(plan, by), askId: randomBytes(12).toString("base64url"), asker: "program", at: Date.now(), state: "waiting" };
     console.log(`${what} ask: a program on this computer asks for ${plan.lines.length} ${plan.lines.length === 1 ? "change" : "changes"}`);
-    return json(200, { schema: "BrowserAccessV1", asked: "waiting", askId: program.askId, ...phoneOn() ? { phone: true } : {} });
+    return json(200, { schema: "BrowserAccessV1", asked: "waiting", askId: program.askId, window: windowOpen(), ...phoneOn() ? { phone: true } : {} });
   } finally { naming = false; }
 };
 
@@ -223,12 +226,13 @@ const runApproved = (ask: ProgramAsk, by: string): void => {
 export const programWaiting = (now = Date.now()): { readonly askId: string; readonly digest: string; readonly what: string; readonly lines: readonly string[]; readonly at: number } | undefined =>
   program !== undefined && live(program, now) ? { askId: program.askId, digest: program.digest, what: program.actionId, lines: program.lines, at: program.at } : undefined;
 
-/** Settles a waiting ask once; the first answer wins, so the other side finds it gone. A program's Approve runs now, said in Activity as approved `by`. */
+/** Settles a waiting ask once; the first answer wins, so the other side finds it gone. A program's Approve runs now; either answer is said in Activity with `by`. */
 const settle = (ask: Ask, approve: boolean, by: string, now: number): void => {
   ask.state = approve ? "approved" : "declined";
   // The tab has five minutes from the Approve to send its change; a program's change runs now.
   ask.at = now;
   if (ask === program && ask.state === "approved") runApproved(program, by);
+  if (ask === program && ask.state === "declined") program.declined(by);
   if (ask === program) console.log(`${program.actionId} ask: ${ask.state} ${by}`);
   roomAsks.get(ask.askId)?.answer(ask.state);
 };
