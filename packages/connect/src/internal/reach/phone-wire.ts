@@ -120,9 +120,16 @@ export const createPhoneWire = (options: PhoneWireOptions): PhoneWire => {
     if (failed !== undefined && results.every((result) => result.status === "rejected")) throw failed.reason;
     return results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
   };
-  /** Each harness gets its own bound, and one that has not answered by then is left out too. Connect's own drivers always answer. */
-  const fromEvery = <T>(ask: (driver: PhoneDriver, signal: AbortSignal) => Promise<T[]>, signal: AbortSignal, ms = harnessReadMs): Promise<T[]> =>
-    settled(drivers.map((driver) => connectOwn.has(driver.harness) ? ask(driver, signal) : withinBound(signal, (bounded) => ask(driver, bounded), ms)));
+  /**
+   * Each harness gets its own bound, and one that has not answered by then is left out too. Connect's
+   * own drivers always answer, and are asked last: what they hold is then as new as the answer, so an
+   * ask answered while a harness was slow does not come back to the phone after its reply.
+   */
+  const fromEvery = async <T>(ask: (driver: PhoneDriver, signal: AbortSignal) => Promise<T[]>, signal: AbortSignal, ms = harnessReadMs): Promise<T[]> => {
+    const harnesses = drivers.filter((driver) => !connectOwn.has(driver.harness)).map((driver) => withinBound(signal, (bounded) => ask(driver, bounded), ms));
+    await Promise.allSettled(harnesses);
+    return settled([...harnesses, ...drivers.filter((driver) => connectOwn.has(driver.harness)).map((driver) => ask(driver, signal))]);
+  };
   /** The same for a list the phone needs at once, with the shorter bound. */
   const fromEveryNow = <T>(ask: (driver: PhoneDriver, signal: AbortSignal) => Promise<T[]>, signal: AbortSignal): Promise<T[]> => fromEvery(ask, signal, harnessListMs);
   /** The driver for a session id. A session the phone has not seen yet is looked for once. */
