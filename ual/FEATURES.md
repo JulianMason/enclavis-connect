@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 54 covered, 61 missing.
+Totals: 56 covered, 61 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -52,6 +52,7 @@ Totals: 54 covered, 61 missing.
 | Room wake: projects, levels, proposals, undo | `room-wake` | none | missing |
 | Harness access token | `token` | none | missing |
 | Delegate this Connect's models: issue, list, revoke, let it end; it reaches models only | `control tokens.change`, `control tokens.read` | model-delegation | covered |
+| Delegate with one command: the window's Approve or a headless --confirm; the credential goes only into a 0600 file; Decline gives nothing | `delegate`, `delegate list`, `delegate revoke` | delegation-ask | covered |
 | Harness port and proxy | `service get`, `service set` | none | missing |
 | LAN dashboard: on, off, pair, remove | `lan` | none | missing |
 | Remote access and relay | `remote`, `relay` | none | missing |
@@ -100,6 +101,7 @@ Totals: 54 covered, 61 missing.
 | Feature | Page | Journey | Status |
 | --- | --- | --- | --- |
 | Setup guide: skip | Home | repair-progress | covered |
+| See each model delegation, when it ends and its calls, and revoke it | Models | delegation-ask | covered |
 | A waiting call shows on Home, and the browser tab says to answer in the app | Home, review sheet | harness-asks-connect | covered |
 | Repair a harness, watch each step and the changed file | Harnesses | repair-progress | covered |
 | A failed repair puts the file back | Harnesses | repair-progress | covered |

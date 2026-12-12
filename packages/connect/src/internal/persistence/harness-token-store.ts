@@ -96,15 +96,23 @@ export const modelDelegations = (database: DatabaseSync): ModelDelegationV1[] =>
   (database.prepare(`SELECT token_id, name, created_at, expires_at, last_used_at, models_json FROM harness_tokens WHERE agent_id = ? AND ${live} ORDER BY created_at DESC`).all(DELEGATION_AGENT, new Date().toISOString()) as DelegationRow[])
     .map((row) => ({ tokenId: row.token_id, label: row.name, models: row.models_json === null ? null : JSON.parse(row.models_json) as string[], createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at, calls: callsOf(database, row.token_id) }));
 
+/** Why Connect would not issue this delegation now, or undefined when it would. A program's ask is checked with it before the window shows it. */
+export const delegationRefused = (database: DatabaseSync, label: string, lifetimeMs = 3_600_000, models?: readonly string[]): string | undefined => {
+  const named = label.trim();
+  if (named.length < 1 || named.length > 80) return "Give the delegation a label of 1 to 80 characters.";
+  if (!Number.isSafeInteger(lifetimeMs) || lifetimeMs < 60_000) return "A delegation lasts at least one minute.";
+  const cap = trustAmount(database, "token_lifetime");
+  if (cap !== undefined && lifetimeMs > cap) return "Permissions cap how long tokens last. Pick a shorter lifetime.";
+  if (models !== undefined && (models.length < 1 || models.some((model) => model.trim().length < 1 || model.length > 256))) return "Name each model the delegation may use, or leave models out for any.";
+  if (modelDelegations(database).some((given) => given.label === named)) return "A live delegation already has this label. Pick another or revoke that one.";
+  return undefined;
+};
+
 /** Issues a delegation, an hour unless the owner picks a length. A Trust token lifetime cap applies here too. */
 export const makeModelDelegation = (database: DatabaseSync, label: string, lifetimeMs = 3_600_000, models?: readonly string[]): { readonly token: string; readonly made: ModelDelegationV1 } | { readonly refused: string } => {
+  const refused = delegationRefused(database, label, lifetimeMs, models);
+  if (refused !== undefined) return { refused };
   const named = label.trim();
-  if (named.length < 1 || named.length > 80) return { refused: "Give the delegation a label of 1 to 80 characters." };
-  if (!Number.isSafeInteger(lifetimeMs) || lifetimeMs < 60_000) return { refused: "A delegation lasts at least one minute." };
-  const cap = trustAmount(database, "token_lifetime");
-  if (cap !== undefined && lifetimeMs > cap) return { refused: "Permissions cap how long tokens last. Pick a shorter lifetime." };
-  if (models !== undefined && (models.length < 1 || models.some((model) => model.trim().length < 1 || model.length > 256))) return { refused: "Name each model the delegation may use, or leave models out for any." };
-  if (modelDelegations(database).some((given) => given.label === named)) return { refused: "A live delegation already has this label. Pick another or revoke that one." };
   const token = `${DELEGATION_PREFIX}${randomBytes(32).toString("base64url")}`;
   const now = Date.now();
   const made: ModelDelegationV1 = { tokenId: randomUUID(), label: named, models: models === undefined ? null : [...new Set(models)], createdAt: new Date(now).toISOString(), expiresAt: new Date(now + lifetimeMs).toISOString(), lastUsedAt: null, calls: 0 };

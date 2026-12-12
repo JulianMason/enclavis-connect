@@ -11,6 +11,10 @@ export type GovernanceActionV1 = { readonly kind: "governance"; readonly path: `
 
 const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
 const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
+/* A program's model delegation ask: a label, how long, and the models when fewer than all. Connect checks the rest before the window shows it. */
+const delegationAsked = (value: WireValue | undefined): boolean => isWireObject(value) && keys(value, ["label", "lifetimeMs", "models"], ["label"]) && text(value.label, 80)
+  && (value.lifetimeMs === undefined || typeof value.lifetimeMs === "number" && Number.isSafeInteger(value.lifetimeMs))
+  && (value.models === undefined || Array.isArray(value.models) && value.models.length >= 1 && value.models.length <= 64 && value.models.every((model) => text(model, 256)));
 const ruleKinds: readonly InputRuleKindV1[] = ["allow_match", "ask_above", "block_value"];
 
 const routes: Record<string, { readonly operation: "query" | "commit"; readonly path: GovernanceActionV1["path"]; readonly valid: (input: WireObject) => boolean }> = {
@@ -24,7 +28,7 @@ const routes: Record<string, { readonly operation: "query" | "commit"; readonly 
   "agent_approvals.change": { operation: "commit", path: "/governance/agent-approvals-change", valid: (input) => keys(input, ["toolkitId", "on"]) && text(input.toolkitId, 128) && typeof input.on === "boolean" },
   /* Setup from a browser tab or a program: each reads its own ask and asks; the window answers (browser-access.ts). */
   "browser_access.read": { operation: "query", path: "/governance/browser-access", valid: (input) => keys(input, ["askId"], []) && (input.askId === undefined || text(input.askId, 64)) },
-  "browser_access.change": { operation: "commit", path: "/governance/browser-access-change", valid: (input) => input.op === "ask" ? keys(input, ["op", "useEnvKeys"], ["op"]) && (input.useEnvKeys === undefined || typeof input.useEnvKeys === "boolean") : (input.op === "approve" || input.op === "decline") && keys(input, ["op", "askId"]) && text(input.askId, 64) },
+  "browser_access.change": { operation: "commit", path: "/governance/browser-access-change", valid: (input) => input.op === "ask" ? keys(input, ["op", "useEnvKeys", "delegation"], ["op"]) && (input.useEnvKeys === undefined || typeof input.useEnvKeys === "boolean") && (input.delegation === undefined || input.useEnvKeys === undefined && delegationAsked(input.delegation)) : (input.op === "approve" || input.op === "decline") && keys(input, ["op", "askId"]) && text(input.askId, 64) },
   /* Logins: the vault's state, its lifecycle and which logins run without asking (logins-commands.ts). */
   "logins.read": { operation: "query", path: "/governance/logins", valid: (input) => keys(input, []) },
   "logins.change": { operation: "commit", path: "/governance/logins-change", valid: (input) => input.op === "create" || input.op === "lock" || input.op === "unlock" ? keys(input, ["op"])

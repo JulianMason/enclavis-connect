@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import type { ModelDelegationV1, ModelDelegationsV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { foundSignInLine } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
 
 import { CUSTOM, MODEL_AISLES, PROVIDERS } from "../data/places";
@@ -11,11 +12,13 @@ import type { Option } from "../flows/types";
 import { THIS_MAC } from "../data/platform";
 import type { FoundSignIn } from "../product-control/found-sign-ins";
 import { useHolds } from "../product-control/Holds";
+import { Confirm } from "./AccountSheets";
 import { Face } from "./Cluster";
 import { Browse } from "./Browse";
 import type { Deed } from "./Deeds";
 import { ConnectedShelf } from "./LinkList";
 import { ModelList, type ModelSwitch } from "./ModelList";
+import { ago, endsIn, plural } from "./RoomWakeRows";
 
 /** Plan sign ins a harness here already holds, each one press from being a model source. */
 const FoundShelf = () => {
@@ -45,6 +48,41 @@ const FoundShelf = () => {
           </li>
         ))}
       </ul>
+    </section>
+  );
+};
+
+const delegationLine = (item: ModelDelegationV1): string =>
+  `${item.models === null ? "Any model" : item.models.join(", ")}, ends ${endsIn(item.expiresAt)}, ${item.calls === 0 ? "not used yet" : `${plural(item.calls, "call")}, last used ${ago(item.lastUsedAt ?? item.createdAt)}`}`;
+
+/** Programs you let use your models for a while, and nothing else. Hidden while there are none. */
+const DelegationsShelf = () => {
+  const holds = useHolds();
+  const [read, setRead] = useState<ModelDelegationsV1>();
+  const [ending, setEnding] = useState<ModelDelegationV1>();
+  const reread = useCallback(() => { void holds?.delegations().then(setRead, () => undefined); }, [holds]);
+  useEffect(() => { reread(); const every = setInterval(reread, 10_000); return () => clearInterval(every); }, [reread]);
+  const list = read?.delegations ?? [];
+  if (holds === null || list.length === 0) return null;
+  const revoke = (item: ModelDelegationV1) => holds.changeTokens({ op: "revoke", agentId: "delegation", tokenId: item.tokenId })
+    .then(() => { setEnding(undefined); toast(`“${item.label}” can no longer use your models`); reread(); }, (error: unknown) => toast(error instanceof Error && error.message ? error.message : "Connect did not answer. Try again."));
+  return (
+    <section className="shelf" aria-label="Delegations">
+      <div className="shelf-top"><h4>Delegations</h4></div>
+      <ul className="rows links found">
+        {list.map((item) => (
+          <li key={item.tokenId}>
+            <div className="row-face">
+              <Face item={{ icon: "key" }} />
+              <div className="row-say"><h4>{item.label}</h4><p>{delegationLine(item)}</p></div>
+            </div>
+            <div className="row-end">
+              <button type="button" className="get bad" aria-label={`Revoke ${item.label}`} onClick={() => setEnding(item)}>Revoke</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {ending ? <Confirm title={`Revoke ${ending.label}?`} say={`Anything that uses ${ending.label} stops at once. A revoke cannot be undone; delegate again to give access again.`} act="Revoke" onConfirm={() => revoke(ending)} onClose={() => setEnding(undefined)} /> : null}
     </section>
   );
 };
@@ -90,6 +128,7 @@ export function ModelsBody({ world, adding, deedsOnPlace, onOpen, onAdd, onModel
         <div className="shelf-top"><h4>Models</h4></div>
         <ModelList key="models" world={world} onModel={onModel} onOffer={onOffer} onSwitch={onSwitch} />
       </section>
+      <DelegationsShelf />
     </>
   );
 }

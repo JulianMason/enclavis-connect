@@ -45,6 +45,11 @@ Pi and Codex, pointed at `UAL_DELEGATION_URL`. A journey then names a model as
 `connect-delegation/<model id>`. The harnesses read the credential from the file when they call; it
 is never printed, kept as evidence or copied.
 
+A scratch Connect is headless, so it never reaches a keychain. A journey that needs the Connect
+window's Approve (delegation-ask) points `ENCLAVIS_CONNECT_WINDOW_PATH` at a stand in that passes
+Connect's peer check, holds the window seat on the socket, and answers with the seat's key, as the
+window does.
+
 Harness journeys use the harness's own free models, a loopback stand in, or your own models through a
 delegation. They never use local models and never copy your keys.
 

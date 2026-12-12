@@ -22,6 +22,7 @@ import { handleGovernance } from "./governance-commands.js";
 import { handleLogins } from "./logins-commands.js";
 import { handleBrowserAccess } from "./browser-access.js";
 import { createSetupAsk } from "./setup-ask.js";
+import { createDelegationAsk } from "./delegation-ask.js";
 import { handleReports } from "./report-commands.js";
 import { handleHarnessUpdates } from "../agents/harness-updates.js";
 import { readRepairProgress } from "../../agent-access/repair-progress.js";
@@ -141,6 +142,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (answer.status !== 200) throw new Error(`connectd returned HTTP ${answer.status}: ${answer.body.slice(0, 200)}`);
     return JSON.parse(answer.body) as unknown;
   }, attachSkills?.skillsFor ?? (async () => []));
+  const delegationAsk = database === undefined ? undefined : createDelegationAsk(database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   /* Every account answer says what Enclavis adds to this Mac, as the status does, so no reader sees those counts drop. Read first, as the status reads it, and without waiting on Enclavis. */
   const accountAnswer = async (adapter: EnclavisAuthorityAdapter): Promise<CommandResponse> => {
@@ -180,7 +182,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path.startsWith("/trust/")) return internal ? handleTrust(path, raw, database, agents) : undefined;
     if (path.startsWith("/memory/")) return internal ? handleMemory(path, raw, database, agents) : undefined;
     if (path.startsWith("/projects/")) return internal ? handleProjects(path, raw, database) : undefined;
-    if (path.startsWith("/governance/browser-access")) return internal ? handleBrowserAccess(path, raw, session, setupAsk) : undefined;
+    if (path.startsWith("/governance/browser-access")) return internal ? handleBrowserAccess(path, raw, session, setupAsk, delegationAsk) : undefined;
     if (path === "/governance/logins" || path === "/governance/logins-change") return internal ? handleLogins(path, raw, database, imports?.logins, source, registrationsChanged) : undefined;
     if (path.startsWith("/governance/")) return internal ? handleGovernance(path, raw, database) : undefined;
     if (path.startsWith("/reports/")) return internal ? handleReports(path, raw) : undefined;

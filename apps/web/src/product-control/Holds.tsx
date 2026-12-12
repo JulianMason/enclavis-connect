@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 
 import type { ControlStatusV1, ToolScopeV1 } from "../../../../packages/connect/src/contracts/types";
-import type { CommandLineV1, HarnessTokenChangeV1, HarnessTokensV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { CommandLineV1, HarnessTokenChangeV1, HarnessTokensV1, ModelDelegationsV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { FeedbackNoteV1, FeedbackPreviewV1 } from "../../../../packages/connect/src/contracts/hosted-types";
 import { connectFoundSignIns, type FoundSignIn } from "./found-sign-ins";
 import type { HoldRequest } from "./hold";
@@ -34,6 +34,8 @@ export interface Holds {
   /** A harness's named tokens. Making one answers the token, shown once; a refusal throws with Connect's reason. */
   tokens(agentId: string): Promise<HarnessTokensV1>;
   changeTokens(change: HarnessTokenChangeV1): Promise<{ readonly token?: string }>;
+  /** Live model delegations: who may use your models, which, until when, and how often they have. */
+  delegations(): Promise<ModelDelegationsV1>;
   /** The port harnesses reach Connect at now, and the one it serves on from the next start. */
   harnessPort(): Promise<{ readonly now?: number; readonly next?: number }>;
   /** The control socket scripts on this Mac call. */
@@ -173,6 +175,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     },
     tokens: async (agentId) => transport.action<HarnessTokensV1>({ schema: "connect.control.v1", actionId: "tokens.read", operation: "query", input: { agentId } }),
     changeTokens: async (change) => transport.action<{ token?: string }>({ schema: "connect.control.v1", actionId: "tokens.change", operation: "commit", input: { ...change } }),
+    delegations: async () => transport.action<ModelDelegationsV1>({ schema: "connect.control.v1", actionId: "tokens.read", operation: "query", input: { agentId: "delegation" } }),
     harnessPort: async () => {
       const network = await transport.action<{ harnessPort?: number }>({ schema: "connect.control.v1", actionId: "product.network", operation: "query", input: {} });
       const now = origin ? Number(new URL(origin).port) || undefined : undefined;

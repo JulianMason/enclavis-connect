@@ -14,6 +14,7 @@
  * A program on this computer, such as `enclavis-connect setup`, asks the same way for the whole set up
  * plan at once (setup-ask.ts). The window shows the same prompt in Connect's own words, and on Approve
  * Connect itself commits exactly what it showed, once. The program only reads the answer.
+ * `enclavis-connect delegate` asks the same way for one model delegation (delegation-ask.ts).
  *
  * Enclavis asks the same way for the owner's decision on a room change (room-wake-decide.ts). The
  * window shows who asked and Connect's own words for the change, and only Approve runs it.
@@ -28,6 +29,7 @@ import { dataDirectory } from "../persistence/owner-database.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { importWords, planWords } from "./browser-ask-words.js";
 import type { CommandResponse } from "./connection-commands.js";
+import type { DelegationAskV1 } from "./delegation-ask.js";
 
 /** The setup changes a proved tab may make, each in the words the window and Activity show. */
 export const BROWSER_SETUP: Readonly<Record<string, string>> = {
@@ -55,15 +57,15 @@ const linkProves = (): boolean => connectEnvironment.headless() && !existsSync(j
 
 type Setup = { readonly actionId: string; readonly digest: string; readonly lines: readonly string[] };
 type Ask = Setup & { readonly askId: string; readonly asker: "tab" | "program" | "room"; readonly who?: string; at: number; state: "waiting" | "approved" | "declined" };
-/** The set up plan a program asks for: Connect's own words for it, and what runs it again on Approve. */
+/** What a program asks for: Connect's own words for it, and what runs it again on Approve. */
 export type ProgramPlan = { readonly digest: string; readonly lines: readonly string[] };
-export type ProgramSetup<P extends ProgramPlan = ProgramPlan> = {
-  /** Connect's own plan for this computer now, or why it cannot ask: nothing to set up, or a change it cannot name. */
-  readonly name: (useEnvKeys: boolean) => Promise<P | "nothing_to_set_up" | "cannot_name">;
+export type ProgramSetup<P extends ProgramPlan = ProgramPlan, A = boolean> = {
+  /** Connect's own plan for what the program asked now, or why it cannot ask: a code, or Connect's own reason. */
+  readonly name: (asked: A) => Promise<P | string | { readonly refused: string }>;
   /** Commits the approved plan, or nothing when the plan is no longer the one approved. A method, so a setup's own plan type fits. */
   run(plan: P): Promise<unknown>;
 };
-type ProgramAsk = Ask & { readonly plan: ProgramPlan; outcome?: "running" | "done" | "changed"; result?: unknown };
+type ProgramAsk = Ask & { readonly run: () => Promise<unknown>; outcome?: "running" | "done" | "changed"; result?: unknown };
 type Plan = { readonly planDigest: string; readonly lines: readonly string[] };
 const linked = new Map<string, number>();
 /** What each session's prepared plans and import list will do, in the window's words, by plan id or item id. */
@@ -175,25 +177,29 @@ const programAnswer = (askId: unknown, now: number): CommandResponse => {
   return json(200, { schema: "BrowserAccessV1", asked, ...asked === "done" ? { result: ask.result } : {} });
 };
 
-/* A program asks the window for its whole set up plan. Connect names the plan itself; the program sends only whether keys found in the environment may be used. */
-const programAsk = async (setup: ProgramSetup | undefined, useEnvKeys: boolean, now: number): Promise<CommandResponse> => {
-  if (setup === undefined || connectEnvironment.headless()) return json(409, { error: "nothing_to_ask" });
+/*
+ * A program asks the window for its whole set up plan, or for one model delegation. Connect names the plan itself from what the program sent.
+ * A headless Connect is asked only where a Connect window holds its seat; elsewhere there the owner's --confirm is the way.
+ */
+const programAsk = async <P extends ProgramPlan, A>(setup: ProgramSetup<P, A> | undefined, asked: A, now: number, what: "Setup" | "Delegation"): Promise<CommandResponse> => {
+  if (setup === undefined || connectEnvironment.headless() && !windowOpen()) return json(409, { error: "nothing_to_ask" });
   if (!windowOpen()) return json(409, { error: "app_closed" });
   if (naming || program !== undefined && (live(program, now) || program.outcome === "running")) return json(409, { error: "ask_open" });
   naming = true;
   try {
-    const plan = await setup.name(useEnvKeys);
+    const plan = await setup.name(asked);
     if (typeof plan === "string") return json(409, { error: plan });
-    program = { actionId: "setup", digest: plan.digest, lines: plan.lines, plan, askId: randomBytes(12).toString("base64url"), asker: "program", at: Date.now(), state: "waiting" };
-    console.log(`Setup ask: a program on this computer asks for ${plan.lines.length} ${plan.lines.length === 1 ? "change" : "changes"}`);
+    if ("refused" in plan) return json(409, { error: "ask_refused", message: plan.refused });
+    program = { actionId: what.toLowerCase(), digest: plan.digest, lines: plan.lines, run: () => setup.run(plan), askId: randomBytes(12).toString("base64url"), asker: "program", at: Date.now(), state: "waiting" };
+    console.log(`${what} ask: a program on this computer asks for ${plan.lines.length} ${plan.lines.length === 1 ? "change" : "changes"}`);
     return json(200, { schema: "BrowserAccessV1", asked: "waiting", askId: program.askId });
   } finally { naming = false; }
 };
 
 /* On Approve Connect commits the plan it showed, by itself, while the program waits for the answer. */
-const runApproved = (setup: ProgramSetup | undefined, ask: ProgramAsk): void => {
+const runApproved = (ask: ProgramAsk): void => {
   ask.outcome = "running";
-  void (setup === undefined ? Promise.resolve("changed" as const) : setup.run(ask.plan)).then((result) => result, (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })).then((result) => {
+  void ask.run().then((result) => result, (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) })).then((result) => {
     ask.outcome = result === "changed" ? "changed" : "done";
     if (result === "changed") changedAsk = ask.askId;
     ask.result = result === "changed" ? undefined : result;
@@ -203,8 +209,8 @@ const runApproved = (setup: ProgramSetup | undefined, ask: ProgramAsk): void => 
 };
 
 /** The browser_access actions. A tab or a program reads its own ask and asks; only the window answers. */
-export const handleBrowserAccess = async (path: string, raw: string, session: string | undefined, setup?: ProgramSetup): Promise<CommandResponse> => {
-  const { input, window } = JSON.parse(raw) as { input: { op?: string; askId?: string; useEnvKeys?: boolean }; window?: boolean };
+export const handleBrowserAccess = async (path: string, raw: string, session: string | undefined, setup?: ProgramSetup, delegate?: ProgramSetup<ProgramPlan, DelegationAskV1>): Promise<CommandResponse> => {
+  const { input, window } = JSON.parse(raw) as { input: { op?: string; askId?: string; useEnvKeys?: boolean; delegation?: DelegationAskV1 }; window?: boolean };
   const tab = session?.startsWith("browser:") === true ? session.slice("browser:".length) : undefined;
   const now = Date.now();
   if (path === "/governance/browser-access") {
@@ -215,7 +221,7 @@ export const handleBrowserAccess = async (path: string, raw: string, session: st
     return json(200, { schema: "BrowserAccessV1", proof: connectEnvironment.headless() ? "link" : "ask", app: windowOpen(), ...until > now ? { leftMs: until - now } : {}, ...ask === undefined ? {} : { asked: ask.at + askMs > now ? ask.state : "declined" } });
   }
   if (input.op === "ask") {
-    if (tab === undefined && window !== true) return programAsk(setup, input.useEnvKeys === true, now);
+    if (tab === undefined && window !== true) return input.delegation === undefined ? programAsk(setup, input.useEnvKeys === true, now, "Setup") : programAsk(delegate, input.delegation, now, "Delegation");
     const change = tab === undefined ? undefined : refused.get(tab);
     if (tab === undefined || change === undefined || change.lines.length === 0 || connectEnvironment.headless()) return json(409, { error: "nothing_to_ask" });
     refused.delete(tab);
@@ -229,7 +235,7 @@ export const handleBrowserAccess = async (path: string, raw: string, session: st
   ask.state = input.op === "approve" ? "approved" : "declined";
   // The tab has five minutes from the Approve to send its change; a program's change runs now.
   ask.at = now;
-  if (ask === program && ask.state === "approved") runApproved(setup, program);
+  if (ask === program && ask.state === "approved") runApproved(program);
   roomAsks.get(ask.askId)?.answer(ask.state);
   return json(200, { schema: "BrowserAccessV1", asks: [] });
 };

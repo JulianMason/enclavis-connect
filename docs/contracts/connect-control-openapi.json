@@ -10819,7 +10819,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64,
-                "description": "From a program: where its set up ask stands. A settled answer is read once."
+                "description": "From a program: where its set up or delegation ask stands. A settled answer is read once, with a delegation's credential."
               }
             },
             "title": "GovernanceActionV1",
@@ -10862,11 +10862,41 @@
                 "properties": {
                   "op": {
                     "const": "ask",
-                    "description": "From a browser tab: ask the window to allow the setup change it was just refused. From a program: ask the window to approve the whole set up plan Connect finds."
+                    "description": "From a browser tab: ask the window to allow the setup change it was just refused. From a program: ask the window to approve the whole set up plan Connect finds, or one model delegation."
                   },
                   "useEnvKeys": {
                     "type": "boolean",
                     "description": "From a program: also use keys found in the environment."
+                  },
+                  "delegation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "label"
+                    ],
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "lifetimeMs": {
+                        "type": "integer",
+                        "minimum": 60000,
+                        "description": "How long it lasts. An hour when left out."
+                      },
+                      "models": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 64,
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "description": "The models it may use. Any when left out."
+                      }
+                    }
                   }
                 }
               },

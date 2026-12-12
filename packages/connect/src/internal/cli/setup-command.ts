@@ -2,12 +2,11 @@ import { findSetUp, runSetUp, type SetUpLineV1, type SetUpResultV1 } from "../..
 import { allowCommand, allowStep, requestControl } from "../control/control-client.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { said } from "./headless-command.js";
+import { askWindow, type WindowSaysV1 } from "./window-ask.js";
 
 const USAGE = "Usage: enclavis-connect setup [--dry-run] [--json] [--use-env-keys] [--confirm]";
 const NAMES: Readonly<Record<SetUpLineV1["kind"], string>> = { model: "Model", harness: "Harness", server: "Tool server", skill: "Skill", plugin: "Plugin" };
 const HERE = process.platform === "darwin" ? "this Mac" : "this computer";
-/** What the window's answer, or Connect's refusal to ask, says to the person, and their next step. */
-interface WindowSaysV1 { readonly said: string; readonly fix: string }
 const ANSWERS = (again: string): Readonly<Record<string, WindowSaysV1>> => ({
   declined: { said: "You declined in the Connect window, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
   expired: { said: "Nobody answered in the Connect window in time, so Connect changed nothing.", fix: `Run ${again} to ask once more.` },
@@ -18,38 +17,6 @@ const ANSWERS = (again: string): Readonly<Record<string, WindowSaysV1>> => ({
   ask_open: { said: "Another program already waits for your yes in the Connect window.", fix: `Answer it in the Connect window, then run ${again}.` },
   cannot_name: { said: "Connect could not name every change for its window, so it did not ask.", fix: "Open Connect and press Set up on Home." },
 });
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-
-/*
- * Asks the Connect window for one Approve of the whole plan Connect finds here, then waits for it.
- * Connect names the plan and, on Approve, commits it itself; this only reads the answer.
- * Undefined where no window can answer an ask, as on a headless Connect, where --confirm stays the way.
- */
-const askWindow = async (useEnvKeys: boolean, answers: Readonly<Record<string, WindowSaysV1>>): Promise<SetUpResultV1 | WindowSaysV1 | undefined> => {
-  let askId: string;
-  try { askId = String((await requestControl("browser_access.change", "commit", { op: "ask", ...useEnvKeys ? { useEnvKeys } : {} }) as { askId?: unknown }).askId); }
-  catch (error) { const code = /"error":"([a-z_]+)"/.exec(error instanceof Error ? error.message : "")?.[1]; return code === undefined ? undefined : answers[code]; }
-  process.stderr.write("Waiting for Approve in the Connect window.\n");
-  for (let missed = 0, running = false; ;) {
-    await pause(1500);
-    let read: { asked?: unknown; result?: { error?: unknown } & SetUpResultV1 };
-    try { read = await requestControl("browser_access.read", "query", { askId }) as typeof read; missed = 0; }
-    catch (error) {
-      // An ask lives only while Connect runs, so a restart ends it as surely as a 404 does.
-      const gone = running ? answers.stopped : answers.ended;
-      if (error instanceof Error && error.message.includes("HTTP 404")) return gone;
-      // ponytail: three reads in a row with no answer end the wait; Connect is gone or restarting.
-      if ((missed += 1) >= 3) return gone;
-      continue;
-    }
-    running = read.asked === "running";
-    if (read.asked === "waiting" || read.asked === "running") continue;
-    if (read.asked !== "done" || read.result === undefined) return answers[String(read.asked)] ?? answers.ended;
-    if (typeof read.result.error === "string") throw new Error(read.result.error);
-    return read.result;
-  }
-};
-
 /** `run` is set when the fix is one command the caller may run itself. */
 interface NeedV1 { readonly said: string; readonly fix: string; readonly for: string[]; readonly run?: string }
 export interface SetUpReportV1 {
@@ -125,7 +92,7 @@ export const runSetupCommand = async (args: readonly string[]): Promise<number> 
     const first = flags.has("--dry-run") ? found : await runSetUp(ask, found);
     const rerun = ["enclavis-connect setup", ...args.filter((arg) => arg !== "--dry-run" && arg !== "--confirm" && arg !== "--json")].join(" ");
     /* The window guard met a Connect that may have a window: ask it once for the whole plan. What went through before the ask stays counted. */
-    const asked = first.lines.some((line) => line.state === "needs_person" && line.need === "window") ? await askWindow(flags.has("--use-env-keys"), ANSWERS(rerun)) : undefined;
+    const asked = first.lines.some((line) => line.state === "needs_person" && line.need === "window") ? await askWindow<SetUpResultV1>(flags.has("--use-env-keys") ? { useEnvKeys: true } : {}, ANSWERS(rerun)) : undefined;
     const done = new Map(first.lines.filter((line) => line.state === "done").map((line) => [line.id, line]));
     const result = asked === undefined || !("schema" in asked) ? first : { ...asked, lines: asked.lines.map((line) => done.get(line.id) ?? line), changed: asked.changed + first.changed };
     const again = ["enclavis-connect setup", ...args.filter((arg) => arg !== "--dry-run" && arg !== "--confirm"), "--confirm"].join(" ");
