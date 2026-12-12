@@ -16,3 +16,15 @@ export const recordPhoneAction = (db: DatabaseSync, action: PhoneActionV1, stage
   db.prepare("INSERT INTO phone_actions (at, device_id, stage, operation, target, body_sha256, body_bytes, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(new Date().toISOString(), action.deviceId, stage, action.operation.slice(0, 128), action.target.slice(0, 512), createHash("sha256").update(action.body).digest("hex"), action.body.length, status ?? null);
 };
+
+export interface PhonePasskeyV1 { readonly credentialId: string; readonly publicKey: string }
+
+/** Keeps the passkey a phone sent inside the sealed pairing channel. */
+export const savePhonePasskey = (db: DatabaseSync, deviceId: string, passkey: PhonePasskeyV1, at: string): void => {
+  db.prepare("INSERT INTO phone_passkeys (device_id, credential_id, public_key, added_at) VALUES (?, ?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET credential_id = excluded.credential_id, public_key = excluded.public_key, added_at = excluded.added_at").run(deviceId, passkey.credentialId, passkey.publicKey, at);
+};
+
+export const phonePasskey = (db: DatabaseSync, deviceId: string): PhonePasskeyV1 | undefined => {
+  const row = db.prepare("SELECT credential_id, public_key FROM phone_passkeys WHERE device_id = ?").get(deviceId) as { credential_id: string; public_key: string } | undefined;
+  return row === undefined ? undefined : { credentialId: row.credential_id, publicKey: row.public_key };
+};
