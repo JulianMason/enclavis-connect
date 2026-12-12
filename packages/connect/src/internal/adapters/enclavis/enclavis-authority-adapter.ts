@@ -70,7 +70,7 @@ export interface EnclavisAuthorityAdapter {
   /** Asks Enclavis once per agent it refused for want of the owner's yes. From the Connect window that press is the yes, so Connect approves each ask too.
    *  Returns the page where the owner decides the asks still open, or undefined when none is left. */
   allowRefused(agentName: (attachmentId: string) => string | undefined, window: boolean): Promise<string | undefined>;
-  /** Lets Enclavis chat use this Mac's tools while the owner allows it; a change waits for the owner. */
+  /** Lets Enclavis chat use this Mac's tools while the owner allows it; a change asks as the owner's trust settings say. */
   startCatalogueServe(options: Omit<CatalogueServeOptions, "channel" | "accountReady">): void;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   /** heard runs each time Enclavis answers a step of the call, before its first event. */

@@ -2,7 +2,10 @@
 // is never asked again for that kind of call, while another harness still is. Then the one global
 // switch lets every kind of call from every harness through with no card, and turning it off brings
 // the asking back. Claude Code is never run here: its steps feed the hook the JSON Claude Code
-// documents, through the command Connect's carrier runs. Codex runs for real on the loopback stand in.
+// documents, through the command Connect's carrier runs. Codex runs for real on the loopback stand in,
+// through its own app server as its own window drives it, so Codex's own prompt is the approval
+// request it sends that window. codex exec cannot show one: it always runs with approvals never.
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail } from "../lib/scratch.mjs";
@@ -60,9 +63,38 @@ const reply = async (ctx, name, id, decision) => {
   return { answered, path: ctx.save(`${name}.txt`, `${answered.line}\nexit ${answered.code}\n--- stdout\n${answered.out}\n--- stderr\n${answered.err}`) };
 };
 
-/** Real Codex asks to run one command, with its own approvals on, so each command not known safe asks. */
-const codexRuns = (ctx, command) => ctx.type(`codex exec --skip-git-repo-check -s workspace-write -c approval_policy="untrusted" 'Run the shell command \`${command}\`'`, { timeoutMs: 300_000 });
-const codexSaved = (ctx, name, command, done) => ctx.save(`${name}.txt`, `$ codex exec --skip-git-repo-check -s workspace-write -c approval_policy="untrusted" 'Run the shell command \`${command}\`'\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
+/**
+ * Real Codex, driven as its own window drives it, asks to run one command with its approvals set to
+ * untrusted, so a command not known safe asks. A prompt Codex shows its window is noted and declined.
+ */
+const codexRuns = (ctx, command) => new Promise((resolve) => {
+  const child = spawn("codex", ["app-server"], { cwd: ctx.work, env: ctx.env, stdio: ["pipe", "pipe", "pipe"] });
+  const said = []; const prompts = []; let buffer = ""; let next = 1; const waiting = new Map(); let ended = false;
+  const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const end = (how) => { if (ended) return; ended = true; clearTimeout(timer); child.kill("SIGTERM"); resolve({ how, prompts, said: said.join("\n") }); };
+  const timer = setTimeout(() => end("timed out after 180 seconds"), 180_000);
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
+    buffer += chunk;
+    for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+      const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
+      let message; try { message = JSON.parse(line); } catch { continue; }
+      if (message.method !== undefined && !/delta|tokenUsage|rateLimits/.test(message.method)) said.push(line.slice(0, 600));
+      if (message.method !== undefined && message.id !== undefined) { prompts.push(message.method); write({ id: message.id, result: { decision: "decline" } }); continue; }
+      if (message.method === "turn/completed") end("turn completed");
+      else if (message.id !== undefined && waiting.has(message.id)) { waiting.get(message.id)(message); waiting.delete(message.id); }
+    }
+  });
+  child.stderr.on("data", (chunk) => said.push(`stderr: ${chunk}`));
+  const send = (method, params) => { const id = next++; write({ id, method, params }); return new Promise((done) => waiting.set(id, done)); };
+  (async () => {
+    await send("initialize", { clientInfo: { name: "ual", title: "UAL", version: "1" } });
+    write({ method: "initialized" });
+    const thread = await send("thread/start", { cwd: ctx.work, approvalPolicy: "untrusted", sandbox: "workspace-write" });
+    const turn = await send("turn/start", { threadId: thread.result?.thread?.id, input: [{ type: "text", text: `Run the shell command \`${command}\``, text_elements: [] }] });
+    if (turn.error !== undefined) end(`turn refused: ${JSON.stringify(turn.error)}`);
+  })().catch((error) => end(`failed: ${error.message}`));
+});
+const codexSaved = (ctx, name, command, ran) => ctx.save(`${name}.txt`, `Codex app server, approvals untrusted: Run the shell command \`${command}\`\n${ran.how}\nCodex's own prompts: ${ran.prompts.length === 0 ? "none" : ran.prompts.join(", ")}\n--- what Codex said\n${ran.said}`);
 const allowAll = (ctx, name, on) => ctx.change(name, "trust.change", { scope: "home", key: "allow_all", value: on });
 const activity = (ctx, name) => ctx.check(name, "enclavis-connect log --limit 40", []);
 
@@ -128,15 +160,15 @@ export const steps = [
     },
   },
   {
-    user: "Codex, a different harness, wants to run rm c.txt: codex exec with its own approvals on.",
-    see: "Codex's ask still waits in Connect. The owner allows it once, and c.txt is gone.",
+    user: "In Codex, a different harness, with its approvals set to untrusted, asks it to run rm c.txt.",
+    see: "Codex's ask still waits in Connect. The owner allows it once, Codex shows no prompt of its own, and c.txt is gone.",
     run: async (ctx) => {
       const running = codexRuns(ctx, "rm c.txt");
       const { item, path } = await heldFor(ctx, "codex-rm", "Codex");
       const answered = await reply(ctx, "codex-once", item.id, "once");
       const done = await running;
       const runPath = codexSaved(ctx, "codex-rm-held", "rm c.txt", done);
-      if (done.code !== 0 || existsSync(join(ctx.work, "c.txt"))) fail(`Codex ended with exit ${done.code}, and c.txt is ${existsSync(join(ctx.work, "c.txt")) ? "still there" : "gone"}.`, runPath, answered.path);
+      if (done.how !== "turn completed" || done.prompts.length > 0 || existsSync(join(ctx.work, "c.txt"))) fail(`Codex's turn: ${done.how}, with ${done.prompts.length} prompts of its own, and c.txt is ${existsSync(join(ctx.work, "c.txt")) ? "still there" : "gone"}.`, runPath, answered.path);
       return [path, answered.path, runPath];
     },
   },
@@ -165,13 +197,13 @@ export const steps = [
     },
   },
   {
-    user: "Codex runs rm d.txt for real: codex exec with its own approvals on.",
+    user: "In Codex, with its approvals set to untrusted, asks it to run rm d.txt.",
     see: "Codex runs it with no card in Connect and no prompt of its own, and d.txt is gone. Activity says the setting allowed it.",
     run: async (ctx) => {
       const done = await codexRuns(ctx, "rm d.txt");
       const runPath = codexSaved(ctx, "codex-rm-allowed", "rm d.txt", done);
       const waiting = await ctx.check("waiting-after-codex", "enclavis-connect waiting", []);
-      if (done.code !== 0 || existsSync(join(ctx.work, "d.txt"))) fail(`Codex ended with exit ${done.code}, and d.txt is ${existsSync(join(ctx.work, "d.txt")) ? "still there" : "gone"}.`, runPath);
+      if (done.how !== "turn completed" || done.prompts.length > 0 || existsSync(join(ctx.work, "d.txt"))) fail(`Codex's turn: ${done.how}, with ${done.prompts.length} prompts of its own, and d.txt is ${existsSync(join(ctx.work, "d.txt")) ? "still there" : "gone"}.`, runPath);
       if (JSON.parse(waiting.out || "[]").length > 0) fail("An item waits while Never ask is on.", waiting.path);
       const typed = await activity(ctx, "activity-codex-allowed");
       if (!/Codex {2}\| {2}[^|]*rm d\.txt[^|]* in work {2}\| {2}Codex's own tools {2}\| {2}done {2}\|.*allowed by your setting/.test(typed.out)) fail("Activity does not show Codex's rm d.txt as allowed by your setting.", typed.path);
@@ -204,16 +236,27 @@ export const steps = [
     },
   },
   {
-    user: "Codex runs rm notes.md for real again, and the owner denies it from the owner terminal.",
-    see: "Codex's ask waits in Connect again. Denied, the command does not run, and notes.md stays.",
+    user: "In Codex, asks it to run rm notes.md again. The owner denies it from the owner terminal.",
+    see: "Codex's ask waits in Connect again. Denied, Codex shows no prompt of its own, the command does not run, and notes.md stays.",
     run: async (ctx) => {
       const running = codexRuns(ctx, "rm notes.md");
       const { item, path } = await heldFor(ctx, "off-codex", "Codex");
       const denied = await reply(ctx, "off-codex-deny", item.id, "deny");
       const done = await running;
       const runPath = codexSaved(ctx, "codex-rm-denied", "rm notes.md", done);
-      if (!existsSync(join(ctx.work, "notes.md"))) fail("notes.md is gone after Deny.", runPath, denied.path);
+      if (done.how !== "turn completed" || done.prompts.length > 0 || !existsSync(join(ctx.work, "notes.md"))) fail(`Codex's turn: ${done.how}, with ${done.prompts.length} prompts of its own, and notes.md is ${existsSync(join(ctx.work, "notes.md")) ? "there" : "gone"}.`, runPath, denied.path);
       return [path, denied.path, runPath];
+    },
+  },
+  {
+    user: "Control for Codex's own prompt: turns the phone remote off, then in Codex asks it to run rm notes.md once more.",
+    see: "Connect hands the ask back, so Codex shows its own prompt. The person declines it there, and notes.md stays.",
+    run: async (ctx) => {
+      const off = await ctx.check("phone-off", "enclavis-connect devices phone off --confirm", "\"phone\": false");
+      const done = await codexRuns(ctx, "rm notes.md");
+      const runPath = codexSaved(ctx, "codex-own-prompt", "rm notes.md", done);
+      if (done.how !== "turn completed" || !done.prompts.some((method) => /requestApproval/.test(method)) || !existsSync(join(ctx.work, "notes.md"))) fail(`Codex's turn: ${done.how}, with prompts of its own: ${done.prompts.join(", ") || "none"}.`, runPath, off.path);
+      return [off.path, runPath];
     },
   },
 ];

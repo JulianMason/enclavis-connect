@@ -41,7 +41,7 @@ export const TRUST = {
   touch_id: { label: "Touch ID for approvals", kind: "switch", value: false, levels: ["home"], looser: "off", window: true },
   press_for_yes: { label: "A yes needs your own click or key", kind: "switch", value: false, levels: ["home"], looser: "off" },
   approve_from_notification: { label: "Approve from the notification", kind: "switch", value: true, levels: ["home"], looser: "on" },
-  approve_in_client: { label: "This harness may ask you in its own window", help: "A harness can then say yes itself in its own prompt, so turn this on only for one you trust. Deletes, your ask rules and Enclavis chat still ask here.", kind: "switch", value: false, levels: ["harness"], looser: "on" },
+  approve_in_client: { label: "This harness may ask you in its own window", help: "A harness can then say yes itself in its own prompt, so turn this on only for one you trust. When a delete, one of your ask rules or Enclavis chat asks, it still asks here.", kind: "switch", value: false, levels: ["harness"], looser: "on" },
   window_for_power: { label: "Turning on schedules, webhooks and events needs this window", kind: "switch", value: false, levels: ["home"], looser: "off" },
   logins_allow_all: { label: "Allow all logins", help: "Every harness may use every saved login without asking you. Each use still shows in Activity, and the login itself never reaches the harness.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   hold_sends: { label: "Hold before sending", kind: "switch", value: false, levels: ["home", "harness", "connection"], looser: "off" },
