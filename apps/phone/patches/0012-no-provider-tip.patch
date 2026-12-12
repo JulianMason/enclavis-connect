@@ -1,0 +1,43 @@
+diff --git a/packages/app/src/providers/connect/tip.tsx b/packages/app/src/providers/connect/tip.tsx
+index ee538aa..45ca265 100644
+--- a/packages/app/src/providers/connect/tip.tsx
++++ b/packages/app/src/providers/connect/tip.tsx
+@@ -2,34 +2,22 @@ import { useDialog } from "@opencode/ui/context/dialog"
+ import { Icon } from "@opencode/ui/icon"
+ import { Tooltip } from "@opencode/ui/tooltip"
+ import { Schema } from "effect"
+-import { createMemo, createSignal, Show, type Accessor } from "solid-js"
+-import { useProviders } from "@/providers/catalog/providers"
++import { createSignal, Show, type Accessor } from "solid-js"
+ import type { ModelSelection } from "@/providers/models/selection"
+ import { useLanguage } from "@/runtime/i18n/language"
+ import { Persistence } from "@/runtime/persistence/schema"
+-import { Persist, persisted } from "@/runtime/persistence/storage"
+ import { createPresence } from "@/runtime/presence"
+ 
+-const dismissalDuration = 30 * 24 * 60 * 60 * 1000
+-
+ export const ProviderTipSchema = Persistence.struct({
+   dismissedAt: Schema.Finite,
+ })
+ 
+-// Undefined directory reads the server's default Location.
++// The phone app never shows the tip: Enclavis Connect sets up providers on the Mac, not the phone.
+ export function createProviderTip(directory: Accessor<string | undefined>) {
+-  const providers = useProviders(directory)
+-
+-  const [state, setState, , ready] = persisted(Persist.global("new-session.provider-tip"), ProviderTipSchema, {
+-    dismissedAt: 0,
+-  })
+-
+   return {
+     directory,
+-    visible: createMemo(
+-      () => ready() && providers.anyConnection() === false && Date.now() - state.dismissedAt >= dismissalDuration,
+-    ),
+-    dismiss: () => setState("dismissedAt", Date.now()),
++    visible: () => false,
++    dismiss: () => {},
+   }
+ }
+ 

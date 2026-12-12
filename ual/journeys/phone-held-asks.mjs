@@ -42,6 +42,8 @@ const heldRow = async (browser) => {
   }
   return undefined;
 };
+/** OpenCode's tip to connect providers. Connect sets up providers on the Mac, so the phone never shows it. */
+const providerTip = (browser) => browser.evaluate(`!!document.querySelector("[data-component=new-session-tip]") || document.body.innerText.includes("providers to use other models")`);
 /** The open ask as the phone shows it: the header, the dock's words, its mono lines, and its two buttons' widths. */
 const dockNow = (browser) => browser.evaluate(`(() => {
   const dock = document.querySelector("[data-component=dock-prompt]") ?? document.body;
@@ -64,7 +66,7 @@ export const steps = [
   ...phoneSteps,
   {
     user: "Types the six digits on the Mac: enclavis-connect devices phone confirm <code>.",
-    see: "Connect says the phone is paired, and the phone opens its list. The list shows the Claude Code session under the Claude logo.",
+    see: "Connect says the phone is paired, and the phone opens its list. The list shows the Claude Code session under the Claude logo, and no tip to connect providers.",
     run: async (ctx, state) => {
       claudeCodeSession(ctx.home, ctx.work, session, named, "The folder is tidy.");
       const confirmed = await ctx.check("phone-confirm", `enclavis-connect devices phone confirm ${state.code} --confirm`, "The phone is paired");
@@ -72,6 +74,7 @@ export const steps = [
       const listed = async () => (await rows(state.browser)).some((each) => each.harness === "claude" && each.text.includes(named));
       for (let tries = 0; tries < 200 && !await listed(); tries += 1) await pause(300);
       if (!await listed()) fail("The Claude Code session does not show in the list.", ctx.save("list.txt", JSON.stringify(await rows(state.browser), null, 2)), await state.browser.shot("no-session-row"));
+      if (await providerTip(state.browser)) fail("The list shows OpenCode's tip to connect providers.", await state.browser.shot("provider-tip"));
       return [confirmed.path, ...await both(state.browser, "list")];
     },
   },
@@ -93,6 +96,7 @@ export const steps = [
       const listed = ctx.save("held-list.txt", JSON.stringify(await rows(browser), null, 2));
       if (!found) fail("The Claude Code session's one row does not show the waiting dot, or a second row shows the ask.", listed, await browser.shot("no-held-row"));
       if (found.session !== own.session || !found.logo.includes("claude.svg")) fail("The waiting dot is not on the Claude Code session's own row.", listed);
+      if (await providerTip(browser)) fail("The list shows OpenCode's tip to connect providers.", await browser.shot("provider-tip"));
       return [before, state.rm.path, listed, ...await both(browser, "held-list")];
     },
   },
