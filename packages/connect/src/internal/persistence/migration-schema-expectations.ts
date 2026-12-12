@@ -649,8 +649,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v129Expectation,
   v130Expectation,
   v131Expectation,
-  // v133 rebuilds approval_answers and webhook_routes with the same columns, so only the version moves.
-  { ...v131Expectation, version: 133 },
+  // v132 rebuilds approval_answers and webhook_routes with the same columns, so only the version moves.
+  { ...v131Expectation, version: 132 },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
