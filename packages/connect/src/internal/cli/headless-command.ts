@@ -9,8 +9,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isSea } from "node:sea";
 import { promisify } from "node:util";
-import { controlCommandOperations, controlSocketPath, requestControl, type ControlCommandOperation } from "../control/control-client.js";
-import type { RepairProgressV1, RepairStepEventV1, RepairStepV1 } from "../../contracts/types.js";
+import { controlCommandOperations, controlSocketPath, requestControl, requestStatus, type ControlCommandOperation } from "../control/control-client.js";
+import { waitingReply } from "../control/waiting-items.js";
+import type { RepairProgressV1, RepairStepEventV1, RepairStepV1, WaitingDecisionV1 } from "../../contracts/types.js";
 import { otherServerText } from "../credentials/oauth-callback-server.js";
 import { connectEnvironment, serviceLogDirectory } from "../lifecycle/connect-environment.js";
 import { dataDirectory } from "../persistence/owner-database.js";
@@ -68,6 +69,20 @@ export const runControlCommand = async (args: readonly string[]): Promise<number
     // A repair's progress is for a person; every other answer, and this one with --json, stays JSON for scripts.
     const progress = actionId === "agents.progress" && !json ? answer as RepairProgressV1 : undefined;
     process.stdout.write(`${progress?.schema === "RepairProgressV1" ? repairProgressText(progress) : JSON.stringify(answer, null, 2)}\n`);
+    return 0;
+  } catch (error) { console.error(said(error)); return 1; }
+};
+
+/** enclavis-connect waiting [reply <id> <once|always|deny>] [--confirm]: what waits for you, and one answer to it, as the phone gives it. */
+export const runWaitingCommand = async (args: readonly string[]): Promise<number> => {
+  const [verb, id, decision] = args.filter((arg) => arg !== "--confirm");
+  if (!(verb === undefined || verb === "reply" && id !== undefined && (decision === "once" || decision === "always" || decision === "deny"))) { console.error("Usage: enclavis-connect waiting [reply <id> <once|always|deny>] [--confirm]"); return 2; }
+  try {
+    const waiting = (await requestStatus()).waiting ?? [];
+    if (verb === undefined) { process.stdout.write(`${JSON.stringify(waiting, null, 2)}\n`); return 0; }
+    const reply = waitingReply(waiting, id!, decision as WaitingDecisionV1);
+    if ("refused" in reply) { console.error(reply.refused === "not_waiting" ? "Nothing with that id waits for you now." : "That answer is not offered for this one."); return 1; }
+    process.stdout.write(`${JSON.stringify(await requestControl(reply.actionId, reply.operation, reply.input, undefined, undefined, args.includes("--confirm")), null, 2)}\n`);
     return 0;
   } catch (error) { console.error(said(error)); return 1; }
 };

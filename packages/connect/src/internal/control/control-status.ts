@@ -13,6 +13,7 @@ import { waitingSignIns } from "../agents/oauth-server.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
+import { listWaitingItems } from "./waiting-items.js";
 import { withoutWaitingOnEnclavis } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import { codeRunnerContainment } from "../conductor/conductor-runtime-loader.js";
 
@@ -50,6 +51,7 @@ export const createControlStatus = async (
     runtimeIdentity: browser.runtimeIdentity(),
     agent: { modelOrigin: agent.origin, transport: "loopback-grant" },
     pendingApprovals: [...localApprovals, ...hostedApprovals],
+    waiting: listWaitingItems(database.database),
     paused: connectPaused(database.database),
     approvalRules: approvalRulesShown(database.database),
     held: listHeldRemovals(database.database).map(({ actionId: _actionId, input: _input, ...shown }) => shown),

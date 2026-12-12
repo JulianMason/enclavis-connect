@@ -54,6 +54,19 @@ const waitingFor = async (ctx, words) => {
   }
   fail(`No approval for "${words}" showed.`, ctx.save("no-approval.txt", (await ctx.type("enclavis-connect status")).out));
 };
+/** The held ask as the phone lists it: who, which tool, in plain words, when it began and when the hold ends. */
+const listed = async (ctx, name, words, invocationId) => {
+  const typed = await ctx.type("enclavis-connect waiting");
+  const path = ctx.save(`waiting-${name}.txt`, `$ enclavis-connect waiting\nexit ${typed.code}\n${typed.out}${typed.err}`);
+  const item = JSON.parse(typed.out || "[]").find((each) => each.id === invocationId);
+  if (item === undefined) fail(`The waiting list has no item for "${words}".`, path);
+  const held = Date.parse(item.expiresAt) - Date.parse(item.createdAt);
+  if (item.kind !== "harness_ask" || item.harness !== "Claude Code" || item.tool !== "Claude Code's own Bash tool" || !item.summary.includes(words) || held !== 45_000 || item.decisions.join(",") !== "once,deny") fail(`The waiting item for "${words}" is not the held ask the phone should show.`, path);
+  return { item, path };
+};
+/** One answer to a waiting item, as the phone gives it, from the owner terminal. */
+const reply = (ctx, id, decision) => ctx.type(`enclavis-connect waiting reply ${id} ${decision} --confirm`);
+const replied = (ctx, name, answered) => ctx.save(name, `${answered.line}\nexit ${answered.code}\n--- stdout\n${answered.out}\n--- stderr\n${answered.err}`);
 
 export const steps = [
   {
@@ -90,7 +103,7 @@ export const steps = [
   },
   {
     user: "Claude Code wants to run rm old.txt and asks the person. Its PermissionRequest hook runs and waits.",
-    see: "Connect lists the ask as an approval: Claude Code's own Bash tool, what it does, and the folder.",
+    see: "Connect lists the ask as an approval: Claude Code's own Bash tool, what it does, and the folder. The waiting list shows it with its harness, tool, plain words, start, a 45 second hold, and once or deny.",
     run: async (ctx, state) => {
       state.rmPre = { hook_event_name: "PreToolUse", ...bash("rm old.txt"), tool_use_id: "toolu_ual_rm" };
       state.rmAsk = { hook_event_name: "PermissionRequest", ...bash("rm old.txt") };
@@ -99,24 +112,27 @@ export const steps = [
       const { waiting, path } = await waitingFor(ctx, "rm old.txt");
       state.waiting = waiting;
       if (waiting.card.destructive !== true) fail("The card does not mark rm as a delete.", path);
-      return path;
+      const { path: listPath } = await listed(ctx, "rm", "rm old.txt", waiting.invocationId);
+      return [path, listPath];
     },
   },
   {
-    user: "Allows it once from the owner terminal: invocations.resume with --confirm.",
-    see: "Claude Code's hook answers allow. Claude Code runs rm once, and the owner's answer shows it completed.",
+    user: "Tries Always allow on it, then allows it once from the owner terminal: enclavis-connect waiting reply with --confirm.",
+    see: "Always allow is refused, since a harness's own ask never offers it. Allow once goes through: Claude Code's hook answers allow, Claude Code runs rm once, and the owner's answer shows it completed.",
     run: async (ctx, state) => {
-      const { invocationId, continuationId } = state.waiting;
-      const answering = ctx.type(`enclavis-connect control invocations.resume resume '${JSON.stringify({ invocationId, continuationId, decision: "approve" })}' --confirm`);
+      const always = await reply(ctx, state.waiting.invocationId, "always");
+      const alwaysPath = replied(ctx, "always-refused.txt", always);
+      if (always.code !== 1 || !always.err.includes("That answer is not offered for this one.")) fail("Always allow was not refused for a harness's own ask.", alwaysPath);
+      const answering = reply(ctx, state.waiting.invocationId, "once");
       const asked = await state.asking;
       const askPath = saved(ctx, "hook-ask-rm.txt", state.rmAsk, asked);
       if (JSON.parse(asked.out || "{}").hookSpecificOutput?.decision?.behavior !== "allow") fail("The hook did not answer allow.", askPath);
       const post = { ...state.rmPre, hook_event_name: "PostToolUse", tool_response: { stdout: "", stderr: "", interrupted: false } };
       const postPath = saved(ctx, "hook-post-rm.txt", post, await hook(ctx, post));
       const answered = await answering;
-      const answerPath = ctx.save("allow-once.txt", `${answered.line}\nexit ${answered.code}\n--- stdout\n${answered.out}\n--- stderr\n${answered.err}`);
+      const answerPath = replied(ctx, "allow-once.txt", answered);
       if (!answered.out.includes("\"completed\"")) fail("The owner's answer does not show the call completed.", answerPath);
-      return [askPath, postPath, answerPath];
+      return [alwaysPath, askPath, postPath, answerPath];
     },
   },
   {
@@ -127,6 +143,25 @@ export const steps = [
       const count = typed.out.split("\n").filter((line) => line.includes("rm old.txt")).length;
       if (count !== 1) fail(`Activity shows rm old.txt ${count} times, not once.`, typed.path);
       return typed.path;
+    },
+  },
+  {
+    user: "Claude Code asks to run rm notes.md. The owner denies it from the owner terminal: enclavis-connect waiting reply with deny and --confirm.",
+    see: "Claude Code's hook answers deny, so the call does not run, and the item leaves the waiting list. Activity says it was denied.",
+    run: async (ctx) => {
+      const ask = { hook_event_name: "PermissionRequest", ...bash("rm notes.md") };
+      const asking = hook(ctx, ask);
+      const { waiting, path: cardPath } = await waitingFor(ctx, "rm notes.md");
+      const { path: listPath } = await listed(ctx, "deny", "rm notes.md", waiting.invocationId);
+      const denyPath = replied(ctx, "deny.txt", await reply(ctx, waiting.invocationId, "deny"));
+      const asked = await asking;
+      const askPath = saved(ctx, "hook-ask-deny.txt", ask, asked);
+      if (JSON.parse(asked.out || "{}").hookSpecificOutput?.decision?.behavior !== "deny") fail("The hook did not answer deny.", askPath);
+      const after = await ctx.type("enclavis-connect waiting");
+      const afterPath = ctx.save("waiting-after-deny.txt", `$ enclavis-connect waiting\n${after.out}`);
+      if (JSON.parse(after.out || "[]").some((each) => each.id === waiting.invocationId)) fail("The denied ask still waits.", afterPath);
+      const typed = await ctx.check("activity-deny", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Delete rm notes\.md in work {2}\| {2}Claude Code's own tools {2}\|.*denied by you/);
+      return [cardPath, listPath, denyPath, askPath, afterPath, typed.path];
     },
   },
   {
