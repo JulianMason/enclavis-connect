@@ -22,10 +22,11 @@ const howToWork = {
   code: "How to work: search first, describe a tool to read its input, then do all tool work in one execute program: catalogue.invoke({ path, input }) calls a tool, and one program makes as many calls as the work needs, side by side with Promise.all. Connect's other tools run inside execute too, as catalogue.tool({ name, input }).",
 } as const;
 export type ToolSurface = keyof typeof howToWork;
-const header = (surface: ToolSurface): string => [
+const header = (surface: ToolSurface, toolsFolder?: string): string => [
   "Enclavis Connect holds the tools of the connections the owner set up for you.",
   howToWork[surface],
   "To see the tools of one connection, pass its name below, exactly as written, as sourceLabel to search. whoami shows each connection's health.",
+  ...toolsFolder === undefined ? [] : [`Your tools are also files, one typed file for each tool: ${toolsFolder}. Read its README.md, then import the files in an execute program.`],
 ].join("\n");
 const nothing = "Nothing is connected for you yet. If you need a service, ask_to_connect gives you a link to ask the owner.";
 
@@ -52,11 +53,11 @@ const grouped = (reach: readonly ReachV1[], room: number): string[] => {
  * instructions and the kinds named in the search tool. It holds only names and
  * kinds, in a fixed order, so it changes only when what this harness may use changes.
  */
-export const connectNotice = (reach: readonly ReachV1[], surface: ToolSurface = "full"): { readonly instructions: string; readonly searchKinds: string } => {
+export const connectNotice = (reach: readonly ReachV1[], surface: ToolSurface = "full", toolsFolder?: string): { readonly instructions: string; readonly searchKinds: string } => {
   const unique = [...new Map(reach.map((item) => [`${item.kind}\u0000${item.label}`, item])).values()]
     .sort((left, right) => byCodeUnit(left.label, right.label) || byCodeUnit(left.kind, right.kind));
-  if (unique.length === 0) return { instructions: `${header(surface)}\n${nothing}`, searchKinds: "Nothing is connected for you yet." };
-  const intro = `${header(surface)}\nConnections you can use:\n`;
+  if (unique.length === 0) return { instructions: `${header(surface, toolsFolder)}\n${nothing}`, searchKinds: "Nothing is connected for you yet." };
+  const intro = `${header(surface, toolsFolder)}\nConnections you can use:\n`;
   const lines = unique.map(line);
   const body = `${intro}${lines.join("\n")}`.length <= budget ? lines : grouped(unique, budget - intro.length - kindOrder.length);
   const nouns = kindOrder.filter((kind) => unique.some((item) => item.kind === kind)).map((kind) => kinds[kind].noun);

@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 32 covered, 66 missing.
+Totals: 37 covered, 66 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -79,6 +79,11 @@ Totals: 32 covered, 66 missing.
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
 | Cross harness session threads | harness lists | none | missing |
 | Connect updates a harness by itself to the newest proved version, and shows it in Activity | OpenCode from npm, owner terminal, Activity | harness-update | covered |
+| Connect keeps a folder of typed, read only files, one for each tool a harness may call, and the harness reads it | OpenCode on its own free model, tools folder | tools-folder | covered |
+| A program imports tool files from the folder and each call runs through Connect, shown inside code in Activity | OpenCode, connect execute | tools-folder | covered |
+| A tool file call that changes things waits for the owner, runs once when allowed, and ends plainly when denied | connect execute, connect resume, owner terminal | tools-folder | covered |
+| A narrower scope removes a tool's file, and a program that still imports it is refused | owner terminal, connect execute | tools-folder | covered |
+| Token cost of the folder view against every tool listed, from the same task | OpenCode on its own free model | tools-folder | covered |
 
 ## Connect window
 

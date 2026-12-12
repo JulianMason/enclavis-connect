@@ -16,6 +16,7 @@ import { CODE_RUNNER_UNAVAILABLE, loadConductorRuntime } from "../internal/condu
 import { codeSurfaceOn } from "./trust-gates.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { missingText } from "./tool-path.js";
+import { resolveToolImports } from "./tools-folder.js";
 import { asRecord, conductorAddress, conductorInvocationName, digest, failed, maximumInlineBytes, maximumRequestIdLength, storedInlineOutput } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposalFrom, proposeBuiltTool, type HttpGate } from "./built-tools.js";
 import { proposeSchedule } from "./schedules.js";
@@ -194,6 +195,9 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
   const conductorRuntime = await loadConductor().catch(() => undefined);
   if (conductorRuntime === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE)) : failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE);
   const { runConductor } = conductorRuntime;
+  // Imports of the harness's tools files become catalogue.invoke calls; an import of a file that is gone refuses the program.
+  const program = resolveToolImports(code, request.attachmentId);
+  if ("refusal" in program) return parentReplayReceipt === undefined ? finish(failed(invocationId, "permission_denied", program.refusal)) : failed(invocationId, "permission_denied", program.refusal);
   // A login's answer is never written down, so a program that used one keeps no copy of what it returned either.
   let usedLogin = false;
   const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true), recheck: checkOnce });
@@ -236,7 +240,7 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
     scheduledCalls.set(key, script.scheduleId);
     try { return await invoke(input); } finally { scheduledCalls.delete(key); }
   };
-  const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxOutputBytes: maximumConductorOutputBytes }, scriptInvoke !== undefined ? { invoke: scriptInvoke } : {
+  const result = await runConductor({ code: program.code, timeoutMs: allowedBudgetMs, maxOutputBytes: maximumConductorOutputBytes }, scriptInvoke !== undefined ? { invoke: scriptInvoke } : {
     ...http,
     propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
     proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),

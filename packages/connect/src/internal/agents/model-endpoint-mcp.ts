@@ -19,6 +19,7 @@ import { HARNESS_HOLD_MS, HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-
 import { agentMayAnswer, answerAsAgent } from "./agent-approval.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { isWireArray, isWireObject, type WireObject, type WireValue } from "./wire-value.js";
+import { shownToolsFolder } from "../../catalogue/tools-folder.js";
 import {
   EndpointRefusal,
   invocationOutcomeClass,
@@ -89,13 +90,14 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
     }
     // A grant speaks for its agent's live attachment; that attachment's Toolkit and scopes decide what it reaches.
     const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
-    const whoami = async () => harnessWhoami(
+    const toolsFolder = callerAttachment === undefined ? undefined : shownToolsFolder(callerAttachment.attachmentId);
+    const whoami = async () => ({ ...harnessWhoami(
       database,
       principal.agentId,
       (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId) ?? signedInAppName(database, principal.agentId))
         ?? externalMcpDisplayName,
       new Set((await catalogue.reach?.(callerAttachment?.attachmentId ?? "local-agent", true) ?? []).map((item) => item.connectionId)),
-    );
+    ), ...toolsFolder === undefined ? {} : { toolsFolder } });
     // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link, and feedback only keeps a note for the owner.
     if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect" || toolNamed(message) === "feedback")) {
       const asked = toolNamed(message) !== "whoami" && deviceReadsOnly(database, principal.agentId) ? { ok: false as const, text: DEVICE_READS_ONLY }

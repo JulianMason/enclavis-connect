@@ -9,6 +9,9 @@ const applied = (change, what) => {
 /** Adds the Team notes tool service as a Connect connection. */
 export const connectNotes = async (ctx, fixtures) => applied(await ctx.change("add-notes", "connections.add", { kind: "add_tool_source", protocol: "openapi", source: `${fixtures.origin}/openapi.json`, label: "Team notes", credential: { kind: "none" } }), "Adding Team notes");
 
+/** Adds the Team tracker tool service, 40 tools, as a Connect connection. */
+export const connectTracker = async (ctx, fixtures) => applied(await ctx.change("add-tracker", "connections.add", { kind: "add_tool_source", protocol: "openapi", source: `${fixtures.origin}/tracker.json`, label: "Team tracker", credential: { kind: "none" } }), "Adding Team tracker");
+
 /** Adds the loopback model and the Team notes tool service as Connect connections. */
 export const connectModelAndNotes = async (ctx, fixtures) => [
   ...applied(await ctx.change("add-model", "connections.add", { kind: "add_model", provider: "openai-compatible", endpoint: `${fixtures.origin}/v1`, label: "UAL model", credential: { kind: "none" } }), "Adding the model"),

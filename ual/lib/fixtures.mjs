@@ -4,6 +4,7 @@
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
 //   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x.
 // notes: a small OpenAPI tool service that counts every call it serves.
+// tracker: a larger OpenAPI service of 40 tools, the size of a real issue tracker, that answers every call the same.
 import { createServer } from "node:http";
 
 const json = (response, status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
@@ -60,16 +61,41 @@ const answerResponses = (response, sent, model, state) => {
 
 const notesApi = (origin) => ({
   openapi: "3.0.3", info: { title: "Team notes", version: "1.0.0" }, servers: [{ url: origin }],
-  paths: { "/notes": { post: {
-    operationId: "add_note", summary: "Add a note to the team notes",
-    requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } } } },
-    responses: { 200: { description: "The saved note", content: { "application/json": { schema: { type: "object" } } } } },
-  } } },
+  paths: { "/notes": {
+    post: {
+      operationId: "add_note", summary: "Add a note to the team notes",
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } } } },
+      responses: { 200: { description: "The saved note", content: { "application/json": { schema: { type: "object" } } } } },
+    },
+    get: {
+      operationId: "list_notes", summary: "List the team notes",
+      responses: { 200: { description: "Every note", content: { "application/json": { schema: { type: "object" } } } } },
+    },
+  } },
+});
+
+const things = ["issue", "project", "cycle", "label", "comment", "member", "team", "milestone"];
+const fields = { type: "object", properties: { title: { type: "string", description: "A short title" }, body: { type: "string", description: "The full text" }, owner: { type: "string", description: "Who owns it" }, due: { type: "string", description: "When it is due, as a date" } } };
+const ok = { 200: { description: "Done", content: { "application/json": { schema: { type: "object" } } } } };
+const id = [{ name: "id", in: "path", required: true, schema: { type: "string" }, description: "Its id" }];
+const trackerApi = (origin) => ({
+  openapi: "3.0.3", info: { title: "Team tracker", version: "1.0.0" }, servers: [{ url: origin }],
+  paths: Object.fromEntries(things.flatMap((thing) => [
+    [`/tracker/${thing}s`, {
+      get: { operationId: `list_${thing}s`, summary: `List every ${thing} in the tracker, newest first`, parameters: [{ name: "query", in: "query", schema: { type: "string" }, description: "Words to match" }], responses: ok },
+      post: { operationId: `create_${thing}`, summary: `Create a ${thing} in the tracker`, requestBody: { required: true, content: { "application/json": { schema: { ...fields, required: ["title"] } } } }, responses: ok },
+    }],
+    [`/tracker/${thing}s/{id}`, {
+      get: { operationId: `get_${thing}`, summary: `Read one ${thing} from the tracker`, parameters: id, responses: ok },
+      patch: { operationId: `update_${thing}`, summary: `Change a ${thing} in the tracker`, parameters: id, requestBody: { required: true, content: { "application/json": { schema: fields } } }, responses: ok },
+      delete: { operationId: `delete_${thing}`, summary: `Delete a ${thing} from the tracker`, parameters: id, responses: ok },
+    }],
+  ])),
 });
 
 /** Starts both stand ins on loopback. model.calls and notes.saved record what each one served. */
 export const startFixtures = () => new Promise((resolve) => {
-  const state = { model: { calls: [] }, notes: { saved: [] } };
+  const state = { model: { calls: [] }, notes: { saved: [], listed: 0 } };
   const server = createServer((request, response) => {
     let raw = "";
     request.on("data", (chunk) => { raw += chunk; });
@@ -79,6 +105,9 @@ export const startFixtures = () => new Promise((resolve) => {
       if (request.method === "POST" && request.url.endsWith("/chat/completions")) { state.model.calls.push(sent); return answer(response, sent, sent.model ?? "echo", state.model); }
       if (request.method === "POST" && request.url.endsWith("/responses")) { state.model.calls.push(sent); return answerResponses(response, sent, sent.model ?? "echo", state.model); }
       if (request.method === "GET" && request.url === "/openapi.json") return json(response, 200, notesApi(state.origin));
+      if (request.method === "GET" && request.url === "/tracker.json") return json(response, 200, trackerApi(state.origin));
+      if (request.url.startsWith("/tracker/")) return json(response, 200, { done: true });
+      if (request.method === "GET" && request.url === "/notes") { state.notes.listed += 1; return json(response, 200, { notes: state.notes.saved.map((note, index) => ({ id: index + 1, text: note.text })) }); }
       if (request.method === "POST" && request.url === "/notes") { state.notes.saved.push(sent); return json(response, 200, { saved: true, id: state.notes.saved.length, text: sent.text }); }
       return json(response, 404, { error: { message: "not found" } });
     });

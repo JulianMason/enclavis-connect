@@ -99,6 +99,7 @@ import { roomWakeCertified, roomWakeDeviceName, roomWakeWorks, runRoomWake, stop
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
+import { createToolsFolderSync } from "../agents/tools-folder-sync.js";
 import { attachmentUsable } from "../persistence/attachment-repair-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
 import { projectInvocationUsage } from "../projection/usage-projection.js";
@@ -387,6 +388,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     relabelBuiltTools(database.database, new Date().toISOString());
     lifetime.own("background jobs", clock.stop);
     clock.every({ name: "service_logs_failed", everyMs: 60 * 60_000, run: boundServiceLogs });
+    // Each harness's tools as files, kept to what it may call now.
+    clock.every({ name: "tools_folder_failed", everyMs: 3_000, now: true, run: createToolsFolderSync(database.database, localCatalogue) });
     // A schedule's script wakes its harness through the same starts a room and a Channel use, in the script's folder.
     // The room wake form sets the work level itself: read only, or file changes when the person allowed them.
     // Read only also keeps the tool servers to Connect's own.

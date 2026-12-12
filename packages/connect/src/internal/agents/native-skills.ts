@@ -25,7 +25,7 @@ export interface NativeSkillsLeafV1 {
 
 /** The one native folder name grammar: lowercase, portable, no trailing dot. */
 const nativeFolderName = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9_-])?$/;
-const safeSkillName = (value: string): string => {
+export const safeSkillName = (value: string): string => {
   if (!nativeFolderName.test(value) || !isPortableSegment(value)) throw new Error("native Skill projection identity is not path-safe");
   return value;
 };
