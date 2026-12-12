@@ -95,7 +95,10 @@ const codexRuns = (ctx, command) => new Promise((resolve) => {
   })().catch((error) => end(`failed: ${error.message}`));
 });
 const codexSaved = (ctx, name, command, ran) => ctx.save(`${name}.txt`, `Codex app server, approvals untrusted: Run the shell command \`${command}\`\n${ran.how}\nCodex's own prompts: ${ran.prompts.length === 0 ? "none" : ran.prompts.join(", ")}\n--- what Codex said\n${ran.said}`);
-const allowAll = (ctx, name, on) => ctx.change(name, "trust.change", { scope: "home", key: "allow_all", value: on });
+const allowAll = async (ctx, name, on) => {
+  const typed = await ctx.check(name, `enclavis-connect control trust.change commit '${JSON.stringify({ scope: "home", key: "allow_all", value: on })}' --confirm`, [], { code: "any" });
+  return { ...typed, paths: [typed.path] };
+};
 const activity = (ctx, name) => ctx.check(name, "enclavis-connect log --limit 40", []);
 
 export const steps = [
@@ -173,7 +176,7 @@ export const steps = [
     },
   },
   {
-    user: "Turns on Never ask, allow everything: enclavis-connect control trust.change prepare, then commit with --confirm.",
+    user: "Turns on Never ask, allow everything: enclavis-connect control trust.change commit with --confirm.",
     see: "Connect says the setting changed.",
     run: async (ctx) => {
       const changed = await allowAll(ctx, "allow-all-on", true);
@@ -211,7 +214,7 @@ export const steps = [
     },
   },
   {
-    user: "Turns Never ask off again: enclavis-connect control trust.change prepare, then commit with --confirm.",
+    user: "Turns Never ask off again: enclavis-connect control trust.change commit with --confirm.",
     see: "Connect says the setting changed.",
     run: async (ctx) => {
       const changed = await allowAll(ctx, "allow-all-off", false);
