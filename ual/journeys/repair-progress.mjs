@@ -33,7 +33,7 @@ const sameAsDrifted = (ctx, state, why) => {
 };
 
 const progress = async (ctx, planId) => {
-  const asked = await ctx.check("repair-progress", `enclavis-connect control agents.progress query '${JSON.stringify({ planId })}'`, "\"RepairProgressV1\"");
+  const asked = await ctx.check("repair-progress", `enclavis-connect control agents.progress query '${JSON.stringify({ planId })}' --json`, "\"RepairProgressV1\"");
   const report = JSON.parse(asked.out);
   return { ...report, path: asked.path, did: (step, state) => report.events.some((event) => event.step === step && event.state === state) };
 };
@@ -136,18 +136,28 @@ export const steps = [
     },
   },
   {
+    user: "Asks for the same progress as a person reads it: agents.progress without --json.",
+    see: "Plain lines, one per step, such as \"1. Keep a copy of your settings: done.\", the file with its added and removed lines, and \"Repaired. 6 of 6 steps done.\" No JSON.",
+    run: async (ctx, state) => {
+      const typed = await ctx.check("repair-progress-text", `enclavis-connect control agents.progress query '${JSON.stringify({ planId: state.planId })}'`, ["1. Keep a copy of your settings: done.", "5. Test that the harness can use Connect tools: done.", /opencode\.jsonc: \d+ added, \d+ removed/, "Repaired. 6 of 6 steps done."]);
+      if (typed.out.includes("RepairProgressV1") || typed.out.trimStart().startsWith("{")) fail("The progress printed JSON without --json.", typed.path);
+      return typed.path;
+    },
+  },
+  {
     setup: "The settings drift again, and the model skips the tool in the tool test again.",
     run: async (ctx, state) => drift(ctx, state, { toolCheckFails: true }),
   },
   {
-    user: "From the terminal: repairs OpenCode again, then asks for its progress.",
-    see: "The result says rolled_back because the tool test failed. The progress shows the failed tool step and the restore. The file is byte for byte as before.",
+    user: "From the terminal: repairs OpenCode again, then asks for its progress, as JSON and as plain text.",
+    see: "The result says rolled_back because the tool test failed. The progress shows the failed tool step and the restore, and the plain text ends \"Stopped at step 5. Your settings are back as they were.\" The file is byte for byte as before.",
     run: async (ctx, state) => {
       const repair = await ctx.change("cli-repair-fails", "agents.attach", { kind: "repair", agentId: "opencode" }, { timeoutMs: 300_000 });
       if (repair.result.status !== "rolled_back") fail(`The failing repair was not rolled back: ${repair.result.status}.`, repair.paths);
       const report = await progress(ctx, repair.result.planId);
       if (!report.did("tool", "failed") || !report.did("restore", "done")) fail("The progress does not show the failed tool test and the restore.", report.path);
-      return [...repair.paths, report.path, sameAsDrifted(ctx, state, "Connect said it rolled back, but opencode.jsonc changed.")];
+      const typed = await ctx.check("repair-progress-text-fails", `enclavis-connect control agents.progress query '${JSON.stringify({ planId: repair.result.planId })}'`, ["5. Test that the harness can use Connect tools: failed.", "Put your settings back: done.", "Stopped at step 5. Your settings are back as they were."]);
+      return [...repair.paths, report.path, typed.path, sameAsDrifted(ctx, state, "Connect said it rolled back, but opencode.jsonc changed.")];
     },
   },
 ];

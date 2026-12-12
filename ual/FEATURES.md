@@ -19,11 +19,13 @@ Totals: 18 covered, 65 missing.
 | Open the window with a one time link | `link` | repair-progress, harness-asks-connect | covered |
 | See what waits for approval | `status` | harness-asks-connect | covered |
 | Allow a waiting call once | `control invocations.resume` | harness-asks-connect | covered |
-| Repair a harness and read its progress | `control agents.attach`, `control agents.progress` | repair-progress | covered |
-| Deny, or always allow, a waiting call | `control invocations.resume` | none | missing |
+| Repair a harness and read its progress as plain text, or as JSON with `--json` | `control agents.attach`, `control agents.progress` | repair-progress | covered |
+| Deny a waiting call, also after the harness has waited 90 seconds | `control invocations.resume` | harness-asks-connect | covered |
+| Always allow a waiting call | `control invocations.resume` | none | missing |
 | Add a model provider | `control connections.add` | none | missing |
 | Add a tool source (OpenAPI, MCP, A2A card) | `control connections.add` | none | missing |
-| Attach a harness | `control agents.attach` | none | missing |
+| Attach a harness for Connect's tools while Connect has no model | `control agents.attach` | attach-own-model | covered |
+| Attach a harness with a Connect model | `control agents.attach` | none | missing |
 | Update a harness | `control agents.update` | none | missing |
 | Import connections from a harness | `import` | none | missing |
 | Model request log | `model-log` | none | missing |
@@ -57,7 +59,8 @@ Totals: 18 covered, 65 missing.
 | Feature | Surface | Journey | Status |
 | --- | --- | --- | --- |
 | A harness asks Connect in plain words and uses a connected tool | OpenCode on its own free model | harness-asks-connect | covered |
-| A tool that changes things waits for the owner and runs once when allowed | OpenCode, owner terminal | harness-asks-connect | covered |
+| A tool that changes things waits for the owner and runs once when allowed, also after 90 seconds | OpenCode, owner terminal | harness-asks-connect | covered |
+| A harness with its own model uses Connect's tools while Connect has no model | OpenCode on its own free model | attach-own-model | covered |
 | An imported session shows in the harness's own list and resumes | OpenCode, Pi | session-import | covered |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi | none | missing |

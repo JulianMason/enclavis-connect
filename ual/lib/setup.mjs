@@ -6,10 +6,13 @@ const applied = (change, what) => {
   return change.paths;
 };
 
+/** Adds the Team notes tool service as a Connect connection. */
+export const connectNotes = async (ctx, fixtures) => applied(await ctx.change("add-notes", "connections.add", { kind: "add_tool_source", protocol: "openapi", source: `${fixtures.origin}/openapi.json`, label: "Team notes", credential: { kind: "none" } }), "Adding Team notes");
+
 /** Adds the loopback model and the Team notes tool service as Connect connections. */
 export const connectModelAndNotes = async (ctx, fixtures) => [
   ...applied(await ctx.change("add-model", "connections.add", { kind: "add_model", provider: "openai-compatible", endpoint: `${fixtures.origin}/v1`, label: "UAL model", credential: { kind: "none" } }), "Adding the model"),
-  ...applied(await ctx.change("add-notes", "connections.add", { kind: "add_tool_source", protocol: "openapi", source: `${fixtures.origin}/openapi.json`, label: "Team notes", credential: { kind: "none" } }), "Adding Team notes"),
+  ...await connectNotes(ctx, fixtures),
 ];
 
 /** Attaches a harness. Connect runs its own model and tool checks before it keeps the change. */
