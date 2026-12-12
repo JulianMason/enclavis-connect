@@ -19,7 +19,7 @@ export interface TrustControl {
 }
 /** Opens the Trust page from anywhere: an approval card, a review or schedule sheet, a harness's page. */
 export const openTrust = (agentId?: string): void => { window.dispatchEvent(new CustomEvent("connect-trust", { detail: agentId ?? null })); };
-type Choice = { value: TrustValueV1; said: string; mine: boolean; follows?: string };
+type Choice = { value: TrustValueV1; said: string; mine: boolean; follows?: string; tools?: string };
 
 export const PRESETS: Record<string, string> = { free: "Free", ask_on_changes: "Ask on changes", strict: "Strict" };
 const MINUTE = 60_000;
@@ -64,15 +64,21 @@ const boundsOf = (setting: TrustSettingV1): readonly [number, number] => setting
 const fits = (setting: TrustSettingV1, value: number): boolean => { const [low, high] = boundsOf(setting); return value >= low && value <= high; };
 const codeOf = (value: TrustValueV1): string => value === null ? "never" : String(value);
 
-/* The value in force at one level, read in the order Connect reads it: your choice there, then the harness's own setting, then every harness. */
+/* The kinds of a harness's own call that can ask. Connect's gate reads only your choices for them, never the harness's own setting. */
+const ASKS = ["ask_changes", "ask_deletes", "ask_shell", "ask_network", "ask_mcp"];
+
+/* The value in force at one level, read in the order Connect reads it: your choice there, then the harness's own setting, then every harness. For a harness's own asks the harness's own setting is skipped, and it shows only as what Connect's own tools there do. */
 export const choiceAt = (read: TrustReadV1, setting: TrustSettingV1, scope: string, label: string): Choice => {
   const row = (origin: "person" | "harness") => read.rows.find((item) => item.scope === scope && item.key === setting.key && item.origin === origin);
   const mine = scope === "home" ? undefined : row("person");
-  const follows = scope.startsWith("harness:") ? row("harness") : undefined;
+  const theirs = scope.startsWith("harness:") ? row("harness") : undefined;
+  const asks = ASKS.includes(setting.key);
+  const follows = asks ? undefined : theirs;
   if (mine !== undefined) return { value: mine.value, said: `Your choice for ${label}.`, mine: true, ...(follows?.note ? { follows: follows.note } : {}) };
   if (follows !== undefined) return { value: follows.value, said: `${follows.note ?? `From ${label}'s own setting`}.`, mine: false };
+  const tools = asks && theirs !== undefined ? { tools: `Connect's own tools follow ${label}'s own setting here and ${theirs.value === true ? "ask" : "do not ask"}.` } : {};
   const home = read.home[setting.key] ?? setting.value;
-  return { value: home, said: scope === "home" ? (read.rows.some((item) => item.scope === "home" && item.key === setting.key) ? "Your choice." : "Connect's default.") : "Same as every harness.", mine: false };
+  return { value: home, said: scope === "home" ? (read.rows.some((item) => item.scope === "home" && item.key === setting.key) ? "Your choice." : "Connect's default.") : "Same as every harness.", mine: false, ...tools };
 };
 
 /* A time or a count: quick picks and a custom amount. A pick waits for Save, so a change is always your own press, and the line under it says what the unsaved value will do. With act, the button is that action on the pick, such as making a token, and shows for any pick. */
@@ -115,7 +121,6 @@ export function Amount({ setting, value, label, said, onSave, act, quiet }: { se
 }
 
 /* The page in the order a person reads it: who asks first, what waits, built tools, limits, then notifications. Any key not named here is a limit. */
-const ASKS = ["ask_changes", "ask_deletes", "ask_shell", "ask_network", "ask_mcp"];
 const SECTIONS: readonly (readonly [string, readonly string[]])[] = [
   ["Approvals", ["allow_all", ...ASKS, "touch_id", "press_for_yes", "approve_from_notification"]],
   ["Sending", ["hold_sends", "hold_time"]],
@@ -184,7 +189,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
     const set = (value: TrustValueV1 | "inherit") => change({ scope: scope!, key: setting.key, value }, value === "inherit" ? `${setting.label}: back to ${choice.follows ? `${label}'s own setting` : "every harness"}.` : `${setting.label}${setting.levels.length === 1 ? "" : ` for ${label}`}: ${words(setting, value)}.`);
     /* Never ask covers every kind of call, so a row for one kind says so while it is on. */
     const from = ASKS.includes(setting.key) && read.home.allow_all === true ? "Never ask is on, so this does not ask."
-      : !choice.mine && scope !== "home" && choice.said !== "Same as every harness." ? choice.said : undefined;
+      : choice.tools ?? (!choice.mine && scope !== "home" && choice.said !== "Same as every harness." ? choice.said : undefined);
     return (
       <div key={setting.key} className="set wrap" data-find={`trust:${setting.key}`}>
         <span>{setting.label}{setting.help === undefined ? null : <small>{setting.help}</small>}</span>
