@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 28 covered, 66 missing.
+Totals: 30 covered, 66 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -64,7 +64,9 @@ Totals: 28 covered, 66 missing.
 | An imported session shows in the harness's own list and resumes | OpenCode, Pi | session-import | covered |
 | Connect sees a harness's own tools, and Activity lists each call with its result | OpenCode on its own free model | harness-own-tools | covered |
 | Taking Connect's hook out of a harness shows in Activity and on its card | OpenCode | harness-own-tools | covered |
-| A harness's own ask waits in Connect and its call runs once when allowed | Claude Code hook input, owner terminal | harness-own-asks | covered |
+| With the phone remote on, a harness's own ask waits in Connect and its call runs once when allowed | Claude Code hook input, owner terminal | harness-own-asks | covered |
+| With the phone remote off, a harness's own ask goes to its own prompt at once, with no card | Claude Code hook input, owner terminal | harness-own-asks | covered |
+| Turning the phone remote off hands a waiting own ask back to the harness at once | Claude Code hook input, owner terminal | harness-own-asks | covered |
 | A harness's own ask nobody answers gives no decision in time | Claude Code hook input | harness-own-asks | covered |
 | Codex's own tools seen with no setup in Codex: Connect trusts its own hook and nothing else | Codex on the loopback stand in | harness-own-tools-codex | covered |
 | A Connect update that writes its Codex hook anew is trusted again | Codex | harness-own-tools-codex | covered |

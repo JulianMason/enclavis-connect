@@ -33,7 +33,6 @@ import { sendLoopback } from "../upstream/http-request.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
-import { listPairedDevices } from "../persistence/paired-device-store.js";
 import { harnessHook } from "../agents/harness-tool-gate.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { ProviderLimitV1, UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
@@ -390,14 +389,13 @@ export const startControlServer = async ({
       });
       return;
     }
-    // A harness's own tool call, from the hook Connect put in that harness. An own ask waits only
-    // while the window, the owner's terminal on a headless box, or a paired phone can answer it.
+    // A harness's own tool call, from the hook Connect put in that harness. An own ask waits for an
+    // answer in Connect only while the owner has the phone remote on.
     if (req.method === "POST" && routeIs(req.url, "/v1/control/harness-hook")) {
       let gone = false;
       res.once("close", () => { gone = !res.writableFinished; });
       const harness = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("harness") ?? "";
-      const canAnswer = (): boolean => windowSeat !== undefined || headlessConfirmable() || listPairedDevices(database.database).some((device) => device.removedAt === undefined && device.reach === "full");
-      void readCommandBody(req, 1_048_576).then((raw) => harnessHook(database.database, harness, raw, canAnswer, () => gone)).then((body) => {
+      void readCommandBody(req, 1_048_576).then((raw) => harnessHook(database.database, harness, raw, () => gone)).then((body) => {
         if (!res.headersSent && !res.destroyed) { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body); }
       }, () => { if (!res.headersSent && !res.destroyed) { res.writeHead(200, { "content-length": 0 }); res.end(); } });
       return;

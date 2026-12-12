@@ -1,4 +1,5 @@
-// Harness own asks: Claude Code's own tools, seen and answered in Connect.
+// Harness own asks: Claude Code's own tools, seen in Connect, and its own asks answered there while
+// the phone remote is on. With it off, Claude Code asks in its own prompt as before.
 // Claude Code is never run here. Each step feeds the hook the JSON Claude Code documents for that
 // event, through the exact command Connect's carrier runs, and reads what Claude Code would read.
 import { join } from "node:path";
@@ -19,6 +20,30 @@ const hook = (ctx, event, { socket } = {}) => {
 };
 const saved = (ctx, name, event, result) => ctx.save(name, `$ echo '${JSON.stringify(event)}' | connectd hook --harness claude-code\nexit ${result.code} after ${result.ms} ms\n--- stdout\n${result.out}\n--- stderr\n${result.err}`);
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command, description: command } });
+
+const pending = async (ctx, words) => {
+  const status = await ctx.type("enclavis-connect status");
+  return { status, waiting: JSON.parse(status.out || "{}").pendingApprovals?.find((each) => each.card?.tool === "Claude Code's own Bash tool" && each.card.fields?.some((field) => field.value === words)) };
+};
+const phone = async (ctx, name, on) => {
+  const typed = await ctx.check(name, `enclavis-connect devices phone ${on ? "on" : "off"} --confirm`, `"phone": ${on}`);
+  return typed.path;
+};
+/** An ask the hook must hand straight back: no decision at once, and no approval in Connect. */
+const handedBack = async (ctx, name, words) => {
+  const pre = { hook_event_name: "PreToolUse", ...bash(words), tool_use_id: `toolu_ual_${name}` };
+  const ask = { hook_event_name: "PermissionRequest", ...bash(words) };
+  saved(ctx, `hook-pre-${name}.txt`, pre, await hook(ctx, pre));
+  const asked = await hook(ctx, ask);
+  const path = saved(ctx, `hook-ask-${name}.txt`, ask, asked);
+  const { status, waiting } = await pending(ctx, words);
+  const statusPath = ctx.save(`status-${name}.txt`, `$ enclavis-connect status\n${status.out}`);
+  if (asked.code !== 0 || asked.out !== "" || asked.ms > 5_000) fail(`With the phone remote off the ask ended with exit ${asked.code}, said "${asked.out}", after ${asked.ms} ms.`, path);
+  if (waiting) fail(`With the phone remote off Connect lists an approval for "${words}".`, statusPath);
+  // The person allows it in Claude Code's own prompt, so the call runs.
+  const post = { ...pre, hook_event_name: "PostToolUse", tool_response: { stdout: "", stderr: "", interrupted: false } };
+  return [path, statusPath, saved(ctx, `hook-post-${name}.txt`, post, await hook(ctx, post))];
+};
 
 const waitingFor = async (ctx, words) => {
   for (let tries = 0; tries < 30; tries += 1) {
@@ -47,6 +72,21 @@ export const steps = [
     user: "Types: enclavis-connect log",
     see: "Activity lists Claude Code running ls in work with its own tools, as done.",
     run: async (ctx) => (await ctx.check("activity-ls", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Run ls in work {2}\| {2}Claude Code's own tools {2}\| {2}done/)).path,
+  },
+  {
+    user: "The phone remote is off, as it is until the owner turns it on. Claude Code wants to run rm draft.txt and asks the person. Its PermissionRequest hook runs.",
+    see: "The hook ends at once with no decision and Connect lists no approval, so Claude Code asks in its own prompt as before. The person allows it there and it runs.",
+    run: async (ctx) => {
+      const paths = await handedBack(ctx, "draft", "rm draft.txt");
+      const typed = await ctx.check("activity-draft", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Delete rm draft\.txt in work {2}\| {2}Claude Code's own tools {2}\| {2}done/);
+      if (/rm draft\.txt.*approv/.test(typed.out)) fail("Activity shows an approval for rm draft.txt.", typed.path);
+      return [...paths, typed.path];
+    },
+  },
+  {
+    user: "Turns on the phone remote: enclavis-connect devices phone on --confirm",
+    see: "Connect says the phone remote is on.",
+    run: (ctx) => phone(ctx, "phone-on", true),
   },
   {
     user: "Claude Code wants to run rm old.txt and asks the person. Its PermissionRequest hook runs and waits.",
@@ -100,6 +140,29 @@ export const steps = [
       const typed = await ctx.check("activity-unanswered", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Run curl example\.com in work {2}\| {2}Claude Code's own tools {2}\|.*approval not answered/);
       return [path, typed.path];
     },
+  },
+  {
+    user: "Claude Code asks to run mv a.txt b.txt. While its card waits, the owner turns the phone remote off.",
+    see: "The card goes at once and the hook ends with no decision, so Claude Code asks in its own prompt.",
+    run: async (ctx) => {
+      const ask = { hook_event_name: "PermissionRequest", ...bash("mv a.txt b.txt") };
+      const asking = hook(ctx, ask);
+      const { path: cardPath } = await waitingFor(ctx, "mv a.txt b.txt");
+      const offPath = await phone(ctx, "phone-off", false);
+      const turnedOff = Date.now();
+      const asked = await asking;
+      const path = saved(ctx, "hook-ask-phone-off.txt", ask, asked);
+      const { status, waiting } = await pending(ctx, "mv a.txt b.txt");
+      const statusPath = ctx.save("status-phone-off.txt", `$ enclavis-connect status\n${status.out}`);
+      if (asked.code !== 0 || asked.out !== "" || Date.now() - turnedOff > 5_000) fail(`After the phone remote went off the ask ended with exit ${asked.code}, said "${asked.out}", ${Date.now() - turnedOff} ms later.`, path);
+      if (waiting) fail("The card still waits after the phone remote went off.", statusPath);
+      return [cardPath, offPath, path, statusPath];
+    },
+  },
+  {
+    user: "With the phone remote off again, Claude Code asks to run rm old.txt once more.",
+    see: "The hook ends at once with no decision and Connect lists no approval, as before the phone remote was on.",
+    run: (ctx) => handedBack(ctx, "off-again", "rm old.txt"),
   },
   {
     user: "Connect is not running when Claude Code's hook runs.",

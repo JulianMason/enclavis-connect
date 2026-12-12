@@ -15,7 +15,7 @@ import { carrierState, codexHooksText, refreshCodexHooks } from "./harness-hook-
  * One deterministic gate for every harness's own tool calls: the shell, file, web and MCP calls a
  * harness makes itself. A carrier hook sends each call here before and after it runs; the gate
  * writes it to the one ledger, so Activity shows it. It decides nothing, except a harness's own
- * ask that someone can answer in Connect now. No model is involved.
+ * ask while the owner has the phone remote on. No model is involved.
  */
 
 export const HARNESS_TOOL_SCHEMA = "HarnessToolAddressV1";
@@ -120,13 +120,19 @@ const after = (db: DatabaseSync, harness: string, call: HookEvent, failed: boole
 const allow = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "allow" } } });
 const deny = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "deny", message: "Denied in Connect." } } });
 
+/** The owner's phone remote switch. A Connect without the phone remote reads as off. */
+const phoneRemoteOn = (db: DatabaseSync): boolean => {
+  try { return (db.prepare("SELECT on_flag FROM phone_remote WHERE settings_id = 1").get() as { on_flag: number } | undefined)?.on_flag === 1; }
+  catch { return false; }
+};
+
 /**
- * The harness's own ask, as a normal approval in Connect. It waits only while the Connect window or
- * a paired phone can answer, and never past the harness's hook timeout. With no answer the harness
- * gets no decision and asks the person itself, as it would without Connect.
+ * The harness's own ask, as a normal approval in Connect, only while the phone remote is on: then the
+ * window or the phone answers it. It never waits past the harness's hook timeout. With the phone remote
+ * off, or no answer, the harness gets no decision and asks the person itself, as it would without Connect.
  */
-const asked = async (db: DatabaseSync, harness: string, call: HookEvent, canAnswer: () => boolean, gone: () => boolean): Promise<string> => {
-  if (!canAnswer()) return "";
+const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: () => boolean): Promise<string> => {
+  if (!phoneRemoteOn(db)) return "";
   const digest = identityOf(db, harness, call, "probe").identity.inputDigest;
   // The ask names no call id. It is the newest call of this session with this input that has not yet run.
   const waiting = db.prepare(`SELECT invocation_id FROM invocations WHERE attachment_id = ? AND input_digest = ? AND lifecycle_state = 'accepted' AND approval_decision IS NULL AND json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}' AND json_extract(resource_address, '$.session') = ? ORDER BY created_at DESC LIMIT 1`).get(attachmentOf(db, harness), digest, call.session.slice(0, 128)) as { invocation_id: string } | undefined;
@@ -145,23 +151,23 @@ const asked = async (db: DatabaseSync, harness: string, call: HookEvent, canAnsw
     if (row.lifecycle_state === "accepted" && row.approval_decision === "approve") return allow(call.event);
     // Only the person's own Deny answers no. An ask that expired or that a restart closed leaves the harness to ask itself.
     if (row.lifecycle_state !== "approval_pending") return row.failure_message === OWNER_DENIED ? deny(call.event) : "";
-    if (Date.now() >= deadline || gone() || !canAnswer()) break;
+    if (Date.now() >= deadline || gone() || !phoneRemoteOn(db)) break;
     await invocationMoved(invocationId, Math.min(1_000, deadline - Date.now()));
   }
-  refusePendingApprovals(db, `Nobody answered in Connect in time, so ${built.name} asked in its own window.`, new Date().toISOString(), invocationId, "cancelled");
+  refusePendingApprovals(db, `${phoneRemoteOn(db) ? "Nobody answered in Connect in time" : "The phone remote went off"}, so ${built.name} asked in its own window.`, new Date().toISOString(), invocationId, "cancelled");
   projectionChanged(db);
   return "";
 };
 
 /** Answers one hook call. The body is what the harness reads on its stdout: empty means no decision. */
-export const harnessHook = async (db: DatabaseSync, harness: string, raw: string, canAnswer: () => boolean, gone: () => boolean): Promise<string> => {
+export const harnessHook = async (db: DatabaseSync, harness: string, raw: string, gone: () => boolean): Promise<string> => {
   if (!Object.hasOwn(names, harness)) return "";
   const call = eventOf(raw);
   if (call === undefined || connectsOwn(call.tool)) return "";
   if (call.event === "PreToolUse") before(db, harness, call);
   else if (call.event === "PostToolUse") after(db, harness, call, false);
   else if (call.event === "PostToolUseFailure") after(db, harness, call, true);
-  else if (call.event === "PermissionRequest") return await asked(db, harness, call, canAnswer, gone);
+  else if (call.event === "PermissionRequest") return await asked(db, harness, call, gone);
   else return "";
   projectionChanged(db);
   return "";

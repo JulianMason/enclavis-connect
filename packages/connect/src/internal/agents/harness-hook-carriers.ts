@@ -78,7 +78,7 @@ export const refreshCodexHooks = (configPath: string): void => {
 };
 
 /** The plan line for each harness Connect hooks into. */
-export const ownToolsStep = "Adds a hook, so Connect sees the harness's own shell, file and web tools and lists each call in Activity. When the harness asks you to allow one, you can answer in Connect.";
+export const ownToolsStep = "Adds a hook, so Connect sees the harness's own shell, file and web tools and lists each call in Activity. While the phone remote is on, you answer the harness's own asks in Connect or on your phone.";
 
 /** The plan line for Codex: it runs a new hook only once it is trusted, and Connect trusts its own. */
 export const codexTrustStep = "Codex runs a new hook only once it is trusted, so Connect trusts its own hook in Codex for you. It trusts nothing else.";
