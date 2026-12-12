@@ -36,6 +36,7 @@ A journey skips when a harness it needs is not installed. You can point at progr
 | `UAL_NSS` | the folder with NSS's `certutil` and `sdrtest`, which write the Firefox profiles (default `/opt/homebrew/opt/nss/bin`) |
 | `UAL_DELEGATION_FILE` | a file holding a model delegation from your installed Connect, and nothing else, mode 0600 |
 | `UAL_DELEGATION_URL` | your installed Connect's model address, `http://127.0.0.1:<port>/v1` |
+| `UAL_DELEGATION_MODEL` | the delegated model the phone journeys use (default `gpt-6.2-sol`) |
 
 Logins journeys use a second scratch Chrome and scratch Firefox profiles in the scratch HOME. A
 scratch Connect reads their logins with the mock keychain password, never a real keychain item.
@@ -43,7 +44,8 @@ scratch Connect reads their logins with the mock keychain password, never a real
 With `UAL_DELEGATION_FILE` set, each scratch HOME gets a `connect-delegation` provider for OpenCode,
 Pi and Codex, pointed at `UAL_DELEGATION_URL`. A journey then names a model as
 `connect-delegation/<model id>`. The harnesses read the credential from the file when they call; it
-is never printed, kept as evidence or copied.
+is never printed, kept as evidence or copied. The phone journeys for OpenCode, Codex and Pi then talk
+to `UAL_DELEGATION_MODEL` in place of the loopback echo. Phone Claude Code keeps its stand in.
 
 A scratch Connect is headless, so it never reaches a keychain. A journey that needs the Connect
 window's Approve (delegation-ask) points `ENCLAVIS_CONNECT_WINDOW_PATH` at a stand in that passes

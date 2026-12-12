@@ -97,7 +97,7 @@ export const phoneHarnessSteps = ({ label, harness, logo, setup, past, send, ans
     run: async (ctx, state) => {
       const { browser } = state;
       await write(browser, story);
-      const telling = async () => /Night \d|word\d/.test(await after(browser, story));
+      const telling = async () => /keeper|word\d/i.test(await after(browser, story));
       for (let tries = 0; tries < 400 && !(await telling() && await stopShown(browser)); tries += 1) await pause(300);
       if (!await stopShown(browser) || !await telling()) fail("The story did not start to stream with Stop showing.", ctx.save("story-page.txt", await browser.text()), await browser.shot("no-story"));
       const working = await both(browser, "story-working");

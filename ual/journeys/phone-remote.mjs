@@ -1,8 +1,9 @@
 // Phone remote: the owner pairs a phone with Connect over the real relay, then reads and drives a
 // real OpenCode session from the phone app. The model is the loopback stand in in ual/lib/fixtures.mjs,
-// so no outside model runs. The phone and its pairing are in ual/lib/phone.mjs.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+// or the owner's own model with a delegation. The phone and its pairing are in ual/lib/phone.mjs.
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { journeyModel, merged } from "../lib/delegation.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { both, dist, pause, phoneSteps, signs, stopShown, tap, write } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
@@ -13,20 +14,20 @@ export const needs = ["opencode"];
 const past = "Say hello in one short sentence. Do not use any tools.";
 const followUp = "Use the read tool to read `README.txt`, then tell me in one sentence what it says.";
 const story = "Write a 600 word story about a lighthouse keeper.";
-const shell = "Run the shell command `echo phone-remote-ok`";
+const shell = "Run the shell command `echo phone-remote-$((6*7))` and tell me what it printed";
+const model = `${journeyModel.provider}/${journeyModel.id}`;
 
 export const steps = [
   {
-    setup: "A project folder with a README. OpenCode answers from the loopback stand in model and asks before any shell command. One past OpenCode session in that folder.",
+    setup: "A project folder with a README. OpenCode answers from the loopback stand in model, or the owner's model through a delegation, and asks before any shell command. One past OpenCode session in that folder.",
     run: async (ctx, state) => {
       if (!existsSync(join(dist, "index.html"))) fail("The phone app is not built. Run node apps/phone/build.mjs first.");
       await ctx.check("project", "git init -q && printf 'The harbour light turns on at dusk.\\n' > README.txt");
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
-      const config = join(ctx.env.XDG_CONFIG_HOME, "opencode");
-      mkdirSync(config, { recursive: true });
-      writeFileSync(join(config, "opencode.json"), JSON.stringify({ autoupdate: false, share: "disabled", model: "ual/echo", small_model: "ual/echo", permission: { bash: "ask" }, provider: { ual: { npm: "@ai-sdk/openai-compatible", name: "UAL echo", options: { baseURL: `${state.fixtures.origin}/v1`, apiKey: "scratch" }, models: { echo: { name: "Echo" } } } } }));
-      return (await ctx.check("past-session", `opencode run -m ual/echo "${past}"`, [], { timeoutMs: 180_000 })).path;
+      // Keeps the delegation's provider, when there is one, beside the stand in.
+      merged(join(ctx.env.XDG_CONFIG_HOME, "opencode", "opencode.json"), JSON.parse, (held = {}) => ({ ...held, autoupdate: false, share: "disabled", model, small_model: model, permission: { bash: "ask" }, provider: { ...held.provider, ual: { npm: "@ai-sdk/openai-compatible", name: "UAL echo", options: { baseURL: `${state.fixtures.origin}/v1`, apiKey: "scratch" }, models: { echo: { name: "Echo" } } } } }), JSON.stringify);
+      return (await ctx.check("past-session", `opencode run -m ${model} "${past}"`, [], { timeoutMs: 180_000 })).path;
     },
   },
   ...phoneSteps,
@@ -102,7 +103,7 @@ export const steps = [
   },
   {
     user: `Asks OpenCode to run a shell command, then taps Allow once and gives the passkey: "${shell}"`,
-    see: "OpenCode asks to run echo phone-remote-ok. After Allow once and the passkey, the command runs and its output shows.",
+    see: "OpenCode asks to run the command. After Allow once and the passkey, the command runs and OpenCode says it printed phone-remote-42.",
     run: async (ctx, state) => {
       const { browser } = state;
       await write(browser, shell);
@@ -112,19 +113,21 @@ export const steps = [
       const asked = await both(browser, "permission");
       const before = await signs(browser, state);
       await browser.click("Allow once");
-      // The session's own record over the same link: a shell tool that completed with the echo's output.
+      // The session's own record over the same link: a shell tool that completed with the command's output.
       const output = () => browser.evaluate(`(async () => {
         const read = async (path) => { const body = await (await fetch(path)).json(); return body.data ?? body; };
         const [newest] = await read("/api/session?limit=1&order=desc&parentID=null");
         const items = newest === undefined ? [] : await read("/api/session/" + encodeURIComponent(newest.id) + "/message");
-        return items.flatMap((item) => item.content ?? []).some((part) => part.type === "tool" && part.name === "shell" && part.state?.status === "completed" && JSON.stringify(part.state.content ?? []).includes("phone-remote-ok"));
+        return items.flatMap((item) => item.content ?? []).some((part) => part.type === "tool" && part.name === "shell" && part.state?.status === "completed" && JSON.stringify(part.state.content ?? []).includes("phone-remote-42"));
       })()`);
       for (let tries = 0; tries < 400 && !(await output() && !(await browser.text()).includes("Permission required") && !await stopShown(browser)); tries += 1) await pause(300);
       const after = await signs(browser, state);
-      const page = ctx.save("allowed-page.txt", await browser.text());
+      const shown = await browser.text();
+      const page = ctx.save("allowed-page.txt", shown);
       const passkey = ctx.save("passkey-signs.txt", `passkey signatures before Allow once: ${before}\nafter: ${after}\n`);
       if (after <= before) fail("The passkey was not asked for the yes.", passkey, page);
       if (!await output()) fail("The command output did not show after Allow once.", page, await browser.shot("no-output"));
+      if (!/phone-remote-42/.test(shown.slice(shown.lastIndexOf(shell) + shell.length))) fail("OpenCode did not say what the command printed.", page);
       return [...asked, passkey, page, ...await both(browser, "allowed")];
     },
   },

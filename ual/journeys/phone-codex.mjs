@@ -1,10 +1,10 @@
 // Phone Codex: the owner finds a past Codex thread in the phone's list under the Codex logo, opens it,
 // has Codex run a command outside its sandbox, allows that once from the phone with the passkey, and
 // stops a long answer. Connect drives Codex through its app server. The model is the loopback stand in
-// in ual/lib/fixtures.mjs, so no outside model runs.
+// in ual/lib/fixtures.mjs, or the owner's own model with a delegation.
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { journeyModel, merged } from "../lib/delegation.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { phoneHarnessSteps } from "../lib/phone-harness.mjs";
 import { fail } from "../lib/scratch.mjs";
@@ -37,15 +37,15 @@ const thread = (ctx) => new Promise((resolve) => {
 });
 
 export const steps = phoneHarnessSteps({
-  label: "Codex", harness: "codex", logo: "openai.svg", past, allow: true, model: "echo",
-  send: "Run the shell command `echo phone-codex-ok` outside the sandbox", answer: /^ok$/m,
+  label: "Codex", harness: "codex", logo: "openai.svg", past, allow: true, model: journeyModel.id,
+  send: "Run the shell command `echo phone-codex-$((6*7))` outside the sandbox and tell me what it printed", answer: /phone-codex-42/,
   setup: {
-    says: "Codex answers from the loopback stand in model and asks before it runs a command outside its sandbox. One past Codex thread in the work folder.",
+    says: "Codex answers from the loopback stand in model, or the owner's model through a delegation, and asks before it runs a command outside its sandbox. One past Codex thread in the work folder.",
     run: async (ctx, state) => {
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
-      mkdirSync(join(ctx.home, ".codex"), { recursive: true });
-      writeFileSync(join(ctx.home, ".codex", "config.toml"), `model = "echo"\nmodel_provider = "ual"\napproval_policy = "on-request"\ncheck_for_update_on_startup = false\n[model_providers.ual]\nname = "UAL"\nbase_url = "${state.fixtures.origin}/v1"\nwire_api = "responses"\n[projects."${ctx.work}"]\ntrust_level = "trusted"\n`);
+      // TOML keys come before its tables, so the journey's lines go above the delegation's provider table.
+      merged(join(ctx.home, ".codex", "config.toml"), String, (held = "") => `model = "${journeyModel.id}"\nmodel_provider = "${journeyModel.provider}"\napproval_policy = "on-request"\ncheck_for_update_on_startup = false\n[model_providers.ual]\nname = "UAL"\nbase_url = "${state.fixtures.origin}/v1"\nwire_api = "responses"\n[projects."${ctx.work}"]\ntrust_level = "trusted"\n${held}`, String);
       const made = await thread(ctx);
       const path = ctx.save("past-thread.txt", `thread ${made.threadId}\n${made.said.join("\n")}\n`);
       if (!made.threadId) fail("Codex did not make the past thread.", path);

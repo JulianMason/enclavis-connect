@@ -3,6 +3,7 @@
 //   model would, and otherwise echoes what it was sent, so a resumed session shows its history.
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
 //   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x; "outside the sandbox" makes Codex ask first.
+//   With "tell me what it printed", it then says the last line the command printed.
 //   Asked to "Create the file `x` that says `y`", it calls Droid's Create tool once.
 //   Asked to "Ask me which plan, `a` or `b`", it calls Droid's AskUser tool once, then says what came back.
 //   Asked to "Use the read tool to read `x`", it calls the read tool with x, then streams the file's lines back.
@@ -123,6 +124,7 @@ const replyDirect = (sent, model) => {
   if (read && messages.at(-1)?.role === "tool") return { say: `${read[1]} says: ${fileLines(text(messages.at(-1)))}`, everyMs: 300 };
   const story = /Write a (\d+) word story about ([^."]+)/.exec(asked.at(-1) ?? "");
   if (story && tools.length > 0 && messages.at(-1)?.role === "user") return { say: tell(Number(story[1]), story[2]), everyMs: 150 };
+  if (messages.at(-1)?.role === "tool" && /tell me what it printed/.test(asked.at(-1) ?? "")) return { say: `It printed ${text(messages.at(-1)).trim().split("\n").at(-1)}` };
   if (messages.at(-1)?.role === "tool" || /single word ok/.test(asked.at(-1) ?? "")) return { say: "ok" };
   return { say: `Resumed with ${messages.length} messages. Earlier asks: ${asked.slice(0, -1).map((ask) => ask.slice(0, 80)).join(" | ")}` };
 };

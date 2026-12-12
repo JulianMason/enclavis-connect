@@ -8,6 +8,13 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { dirname, join } from "node:path";
 
 export const delegationProvider = "connect-delegation";
+/**
+ * The model a phone journey's harness talks to: with a delegation, the owner's model named by
+ * UAL_DELEGATION_MODEL (default gpt-6.2-sol); without one, the loopback echo the journey serves as `ual`.
+ */
+export const journeyModel = process.env.UAL_DELEGATION_FILE
+  ? { provider: delegationProvider, id: process.env.UAL_DELEGATION_MODEL ?? "gpt-6.2-sol" }
+  : { provider: "ual", id: "echo" };
 const shape = /^ecd_[A-Za-z0-9_-]{43}$/;
 const loopback = /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/;
 
@@ -22,7 +29,8 @@ export const readDelegation = (file) => {
   return token;
 };
 
-const merged = (path, read, change, write) => {
+/** Rewrites a config file through `change`, keeping what is already in it. */
+export const merged = (path, read, change, write) => {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, write(change(existsSync(path) ? read(readFileSync(path, "utf8")) : undefined)), { mode: 0o600 });
 };
