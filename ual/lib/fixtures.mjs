@@ -24,14 +24,24 @@ const bridged = (sent) => {
   const listing = tools.find((tool) => tool.name === "tool_search")?.description ?? "";
   return tools.some((tool) => tool.name === "tool_call") ? [...new Set(listing.match(/\bmcp__\w+/g) ?? [])].map((name) => ({ name, via: "tool_call" })) : [];
 };
-const offered = (sent) => [...direct(sent), ...bridged(sent)];
+// Droid 1.33 keeps MCP tools out of the list until ToolSearch loads them by the names in its Deferred tools reminder.
+const deferred = (sent) => {
+  const tools = direct(sent);
+  const listing = /Deferred tools:\n((?:[\w-]+\n?)+)/.exec((sent.messages ?? []).map(text).join("\n"))?.[1] ?? "";
+  return tools.some((tool) => tool.name === "ToolSearch") ? listing.split("\n").filter((name) => name && !tools.some((tool) => tool.name === name)).map((name) => ({ name, via: "ToolSearch" })) : [];
+};
+const offered = (sent) => [...direct(sent), ...bridged(sent), ...deferred(sent)];
 const calledName = (call) => call.function?.name === "tool_call" ? parse(call.function.arguments ?? "{}").name ?? "" : call.function?.name ?? "";
 const throughBridge = (sent, answer) => {
-  const bridge = answer.call && bridged(sent).find((tool) => tool.name === answer.call.name);
+  const bridge = answer.call && [...bridged(sent), ...deferred(sent)].find((tool) => tool.name === answer.call.name);
+  if (bridge?.via === "ToolSearch") return { call: { name: "ToolSearch", arguments: JSON.stringify({ query: `select:${bridge.name}` }) } };
   return bridge ? { call: { name: bridge.via, arguments: JSON.stringify({ name: bridge.name, arguments: JSON.parse(answer.call.arguments) }) } } : answer;
 };
 // Connect's own tool of this kind, as this harness names it: enclavis-connect_search, mcp__enclavis-connect__search and so on.
-const own = (sent, kind) => offered(sent).find((tool) => new RegExp(`connect.*${kind}$`).test(tool.name));
+const fullName = (tool) => `${tool.namespace ?? ""}${tool.name}`;
+// A call to an offered tool, in the namespace Codex grouped it under.
+const callOf = (tool, input) => ({ name: tool.name, ...(tool.namespace ? { namespace: tool.namespace } : {}), arguments: JSON.stringify(input) });
+const own = (sent, kind) => offered(sent).find((tool) => new RegExp(`connect.*${kind}$`).test(fullName(tool)));
 // The first tool in a search result, read from whatever text the harness wrapped it in.
 const found = (value, revision) => {
   if (typeof value === "string") { const start = value.indexOf("{"); try { return start < 0 ? undefined : found(JSON.parse(value.slice(start, value.lastIndexOf("}") + 1)), revision); } catch { return undefined; } }
@@ -53,19 +63,19 @@ const noteSteps = (sent, note) => {
   const called = since.flatMap((message) => message.tool_calls ?? []).map(calledName);
   const last = text(messages.at(-1));
   const search = own(sent, "search"); const invoke = own(sent, "invoke");
-  const program = offered(sent).find((tool) => /(?:connect.*execute|conductor_run)$/.test(tool.name));
+  const program = offered(sent).find((tool) => /(?:connect.*execute|conductor_run)$/.test(fullName(tool)));
   if (!search || (!invoke && !program)) return { say: `No Enclavis Connect tools were offered. Offered: ${offered(sent).map((tool) => tool.name).join(", ")}` };
   const refused = /not offered here/.test(last);
   if (called.includes(program?.name) || (called.includes(invoke?.name) && !refused)) return { say: /saved\W{0,8}true/.test(last) ? "The note was saved." : `The note was not saved: ${last.slice(0, 300)}` };
-  if (!called.includes(search.name)) return { call: { name: search.name, arguments: JSON.stringify({ text: "note", resourceKind: "tool" }) } };
+  if (!called.includes(search.name)) return { call: callOf(search, { text: "note", resourceKind: "tool" }) };
   const tool = since.filter((message) => message.role === "tool").map((message) => found(text(message))).find(Boolean);
   if (!tool) return { say: `Search found no tool: ${last.slice(0, 300)}` };
   if (invoke && !refused) {
     const target = invoke.parameters?.properties?.path ? { path: tool.path } : { address: tool.address, catalogueRevision: tool.catalogueRevision };
-    return { call: { name: invoke.name, arguments: JSON.stringify({ ...target, input: { body: { text: note } } }) } };
+    return { call: callOf(invoke, { ...target, input: { body: { text: note } } }) };
   }
   if (!program) return { say: `The note was not saved: ${last.slice(0, 300)}` };
-  return { call: { name: program.name, arguments: JSON.stringify({ code: `return await catalogue.invoke({ path: ${JSON.stringify(tool.path)}, input: { body: { text: ${JSON.stringify(note)} } } });` }) } };
+  return { call: callOf(program, { code: `return await catalogue.invoke({ path: ${JSON.stringify(tool.path)}, input: { body: { text: ${JSON.stringify(note)} } } });` }) };
 };
 
 const reply = (sent, model) => throughBridge(sent, replyDirect(sent, model));
@@ -79,7 +89,9 @@ const replyDirect = (sent, model) => {
   const name = named.exec(asked.at(-1) ?? "")?.[1];
   const invoke = tools.find((each) => each.name === name || each.name?.endsWith(`_${name}`)) ?? own(sent, "invoke") ?? (name && { name });
   // OpenCode may hand the prompt over JSON quoted, so the arguments can arrive escaped once.
-  if (tool && invoke && !model.skipToolCheck && messages.at(-1)?.role === "user") return { call: { name: invoke.name, ...(invoke.namespace ? { namespace: invoke.namespace } : {}), arguments: JSON.stringify(parse(tool[1])) } };
+  // A tool ToolSearch has just loaded is called next, as the ask still stands.
+  const loaded = messages.at(-1)?.role === "tool" && messages.at(-2)?.tool_calls?.some((call) => call.function?.name === "ToolSearch");
+  if (tool && invoke && !model.skipToolCheck && (messages.at(-1)?.role === "user" || loaded)) return { call: callOf(invoke, parse(tool[1])) };
   const shell = /Run the shell command `([^`]+)`/.exec(asked.at(-1) ?? "");
   const shellTool = tools.map((each) => each.name).find((each) => ["exec_command", "shell", "bash"].includes(each));
   if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellTool === "exec_command" ? { cmd: shell[1] } : shellTool === "shell" ? { command: ["bash", "-lc", shell[1]] } : { command: shell[1], description: shell[1] }) } };

@@ -22,6 +22,8 @@ const canaryError = (value: string, grantToken: string): string => value.trim().
 // exercised; this is deliberately not a claim that an unrun binary is safe.
 const provedFrom = [0, 36, 0] as const;
 const provedBelow = [2, 0, 0] as const;
+// Droid 1.32 dropped the "mcp__" prefix from MCP tool names (Factory changelog, CLI v1.32.0).
+const invokeName = (installation: AgentInstallationV1): string => { const version = versionOf(installation.binaryVersion); return version !== undefined && atLeast(version, [1, 32, 0]) ? `${ownServer}__invoke` : `mcp__${ownServer}__invoke`; };
 
 export interface DroidAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly settingsPath?: string; readonly mcpPath?: string }
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;
@@ -100,7 +102,7 @@ const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Pro
     return Array.isArray(uses) && uses.length === 1 && uses.every((use) => {
       if (!isUnknownRecord(use) || !isUnknownRecord(use.toolUse) || !isUnknownRecord(use.details)) return false;
       const toolUse = use.toolUse; const details = use.details;
-      return details.type === "mcp_tool" && details.serverName === ownServer && toolUse.name === `mcp__${ownServer}__invoke` && JSON.stringify(toolUse.input) === JSON.stringify(expected);
+      return details.type === "mcp_tool" && details.serverName === ownServer && toolUse.name === invokeName(request.installation) && JSON.stringify(toolUse.input) === JSON.stringify(expected);
     });
   };
   const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--input-format", "stream-jsonrpc", "--output-format", "stream-jsonrpc"], {
@@ -218,7 +220,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     // the CLI's documented host protocol for the tool half only; model proof
     // stays the ordinary launched-agent journey.
     if (kind === "tool" && request.surface.toolInvocation !== undefined) {
-      const prompt = `Use the attached Droid MCP tool named mcp__${ownServer}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`;
+      const prompt = `Use the attached Droid MCP tool named ${invokeName(request.installation)} with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`;
       return runDroidToolCanary(request, prompt);
     }
     return new Promise((resolve) => {
