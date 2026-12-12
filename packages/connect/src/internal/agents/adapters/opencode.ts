@@ -138,7 +138,7 @@ const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
   const model = providerModel(value);
   return model !== undefined && model.baseURL === `${surface.modelOrigin}/v1` && model.modelKeys.join("\n") === modelKeysOf(surface).join("\n");
 };
-const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.type === "remote" && value.url === surface.toolUrl && value.codemode === false && value.oauth === false;
+const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && exactKeys(value, ["type", "url", "oauth"]) && value.type === "remote" && value.url === surface.toolUrl && value.oauth === false;
 
 /**
  * The signature Connect can still establish without the live surface that
@@ -150,7 +150,8 @@ const ownedProviderShape = (value: unknown): readonly string[] | undefined => {
   const model = providerModel(value);
   return model !== undefined && addressOnThisMachine(model.baseURL) && model.baseURL.endsWith("/v1") ? model.modelKeys : undefined;
 };
-const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (exactKeys(value, ["type", "url", "codemode"]) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) && record(value.headers) && exactKeys(value.headers, ["Authorization"]) && value.headers.Authorization === `Bearer ${legacyApiKey}`));
+// Older builds also wrote `codemode: false`. OpenCode reads no such key on a server in this config, so it is no longer written.
+const ownedMcpShape = (value: unknown): boolean => (record(value) && exactKeys(value, ["type", "url", "oauth"]) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.oauth === false) || record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (exactKeys(value, ["type", "url", "codemode"]) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) && record(value.headers) && exactKeys(value.headers, ["Authorization"]) && value.headers.Authorization === `Bearer ${legacyApiKey}`));
 
 /**
  * The owner's setting, by its dotted name, that stops Connect writing the
@@ -247,7 +248,6 @@ export const openCodeCanaryConfig = (surface: ConnectSurfaceV1): string => JSON.
       [ownName]: {
         type: "remote",
         url: surface.toolUrl,
-        codemode: false,
         oauth: false,
       },
     },
@@ -280,12 +280,10 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const mcpIsOwned = ownedMcpShape(mcpServer);
     if (!providers || !mcp || ownerClash(held, surface) !== undefined) return undefined;
     // This small, intentionally fixed tool surface is the agent-facing
-    // catalogue API.  Exposing it directly lets the chosen model call the
-    // named search/describe/invoke tools instead of asking OpenCode's Code
-    // Mode to synthesize another tool layer around it.
+    // catalogue API, served as one remote tool server.
     const nextMcp = surface.toolUrl === undefined
       ? (mcpIsOwned ? Object.fromEntries(Object.entries(mcp).filter(([key]) => key !== ownName)) : mcp)
-      : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false, oauth: false } };
+      : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, oauth: false } };
     // OpenCode can use a provider without naming one of its models, so the
     // owner's own `model` line is left as they wrote it. Every model on in
     // Connect is listed, and the owner picks one in OpenCode itself.
@@ -354,7 +352,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
   // Given a generation, the plugin must be the one this build writes for it, so an earlier build's plugin is moved on at start.
-  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => { const prior = sourceFrom(source); const held = parse(prior?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return (server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote" && server.codemode === false)) && (generation === undefined || prior?.plugin === writtenPlugin(held, generation)); };
+  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => { const prior = sourceFrom(source); const held = parse(prior?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return (server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote")) && (generation === undefined || prior?.plugin === writtenPlugin(held, generation)); };
   /**
    * An earlier build's plugin, in the bytes this attachment recorded, made the
    * one this build writes. Earlier plugins fetched the pass with Bun alone, and

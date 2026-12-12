@@ -197,7 +197,7 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(config).toContain('"permission"');
       expect(config).toContain('"enclavis-connect"');
       expect(config).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
-      expect(config).toContain('"codemode": false');
+      expect(config).not.toContain("codemode");
       expect(config).toContain('"oauth": false');
       expect(config).not.toContain("Authorization");
       expect(config).not.toContain("apiKey");
