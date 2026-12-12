@@ -4,6 +4,7 @@
  * other path stays in the Connect window. See docs/design/phone-remote.md.
  */
 import type { DatabaseSync } from "node:sqlite";
+import { noteOpenCodeAllowed, openCodeAskAllowed } from "../agents/harness-tool-gate.js";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
 import type { PhonePresence } from "./phone-presence.js";
 import { createPhoneAwake } from "./phone-awake.js";
@@ -70,7 +71,8 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
     } catch { return answered(500, { error: { code: "control_failed", message: "Connect could not do that." } }); }
   };
 
-  const opencode = createOpenCodeDriver(serve);
+  // OpenCode's own prompt that the owner's trust setting allows is answered once here, as its hook asks are.
+  const opencode = createOpenCodeDriver(serve, { allows: (ask) => openCodeAskAllowed(database, ask), answered: (ask) => noteOpenCodeAllowed(database, ask) });
   const waiting = createWaitingDriver(database, (signal) => opencode.projects(signal), (deviceId, envelope, harnessAsk) => control(deviceId, Buffer.from(JSON.stringify(envelope)), envelope, harnessAsk));
   const wire = createPhoneWire({ database, presence: options.presence, drivers: [opencode, waiting] });
 

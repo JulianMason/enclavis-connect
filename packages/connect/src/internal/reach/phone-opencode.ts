@@ -6,6 +6,7 @@
  */
 import { stat } from "node:fs/promises";
 import { request, type IncomingMessage } from "node:http";
+import type { OpenCodeAsk } from "../agents/harness-tool-gate.js";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
 import { sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
 import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type PhoneFile, type WireItem } from "./phone-wire.js";
@@ -62,7 +63,10 @@ const formOf = (question: V1, sessionID: string): WireItem => ({
   })),
 });
 
-export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
+/** The owner's trust setting for OpenCode's own prompts: whether it answers one, and the ledger note once it has. */
+export interface OpenCodeSetting { allows(ask: OpenCodeAsk): boolean; answered(ask: OpenCodeAsk): void }
+
+export const createOpenCodeDriver = (serve: OpenCodeServe, setting?: OpenCodeSetting): PhoneDriver => {
   const phoneIds = new Map<string, string>();
   const wireIds = new Map<string, string>();
   const folders = new Map<string, string>();
@@ -129,6 +133,36 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
     metadata: { ...request.metadata, ...(request.tool?.callID && inputs.has(request.tool.callID) ? { input: inputs.get(request.tool.callID)! } : {}) },
     ...(request.tool ? { source: { type: "tool", messageID: request.tool.messageID, id: request.tool.callID } } : {}),
   });
+
+  /** The call behind one of OpenCode's prompts, read from its message: the tool and what it was given. */
+  const askOf = async (request: V1, directory: string | undefined, signal: AbortSignal): Promise<OpenCodeAsk | undefined> => {
+    const callId = request.tool?.callID; const messageId = request.tool?.messageID;
+    if (typeof callId !== "string" || typeof messageId !== "string") return undefined;
+    const message = (await call(`/session/${request.sessionID}/message/${messageId}`, signal, directory)) as { parts?: V1[] } | undefined;
+    const part = message?.parts?.find((each) => each.type === "tool" && each.callID === callId);
+    if (part === undefined) return undefined;
+    return { permission: String(request.permission), session: String(request.sessionID), folder: directory ?? "", tool: String(part.tool), input: part.state?.input ?? {}, callId };
+  };
+  /** Each prompt's answer by the owner's setting, asked once however many phones look. */
+  const settled = new Map<string, Promise<boolean>>();
+  /** Answers once a prompt the owner's setting allows, so it never reaches the phone. False sends it to the person. */
+  const bySetting = (request: V1, given: string): Promise<boolean> => {
+    const directory = given || folders.get(request.sessionID);
+    if (setting === undefined || typeof request.id !== "string") return Promise.resolve(false);
+    const known = settled.get(request.id);
+    if (known !== undefined) return known;
+    const answering = (async () => {
+      const signal = AbortSignal.timeout(30_000);
+      const ask = await askOf(request, directory, signal);
+      if (ask === undefined || !setting.allows(ask)) return false;
+      await call(`/permission/${request.id}/reply`, signal, directory, "POST", { reply: "once" });
+      setting.answered(ask);
+      return true;
+    })().catch(() => false);
+    settled.set(request.id, answering);
+    if (settled.size > 500) settled.delete(settled.keys().next().value!);
+    return answering;
+  };
 
   /** Follows OpenCode's event stream, sending each event on in 2.x shape, until the signal stops it. */
   const follow = async (emit: PhoneEmit, signal: AbortSignal): Promise<void> => {
@@ -232,7 +266,7 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
         return;
       }
       if (type === "session.deleted") { emit("session.deleted", { sessionID: wireOf((properties.info as V1)?.id ?? properties.sessionID) }, directory); return; }
-      if (type === "permission.asked") { emit("permission.asked", permissionOf(properties), directory); return; }
+      if (type === "permission.asked") { void bySetting(properties, directory).then((answered) => { if (!answered && !signal.aborted) emit("permission.asked", permissionOf(properties), directory); }); return; }
       if (type === "permission.replied") { emit("permission.replied", { sessionID: wireOf(properties.sessionID), requestID: properties.requestID }, directory); return; }
       if (type === "question.asked") { emit("form.created", { form: formOf(properties, wireOf(properties.sessionID)) }, directory); return; }
       if (type === "question.replied") { emit("form.replied", { id: properties.requestID, sessionID: wireOf(properties.sessionID), answer: {} }, directory); return; }
@@ -313,7 +347,7 @@ export const createOpenCodeDriver = (serve: OpenCodeServe): PhoneDriver => {
       else await call(`/session/${id}/revert`, signal, directory, "POST", { messageID: messageId });
     },
     diff: async (wireId, signal) => { const { id, directory } = await native(wireId, signal); return ((await call(`/session/${id}/diff`, signal, directory)) as V1[] ?? []).map(({ file, patch, additions, deletions, status }) => ({ file, patch, additions, deletions, status })); },
-    permissions: async (signal) => (await perFolder("/permission", signal)).map(({ directory, item }) => ({ directory, item: permissionOf(item) })),
+    permissions: async (signal) => (await Promise.all((await perFolder("/permission", signal)).map(async ({ directory, item }) => await bySetting(item, directory) ? [] : [{ directory, item: permissionOf(item) }]))).flat(),
     reply: async (wireId, requestId, decision, message, signal) => { const { directory } = await native(wireId, signal); await call(`/permission/${requestId}/reply`, signal, directory, "POST", { reply: decision, ...(message === undefined ? {} : { message }) }); },
     forms: async (signal) => (await perFolder("/question", signal)).map(({ directory, item }) => ({ directory, item: formOf(item, wireOf(item.sessionID)) })),
     answer: async (wireId, formId, answer, signal) => {

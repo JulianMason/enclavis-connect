@@ -8,6 +8,11 @@ The owner pairs a phone with Connect on the Mac. The phone can then read and cha
 sessions on the Mac, answer OpenCode permission asks and answer Connect approvals. Prompts run in
 OpenCode on the Mac under OpenCode's own permission rules.
 
+An OpenCode ask for a kind of call the owner's always allow setting allows (commands, changes,
+deletes, the web, or reads under Never ask) is answered "once" on the Mac and never reaches the
+phone. Activity says the setting allowed it. An ask for a folder outside the project, a repeated
+call, or any ask type Connect does not know always goes to the person.
+
 The Mac opens no port. The phone and the Mac meet at the relay, `wss://relay.enclavis.io/relay`.
 The relay passes sealed frames and sees no content. Nothing on the Mac listens on a non loopback
 address for this feature.

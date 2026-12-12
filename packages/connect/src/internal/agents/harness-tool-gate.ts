@@ -175,6 +175,29 @@ const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: (
   return "";
 };
 
+/*
+ * OpenCode's own permission types that name one call Connect can sort into a trust category. Every
+ * other type goes to the person: a folder outside the project, a repeated call, and any type OpenCode adds later.
+ */
+const openCodeAskTypes = new Set(["bash", "edit", "read", "glob", "grep", "list", "webfetch", "websearch", "codesearch"]);
+
+/** OpenCode's own permission prompt, with the call it asks for. */
+export interface OpenCodeAsk { readonly permission: string; readonly session: string; readonly folder: string; readonly tool: string; readonly input: Record<string, unknown>; readonly callId: string }
+
+/** Whether the owner's trust setting answers this OpenCode prompt, so it never reaches the person. */
+export const openCodeAskAllowed = (db: DatabaseSync, ask: OpenCodeAsk): boolean =>
+  openCodeAskTypes.has(ask.permission) && harnessAskAllowed(db, "opencode", kindOf("opencode", ask.tool, ask.input));
+
+/** Notes, on the call's ledger row, that the owner's setting answered OpenCode's prompt. The hook may have begun that row already. */
+export const noteOpenCodeAllowed = (db: DatabaseSync, ask: OpenCodeAsk): void => {
+  const call: HookEvent = { event: "PermissionRequest", session: ask.session, cwd: ask.folder, tool: ask.tool, input: ask.input, callId: ask.callId, reviewOnly: false };
+  const { identity, name, kind, preview, folder } = identityOf(db, "opencode", call, ask.callId);
+  const at = new Date().toISOString();
+  beginInvocation(db, identity, at);
+  if (stillRunning(db, identity.invocationId)) { noteAllowedBySetting(db, identity.invocationId, at); projectionChanged(db); }
+  console.log(`${name} may ${verbs[kind][0].toLowerCase()} ${preview} in ${folder}, as your setting allows`);
+};
+
 /** Answers one hook call. The body is what the harness reads on its stdout: empty means no decision. */
 export const harnessHook = async (db: DatabaseSync, harness: string, raw: string, gone: () => boolean): Promise<string> => {
   if (!Object.hasOwn(names, harness)) return "";
