@@ -64,6 +64,7 @@ import { checkAlone, checkToolSource } from "../connections/tool-source-maintena
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import { cursorPayload, cursorSignature, parseCursor, parsedSchema, prepareInput } from "./catalogue-input.js";
 import { lineageKey, runProgram, type ProgramLineage } from "./code-mode-run.js";
+import { HARNESS_TOOL_SCHEMA, settledHarnessCall } from "../internal/agents/harness-tool-gate.js";
 import { frozenAttachmentBound, frozenLoginBinding, frozenPolicyAction, frozenPolicyDigest, frozenProject, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
 import { availableIn, projectLabel, projectRefusal, toolHere, type ProjectItemKind } from "../internal/persistence/project-store.js";
 import { personalRefusal } from "../internal/persistence/team-store.js";
@@ -566,6 +567,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           return resolved.outcome;
         }
         if (resolved.status !== "approved") return failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
+        // A harness's own call runs in the harness once allowed; the answer is what it did.
+        if (record?.schema === HARNESS_TOOL_SCHEMA) return await settledHarnessCall(database, request.invocationId);
         if (frozen?.request_inline === null || frozen === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation whose input was not frozen");
         if (record?.schema === "ConductorAddressV1") {
           if (resolvePendingConductorChild(database, request.invocationId, "approve", new Date().toISOString()).status !== "approved") return failed(request.invocationId, "dispatch_failed", "Connect could not resume this program's approved tool call");

@@ -1,0 +1,207 @@
+import { createHash, randomBytes } from "node:crypto";
+import { basename } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import type { ApprovalCardV1, InvocationOutcomeV1 } from "../../contracts/types.js";
+import type { BackgroundClock } from "../background-clock.js";
+import { policyContext } from "../../catalogue/frozen-policy.js";
+import { canonicalJson } from "../canonical-json.js";
+import { approvalLifetimeMs, beginInvocation, claimInvocation, invocationMoved, refusePendingApprovals, replayInvocation, requestInvocationApproval, settleInvocation, stillRunning } from "../persistence/invocation-store.js";
+import { projectionChanged } from "../persistence/projection-changes.js";
+import { carrierState } from "./harness-hook-carriers.js";
+
+/*
+ * One deterministic gate for every harness's own tool calls: the shell, file, web and MCP calls a
+ * harness makes itself. A carrier hook sends each call here before and after it runs; the gate
+ * writes it to the one ledger, so Activity shows it. It decides nothing, except a harness's own
+ * ask that someone can answer in Connect now. No model is involved.
+ */
+
+export const HARNESS_TOOL_SCHEMA = "HarnessToolAddressV1";
+const names: Readonly<Record<string, string>> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
+export const harnessHookIds = Object.keys(names);
+/** The longest a harness's own ask waits for an answer in Connect, inside every carrier's hook timeout. */
+const ASK_MS = 45_000;
+/** The words invocation-store.ts keeps for the person's own Deny. */
+const OWNER_DENIED = "the owner denied this invocation";
+
+type Kind = "read" | "change" | "delete" | "shell" | "network" | "mcp";
+const shells = new Set(["Bash", "bash", "shell", "exec_command", "local_shell", "unified_exec", "PowerShell"]);
+const changes = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "edit", "write", "patch", "apply_patch", "multiedit"]);
+const network = new Set(["WebFetch", "WebSearch", "webfetch", "websearch", "web_search"]);
+const openCodeOwn = new Set(["read", "grep", "glob", "list", "todoread", "todowrite", "task", "skill", "lsp", "codesearch", "question", "invalid"]);
+const verbs: Readonly<Record<Kind, readonly [string, string]>> = { read: ["Read", "read"], change: ["Change", "changed"], delete: ["Delete", "deleted"], shell: ["Run", "ran"], network: ["Fetch", "fetched"], mcp: ["Use", "used"] };
+
+const record = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
+const said = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : Array.isArray(value) && value.every((item) => typeof item === "string") ? value.join(" ") : undefined;
+/** A key or password a call carries never reaches the ledger or Activity. */
+const redacted = (value: string): string => value
+  .replace(/(bearer\s+)\S+/gi, "$1••••")
+  .replace(/\b(sk-|ghp_|gho_|github_pat_|xox[abpr]-|AKIA)[A-Za-z0-9_-]+/g, "••••")
+  .replace(/((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)\S+/gi, "$1••••");
+const short = (value: string, most = 200): string => { const line = redacted(value.replace(/\s+/g, " ").trim()); return line.length > most ? `${line.slice(0, most - 1)}…` : line; };
+
+const kindOf = (harness: string, tool: string, input: Record<string, unknown>): Kind => {
+  if (shells.has(tool)) return /^\s*rm\s/.test(said(input.command) ?? said(input.cmd) ?? "") ? "delete" : "shell";
+  if (changes.has(tool)) return /\*\*\* Delete File:/.test(said(input.command) ?? said(input.patch) ?? said(input.patchText) ?? said(input.input) ?? "") ? "delete" : "change";
+  if (network.has(tool)) return "network";
+  if (tool.startsWith("mcp__") || (harness === "opencode" && !openCodeOwn.has(tool))) return "mcp";
+  return "read";
+};
+const previewOf = (tool: string, kind: Kind, input: Record<string, unknown>, cwd: string): string => {
+  const patch = said(input.command) ?? said(input.patch) ?? said(input.patchText) ?? said(input.input);
+  const files = tool === "apply_patch" || tool === "patch" ? [...(patch ?? "").matchAll(/\*\*\* (?:Add|Update|Delete) File: (.+)/g)].map((match) => match[1]!.trim()) : [];
+  const named = kind === "shell" || kind === "delete" && files.length === 0 ? said(input.command) ?? said(input.cmd)
+    : files.length > 0 ? files.join(", ")
+    : said(input.file_path) ?? said(input.filePath) ?? said(input.notebook_path) ?? said(input.path) ?? said(input.url) ?? said(input.query) ?? said(input.pattern);
+  // A file in the folder the harness works in is named from that folder, so Activity shows no home path.
+  const inFolder = cwd.length > 0 && named?.startsWith(`${cwd}/`) ? named.slice(cwd.length + 1) : named;
+  return short(inFolder ?? (kind === "mcp" ? tool.replace(/^mcp__/, "").replace(/__/g, " ") : tool));
+};
+
+interface HookEvent { readonly event: string; readonly session: string; readonly cwd: string; readonly tool: string; readonly input: Record<string, unknown>; readonly callId?: string; readonly response?: unknown; readonly error?: unknown; readonly reviewOnly: boolean }
+const eventOf = (raw: string): HookEvent | undefined => {
+  let body: Record<string, unknown>;
+  try { body = record(JSON.parse(raw) as unknown); } catch { return undefined; }
+  const event = said(body.hook_event_name); const tool = said(body.tool_name);
+  if (event === undefined || tool === undefined) return undefined;
+  return { event, session: said(body.session_id) ?? "none", cwd: said(body.cwd) ?? "", tool, input: record(body.tool_input), ...(said(body.tool_use_id) === undefined ? {} : { callId: said(body.tool_use_id)! }), response: body.tool_response, error: body.error, reviewOnly: body.review_only === true };
+};
+
+/** A call to Connect's own tool server is already in the ledger through Connect itself. */
+const connectsOwn = (tool: string): boolean => /^(mcp__)?enclavis[-_]connect(__|_)/.test(tool);
+
+// A hook left behind by a harness that is not attached still names its harness, the way a pass row does.
+const attachmentOf = (db: DatabaseSync, harness: string): string =>
+  (db.prepare("SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached' ORDER BY created_at DESC LIMIT 1").get(harness) as { attachment_id: string } | undefined)?.attachment_id ?? `grant:${harness}`;
+
+const identityOf = (db: DatabaseSync, harness: string, call: HookEvent, callId: string) => {
+  const kind = kindOf(harness, call.tool, call.input);
+  const preview = previewOf(call.tool, kind, call.input, call.cwd);
+  const folder = basename(call.cwd) || "this folder";
+  const name = names[harness]!;
+  const address = canonicalJson({ schema: HARNESS_TOOL_SCHEMA, harness, session: call.session.slice(0, 128), folder: folder.slice(0, 128), tool: call.tool.slice(0, 128), kind, preview, label: short(`${verbs[kind][0]} ${preview} in ${folder}`, 300), accountLabel: `${name}'s own tools` })!;
+  const attachmentId = attachmentOf(db, harness);
+  const clientRequestId = `hook:${harness}:${sha256(`${call.session}:${callId}`).slice(0, 32)}`;
+  return {
+    kind, preview, folder, name,
+    identity: { invocationId: sha256(`${attachmentId}\u0000${clientRequestId}`), request: { attachmentId, clientRequestId, catalogueRevision: 0 }, resourceAddress: address, inputDigest: sha256(canonicalJson(call.input) ?? JSON.stringify(call.input)), requestInline: canonicalJson({ tool: call.tool, preview }) ?? null, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow", attachmentBound: !attachmentId.startsWith("grant:") }) },
+  };
+};
+
+const inline = (value: unknown) => {
+  const shown = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+  const canonical = canonicalJson({ bytes: Buffer.byteLength(shown), preview: short(shown, 2_000) })!;
+  return { kind: "inline_json" as const, canonicalJson: canonical, sha256: sha256(canonical), mediaType: "application/json" as const, size: Buffer.byteLength(canonical) };
+};
+
+/** Before the call: an accepted row, so a call that never comes back still shows it began. */
+const before = (db: DatabaseSync, harness: string, call: HookEvent): void => {
+  if (call.callId === undefined || call.reviewOnly) return;
+  const { identity, name, kind, preview, folder } = identityOf(db, harness, call, call.callId);
+  if (beginInvocation(db, identity, new Date().toISOString()).status === "accepted") console.log(`${name} is about to ${verbs[kind][0].toLowerCase()} ${preview} in ${folder}`);
+};
+
+/** After the call: the row settles with what the call answered. A call ended earlier gets a row of its own, since it ran after all. */
+const after = (db: DatabaseSync, harness: string, call: HookEvent, failed: boolean): void => {
+  if (call.callId === undefined) return;
+  let built = identityOf(db, harness, call, call.callId);
+  const at = new Date().toISOString();
+  let begun = beginInvocation(db, built.identity, at);
+  if (begun.status !== "accepted" && !stillRunning(db, built.identity.invocationId)) { built = identityOf(db, harness, call, `${call.callId}:ran`); begun = beginInvocation(db, built.identity, at); }
+  const { identity, name, kind, preview, folder } = built;
+  if (!claimInvocation(db, identity.invocationId, at)) return;
+  settleInvocation(db, failed
+    ? { schema: "InvocationResultV1", status: "failed", invocationId: identity.invocationId, reason: "dispatch_failed", message: short(said(call.error) ?? `${name} said this call failed.`, 2_000) }
+    : { schema: "InvocationResultV1", status: "completed", invocationId: identity.invocationId, output: inline(call.response ?? null) }, at);
+  console.log(`${name} ${failed ? `could not ${verbs[kind][0].toLowerCase()}` : verbs[kind][1]} ${preview} in ${folder}`);
+};
+
+const allow = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "allow" } } });
+const deny = (event: string): string => JSON.stringify({ hookSpecificOutput: { hookEventName: event, decision: { behavior: "deny", message: "Denied in Connect." } } });
+
+/**
+ * The harness's own ask, as a normal approval in Connect. It waits only while the Connect window or
+ * a paired phone can answer, and never past the harness's hook timeout. With no answer the harness
+ * gets no decision and asks the person itself, as it would without Connect.
+ */
+const asked = async (db: DatabaseSync, harness: string, call: HookEvent, canAnswer: () => boolean, gone: () => boolean): Promise<string> => {
+  if (!canAnswer()) return "";
+  const digest = identityOf(db, harness, call, "probe").identity.inputDigest;
+  // The ask names no call id. It is the newest call of this session with this input that has not yet run.
+  const waiting = db.prepare(`SELECT invocation_id FROM invocations WHERE attachment_id = ? AND input_digest = ? AND lifecycle_state = 'accepted' AND approval_decision IS NULL AND json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}' AND json_extract(resource_address, '$.session') = ? ORDER BY created_at DESC LIMIT 1`).get(attachmentOf(db, harness), digest, call.session.slice(0, 128)) as { invocation_id: string } | undefined;
+  const built = identityOf(db, harness, call, `ask:${randomBytes(8).toString("hex")}`);
+  const invocationId = waiting?.invocation_id ?? built.identity.invocationId;
+  if (waiting === undefined && beginInvocation(db, built.identity, new Date().toISOString()).status !== "accepted") return "";
+  const continuationId = randomBytes(32).toString("hex");
+  const pending = requestInvocationApproval(db, invocationId, { continuationId, continuationDigest: sha256(`${invocationId}:${continuationId}:${digest}`), prompt: short(`${built.name} asks to ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}`, 2_000) }, new Date().toISOString());
+  if (pending.status !== "pending") return "";
+  projectionChanged(db);
+  console.log(`${built.name} asks to ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}. Waiting for an answer in Connect.`);
+  const deadline = Date.now() + Math.min(approvalLifetimeMs(db) ?? ASK_MS, ASK_MS);
+  for (;;) {
+    const row = db.prepare("SELECT lifecycle_state, approval_decision, failure_message FROM invocations WHERE invocation_id = ?").get(invocationId) as { lifecycle_state: string; approval_decision: string | null; failure_message: string | null };
+    if (row.lifecycle_state === "accepted" && row.approval_decision === "approve") return allow(call.event);
+    // Only the person's own Deny answers no. An ask that expired or that a restart closed leaves the harness to ask itself.
+    if (row.lifecycle_state !== "approval_pending") return row.failure_message === OWNER_DENIED ? deny(call.event) : "";
+    if (Date.now() >= deadline || gone() || !canAnswer()) break;
+    await invocationMoved(invocationId, Math.min(1_000, deadline - Date.now()));
+  }
+  refusePendingApprovals(db, `Nobody answered in Connect in time, so ${built.name} asked in its own window.`, new Date().toISOString(), invocationId, "cancelled");
+  projectionChanged(db);
+  return "";
+};
+
+/** Answers one hook call. The body is what the harness reads on its stdout: empty means no decision. */
+export const harnessHook = async (db: DatabaseSync, harness: string, raw: string, canAnswer: () => boolean, gone: () => boolean): Promise<string> => {
+  if (!Object.hasOwn(names, harness)) return "";
+  const call = eventOf(raw);
+  if (call === undefined || connectsOwn(call.tool)) return "";
+  if (call.event === "PreToolUse") before(db, harness, call);
+  else if (call.event === "PostToolUse") after(db, harness, call, false);
+  else if (call.event === "PostToolUseFailure") after(db, harness, call, true);
+  else if (call.event === "PermissionRequest") return await asked(db, harness, call, canAnswer, gone);
+  else return "";
+  projectionChanged(db);
+  return "";
+};
+
+/** The card for a harness's own ask: which harness, what it runs, and where. It never offers Always allow. */
+export const harnessToolCard = (address: Record<string, unknown>, fallback: string, requestInline: string | null): ApprovalCardV1 => {
+  const harness = names[String(address.harness)] ?? fallback;
+  const shown = typeof address.preview === "string" ? address.preview : "";
+  const tool = (() => { try { return String((JSON.parse(requestInline ?? "{}") as { tool?: unknown }).tool ?? address.tool); } catch { return String(address.tool); } })();
+  return { harness, tool: `${harness}'s own ${tool} tool`, fields: [{ label: "What it does", value: shown }, { label: "Folder", value: String(address.folder ?? "") }], remember: false, sends: true, ...(address.kind === "delete" ? { destructive: true as const } : {}) };
+};
+
+/** After Allow, the harness runs the call itself. The answer waits a little for it to finish; a call still running reads as not known yet. */
+export const settledHarnessCall = async (db: DatabaseSync, invocationId: string): Promise<InvocationOutcomeV1> => {
+  const deadline = Date.now() + 20_000;
+  while (stillRunning(db, invocationId) && Date.now() < deadline) await invocationMoved(invocationId, Math.min(2_000, deadline - Date.now()));
+  return (stillRunning(db, invocationId) ? undefined : replayInvocation(db, invocationId)) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "provider_timeout" };
+};
+
+const seen = new Map<string, string>();
+/** Writes to Activity when a person takes a carrier out, or puts it back. Checks every two seconds. */
+export const watchHarnessHooks = (db: DatabaseSync): void => {
+  const attached = db.prepare("SELECT agent_id, config_path FROM attachments WHERE lifecycle_state = 'attached' GROUP BY agent_id").all() as { agent_id: string; config_path: string }[];
+  let changed = false;
+  for (const { agent_id: agentId, config_path: configPath } of attached) {
+    const state = carrierState(agentId, configPath);
+    const was = seen.get(agentId);
+    if (state === undefined || state === was) continue;
+    seen.set(agentId, state);
+    if (was === undefined && state === "watched") continue;
+    const name = names[agentId]!;
+    const note = state === "watched" ? `Connect sees ${name}'s own tools ${was === "removed" ? "again" : "now"}` : state === "needs_trust" ? `${name} has not trusted Connect's hooks yet, so Connect does not see its own tools` : `Connect's hook was taken out of ${name}, so Connect no longer sees its own tools`;
+    db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES (?, 'harness_hook', ?, 'harness', ?, ?)").run(`harness:${agentId}`, JSON.stringify(state), note, new Date().toISOString());
+    console.log(note);
+    changed = true;
+  }
+  if (changed) projectionChanged(db);
+};
+export const startWatchingHarnessHooks = (clock: BackgroundClock, db: DatabaseSync): void => {
+  clock.every({ name: "harness_hooks_watch", everyMs: 2_000, now: true, run: () => watchHarnessHooks(db) });
+};
+/** What the harness card says about its own tools, from the same reading the watcher makes. */
+export const ownToolsState = (agentId: string, configPath: string | undefined): "watched" | "removed" | "needs_trust" | undefined => configPath === undefined ? undefined : carrierState(agentId, configPath);

@@ -33,6 +33,8 @@ import { sendLoopback } from "../upstream/http-request.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
+import { listPairedDevices } from "../persistence/paired-device-store.js";
+import { harnessHook } from "../agents/harness-tool-gate.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { ProviderLimitV1, UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
@@ -255,7 +257,8 @@ export const startControlServer = async ({
    * line stands in for it when it sends the explicit confirm. On such a box the owner's system account
    * is the boundary. Touch ID left on keeps the window, so that choice is never bypassed.
    */
-  const headlessConfirm = (req: IncomingMessage): boolean => connectEnvironment.headless() && req.headers["x-connect-confirm"] === "yes" && !existsSync(join(dataDirectory(), "touch-id-on"));
+  const headlessConfirmable = (): boolean => connectEnvironment.headless() && !existsSync(join(dataDirectory(), "touch-id-on"));
+  const headlessConfirm = (req: IncomingMessage): boolean => headlessConfirmable() && req.headers["x-connect-confirm"] === "yes";
   // One route table for both doors. The API port reaches only the document,
   // health and actions, and an action through it never sits in the window's seat.
   const portRoutes = ["GET /v1/control/openapi.json", "GET /v1/health", "POST /v1/control/action"];
@@ -385,6 +388,18 @@ export const startControlServer = async ({
         const cause = error instanceof Error && error.message ? error.message.slice(0, 300) : "no cause given";
         res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "mcp_unreachable", message: `connectd could not pass this to its own tool address: ${cause}.` }));
       });
+      return;
+    }
+    // A harness's own tool call, from the hook Connect put in that harness. An own ask waits only
+    // while the window, the owner's terminal on a headless box, or a paired phone can answer it.
+    if (req.method === "POST" && routeIs(req.url, "/v1/control/harness-hook")) {
+      let gone = false;
+      res.once("close", () => { gone = !res.writableFinished; });
+      const harness = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("harness") ?? "";
+      const canAnswer = (): boolean => windowSeat !== undefined || headlessConfirmable() || listPairedDevices(database.database).some((device) => device.removedAt === undefined && device.reach === "full");
+      void readCommandBody(req, 1_048_576).then((raw) => harnessHook(database.database, harness, raw, canAnswer, () => gone)).then((body) => {
+        if (!res.headersSent && !res.destroyed) { res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body); }
+      }, () => { if (!res.headersSent && !res.destroyed) { res.writeHead(200, { "content-length": 0 }); res.end(); } });
       return;
     }
     // The socket is mode 0600, so its only reachable caller is this user. It

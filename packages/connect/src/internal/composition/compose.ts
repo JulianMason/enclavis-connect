@@ -15,6 +15,7 @@ import { startScheduleRunner } from "../../catalogue/schedules.js";
 import { startCatalogueFeed } from "../../packages/catalogue-feed.js";
 import { relabelBuiltTools } from "../persistence/built-tool-store.js";
 import { startFollowingHarnessSettings } from "../trust/trust-inherit.js";
+import { startWatchingHarnessHooks } from "../agents/harness-tool-gate.js";
 import { TRUST, trustAmount } from "../trust/trust-settings.js";
 import { startEventSender } from "../../catalogue/event-hooks.js";
 import { startTelemetryExport, telemetryStatus } from "../upstream/otlp-export.js";
@@ -415,6 +416,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await startTelemetryExport(clock, database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.
     startFollowingHarnessSettings(clock, database.database);
+    startWatchingHarnessHooks(clock, database.database);
     // A Package change stopped before any copy was written goes back now. Written copies are looked at after agent recovery has its harnesses' answers.
     const packagesReconciled = packages.reconcile?.(agentsRecovered) ?? agentsRecovered;
     await createdPackageHost.rehydrate();

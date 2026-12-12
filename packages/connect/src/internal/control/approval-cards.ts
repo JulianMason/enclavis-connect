@@ -9,6 +9,7 @@ import { isDestructiveToolRecipe, policyForToolRecipe } from "../catalogue/tool-
 import { allowEndedByChange, forgetApprovalRule, listApprovalRules } from "../persistence/approval-rule-store.js";
 import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection } from "../persistence/built-tool-store.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
+import { HARNESS_TOOL_SCHEMA, harnessToolCard } from "../agents/harness-tool-gate.js";
 import { frozenInputReason, frozenLoginBinding } from "../../catalogue/frozen-policy.js";
 import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
 import { trustAmount } from "../trust/trust-settings.js";
@@ -80,6 +81,7 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const agentId = agentOf(database, frozen.attachment_id);
     const harness = harnessOf(database, agentId);
     const address = record(parsed(frozen.resource_address));
+    if (address?.schema === HARNESS_TOOL_SCHEMA) return { ...approval, card: harnessToolCard(address, harness, frozen.request_inline) };
     if (address?.schema !== "ResourceAddressV1" || typeof address.connectionId !== "string" || typeof address.operationKey !== "string") {
       const card: ApprovalCardV1 = { harness, tool: "Program", fields: frozen.request_inline === null ? [] : [{ label: "Code", value: shown("code", frozen.request_inline) }], remember: false, sends: true };
       return { ...approval, card };

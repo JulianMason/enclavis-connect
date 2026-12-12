@@ -9,6 +9,7 @@ import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
+import { claudeHooks, claudeWithoutHooks, ownToolsStep } from "../harness-hook-carriers.js";
 import { controlSocketPath } from "../../control/control-client.js";
 import { connectDataRuntimeRoot } from "../../lifecycle/data-directory.js";
 import { connectEnvironment } from "../../lifecycle/connect-environment.js";
@@ -224,6 +225,7 @@ const withoutConnect = (held: Record<string, unknown>, prior: unknown): Record<s
     if ((keptPermissions.allow as unknown[]).length === 0 && priorAllow === undefined) delete keptPermissions.allow;
     if (Object.keys(keptPermissions).length === 0 && !(record(prior) && "permissions" in prior)) delete kept.permissions; else kept.permissions = keptPermissions;
   }
+  claudeWithoutHooks(kept);
   return kept;
 };
 
@@ -355,6 +357,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       apiKeyHelper: [surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? [])].map(shellArg).join(" "),
       env: { ...keptEnv, ANTHROPIC_BASE_URL: surface.modelOrigin, ...(servesOwnerModel ? {} : { ANTHROPIC_MODEL: localModelAlias }), [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", ...fixedEnv },
       ...(allowsTools ? { permissions: { ...permissions, allow: [...allow, toolRule] } } : {}),
+      ...claudeHooks(held),
     };
     return {
       bytes: sourceBytes({
@@ -372,6 +375,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]),
         ...(allowsTools ? ["Claude Code runs Connect's tools without asking first. Connect still asks you before any call that needs your yes."] : []),
         "Claude Code gets a short lived pass from Connect each time it needs one.",
+        ownToolsStep,
         "No key or password is written to any file.",
         "Your other settings stay as they are. Connect saves the file as plain JSON.",
         whereAndUndo(displayName, installation.configPath, ...(surface.toolUrl === undefined ? [] : [toolsPathIn(installation)])),

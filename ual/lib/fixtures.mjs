@@ -2,6 +2,7 @@
 // model: an OpenAI compatible chat server. It answers Connect's own attach checks the way a working
 //   model would, and otherwise echoes what it was sent, so a resumed session shows its history.
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
+//   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x.
 // notes: a small OpenAPI tool service that counts every call it serves.
 import { createServer } from "node:http";
 
@@ -17,6 +18,9 @@ const reply = (sent, model) => {
   const tool = canary.exec(asked.at(-1) ?? "");
   // OpenCode may hand the prompt over JSON quoted, so the arguments can arrive escaped once.
   if (tool && !model.skipToolCheck && messages.at(-1)?.role === "user") return { call: { name: tool[1], arguments: JSON.stringify(parse(tool[2])) } };
+  const shell = /Run the shell command `([^`]+)`/.exec(asked.at(-1) ?? "");
+  const shellTool = (sent.tools ?? []).map((each) => each.function?.name ?? each.name).find((name) => ["exec_command", "shell", "bash"].includes(name));
+  if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellTool === "exec_command" ? { cmd: shell[1] } : shellTool === "shell" ? { command: ["bash", "-lc", shell[1]] } : { command: shell[1], description: shell[1] }) } };
   if (messages.at(-1)?.role === "tool" || /single word ok/.test(asked.at(-1) ?? "")) return { say: "ok" };
   return { say: `Resumed with ${messages.length} messages. Earlier asks: ${asked.slice(0, -1).map((ask) => ask.slice(0, 80)).join(" | ")}` };
 };

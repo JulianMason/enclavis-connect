@@ -10,6 +10,7 @@ import { agentLabelFor as sessionAgent } from "./agent-label.js";
 import { webhookActivity } from "./webhook-activity.js";
 import { harnessUpdateActivity } from "../agents/harness-updates.js";
 import { frozenLoginBinding } from "../../catalogue/frozen-policy.js";
+import { HARNESS_TOOL_SCHEMA } from "../agents/harness-tool-gate.js";
 
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
@@ -18,7 +19,7 @@ type Row = {
 };
 /** The project a call was made in, by the name it had then, from the call's own ledger row. */
 const projectNamed = (context: string): string | undefined => { try { const name = (JSON.parse(context) as { projectName?: unknown }).projectName; return typeof name === "string" ? name : undefined; } catch { return undefined; } };
-type Address = { readonly schema?: unknown; readonly operationKey?: unknown; readonly connectionId?: unknown; readonly resourceKind?: unknown };
+type Address = { readonly schema?: unknown; readonly operationKey?: unknown; readonly connectionId?: unknown; readonly resourceKind?: unknown; readonly tool?: unknown; readonly label?: unknown; readonly accountLabel?: unknown };
 
 export const toolCallLogDefaultLimit = 50;
 export const toolCallLogMaximumLimit = 500;
@@ -64,7 +65,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   const stepping = new Set((database.prepare("SELECT DISTINCT invocation_id FROM built_tool_steps").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
   const started = startedByAll(database);
   const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, (SELECT via FROM approval_answers WHERE approval_answers.invocation_id = invocations.invocation_id) AS answered_via, parent_invocation_id, created_at, updated_at, upstream_ms, policy_context
-    FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}
+    FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND (${isToolCall("resource_address")} OR json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}')
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
   const wanted = query.tool?.trim().toLowerCase();
   const limit = Math.min(Math.max(query.limit ?? toolCallLogDefaultLimit, 1), toolCallLogMaximumLimit);
@@ -73,9 +74,11 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   for (const row of rows) {
     const address = JSON.parse(row.resource_address) as Address;
     const code = address.schema === "ConductorAddressV1";
-    const operationKey = code ? "execute" : typeof address.operationKey === "string" ? address.operationKey : "unknown";
-    const connectionId = typeof address.connectionId === "string" ? address.connectionId : undefined;
-    const label = code || connectionId === undefined ? undefined : toolLabels.get(`${connectionId}\u0000${operationKey}`);
+    // A harness's own call names itself: its tool, what it did, and whose tools it used.
+    const own = address.schema === HARNESS_TOOL_SCHEMA;
+    const operationKey = code ? "execute" : own && typeof address.tool === "string" ? address.tool : typeof address.operationKey === "string" ? address.operationKey : "unknown";
+    const connectionId = own ? "harness" : typeof address.connectionId === "string" ? address.connectionId : undefined;
+    const label = own ? (typeof address.label === "string" ? address.label : undefined) : code || connectionId === undefined ? undefined : toolLabels.get(`${connectionId}\u0000${operationKey}`);
     const outcome = outcomeOf(row.lifecycle_state);
     if (query.failed === true && outcome !== "failed" && outcome !== "effect_unknown") continue;
     if (query.waiting === true && outcome !== "waiting_for_approval") continue;
@@ -92,7 +95,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(terminal.has(row.lifecycle_state) ? { settledAt: row.updated_at } : {}),
       agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) },
       tool: { kind: code ? "code" : "tool", operationKey, ...(label === undefined ? {} : { label }) },
-      ...(connectionId === undefined ? {} : { account: { connectionId, label: accountLabels.get(connectionId) ?? "Removed account" } }),
+      ...(connectionId === undefined ? {} : { account: { connectionId, label: own && typeof address.accountLabel === "string" ? address.accountLabel : accountLabels.get(connectionId) ?? "Removed account" } }),
       outcome,
       ...(row.failure_reason === null || row.failure_message === null ? {} : { failure: { reason: row.failure_reason, message: row.failure_message } }),
       ...(row.effect_reason === null ? {} : { failure: { reason: row.effect_reason, message: "Connect does not know whether this call finished." } }),

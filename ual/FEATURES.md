@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 18 covered, 65 missing.
+Totals: 25 covered, 67 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -62,6 +62,12 @@ Totals: 18 covered, 65 missing.
 | A tool that changes things waits for the owner and runs once when allowed, also after 90 seconds | OpenCode, owner terminal | harness-asks-connect | covered |
 | A harness with its own model uses Connect's tools while Connect has no model | OpenCode on its own free model | attach-own-model | covered |
 | An imported session shows in the harness's own list and resumes | OpenCode, Pi | session-import | covered |
+| Connect sees a harness's own tools, and Activity lists each call with its result | OpenCode on its own free model | harness-own-tools | covered |
+| Taking Connect's hook out of a harness shows in Activity and on its card | OpenCode | harness-own-tools | covered |
+| A harness's own ask waits in Connect and its call runs once when allowed | Claude Code hook input, owner terminal | harness-own-asks | covered |
+| A harness's own ask nobody answers gives no decision in time | Claude Code hook input | harness-own-asks | covered |
+| Codex's own tools seen after the owner trusts Connect's hooks in Codex | Codex on the loopback stand in | harness-own-tools-codex | missing (attach needs a default keychain, which a scratch HOME lacks) |
+| Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi | none | missing |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |

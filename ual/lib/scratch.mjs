@@ -24,8 +24,8 @@ const which = (name, override) => {
   return found ? realpathSync(found) : undefined;
 };
 
-/** The harness programs the journeys drive. Each can be named with UAL_OPENCODE or UAL_PI. */
-export const harnesses = () => ({ opencode: which("opencode", process.env.UAL_OPENCODE), pi: which("pi", process.env.UAL_PI) });
+/** The harness programs the journeys drive. Each can be named with UAL_OPENCODE, UAL_PI or UAL_CODEX. */
+export const harnesses = () => ({ opencode: which("opencode", process.env.UAL_OPENCODE), pi: which("pi", process.env.UAL_PI), codex: which("codex", process.env.UAL_CODEX) });
 
 /** Builds the packaged daemon once, unless this checkout already has one. */
 export const ensureSidecar = (log) => {

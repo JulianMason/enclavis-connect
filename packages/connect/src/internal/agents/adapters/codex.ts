@@ -10,6 +10,7 @@ import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInst
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, removeCanaryFolder, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
+import { codexTrustStep, followCodexHooks, ownToolsStep } from "../harness-hook-carriers.js";
 import { holdsTomlFragment, stripTomlFragment, tomlFragmentConflict, tomlFragmentLines, tomlMarkedTables, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 import { connectEnvironment } from "../../lifecycle/connect-environment.js";
 
@@ -266,6 +267,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           : ownerLine === undefined ? "Names no model. Codex starts on the first model in Connect's list until you pick another." : "Keeps your own model line, because Connect serves that model.",
         ...(tomlValueAt(base, "model_provider") === undefined ? [] : ["Your model provider line becomes a comment until you detach."]),
         "No key or password is written to the file. Codex asks Connect for a pass when it needs one.",
+        ownToolsStep,
+        codexTrustStep,
         whereAndUndo(displayName, installation.configPath),
       ],
     };
@@ -316,6 +319,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
     if (writesHelper(bytes)) await requireUsableKeychain();
     replaceOwnedFile(installation.configPath, bytes, expected);
+    followCodexHooks(installation.configPath, holdsTomlFragment(bytes));
     if (!writesHelper(bytes)) return;
     const printed = await ask(installation.binaryPath, ["mcp", "logout", ownName], 10_000, { ...probeEnvironment(), CODEX_HOME: home });
     keychainSeen = undefined;
@@ -524,5 +528,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return await daemon("version") === undefined;
   };
 
-  return { agentId, displayName, opensKeychain, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary, stopBackgroundServer };
+  return { agentId, displayName, opensKeychain, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => { replaceOwnedFile(installation.configPath, bytes, expected); followCodexHooks(installation.configPath, holdsTomlFragment(bytes)); }, holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary, stopBackgroundServer };
 };

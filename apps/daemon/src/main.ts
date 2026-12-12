@@ -6,6 +6,7 @@ import { requestAttachmentCredential } from "../../../packages/connect/src/inter
 import { runAgentCommand } from "../../../packages/connect/src/internal/cli/run-command.js";
 import { runConnectCommand } from "../../../packages/connect/src/internal/cli/connect-command.js";
 import { runOwnerCommand } from "../../../packages/connect/src/internal/cli/owner-command.js";
+import { runHarnessHook } from "../../../packages/connect/src/internal/cli/harness-hook-command.js";
 import { isSea } from "node:sea";
 import { isAbsolute } from "node:path";
 
@@ -20,6 +21,8 @@ if (process.argv[2] === "credential-helper") {
   const socket = socketAt < 0 ? undefined : process.argv[socketAt + 1];
   if (!agent || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format) || (socket !== undefined && !isAbsolute(socket))) process.exitCode = 2;
   else requestAttachmentCredential(agent, generation, socket).then((value) => process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value)).catch(() => { process.exitCode = 1; });
+} else if (process.argv[2] === "hook") {
+  void runHarnessHook(process.argv.slice(3));
 } else if (process.argv[2] === "cli") {
   void runConnectCommand(process.argv.slice(3)).then((code) => { process.exitCode = code; });
 } else if (process.argv[2] === "owner") {

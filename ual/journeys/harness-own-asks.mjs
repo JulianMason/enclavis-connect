@@ -1,0 +1,115 @@
+// Harness own asks: Claude Code's own tools, seen and answered in Connect.
+// Claude Code is never run here. Each step feeds the hook the JSON Claude Code documents for that
+// event, through the exact command Connect's carrier runs, and reads what Claude Code would read.
+import { join } from "node:path";
+import { fail } from "../lib/scratch.mjs";
+
+export const title = "Harness own asks";
+export const needs = [];
+
+const session = "ual-claude-session";
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What Claude Code's carrier runs for one hook event, with the event's JSON on stdin. */
+const hook = (ctx, event, { socket } = {}) => {
+  const started = Date.now();
+  const line = `"$ENCLAVIS_CONNECT_SIDECAR" hook --harness claude-code --socket "${socket ?? join(ctx.data, "connectd.sock")}"`;
+  return ctx.type(line, { input: JSON.stringify({ session_id: session, transcript_path: join(ctx.home, "transcript.jsonl"), cwd: ctx.work, permission_mode: "default", ...event }), timeoutMs: 70_000 })
+    .then((result) => ({ ...result, ms: Date.now() - started }));
+};
+const saved = (ctx, name, event, result) => ctx.save(name, `$ echo '${JSON.stringify(event)}' | connectd hook --harness claude-code\nexit ${result.code} after ${result.ms} ms\n--- stdout\n${result.out}\n--- stderr\n${result.err}`);
+const bash = (command) => ({ tool_name: "Bash", tool_input: { command, description: command } });
+
+const waitingFor = async (ctx, words) => {
+  for (let tries = 0; tries < 30; tries += 1) {
+    const status = await ctx.type("enclavis-connect status");
+    const waiting = JSON.parse(status.out || "{}").pendingApprovals?.find((each) => each.card?.tool === "Claude Code's own Bash tool" && each.card.fields?.some((field) => field.value === words));
+    if (waiting) return { waiting, path: ctx.save(`approval-${words.replace(/\W+/g, "-")}.txt`, `$ enclavis-connect status\n${status.out}`) };
+    await pause(500);
+  }
+  fail(`No approval for "${words}" showed.`, ctx.save("no-approval.txt", (await ctx.type("enclavis-connect status")).out));
+};
+
+export const steps = [
+  {
+    user: "Claude Code runs ls with its own Bash tool. Its PreToolUse and PostToolUse hooks run, as Connect's carrier sets them.",
+    see: "Each hook ends at once with exit 0 and no decision, so Claude Code runs as it would without Connect.",
+    run: async (ctx) => {
+      const pre = { hook_event_name: "PreToolUse", ...bash("ls"), tool_use_id: "toolu_ual_ls" };
+      const post = { ...pre, hook_event_name: "PostToolUse", tool_response: { stdout: "notes.md\nplan.txt", stderr: "", interrupted: false } };
+      const first = await hook(ctx, pre); const second = await hook(ctx, post);
+      const paths = [saved(ctx, "hook-pre-ls.txt", pre, first), saved(ctx, "hook-post-ls.txt", post, second)];
+      for (const result of [first, second]) if (result.code !== 0 || result.out !== "" || result.ms > 5_000) fail(`A watch hook ended with exit ${result.code}, said "${result.out}", after ${result.ms} ms.`, paths);
+      return paths;
+    },
+  },
+  {
+    user: "Types: enclavis-connect log",
+    see: "Activity lists Claude Code running ls in work with its own tools, as done.",
+    run: async (ctx) => (await ctx.check("activity-ls", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Run ls in work {2}\| {2}Claude Code's own tools {2}\| {2}done/)).path,
+  },
+  {
+    user: "Claude Code wants to run rm old.txt and asks the person. Its PermissionRequest hook runs and waits.",
+    see: "Connect lists the ask as an approval: Claude Code's own Bash tool, what it does, and the folder.",
+    run: async (ctx, state) => {
+      state.rmPre = { hook_event_name: "PreToolUse", ...bash("rm old.txt"), tool_use_id: "toolu_ual_rm" };
+      state.rmAsk = { hook_event_name: "PermissionRequest", ...bash("rm old.txt") };
+      saved(ctx, "hook-pre-rm.txt", state.rmPre, await hook(ctx, state.rmPre));
+      state.asking = hook(ctx, state.rmAsk);
+      const { waiting, path } = await waitingFor(ctx, "rm old.txt");
+      state.waiting = waiting;
+      if (waiting.card.destructive !== true) fail("The card does not mark rm as a delete.", path);
+      return path;
+    },
+  },
+  {
+    user: "Allows it once from the owner terminal: invocations.resume with --confirm.",
+    see: "Claude Code's hook answers allow. Claude Code runs rm once, and the owner's answer shows it completed.",
+    run: async (ctx, state) => {
+      const { invocationId, continuationId } = state.waiting;
+      const answering = ctx.type(`enclavis-connect control invocations.resume resume '${JSON.stringify({ invocationId, continuationId, decision: "approve" })}' --confirm`);
+      const asked = await state.asking;
+      const askPath = saved(ctx, "hook-ask-rm.txt", state.rmAsk, asked);
+      if (JSON.parse(asked.out || "{}").hookSpecificOutput?.decision?.behavior !== "allow") fail("The hook did not answer allow.", askPath);
+      const post = { ...state.rmPre, hook_event_name: "PostToolUse", tool_response: { stdout: "", stderr: "", interrupted: false } };
+      const postPath = saved(ctx, "hook-post-rm.txt", post, await hook(ctx, post));
+      const answered = await answering;
+      const answerPath = ctx.save("allow-once.txt", `${answered.line}\nexit ${answered.code}\n--- stdout\n${answered.out}\n--- stderr\n${answered.err}`);
+      if (!answered.out.includes("\"completed\"")) fail("The owner's answer does not show the call completed.", answerPath);
+      return [askPath, postPath, answerPath];
+    },
+  },
+  {
+    user: "Types: enclavis-connect log",
+    see: "Activity shows Claude Code's rm once, as done and approved by you.",
+    run: async (ctx) => {
+      const typed = await ctx.check("activity-rm", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Delete rm old\.txt in work {2}\| {2}Claude Code's own tools {2}\| {2}done {2}\|.*approved by you/);
+      const count = typed.out.split("\n").filter((line) => line.includes("rm old.txt")).length;
+      if (count !== 1) fail(`Activity shows rm old.txt ${count} times, not once.`, typed.path);
+      return typed.path;
+    },
+  },
+  {
+    user: "Claude Code asks to run curl example.com, and nobody answers in Connect.",
+    see: "The hook gives no decision before Claude Code's one minute hook limit, so Claude Code asks in its own window. Activity says the approval was not answered.",
+    run: async (ctx) => {
+      const ask = { hook_event_name: "PermissionRequest", ...bash("curl example.com") };
+      const asked = await hook(ctx, ask);
+      const path = saved(ctx, "hook-ask-unanswered.txt", ask, asked);
+      if (asked.code !== 0 || asked.out !== "" || asked.ms > 55_000) fail(`The unanswered ask ended with exit ${asked.code}, said "${asked.out}", after ${asked.ms} ms.`, path);
+      const typed = await ctx.check("activity-unanswered", "enclavis-connect log --limit 10", /Claude Code {2}\| {2}Run curl example\.com in work {2}\| {2}Claude Code's own tools {2}\|.*approval not answered/);
+      return [path, typed.path];
+    },
+  },
+  {
+    user: "Connect is not running when Claude Code's hook runs.",
+    see: "The hook ends at once with exit 0 and no decision.",
+    run: async (ctx) => {
+      const event = { hook_event_name: "PermissionRequest", ...bash("ls") };
+      const result = await hook(ctx, event, { socket: join(ctx.data, "gone.sock") });
+      const path = saved(ctx, "hook-connect-down.txt", event, result);
+      if (result.code !== 0 || result.out !== "" || result.ms > 3_000) fail(`With Connect down the hook ended with exit ${result.code} after ${result.ms} ms.`, path);
+      return path;
+    },
+  },
+];

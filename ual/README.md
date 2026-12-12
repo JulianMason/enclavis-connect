@@ -30,6 +30,7 @@ A journey skips when a harness it needs is not installed. You can point at progr
 | --- | --- |
 | `UAL_OPENCODE` | the `opencode` program |
 | `UAL_PI` | the `pi` program |
+| `UAL_CODEX` | the `codex` program |
 | `UAL_CHROME` | a Chrome or Chromium program for window journeys |
 | `UAL_ZEN_MODEL` | the OpenCode free model a harness journey asks (default `opencode/big-pickle`) |
 

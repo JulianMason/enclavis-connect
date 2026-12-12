@@ -19,6 +19,7 @@ import { nativeProjectionHome } from "./agent-access-primitives.js";
 import { findAgentAcquisition, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease } from "./acquisition-registry.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { realRoot } from "./package-projection-owner.js";
+import { ownToolsState } from "../internal/agents/harness-tool-gate.js";
 
 interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
@@ -176,6 +177,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if (detecting) summary = { ...summary, detecting: true };
       const enclavisModels = row === undefined ? undefined : enclavisModelsState(row);
       if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools", ...(enclavisModels === undefined ? {} : { enclavisModels }) };
+      // A hook taken out also asks for repair, so the card says which part went.
+      const ownTools = row?.lifecycleState === "attached" ? ownToolsState(adapter.agentId, row?.configPath) : undefined;
+      if (ownTools !== undefined) summary = { ...summary, ownTools };
       const projectedSkills = skillProjections.get(adapter.agentId);
       if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
       const kept = keptSkillCopies.get(adapter.agentId);
