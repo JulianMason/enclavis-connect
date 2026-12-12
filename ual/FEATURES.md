@@ -85,6 +85,7 @@ Totals: 59 covered, 59 missing.
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi 1.x | pi-tool-call | covered |
 | Kimi Code attached to Connect uses a tool | Kimi Code 2.x | kimi-tool-call | covered |
+| Hermes attached to Connect uses a tool, on the gateway its checks started and on one the person started | Hermes 1.x | hermes-tool-call | covered |
 | Claude Code, Codex and other harnesses attached to Connect | each harness | none | missing |
 | A harness saves a new login straight into Logins | OpenCode on its own free model | logins-save | covered |
 | A program saves a login, then waits on its use; after Allow it runs again and the save is not made twice. Nothing on disk keeps the password | OpenCode's side, connect command line | logins-save-direct | covered |

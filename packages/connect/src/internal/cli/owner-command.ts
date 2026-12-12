@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { createConnectClient } from "../../client.js";
 import { invokePackagedLifecycle } from "../host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "../../contracts/validation.js";
@@ -38,7 +39,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * owner's normal agent login.
    */
   if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "setup", "delegate", "room-wake", "log", "model-log", "skills", "tools", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "team", "rotate-key", "projects", "brain", "rules", "feedback", "logins", "report", "control", "waiting", "sign-in", "lan"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness>|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|brain learn|brain sessions on|off|brain import [...]|rules [...]|feedback [list|remove <note>|remove all]|logins [status|create|unlock|lock|import <file>|always <title>|ask <title>|allow-all on|off] [--confirm]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token|run <harness> [arguments]|import [--all|<item>...]|setup [--dry-run] [--json] [--use-env-keys] [--confirm]|delegate <label> --to-file <path> [--hours <n>] [--models <a,b>] [--confirm]|delegate list [--json]|delegate revoke <label>|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|waiting [reply <id> <once|always|deny>] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness> [--socket <path>]|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|brain learn|brain sessions on|off|brain import [...]|rules [...]|feedback [list|remove <note>|remove all]|logins [status|create|unlock|lock|import <file>|always <title>|ask <title>|allow-all on|off] [--confirm]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token <harness> [--socket <path>] [--json]|run <harness> [arguments]|import [--all|<item>...]|setup [--dry-run] [--json] [--use-env-keys] [--confirm]|delegate <label> --to-file <path> [--hours <n>] [--models <a,b>] [--confirm]|delegate list [--json]|delegate revoke <label>|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|waiting [reply <id> <once|always|deny>] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
     process.exitCode = 2;
   } else if (command === "setup") {
     process.exitCode = await runSetupCommand(args.slice(1));
@@ -120,14 +121,23 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     // The agent is named, because a pass belongs to one agent: detaching that
     // agent ends it. A caller that names nothing is told which names work rather
     // than handed a pass no detach could take back.
+    //
+    // --socket names the Connect to ask, for a harness process that does not
+    // carry Connect's settings. --json is for a harness that keeps a key for
+    // as long as it is told. A pass can end early, at a detach or when a check
+    // is over, and such a harness does not ask again when it is refused. So it
+    // is told one minute at most, and comes back for a live pass soon.
     const agentId = args[1];
-    if (agentId === undefined || AGENT_METADATA.every(([id]) => id !== agentId)) {
-      console.error(`Usage: enclavis-connect token <harness>\nHarnesses Connect can issue a pass for: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+    const socketAt = args.indexOf("--socket");
+    const socket = socketAt < 0 ? undefined : args[socketAt + 1];
+    if (agentId === undefined || AGENT_METADATA.every(([id]) => id !== agentId) || (socketAt >= 0 && (socket === undefined || !isAbsolute(socket)))) {
+      console.error(`Usage: enclavis-connect token <harness> [--socket <path>] [--json]\nHarnesses Connect can issue a pass for: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
       process.exitCode = 2;
     } else {
       try {
-        const grant = await requestGrant(agentId);
-        process.stdout.write(`${grant.token}\n`);
+        const grant = await requestGrant(agentId, socket);
+        const seconds = Math.min(60, Math.max(1, Math.floor((Date.parse(grant.expires_at) - Date.now()) / 1000)));
+        process.stdout.write(args.includes("--json") ? `${JSON.stringify({ access_token: grant.token, expires_in: seconds })}\n` : `${grant.token}\n`);
       } catch (error) {
         console.error(error instanceof Error ? error.message : "connectd grant failed");
         process.exitCode = 1;

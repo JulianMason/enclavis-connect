@@ -16,6 +16,8 @@ import type {
 export interface AgentAccess {
   attachmentLeaf?(agentId: string, cwd?: string, supplied?: readonly string[]): Promise<AgentAttachmentLeafV1 | undefined>;
   isAttached(agentId: string): Promise<boolean>;
+  /** The pass Connect's check of this agent runs on now, while it is attaching it, if one runs. */
+  checkingPass?(agentId: string): string | undefined;
   /** Where an attachment to Enclavis models stands before its model check passes, so a refused launch can say why. */
   enclavisModels?(agentId: string): "waiting" | "failed" | undefined;
   snapshot(query: AgentQueryV1): Promise<AgentSnapshotV1>;

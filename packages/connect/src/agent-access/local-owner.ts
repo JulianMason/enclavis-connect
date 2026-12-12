@@ -201,7 +201,8 @@ export const createLocalAgentAccess = ({
   const { externalPendingResult, settledResult } = createAttachmentResults({ database, modelOrigin, byId });
   const externalMcp = createExternalMcpAccess({ database, credentials, toolkits, now, newId, verifyDatabaseIdentity, settledResult, externalPendingResult });
 
-  const runCanaries = createAttachmentCanaries({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs });
+  const checking = new Map<string, string>();
+  const runCanaries = createAttachmentCanaries({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs, checking });
   const repairInPlace = createRepairInPlace({ database, credentials, modelOrigin, runCanaries, attachmentCredentials, capabilities });
   const allowedModelChecks = createAllowedModelChecks({ database, byId, installationFor, cachedAttachmentCredential, runCanaries, surfaceNow, now });
 
@@ -279,6 +280,8 @@ export const createLocalAgentAccess = ({
     readAttachmentCredential: async (agentId, generation) => agentId === externalMcpAgentId ? externalMcp.readCredential(generation) : cachedAttachmentCredential(agentId, generation),
 
     enclavisModels: (agentId: string) => { const row = findLiveAttachment(database, agentId); return row !== undefined && attachmentUsable(database, row) ? enclavisModelsState(row) : undefined; },
+
+    checkingPass: (agentId: string) => checking.get(agentId),
 
     isAttached: async (agentId: string): Promise<boolean> => {
       if (agentId === externalMcpAgentId) return externalMcp.isAttached();

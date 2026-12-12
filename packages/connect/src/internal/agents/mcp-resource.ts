@@ -220,8 +220,10 @@ const catalogueTools = [
 const codeSurface: ReadonlySet<string> = new Set(["search", "describe", "execute", "whoami", "ask_to_connect", "feedback", "list_sessions", "read_session"]);
 const runsAsInvoke: ReadonlySet<string> = new Set(["invoke", "call"]);
 const insideExecute = catalogueTools.filter((tool) => !codeSurface.has(tool.name) && !runsAsInvoke.has(tool.name));
-const hiddenHere = (name: string): string =>
-  `${name} is not offered here. Do this work inside one execute program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
+// What a harness that brings its own Connect tools calls execute. Pi's are in runtime/pi-connect-extension.mjs.
+const executeNamed: Readonly<Record<string, string>> = { pi: "enclavis_conductor_run" };
+const hiddenHere = (name: string, agentId?: string): string =>
+  `${name} is not offered here. Do this work inside one ${executeNamed[agentId ?? ""] ?? "execute"} program, where it is ${runsAsInvoke.has(name) ? "catalogue.invoke({ path, input }), side by side with Promise.all for several calls" : `catalogue.tool({ name: "${name}", input })`}.`;
 const codeExecute = `Do all tool work here; invoke and call are not offered. catalogue.tool({ name, input }) runs one of Connect's own tools with the same input as a direct call: ${insideExecute.map((tool) => tool.name).join(", ")}. describe with one of those names as path shows its input. catalogue.tool is replayable like invoke, and catalogue.tool({ name: "resume", input: { requestId } }) waits a while for the person's answer.`;
 // A paired device the owner keeps to reads may not write, propose, subscribe or leave notes: these refuse it, and its list leaves them out.
 const notForReadsOnly: ReadonlySet<string> = new Set(["propose_tool", "tool_files", "save_tool", "propose_schedule", "events", "ask_to_connect", "feedback", "artifact_create", "artifact_update", "artifact_delete"]);
@@ -309,7 +311,7 @@ const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { rea
  */
 // "program" is a call from inside an execute program of a harness on the code surface: it sees that surface's words and may reach every tool.
 // `listing` is a harness that asked, with ?tools=listed on its address, for each tool it may call listed as its own MCP tool.
-export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1, decision?: "approve" | "deny") => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, asking: ToolSurface | "program" = "full", listing = false): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1, decision?: "approve" | "deny") => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string, asking: ToolSurface | "program" = "full", listing = false, agentId?: string): Promise<McpAnswer> => {
   const surface: ToolSurface = asking === "program" ? "code" : asking;
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
@@ -475,7 +477,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
       const result = await catalogue.sessions?.(attachmentId, asked, arguments_);
       return result?.data ? content(id, result.data) : toolTrouble(id, result?.error ?? "Session reading is unavailable.");
     }
-    if (asking === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked));
+    if (asking === "code" && !codeSurface.has(asked) && catalogueTools.some((tool) => tool.name === asked)) return toolTrouble(id, hiddenHere(asked, agentId));
     if (notForReadsOnly.has(asked) && catalogue.readsOnly?.(attachmentId) === true) return toolTrouble(id, DEVICE_READS_ONLY);
     if (asked.startsWith("artifact_")) {
       const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;

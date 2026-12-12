@@ -1,4 +1,5 @@
 import { request, type IncomingMessage } from "node:http";
+import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { AGENT_METADATA } from "../agents/agent-adapter.js";
 import { requestGrant, type AgentGrantV1 } from "../control/control-client.js";
@@ -14,28 +15,38 @@ const methodOf = (message: unknown): unknown => typeof message === "object" && m
  */
 export const runMcpCommand = async (args: readonly string[]): Promise<number> => {
   const agentId = args[0];
-  if (args.length !== 1 || AGENT_METADATA.every(([id]) => id !== agentId)) {
-    console.error(`Usage: enclavis-connect mcp <harness>\nHarnesses Connect can serve: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+  // --socket names the Connect to ask, for a harness that starts this without Connect's settings.
+  const socket = args[1] === "--socket" ? args[2] : undefined;
+  if ((args.length !== 1 && (args.length !== 3 || socket === undefined || !isAbsolute(socket))) || AGENT_METADATA.every(([id]) => id !== agentId)) {
+    console.error(`Usage: enclavis-connect mcp <harness> [--socket <path>]\nHarnesses Connect can serve: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
     return 2;
   }
-  // One pass is kept while it lasts, so a cancellation reaches Connect as the same caller as the call it names.
+  // A pass is kept while it lasts. A tool call asks for a new one, so a call made while Connect checks this
+  // harness runs on the pass that check watches, and a pass Connect ended is asked for again once.
+  // A cancellation goes on the pass of the call it names, so it reaches Connect as that same caller.
   let grant: AgentGrantV1 | undefined;
-  const pass = async (): Promise<AgentGrantV1> => {
-    if (grant === undefined || Date.parse(grant.expires_at) - Date.now() < 30_000) grant = await requestGrant(agentId!);
+  const calls = new Map<string, AgentGrantV1>();
+  const pass = async (fresh: boolean): Promise<AgentGrantV1> => {
+    if (fresh || grant === undefined || Date.parse(grant.expires_at) - Date.now() < 30_000) grant = await requestGrant(agentId!, socket);
     return grant;
   };
   let protocolVersion: string | undefined;
   // The session id from initialize goes back on every later message, so Connect tells this session's calls from another's.
   let session: string | undefined;
-  const forward = async (message: unknown): Promise<void> => {
+  const forward = async (message: unknown, again = false): Promise<void> => {
     const id = idOf(message);
+    const call = methodOf(message) === "tools/call" ? JSON.stringify(id ?? null) : undefined;
     try {
-      const { model_origin: origin, token } = await pass();
+      const named = methodOf(message) === "notifications/cancelled" ? calls.get(JSON.stringify((message as { params?: { requestId?: unknown } }).params?.requestId ?? null)) : undefined;
+      const used = named ?? await pass(call !== undefined || again);
+      if (call !== undefined) calls.set(call, used);
+      const { model_origin: origin, token } = used;
       // The core client, not fetch: the app's connectd runs without a JIT, and fetch needs WebAssembly.
       const response = await new Promise<IncomingMessage>((resolve, reject) => {
         const sent = request(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(protocolVersion === undefined ? {} : { "mcp-protocol-version": protocolVersion }), ...(session === undefined ? {} : { "mcp-session-id": session }) } }, resolve);
         sent.once("error", reject).end(JSON.stringify(message));
       });
+      if (response.statusCode === 401 && !again && named === undefined) { response.resume(); await forward(message, true); return; }
       response.setEncoding("utf8");
       if (methodOf(message) === "initialize") session = response.headers["mcp-session-id"]?.toString();
       if (response.statusCode === 202) { response.resume(); return; }
@@ -64,6 +75,7 @@ export const runMcpCommand = async (args: readonly string[]): Promise<number> =>
       if (id === undefined) console.error(`enclavis-connect mcp: ${text}`);
       else write({ jsonrpc: "2.0", id, error: { code: -32603, message: `Connect did not answer this request. Check that Connect is running and this harness is attached. ${text}` } });
     }
+    finally { if (call !== undefined && !again) calls.delete(call); }
   };
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const open = new Set<Promise<void>>();

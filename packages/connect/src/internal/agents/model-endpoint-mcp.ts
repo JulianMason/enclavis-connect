@@ -228,6 +228,7 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
         // with the staged credential or with the pass the canary watches.
         attachment?.lifecycleState !== "staging" && !watchedStagingCredential && codeSurfaceOn(database, { agentId: principal.agentId }) ? "code" : "full",
         listed,
+        principal.agentId,
       );
     } catch {
       // A malformed source result or a local implementation fault must not

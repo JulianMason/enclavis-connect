@@ -17,7 +17,19 @@ const noteAsk = /add a note to our Team notes that says: (.+?)\. Then tell me/;
 
 const parse = (raw) => { try { return JSON.parse(raw); } catch { return JSON.parse(JSON.parse(`"${raw}"`)); } };
 // Codex may group a tool server's tools under a namespace; the prompt names the tool alone.
-const offered = (sent) => (sent.tools ?? []).flatMap((each) => each.type === "namespace" ? (each.tools ?? []).map((inner) => ({ ...inner, namespace: each.name })) : [each.function ?? each]);
+const direct = (sent) => (sent.tools ?? []).flatMap((each) => each.type === "namespace" ? (each.tools ?? []).map((inner) => ({ ...inner, namespace: each.name })) : [each.function ?? each]);
+// Hermes 1.0 keeps MCP tools out of the list, names them in its tool_search bridge, and calls them through tool_call.
+const bridged = (sent) => {
+  const tools = direct(sent);
+  const listing = tools.find((tool) => tool.name === "tool_search")?.description ?? "";
+  return tools.some((tool) => tool.name === "tool_call") ? [...new Set(listing.match(/\bmcp__\w+/g) ?? [])].map((name) => ({ name, via: "tool_call" })) : [];
+};
+const offered = (sent) => [...direct(sent), ...bridged(sent)];
+const calledName = (call) => call.function?.name === "tool_call" ? parse(call.function.arguments ?? "{}").name ?? "" : call.function?.name ?? "";
+const throughBridge = (sent, answer) => {
+  const bridge = answer.call && bridged(sent).find((tool) => tool.name === answer.call.name);
+  return bridge ? { call: { name: bridge.via, arguments: JSON.stringify({ name: bridge.name, arguments: JSON.parse(answer.call.arguments) }) } } : answer;
+};
 // Connect's own tool of this kind, as this harness names it: enclavis-connect_search, mcp__enclavis-connect__search and so on.
 const own = (sent, kind) => offered(sent).find((tool) => new RegExp(`connect.*${kind}$`).test(tool.name));
 // The first tool in a search result, read from whatever text the harness wrapped it in.
@@ -38,13 +50,13 @@ const asks = (message) => message.role === "user" && !/^\s*<system-reminder>/.te
 const noteSteps = (sent, note) => {
   const messages = sent.messages ?? [];
   const since = messages.slice(messages.findLastIndex(asks) + 1);
-  const called = since.flatMap((message) => message.tool_calls ?? []).map((call) => call.function?.name ?? "");
+  const called = since.flatMap((message) => message.tool_calls ?? []).map(calledName);
   const last = text(messages.at(-1));
   const search = own(sent, "search"); const invoke = own(sent, "invoke");
   const program = offered(sent).find((tool) => /(?:connect.*execute|conductor_run)$/.test(tool.name));
   if (!search || (!invoke && !program)) return { say: `No Enclavis Connect tools were offered. Offered: ${offered(sent).map((tool) => tool.name).join(", ")}` };
   const refused = /not offered here/.test(last);
-  if (called.includes(program?.name) || (called.includes(invoke?.name) && !refused)) return { say: /saved\W{0,4}true/.test(last) ? "The note was saved." : `The note was not saved: ${last.slice(0, 300)}` };
+  if (called.includes(program?.name) || (called.includes(invoke?.name) && !refused)) return { say: /saved\W{0,8}true/.test(last) ? "The note was saved." : `The note was not saved: ${last.slice(0, 300)}` };
   if (!called.includes(search.name)) return { call: { name: search.name, arguments: JSON.stringify({ text: "note", resourceKind: "tool" }) } };
   const tool = since.filter((message) => message.role === "tool").map((message) => found(text(message))).find(Boolean);
   if (!tool) return { say: `Search found no tool: ${last.slice(0, 300)}` };
@@ -56,7 +68,8 @@ const noteSteps = (sent, note) => {
   return { call: { name: program.name, arguments: JSON.stringify({ code: `return await catalogue.invoke({ path: ${JSON.stringify(tool.path)}, input: { body: { text: ${JSON.stringify(note)} } } });` }) } };
 };
 
-const reply = (sent, model) => {
+const reply = (sent, model) => throughBridge(sent, replyDirect(sent, model));
+const replyDirect = (sent, model) => {
   const messages = sent.messages ?? [];
   const asked = messages.filter(asks).map(text);
   const note = noteAsk.exec(asked.at(-1) ?? "");

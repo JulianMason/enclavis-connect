@@ -26,13 +26,15 @@ interface AttachmentCanaryOptions {
   readonly surfaceNow: ReturnType<typeof createAgentSurfaceResolver>;
   readonly capabilities: (adapter: AgentAdapter) => { readonly model: boolean };
   readonly canaryBudgetMs: number;
+  /** The pass each agent's check runs on now, so an agent that asks Connect for its pass during the check gets that one. */
+  readonly checking?: Map<string, string>;
 }
 
 /**
  * Runs the model check, then the tool check, on the file just written, under
  * the attachment's pass or, for an agent with none, a pass for each check.
  */
-export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs }: AttachmentCanaryOptions) =>
+export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs, checking }: AttachmentCanaryOptions) =>
   async (adapter: AgentAdapter, agentId: string, installation: AgentInstallationV1, surface: ConnectSurfaceV1, attachmentSecret: string | undefined, tally: CanaryTally, allowed = false, steps?: RepairSteps): Promise<void> => {
     const name = adapter.displayName;
     // One pass for each check, never one pass for both.
@@ -49,6 +51,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
       const legacy = attachmentSecret === undefined ? grants.issue(agentId) : undefined;
       const authority = attachmentSecret ?? legacy?.token;
       if (authority === undefined) return { outcome: "fail" };
+      if (legacy !== undefined) checking?.set(agentId, legacy.token);
       steps?.start("start");
       let spawned = false;
       const started = (): void => { spawned = true; steps?.done("start", repairSay.started); steps?.start(kind); };
@@ -57,7 +60,10 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
         if (!spawned) steps?.fail("start", repairSay.notStarted(name, proof.stop));
         return proof;
       }
-      finally { witness.forget(authority); if (legacy !== undefined) grants.revoke(legacy.token); }
+      finally {
+        witness.forget(authority);
+        if (legacy !== undefined) { grants.revoke(legacy.token); if (checking?.get(agentId) === legacy.token) checking.delete(agentId); }
+      }
     };
     // An Enclavis model answers this harness only after the owner presses Allow, which is never part of attaching.
     // The tool check needs that model too, so both wait and neither is called tested.

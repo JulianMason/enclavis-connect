@@ -316,6 +316,15 @@ export const startControlServer = async ({
     // door, so a helper that can open it is already the owner; what it receives
     // is not the owner's key but a five minute pass to this daemon.
     if (req.method === "POST" && routeIs(req.url, "/v1/control/grants")) {
+      // While Connect checks an agent it is attaching, that agent asking for its pass gets the pass the check watches,
+      // so a harness that asks by command is seen doing the check. That pass ends when the check does.
+      const named = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("agent");
+      const checked = named === null || !agentIds.includes(named) ? undefined : agents.checkingPass?.(named);
+      if (checked !== undefined && grants.holds(checked)) {
+        const body = `${JSON.stringify({ schema: "AgentGrantV1", model_origin: agent.origin, token: checked, expires_at: new Date(Date.now() + grants.remainingMs(checked)).toISOString() })}\n`;
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body);
+        return;
+      }
       void passFor(req.url, false).then((asked) => {
         if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         if (detachedSince(asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "agent_not_attached" })); return; }
