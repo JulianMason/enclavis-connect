@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 49 covered, 61 missing.
+Totals: 50 covered, 61 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -51,6 +51,7 @@ Totals: 49 covered, 61 missing.
 | Run a harness with memory | `run` | none | missing |
 | Room wake: projects, levels, proposals, undo | `room-wake` | none | missing |
 | Harness access token | `token` | none | missing |
+| Delegate this Connect's models: issue, list, revoke, let it end; it reaches models only | `control tokens.change`, `control tokens.read` | model-delegation | covered |
 | Harness port and proxy | `service get`, `service set` | none | missing |
 | LAN dashboard: on, off, pair, remove | `lan` | none | missing |
 | Remote access and relay | `remote`, `relay` | none | missing |

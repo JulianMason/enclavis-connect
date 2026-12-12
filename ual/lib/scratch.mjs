@@ -3,6 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
+import { useDelegation } from "./delegation.mjs";
 
 export const repo = realpathSync(join(dirname(new URL(import.meta.url).pathname), "..", ".."));
 const artifacts = join(repo, "artifacts");
@@ -136,5 +137,7 @@ export const scratch = async (dir) => {
       }
     },
   };
+  // With a delegation from the installed Connect, the harnesses here may use the owner's models through it.
+  if (process.env.UAL_DELEGATION_FILE) ctx.delegatedModels = await useDelegation(ctx);
   return ctx;
 };

@@ -34,12 +34,19 @@ A journey skips when a harness it needs is not installed. You can point at progr
 | `UAL_CHROME` | a Chrome or Chromium program for window journeys |
 | `UAL_ZEN_MODEL` | the OpenCode free model a harness journey asks (default `opencode/big-pickle`) |
 | `UAL_NSS` | the folder with NSS's `certutil` and `sdrtest`, which write the Firefox profiles (default `/opt/homebrew/opt/nss/bin`) |
+| `UAL_DELEGATION_FILE` | a file holding a model delegation from your installed Connect, and nothing else, mode 0600 |
+| `UAL_DELEGATION_URL` | your installed Connect's model address, `http://127.0.0.1:<port>/v1` |
 
 Logins journeys use a second scratch Chrome and scratch Firefox profiles in the scratch HOME. A
 scratch Connect reads their logins with the mock keychain password, never a real keychain item.
 
-Harness journeys use the harness's own free models or a loopback stand in. They never use local
-models and never copy your keys.
+With `UAL_DELEGATION_FILE` set, each scratch HOME gets a `connect-delegation` provider for OpenCode,
+Pi and Codex, pointed at `UAL_DELEGATION_URL`. A journey then names a model as
+`connect-delegation/<model id>`. The harnesses read the credential from the file when they call; it
+is never printed, kept as evidence or copied.
+
+Harness journeys use the harness's own free models, a loopback stand in, or your own models through a
+delegation. They never use local models and never copy your keys.
 
 ## Add a journey
 
