@@ -53,7 +53,7 @@ import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startMemoryRunner } from "../agents/memory-runner.js";
 import { startModelEndpoint } from "../agents/model-endpoint.js";
 import { answerInsideExecute } from "../agents/mcp-resource.js";
-import { waitForOwner } from "../agents/approval-wait.js";
+import { HARNESS_HOLD_MS, waitForOwner } from "../agents/approval-wait.js";
 import { agentOfAttachment, answerAsAgent } from "../agents/agent-approval.js";
 import type { ModelEndpoint } from "../agents/model-endpoint-primitives.js";
 import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
@@ -250,7 +250,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       connectTool: async (attachmentId, input, budgetMs, projectId) => await answerInsideExecute(inProject(authorityCatalogue ?? localCatalogue, projectId), artifacts, attachmentId, input, budgetMs, async (outcome, decision) => {
         // A program's resume may carry the model's own answer; it counts only where the owner let this Toolkit's model answer.
         if (decision !== undefined) await answerAsAgent(database.database, authorityCatalogue ?? localCatalogue, outcome, agentOfAttachment(database.database, attachmentId), decision, "model");
-        return await waitForOwner(database.database, outcome, budgetMs, () => false);
+        // ponytail: held from this resume, not from the harness request that runs the program; a program slow before its
+        // resume can still outlast the harness's call time. Pass the request's own hold down to the program if that shows up.
+        return await waitForOwner(database.database, outcome, budgetMs, () => false, undefined, Date.now() + HARNESS_HOLD_MS);
       }) });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     if (hosted !== undefined) {

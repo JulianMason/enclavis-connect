@@ -15,7 +15,7 @@ import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type 
 import { showsApps } from "./mcp-app-screen.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
 import { DEVICE_READS_ONLY, deviceReadsOnly, isPairedDevice } from "../persistence/paired-device-store.js";
-import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
+import { HARNESS_HOLD_MS, HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
 import { agentMayAnswer, answerAsAgent } from "./agent-approval.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { isWireArray, isWireObject, type WireObject, type WireValue } from "./wire-value.js";
@@ -166,6 +166,7 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
       ? `${principalKey}\n${JSON.stringify((message as { id?: unknown }).id ?? null)}`
       : undefined;
     const open = { attachmentId: "", since: new Date().toISOString(), stopped: false };
+    const holdUntil = Date.now() + HARNESS_HOLD_MS;
     let answer: McpAnswer;
     let completedInvocation = false;
     let invocationOutcome: string | undefined;
@@ -218,7 +219,7 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
                 : false)
               .catch(() => false);
           }
-          return await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped);
+          return await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped, holdUntil);
         },
         mcpSessionOf(request.headers["mcp-session-id"]),
         // Code mode unless the person turned it off for this harness. An attach check keeps every tool, since it calls invoke

@@ -9,12 +9,21 @@ export { HARNESS_STOPPED_TEXT };
 export const UNANSWERED_TEXT = "Nobody answered this approval in Connect in time, so the call did not run.";
 
 /**
+ * How long one harness request waits for the owner before it answers that the
+ * call still waits. OpenCode gives up on a tool call after 60 seconds unless its
+ * owner set a longer time; Codex, Claude Code and Pi wait longer.
+ */
+export const HARNESS_HOLD_MS = 45_000;
+
+/**
  * Holds a call that waits for the owner until they answer its card in
  * Connect. This side only reads the answer: nothing the caller sends can give
  * one. A call nobody answers within the caller's time is refused, as is one
- * whose caller left or that waits while Connect is paused.
+ * whose caller left or that waits while Connect is paused. At holdUntil the
+ * call is handed back still waiting, so the harness asks again with resume
+ * instead of giving up on a request it thinks is stuck.
  */
-export const waitForOwner = async (database: DatabaseSync, first: InvocationOutcomeV1, budgetMs: number | undefined, gone: () => boolean, stoppedByHarness: () => boolean = () => false): Promise<InvocationOutcomeV1> => {
+export const waitForOwner = async (database: DatabaseSync, first: InvocationOutcomeV1, budgetMs: number | undefined, gone: () => boolean, stoppedByHarness: () => boolean = () => false, holdUntil = Number.POSITIVE_INFINITY): Promise<InvocationOutcomeV1> => {
   // An Enclavis approval is answered in Enclavis, and the harness asks for it there. A call the person
   // already allowed may still be running when its harness asks, so the wait goes on until it ends.
   const running = first.status === "effect_unknown" && stillRunning(database, first.invocationId);
@@ -27,6 +36,7 @@ export const waitForOwner = async (database: DatabaseSync, first: InvocationOutc
     if (answered !== undefined) return answered;
     const ended = connectPaused(database) ? PAUSED_TEXT : stoppedByHarness() ? HARNESS_STOPPED_TEXT : gone() ? HARNESS_LEFT_TEXT : Date.now() >= deadline ? UNANSWERED_TEXT : undefined;
     if (ended !== undefined) refusePendingApprovals(database, ended, new Date().toISOString(), first.invocationId, ended === HARNESS_STOPPED_TEXT ? "cancelled" : "permission_denied");
+    else if (Date.now() >= holdUntil) return first;
     // ponytail: reads the owner database every 250 ms per waiting call; a settle event per invocation if many calls wait at once.
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
