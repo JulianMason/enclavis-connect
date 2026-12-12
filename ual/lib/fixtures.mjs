@@ -3,6 +3,8 @@
 //   model would, and otherwise echoes what it was sent, so a resumed session shows its history.
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
 //   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x.
+//   Asked to "Use the read tool to read `x`", it calls the read tool with x, then streams the file's lines back.
+//   Asked to "Write a N word story about x", it streams about N words, one at a time, until stopped.
 // notes: a small OpenAPI tool service that counts every call it serves.
 // tracker: a larger OpenAPI service of 40 tools, the size of a real issue tracker, that answers every call the same.
 import { createServer } from "node:http";
@@ -51,6 +53,11 @@ const found = (value, revision) => {
   if (typeof value.path === "string" && typeof value.address === "object") return { path: value.path, address: value.address, catalogueRevision: held };
   return found(Object.values(value), held);
 };
+/** The file's own lines from a read tool's result, without its line numbers and wrapping tags. */
+const fileLines = (result) => result.split("\n").map((line) => line.replace(/<\/?[a-z]+>/g, "").replace(/^\s*\d+[|:]\s?/, "").trim())
+  .filter((line) => line && !line.startsWith("(") && !line.startsWith("/") && line !== "file").join(" ");
+/** A story of about that many words, the same every time. */
+const tell = (words, about) => Array.from({ length: Math.ceil(words / 12) }, (_, index) => `Night ${index + 1}: ${about} climbed to the light and watched the sea.`).join(" ");
 
 // The person's own words: a harness may add a user message that holds only its own reminder.
 const asks = (message) => message.role === "user" && !/^\s*<system-reminder>/.test(text(message));
@@ -95,21 +102,38 @@ const replyDirect = (sent, model) => {
   const shell = /Run the shell command `([^`]+)`/.exec(asked.at(-1) ?? "");
   const shellTool = tools.map((each) => each.name).find((each) => ["exec_command", "shell", "bash"].includes(each));
   if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellTool === "exec_command" ? { cmd: shell[1] } : shellTool === "shell" ? { command: ["bash", "-lc", shell[1]] } : { command: shell[1], description: shell[1] }) } };
+  const read = /Use the read tool to read `([^`]+)`/.exec(asked.at(-1) ?? "");
+  const readTool = (sent.tools ?? []).find((each) => (each.function?.name ?? each.name) === "read");
+  if (read && readTool && messages.at(-1)?.role === "user") {
+    const key = (readTool.function?.parameters ?? readTool.parameters)?.required?.[0] ?? "filePath";
+    const folder = /Working directory: (\S+)/.exec(messages.filter((message) => message.role === "system").map(text).join("\n"))?.[1];
+    return { call: { name: "read", arguments: JSON.stringify({ [key]: folder ? `${folder}/${read[1]}` : read[1] }) } };
+  }
+  if (read && messages.at(-1)?.role === "tool") return { say: `${read[1]} says: ${fileLines(text(messages.at(-1)))}`, everyMs: 300 };
+  const story = /Write a (\d+) word story about ([^."]+)/.exec(asked.at(-1) ?? "");
+  if (story && tools.length > 0 && messages.at(-1)?.role === "user") return { say: tell(Number(story[1]), story[2]), everyMs: 150 };
   if (messages.at(-1)?.role === "tool" || /single word ok/.test(asked.at(-1) ?? "")) return { say: "ok" };
   return { say: `Resumed with ${messages.length} messages. Earlier asks: ${asked.slice(0, -1).map((ask) => ask.slice(0, 80)).join(" | ")}` };
 };
 
 const answer = (response, sent, model, state) => {
-  const { say, call } = reply(sent, state);
+  const { say, call, everyMs } = reply(sent, state);
   const id = `chatcmpl-${Date.now()}`;
   const toolCalls = call ? [{ index: 0, id: `call_${Date.now()}`, type: "function", function: { name: call.name, arguments: call.arguments } }] : undefined;
   const finish = call ? "tool_calls" : "stop";
   const usage = { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 };
   if (!sent.stream) return json(response, 200, { id, object: "chat.completion", created: 0, model, choices: [{ index: 0, message: { role: "assistant", content: say ?? null, ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: finish }], usage });
   const chunk = (choices, extra = {}) => `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 0, model, choices, ...extra })}\n\n`;
+  const end = chunk([{ index: 0, delta: {}, finish_reason: finish }]) + chunk([], { usage }) + "data: [DONE]\n\n";
   response.writeHead(200, { "content-type": "text/event-stream" });
-  response.end(chunk([{ index: 0, delta: { role: "assistant", ...(say ? { content: say } : {}), ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: null }])
-    + chunk([{ index: 0, delta: {}, finish_reason: finish }]) + chunk([], { usage }) + "data: [DONE]\n\n");
+  if (!everyMs) return response.end(chunk([{ index: 0, delta: { role: "assistant", ...(say ? { content: say } : {}), ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: null }]) + end);
+  // A slow reply streams one word at a time, as a model does, until it is done or the harness stops it.
+  const words = say.split(" ");
+  const timer = setInterval(() => {
+    if (words.length === 0) { clearInterval(timer); return response.end(end); }
+    response.write(chunk([{ index: 0, delta: { role: "assistant", content: `${words.shift()} ` }, finish_reason: null }]));
+  }, everyMs);
+  response.on("close", () => clearInterval(timer));
 };
 
 // The Responses API, as Pi and Codex speak it: the same replies, read from and written as Responses items.

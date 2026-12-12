@@ -1,18 +1,19 @@
 // Phone remote: the owner pairs a phone with Connect over the real relay, then reads and drives a
-// real OpenCode session from the phone app. The phone and its pairing are in ual/lib/phone.mjs.
+// real OpenCode session from the phone app. The model is the loopback stand in in ual/lib/fixtures.mjs,
+// so no outside model runs. The phone and its pairing are in ual/lib/phone.mjs.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { startFixtures } from "../lib/fixtures.mjs";
 import { both, dist, pause, phoneSteps, signs, tap } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 
 export const title = "Phone remote";
 export const needs = ["opencode"];
 
-const model = process.env.UAL_ZEN_MODEL ?? "opencode/big-pickle";
 const past = "Say hello in one short sentence. Do not use any tools.";
-const followUp = "Use the read tool, not the shell, to read README.txt. Then tell me in one sentence what it says.";
+const followUp = "Use the read tool to read `README.txt`, then tell me in one sentence what it says.";
 const story = "Write a 600 word story about a lighthouse keeper.";
-const shell = "Run the shell command: echo phone-remote-ok";
+const shell = "Run the shell command `echo phone-remote-ok`";
 
 /** Clears the composer, types a message and taps Send, as a thumb does. */
 const write = async (browser, text) => {
@@ -32,14 +33,16 @@ const stopShown = (browser) => browser.evaluate(`[...document.querySelectorAll("
 
 export const steps = [
   {
-    setup: "A project folder with a README. OpenCode runs on its free model and asks before any shell command. One past OpenCode session in that folder.",
-    run: async (ctx) => {
+    setup: "A project folder with a README. OpenCode answers from the loopback stand in model and asks before any shell command. One past OpenCode session in that folder.",
+    run: async (ctx, state) => {
       if (!existsSync(join(dist, "index.html"))) fail("The phone app is not built. Run node apps/phone/build.mjs first.");
       await ctx.check("project", "git init -q && printf 'The harbour light turns on at dusk.\\n' > README.txt");
+      state.fixtures = await startFixtures();
+      ctx.onStop(() => state.fixtures.stop());
       const config = join(ctx.env.XDG_CONFIG_HOME, "opencode");
       mkdirSync(config, { recursive: true });
-      writeFileSync(join(config, "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", model, permission: { bash: "ask" } }, null, 2));
-      return (await ctx.check("past-session", `opencode run -m ${model} "${past}"`, [], { timeoutMs: 300_000 })).path;
+      writeFileSync(join(config, "opencode.json"), JSON.stringify({ autoupdate: false, share: "disabled", model: "ual/echo", small_model: "ual/echo", permission: { bash: "ask" }, provider: { ual: { npm: "@ai-sdk/openai-compatible", name: "UAL echo", options: { baseURL: `${state.fixtures.origin}/v1`, apiKey: "scratch" }, models: { echo: { name: "Echo" } } } } }));
+      return (await ctx.check("past-session", `opencode run -m ual/echo "${past}"`, [], { timeoutMs: 180_000 })).path;
     },
   },
   ...phoneSteps,
