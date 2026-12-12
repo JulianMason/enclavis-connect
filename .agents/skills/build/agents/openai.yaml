@@ -1,4 +1,0 @@
-interface:
-  display_name: "V2 Build"
-  short_description: "Implement one owner package for integration eligibility."
-  default_prompt: "Use $build under $autonomous-loop to implement this assigned Enclavis owner package with same-cutover cleanup and bounded diagnostic evidence."

@@ -1,4 +1,0 @@
-interface:
-  display_name: "V2 Audit"
-  short_description: "Read-only plan and architecture conformance audit."
-  default_prompt: "Use $audit to return a content-addressed read-only conformance report for this exact Enclavis plan or OwnerPatch; do not edit, drive live journeys, or accept it."

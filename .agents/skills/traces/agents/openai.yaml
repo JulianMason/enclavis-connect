@@ -1,4 +1,0 @@
-interface:
-  display_name: "V2 Traces"
-  short_description: "Append redacted delivery evidence."
-  default_prompt: "Use $traces to append redacted facts and artifact locators; under $autonomous-loop only the supervisor may close from the validated graph's DeliveryOutcome, never a free-form verdict."

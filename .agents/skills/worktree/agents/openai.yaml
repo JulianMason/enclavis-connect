@@ -1,4 +1,0 @@
-interface:
-  display_name: "V2 Worktree"
-  short_description: "Perform isolated Git and worktree mechanics."
-  default_prompt: "Use $worktree for the requested lane, checkpoint, apply, merge, rebase, or cleanup mechanic and return exact Git facts without deciding eligibility, acceptance, phase, or closeout."

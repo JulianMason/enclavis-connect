@@ -1,4 +1,0 @@
-interface:
-  display_name: "V2 QA"
-  short_description: "Read-only correctness and security diagnostics."
-  default_prompt: "Use $qa to return a content-addressed read-only correctness and security report for this exact OwnerPatch; send fixes to its owner and do not edit or accept it."

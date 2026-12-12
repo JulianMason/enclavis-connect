@@ -1,4 +1,0 @@
-interface:
-  display_name: "Autonomous Loop"
-  short_description: "Supervise owner-isolated delivery through validated live proof."
-  default_prompt: "Use $autonomous-loop with the selected MODEL_PROFILE and MODEL_OVERRIDES to prove a reproducible committed baseline, execute this approved Enclavis objective through owner lanes, one validated delivery graph, anti-slop preflight, a runtime-bound integration bundle, fresh Computer Use plus UAL review, and a stage-aware delivery outcome."

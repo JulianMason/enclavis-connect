@@ -1,4 +1,0 @@
-interface:
-  display_name: "Browser QA"
-  short_description: "Collect Computer Use and UAL evidence for one frozen slice."
-  default_prompt: "Use $browser-qa only after valid IntegrationBundle and RuntimeBinding admission; return missing internal inputs to the supervisor, otherwise emit exact Computer Use and ProductControl/UAL LiveEvidence for acceptance review."

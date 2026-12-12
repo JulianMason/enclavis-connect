@@ -1,4 +1,0 @@
-interface:
-  display_name: "Task Decomposition"
-  short_description: "Governed multi-agent task planning"
-  default_prompt: "Use $task-decomposition to split this objective into a governed mission plan with parallel tasks, dependencies, approvals, and proof criteria."

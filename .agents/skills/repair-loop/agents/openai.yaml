@@ -1,4 +1,0 @@
-interface:
-  display_name: "Repair Loop"
-  short_description: "Repair one witnessed failure at its owner seam."
-  default_prompt: "Use $repair-loop under $autonomous-loop with the validated repair WriterPacket to reproduce and repair this witnessed Enclavis failure at its owning seam."

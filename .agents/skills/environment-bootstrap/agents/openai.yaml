@@ -1,4 +1,0 @@
-interface:
-  display_name: "Environment Bootstrap"
-  short_description: "Restore durable local and Docker test environments."
-  default_prompt: "Use $environment-bootstrap to prove the Enclavis repair environment is ready before product changes."
