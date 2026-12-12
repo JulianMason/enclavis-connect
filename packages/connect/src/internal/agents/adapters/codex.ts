@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AgentRepairNeedV1 } from "../../../contracts/types.js";
 import { requireUsableKeychain } from "../../credentials/keychain-state.js";
@@ -11,6 +11,7 @@ import { ask, atLeast, onPath, probeEnvironment, provedWindow, removeCanaryFolde
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { codexTrustStep, followCodexHooks, ownToolsStep } from "../harness-hook-carriers.js";
+import { codexFileOnly, forgetConnectHooks } from "./codex-hook-trust.js";
 import { holdsTomlFragment, stripTomlFragment, tomlFragmentConflict, tomlFragmentLines, tomlMarkedTables, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 import { connectEnvironment } from "../../lifecycle/connect-environment.js";
 
@@ -305,23 +306,23 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
 
   // The logout always tries the keychain first (rmcp-client oauth.rs, 0.172.0).
   // Codex keeps both its sign ins in files only when the file it
-  // reads after this change says "file" for both, in so many words. An admin
-  // requirements file or managed profile can override that file, so then
-  // Connect cannot tell and treats the change as one that opens the keychain.
-  const adminManaged = (): boolean => {
-    try { return ["/etc/codex/requirements.toml", "/etc/codex/managed_config.toml", "/Library/Managed Preferences/com.openai.codex.plist", join("/Library/Managed Preferences", userInfo().username, "com.openai.codex.plist")].some((path) => existsSync(path)); }
-    catch { return true; }
-  };
-  const fileOnly = (bytes: string): boolean =>
-    tomlValueAt(bytes, "mcp_oauth_credentials_store") === '"file"' && tomlValueAt(bytes, "cli_auth_credentials_store") === '"file"' && !adminManaged();
+  // reads after this change says "file" for both, in so many words.
+  const fileOnly = codexFileOnly;
   const opensKeychain = (_installation: AgentInstallationV1, bytes: string | undefined): boolean => bytes === undefined || !fileOnly(bytes) || logsOut(bytes);
+
+  // Connect's trust leaves Codex with its hook. Trusting it again is the hook watcher's, once the attach is proved.
+  const followHooks = async (installation: AgentInstallationV1, bytes: string | undefined): Promise<void> => {
+    const attached = holdsTomlFragment(bytes);
+    if (!attached) await forgetConnectHooks(installation.binaryPath, installation.configPath);
+    followCodexHooks(installation.configPath, attached);
+  };
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
     const logout = logsOut(bytes);
     if (logout) await requireUsableKeychain();
     replaceOwnedFile(installation.configPath, bytes, expected);
-    followCodexHooks(installation.configPath, holdsTomlFragment(bytes));
+    await followHooks(installation, bytes);
     if (!logout) return;
     const printed = await ask(installation.binaryPath, ["mcp", "logout", ownName], 10_000, { ...probeEnvironment(), CODEX_HOME: home });
     keychainSeen = undefined;
@@ -535,5 +536,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return await daemon("version") === undefined;
   };
 
-  return { agentId, displayName, opensKeychain, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => { replaceOwnedFile(installation.configPath, bytes, expected); followCodexHooks(installation.configPath, holdsTomlFragment(bytes)); }, holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary, stopBackgroundServer };
+  return { agentId, displayName, opensKeychain, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => { replaceOwnedFile(installation.configPath, bytes, expected); await followHooks(installation, bytes); }, holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary, stopBackgroundServer };
 };

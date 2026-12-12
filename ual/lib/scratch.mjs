@@ -107,13 +107,20 @@ export const scratch = async (dir) => {
     },
     start: async () => {
       const log = join(dir, "daemon.log");
+      const from = existsSync(log) ? readFileSync(log, "utf8").length : 0;
       daemon = spawn(sidecar, [], { cwd: work, env, stdio: ["ignore", openSync(log, "a"), openSync(log, "a")] });
       for (let i = 0; i < 120; i += 1) {
-        if (readFileSync(log, "utf8").includes("connectd ready")) return log;
+        if (readFileSync(log, "utf8").slice(from).includes("connectd ready")) return log;
         if (daemon.exitCode !== null) throw new Error(`Connect stopped while starting. See ${log}`);
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
       throw new Error(`Connect did not start in 30 seconds. See ${log}`);
+    },
+    /** Stops Connect alone, the way an update does before the new Connect starts. */
+    stopConnect: async () => {
+      if (!daemon || daemon.exitCode !== null || daemon.signalCode !== null) return;
+      const exited = new Promise((resolve) => daemon.once("exit", resolve));
+      daemon.kill("SIGTERM"); await exited;
     },
     /** Something the journey set up that the runner ends when the journey ends. */
     onStop: (end) => { endings.push(end); },

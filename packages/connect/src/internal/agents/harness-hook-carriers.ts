@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { controlSocketPath } from "../control/control-client.js";
 import { packagedHelperCommand, shellArg } from "./attachment-credentials.js";
 import { readOwnedFile, replaceOwnedFile } from "./adapters/owned-file.js";
@@ -12,7 +13,7 @@ import { readOwnedFile, replaceOwnedFile } from "./adapters/owned-file.js";
 /** A harness's own ask waits for an answer in Connect for up to 45 seconds, so its hook gets a minute. */
 const askSeconds = 60;
 const watchSeconds = 10;
-const events = [["PreToolUse", watchSeconds], ["PostToolUse", watchSeconds], ["PermissionRequest", askSeconds]] as const;
+export const hookEvents = [["PreToolUse", watchSeconds], ["PostToolUse", watchSeconds], ["PermissionRequest", askSeconds]] as const;
 type Hooks = Record<string, unknown>;
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -21,6 +22,8 @@ export const hookCommand = (harness: string): string | undefined => {
   const helper = packagedHelperCommand();
   return helper === undefined ? undefined : [helper, "hook", "--harness", harness, "--socket", controlSocketPath()].map(shellArg).join(" ");
 };
+/** Connect's one group for an event, exactly as it writes it. */
+export const connectHookGroup = (harness: string, timeout: number): Hooks | undefined => { const command = hookCommand(harness); return command === undefined ? undefined : { matcher: "*", hooks: [{ type: "command", command, timeout }] }; };
 const ours = (harness: string) => (group: unknown): boolean => record(group) && Array.isArray(group.hooks) && group.hooks.some((hook) => record(hook) && typeof hook.command === "string" && hook.command.includes(` hook --harness ${harness} `));
 
 /** The hooks with Connect's groups taken out, or undefined when nothing else is left. */
@@ -36,12 +39,11 @@ export const withoutConnectHooks = (hooks: unknown, harness: string): Hooks | un
 
 /** The person's hooks with Connect's group added after theirs for each event Connect watches. */
 export const withConnectHooks = (hooks: unknown, harness: string): Hooks | undefined => {
-  const command = hookCommand(harness);
   // A hooks value Connect cannot read as events stays exactly as the person wrote it.
   if (hooks !== undefined && !record(hooks)) return hooks as Hooks;
   const kept = withoutConnectHooks(hooks, harness) ?? {};
-  if (command === undefined) return Object.keys(kept).length === 0 ? undefined : kept;
-  return { ...kept, ...Object.fromEntries(events.map(([event, timeout]) => [event, [...(Array.isArray(kept[event]) ? kept[event] : []), { matcher: "*", hooks: [{ type: "command", command, timeout }] }]])) };
+  if (hookCommand(harness) === undefined) return Object.keys(kept).length === 0 ? undefined : kept;
+  return { ...kept, ...Object.fromEntries(hookEvents.map(([event, timeout]) => [event, [...(Array.isArray(kept[event]) ? kept[event] : []), connectHookGroup(harness, timeout)]])) };
 };
 
 /** Claude Code: Connect's hooks go in the same settings file as its other lines. */
@@ -49,7 +51,8 @@ export const claudeHooks = (held: Record<string, unknown>): { readonly hooks?: H
 export const claudeWithoutHooks = (kept: Record<string, unknown>): void => { const hooks = withoutConnectHooks(kept.hooks, "claude-code"); if (hooks === undefined) delete kept.hooks; else kept.hooks = hooks; };
 
 const text = (path: string): string | undefined => { try { return readOwnedFile(path); } catch { return undefined; } };
-const codexHooksPath = (configPath: string): string => join(dirname(configPath), "hooks.json");
+export const codexHooksPath = (configPath: string): string => join(dirname(configPath), "hooks.json");
+export const codexHooksText = (configPath: string): string | undefined => text(codexHooksPath(configPath));
 
 /** Codex: Connect's hooks go in hooks.json beside config.toml while Connect is attached, and come out with it. */
 export const followCodexHooks = (configPath: string, attached: boolean): void => {
@@ -65,11 +68,20 @@ export const followCodexHooks = (configPath: string, attached: boolean): void =>
   if (after !== before) replaceOwnedFile(path, after, before);
 };
 
+/** A Connect update may write its Codex hook another way. While Connect's hook is in place, it is kept as this Connect writes it. */
+export const refreshCodexHooks = (configPath: string): void => {
+  let hooks: unknown;
+  try { hooks = (JSON.parse(text(codexHooksPath(configPath)) ?? "{}") as { hooks?: unknown }).hooks; } catch { return; }
+  if (!record(hooks) || !Array.isArray(hooks.PreToolUse) || !hooks.PreToolUse.some(ours("codex"))) return;
+  const current = hookEvents.every(([event, timeout]) => { const groups = hooks[event]; const mine = Array.isArray(groups) ? groups.filter(ours("codex")) : []; return mine.length === 1 && isDeepStrictEqual(mine[0], connectHookGroup("codex", timeout)); });
+  if (!current) followCodexHooks(configPath, true);
+};
+
 /** The plan line for each harness Connect hooks into. */
 export const ownToolsStep = "Adds a hook, so Connect sees the harness's own shell, file and web tools and lists each call in Activity. When the harness asks you to allow one, you can answer in Connect.";
 
-/** The plan line for Codex: it runs a new hook only once the person trusts it inside Codex. */
-export const codexTrustStep = "Codex asks you once to trust Connect's hooks. Open Codex, type /hooks, and trust the Enclavis Connect hooks. Until then Connect does not see Codex's own tools.";
+/** The plan line for Codex: it runs a new hook only once it is trusted, and Connect trusts its own. */
+export const codexTrustStep = "Codex runs a new hook only once it is trusted, so Connect trusts its own hook in Codex for you. It trusts nothing else.";
 
 /** OpenCode: the two hooks the Connect plugin adds, as plugin source. They wait for Connect, and never fail a call. */
 export const openCodeHookSource = (command: string): string => {

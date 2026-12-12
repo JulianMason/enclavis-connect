@@ -8,7 +8,8 @@ import { canonicalJson } from "../canonical-json.js";
 import { approvalLifetimeMs, beginInvocation, claimInvocation, invocationMoved, refusePendingApprovals, replayInvocation, requestInvocationApproval, settleInvocation, stillRunning } from "../persistence/invocation-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { HARNESS_HOLD_MS } from "./approval-wait.js";
-import { carrierState } from "./harness-hook-carriers.js";
+import { trustConnectHooks } from "./adapters/codex-hook-trust.js";
+import { carrierState, codexHooksText, refreshCodexHooks } from "./harness-hook-carriers.js";
 
 /*
  * One deterministic gate for every harness's own tool calls: the shell, file, web and MCP calls a
@@ -182,20 +183,48 @@ export const settledHarnessCall = async (db: DatabaseSync, invocationId: string)
 };
 
 const seen = new Map<string, string>();
+const note = (db: DatabaseSync, agentId: string, state: string, text: string): void => {
+  seen.set(agentId, state);
+  db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES (?, 'harness_hook', ?, 'harness', ?, ?)").run(`harness:${agentId}`, JSON.stringify(state), text, new Date().toISOString());
+  console.log(text);
+};
+
+// Codex runs a hook only once it is trusted. Each time Codex's hook file changes, Connect trusts its own hook there:
+// after an attach, after a Connect update writes its hook anew, and once after each start.
+const trustChecked = new Map<string, string | undefined>();
+const trusting = new Set<string>();
+const followCodexTrust = (db: DatabaseSync, configPath: string, binaryPath: string): boolean => {
+  if (trusting.has(configPath)) return true;
+  refreshCodexHooks(configPath);
+  const hooks = codexHooksText(configPath);
+  if (carrierState("codex", configPath) === "removed" || trustChecked.get(configPath) === hooks) return false;
+  trusting.add(configPath);
+  void trustConnectHooks(binaryPath, configPath).then((result) => {
+    trustChecked.set(configPath, hooks);
+    trusting.delete(configPath);
+    if ("refused" in result) note(db, "codex", "needs_trust", `${result.refused} Open Codex, type /hooks, and trust the Enclavis Connect hooks. Until then Connect does not see Codex's own tools.`);
+    else if (result.wrote && carrierState("codex", configPath) === "watched") note(db, "codex", "watched", "Connect sees Codex's own tools now");
+    else return;
+    projectionChanged(db);
+  });
+  return true;
+};
+
 /** Writes to Activity when a person takes a carrier out, or puts it back. Checks every two seconds. */
 export const watchHarnessHooks = (db: DatabaseSync): void => {
-  const attached = db.prepare("SELECT agent_id, config_path FROM attachments WHERE lifecycle_state = 'attached' GROUP BY agent_id").all() as { agent_id: string; config_path: string }[];
+  const attached = db.prepare("SELECT agent_id, config_path, binary_path FROM attachments WHERE lifecycle_state = 'attached' GROUP BY agent_id").all() as { agent_id: string; config_path: string; binary_path: string }[];
   let changed = false;
-  for (const { agent_id: agentId, config_path: configPath } of attached) {
+  // A detach takes Connect's trust out of Codex, so the next attach checks again.
+  for (const path of trustChecked.keys()) if (!attached.some((row) => row.agent_id === "codex" && row.config_path === path)) trustChecked.delete(path);
+  for (const { agent_id: agentId, config_path: configPath, binary_path: binaryPath } of attached) {
+    if (agentId === "codex" && followCodexTrust(db, configPath, binaryPath)) continue;
     const state = carrierState(agentId, configPath);
     const was = seen.get(agentId);
     if (state === undefined || state === was) continue;
     seen.set(agentId, state);
     if (was === undefined && state === "watched") continue;
     const name = names[agentId]!;
-    const note = state === "watched" ? `Connect sees ${name}'s own tools ${was === "removed" ? "again" : "now"}` : state === "needs_trust" ? `${name} has not trusted Connect's hooks yet, so Connect does not see its own tools` : `Connect's hook was taken out of ${name}, so Connect no longer sees its own tools`;
-    db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES (?, 'harness_hook', ?, 'harness', ?, ?)").run(`harness:${agentId}`, JSON.stringify(state), note, new Date().toISOString());
-    console.log(note);
+    note(db, agentId, state, state === "watched" ? `Connect sees ${name}'s own tools ${was === "removed" ? "again" : "now"}` : state === "needs_trust" ? `${name} has not trusted Connect's hooks yet, so Connect does not see its own tools` : `Connect's hook was taken out of ${name}, so Connect no longer sees its own tools`);
     changed = true;
   }
   if (changed) projectionChanged(db);
@@ -203,5 +232,8 @@ export const watchHarnessHooks = (db: DatabaseSync): void => {
 export const startWatchingHarnessHooks = (clock: BackgroundClock, db: DatabaseSync): void => {
   clock.every({ name: "harness_hooks_watch", everyMs: 2_000, now: true, run: () => watchHarnessHooks(db) });
 };
-/** What the harness card says about its own tools, from the same reading the watcher makes. */
-export const ownToolsState = (agentId: string, configPath: string | undefined): "watched" | "removed" | "needs_trust" | undefined => configPath === undefined ? undefined : carrierState(agentId, configPath);
+/** What the harness card says about its own tools, from the same reading the watcher makes. Nothing while Connect still trusts Codex's hook. */
+export const ownToolsState = (agentId: string, configPath: string | undefined): "watched" | "removed" | "needs_trust" | undefined => {
+  const state = configPath === undefined ? undefined : carrierState(agentId, configPath);
+  return state === "needs_trust" && agentId === "codex" && (trusting.has(configPath!) || trustChecked.get(configPath!) !== codexHooksText(configPath!)) ? undefined : state;
+};
