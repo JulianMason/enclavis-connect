@@ -78,38 +78,46 @@ A phone link carries HTTP shaped requests in sealed frames, as every paired devi
 The Mac answers with `ResponseHead` (4) JSON `{"status", "headers"}`, `ResponseBody` (5) chunks of
 at most 60 000 bytes, and `ResponseEnd` (6). `Reset` (7) on a stream stops it.
 
-A phone link reaches only paths under `/phone/`. Every other path gets `403` with code
-`connect_window_required`. A phone never reaches `/mcp`, `/v1/models` or any model path. A device
-of kind `device` never reaches `/phone/`. When the switch is off a phone path gets `409`
-`phone_remote_off`.
+A phone link reaches only `/api/` paths and `POST /phone/control`. Every other path gets `403`
+with code `connect_window_required`. A phone never reaches `/mcp`, `/v1/models` or any model path. A
+device of kind `device` never reaches either. When the switch is off a phone path gets `409`
+`phone_remote_off`. A request body may be at most 128 KB.
 
-The Mac never passes a phone body through. It reads the fields below and builds a new body. A
-request body may be at most 128 KB.
+### The phone wire
 
-| Phone request | Body the phone sends | OpenCode request | Body the Mac sends |
-|---|---|---|---|
-| `GET /phone/oc/project` | none | `GET /project` | none |
-| `GET /phone/oc/session?directory=D` | none | `GET /session?directory=D` | none |
-| `GET /phone/oc/session/S/message?directory=D` | none | `GET /session/S/message?directory=D` | none |
-| `POST /phone/oc/session?directory=D` | `{"title"?}` or empty | `POST /session?directory=D` | `{"title"?}` |
-| `POST /phone/oc/session/S/prompt_async?directory=D` | `{"text","model"?:{"providerID","modelID"},"agent"?}` | same path | `{"parts":[{"type":"text","text"}],"model"?:{"providerID","modelID"},"agent"?}` |
-| `POST /phone/oc/session/S/abort?directory=D` | `{}` or empty | same path | `{}` |
-| `GET /phone/oc/permission?directory=D` | none | `GET /permission?directory=D` | none |
-| `POST /phone/oc/permission/P/reply?directory=D` | `{"reply": "once" \| "always" \| "reject"}` | same path | the same `{"reply"}` |
-| `GET /phone/oc/events?session=S&session=S2` | none | `GET /global/event` | none |
-| `POST /phone/control` | a control envelope, checked below | a Connect control action | the envelope |
+The phone app is the OpenCode 2.x web app, so the Mac answers OpenCode's 2.x `/api` shapes. That
+is the one wire for every harness. Each harness has a driver in Connect that reads and drives its
+own sessions and turns them into 2.x shapes; the phone never talks to a harness. A session id names
+its harness: `ses.opencode.<id>` for a session OpenCode made, or the `ses_` id the phone gave a
+session it started, kept in that session's metadata. Every session carries
+`metadata.harness`, which the app shows as a logo and label on its row. The first driver is
+OpenCode 1.x, through Connect's own OpenCode server (below).
 
-A body field the table does not name gets `400` `phone_bad_request`. Every OpenCode request
-except `project` and `events` must name `?directory=D`.
+The Mac never passes a phone body through. It reads the fields below and builds the harness's own
+request. A body field it does not know is dropped; a bad value gets `400` `phone_bad_request`.
 
-- `D` must be the `worktree` of a project `GET /project` lists now. The global project `/` is
-  refused, and `GET /phone/oc/project` leaves it out.
-- `S` matches `^ses[A-Za-z0-9_]{1,64}$` and `P` matches `^per[A-Za-z0-9_]{1,64}$`.
-- `text` is 1 to 65 536 characters. `title` is at most 200. `providerID`, `modelID` and `agent`
-  are 1 to 128 characters.
-- `events` is a server sent event stream. The Mac passes only events whose
-  `payload.properties.sessionID` is one of the named sessions. Name 1 to 32 sessions. After a
-  reconnect the phone reads the messages again.
+| Phone request | What the Mac does |
+|---|---|
+| `GET /api/project`, `/api/location` | the harness projects, newest first; `/` is never one |
+| `GET /api/session` | every harness's sessions, filtered by `parentID`, `directory`, `project`, `search`, `archived` and `limit` |
+| `GET /api/session/S`, `/message`, `/message/M`, `/diff` | the session, its transcript newest first, one item, its file changes |
+| `GET /api/session/active` | the sessions running now |
+| `POST /api/session` | `{"id"?,"location"?:{"directory"},"agent"?,"model"?}`. The folder must be a project. New sessions go to OpenCode |
+| `POST /api/session/S/prompt` | `{"id"?,"text","metadata"?:{"agent"?,"model"?:{"providerID","modelID"}}}`. No files |
+| `POST /api/session/S/interrupt` | stops the turn |
+| `POST /api/session/S/revert/stage`, `/revert/commit`, `DELETE /revert` | takes back a prompt the model has not answered |
+| `GET /api/session/S/permission`, `GET /api/permission/request` | the waiting permission requests |
+| `POST /api/session/S/permission/P/reply` | `{"decision":"once"\|"always"\|"reject","message"?}`. A yes needs Face ID, below |
+| `GET /api/session/S/form`, `GET /api/form`; `POST .../form/F/reply`, `DELETE .../form/F` | the harness's questions, answered or dismissed |
+| `GET /api/model`, `/api/model/default`, `/api/provider`, `/api/agent` | the harness's models, providers and agents. Keys and provider settings never leave the Mac |
+| `GET /api/event` | a server sent event stream of every harness's live events in 2.x shape, with a heartbeat every 10 seconds |
+| `POST /phone/control` | a control envelope, checked below |
+
+The app's other startup reads (`/api/info`, `vcs`, `config`, `command`, `skill`, `mcp`,
+`integration`, `reference`, `shell`, `fs/find`, `worktree`, `rpc` and the experimental lists) get an
+empty answer. Any other `/api/` path gets `403` `phone_not_allowed`. Refusals carry
+`{"error":{"code","message"},"message"}`.
+
 - `POST /phone/control` takes `{"schema":"connect.control.v1","actionId","operation","input"}`.
   Allowed: `invocations.tool_calls`, `invocations.inspect`, `invocations.resume` without
   `remember`, `invocations.cancel`, `notices.read`. Anything else gets `403` `connect_local_only`.
@@ -122,8 +130,13 @@ except `project` and `events` must name `?directory=D`.
 
 ### The re-check for a yes
 
-When the Connect window would ask for Touch ID or the owner's own press before a yes, the phone
-must give a fresh Face ID for that one call. That is when "A yes needs your own click or key" is
+Every yes to a harness permission from the phone, "Always allow" too, needs a fresh Face ID for
+that one request. The challenge is bound to the session and the request id, and the phone sends the
+same reply again with header `x-enclavis-presence`: the assertion below as base64url JSON. A reject
+never asks.
+
+For a Connect call, when the Connect window would ask for Touch ID or the owner's own press before
+a yes, the phone must give a fresh Face ID for that one call. That is when "A yes needs your own click or key" is
 on, or when "Touch ID for approvals" is on and the call sends or changes something outside (a call
 Connect cannot name counts as one). A deny never asks. With neither switch on, nothing changes.
 
@@ -159,7 +172,7 @@ Connect runs its own OpenCode server for this: `opencode serve --hostname 127.0.
 with a fresh 32 byte password, the owner's HOME and the three value probe environment. It starts
 on the first phone request, checks `/global/health` and the version range of the OpenCode
 adapter, and stops after ten idle minutes or when the switch goes off. If OpenCode is missing or
-out of range, the phone gets `503` `opencode_unavailable`.
+out of range, the phone gets `503` `agent_unavailable`.
 
 Connect writes the server down in `opencode-serve.json` in its data folder: the pid, the start time
 and command line the system shows, and the port. When Connect starts, and before it starts a
@@ -171,7 +184,8 @@ PowerShell `Get-CimInstance Win32_Process` (`CreationDate` in UTC and `CommandLi
 ## The ledger
 
 Table `phone_actions` is append only. Triggers refuse every update and delete. Each phone request
-writes two rows:
+that changes something, each event stream and each refusal writes two rows (the app polls its
+reads, so a read that succeeds writes none):
 
 | Column | Meaning |
 |---|---|

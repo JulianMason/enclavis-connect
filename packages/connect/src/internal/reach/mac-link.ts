@@ -188,7 +188,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const method = typeof head.method === "string" ? head.method.toUpperCase() : "";
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
-      if (device.kind === "phone") { phoneRequest(stream, method, target); return; }
+      if (device.kind === "phone") { phoneRequest(stream, method, target, typeof asked["x-enclavis-presence"] === "string" ? asked["x-enclavis-presence"] : undefined); return; }
       const keyed = typeof asked["x-connect-client-key"] === "string" ? asked["x-connect-client-key"] : undefined;
       if (target?.pathname === "/team/action" && method === "POST" && keyed === undefined && options.team !== undefined) { teamAction(stream); return; }
       if (target === undefined || !reachable(method, target.pathname)) { answerWith(stream, 403, refusedText); return; }
@@ -227,7 +227,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       requests.set(stream, collector);
     };
     /** A phone request, its body taken whole, goes to the phone door, which answers and records it. */
-    const phoneRequest = (stream: number, method: string, target: URL | undefined): void => {
+    const phoneRequest = (stream: number, method: string, target: URL | undefined, presence: string | undefined): void => {
       const door = options.phone;
       if (door === undefined || target === undefined) { answerWith(stream, 403, refusedText); return; }
       const parts: Buffer[] = [];
@@ -241,7 +241,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       };
       requests.set(stream, {
         write: (chunk: Buffer) => { size += chunk.length; if (size <= phoneBodyBytes) parts.push(chunk); },
-        end: () => { if (size > phoneBodyBytes) { requests.delete(stream); answerWith(stream, 413, JSON.stringify({ error: { message: "That request is too large.", code: "too_large" } })); return; } stop = door.request(device.deviceId, method, target, Buffer.concat(parts), reply); },
+        end: () => { if (size > phoneBodyBytes) { requests.delete(stream); answerWith(stream, 413, JSON.stringify({ error: { message: "That request is too large.", code: "too_large" } })); return; } stop = door.request(device.deviceId, method, target, Buffer.concat(parts), reply, presence); },
         destroy: () => stop?.(),
       });
     };
