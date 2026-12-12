@@ -1,6 +1,7 @@
 // Harness asks Connect: the owner asks real OpenCode, in plain words, to use a connected tool.
 // OpenCode runs on one of its own free models. The call waits for the owner longer than OpenCode waits
 // on one tool call (60 seconds), then the owner allows it once. A second call waits as long and is denied.
+// A third call is listed with enclavis-connect waiting and answered always, so a fourth goes through with no card.
 import { fail } from "../lib/scratch.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { attach, connectModelAndNotes } from "../lib/setup.mjs";
@@ -14,8 +15,17 @@ const note = "ship the ledger fix on Friday";
 const ask = `Use Enclavis Connect to add a note to our Team notes that says: ${note}. Then tell me if it was saved.`;
 const denied = "move the standup to Monday";
 const askDenied = `Use Enclavis Connect to add a note to our Team notes that says: ${denied}. Then tell me if it was saved.`;
+const always = "book the demo room for Thursday";
+const askAlways = `Use Enclavis Connect to add a note to our Team notes that says: ${always}. Then tell me if it was saved.`;
+const again = "order lunch for the demo";
+const askAgain = `Use Enclavis Connect to add a note to our Team notes that says: ${again}. Then tell me if it was saved.`;
 const tool = "Add a note to the team notes";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const waitingList = async (ctx) => {
+  const typed = await ctx.type("enclavis-connect waiting");
+  return { typed, items: (JSON.parse(typed.out || "[]")).filter((each) => each.tool === tool) };
+};
+const opencodeSaid = (ctx, name, ask, done) => ctx.save(name, `$ opencode run -m ${model} "${ask}"\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
 const waitingNow = async (ctx) => {
   const status = await ctx.type("enclavis-connect status");
   return { status, waiting: (JSON.parse(status.out || "{}").pendingApprovals ?? []).filter((each) => each.card?.tool === tool) };
@@ -150,5 +160,71 @@ export const steps = [
     user: "Types: enclavis-connect log",
     see: "Activity shows the denied call as denied by you.",
     run: async (ctx) => (await ctx.check("activity-denied", "enclavis-connect log --limit 10", /Add a note to the team notes.*denied/i)).path,
+  },
+  {
+    user: `Types: opencode run -m ${model} "${askAlways}". Then types: enclavis-connect waiting`,
+    see: "Connect lists the call as waiting for the owner: an approval from OpenCode to use Add a note to the team notes, with once, always and deny offered.",
+    run: async (ctx, state) => {
+      state.askingAlways = ctx.type(`opencode run --print-logs -m ${model} "${askAlways}"`, { timeoutMs: 600_000 });
+      for (let tries = 0; tries < 120 && state.alwaysItem === undefined; tries += 1) {
+        const { typed, items } = await waitingList(ctx);
+        if (items[0]) { state.alwaysItem = items[0]; state.alwaysPath = ctx.save("waiting-always.txt", `$ enclavis-connect waiting\n${typed.out}`); break; }
+        const ended = await Promise.race([state.askingAlways, pause(2_000)]);
+        if (ended) fail("OpenCode ended before it asked Connect to add the note.", opencodeSaid(ctx, "waiting-always-opencode-ended.txt", askAlways, ended));
+      }
+      if (state.alwaysItem === undefined) fail("enclavis-connect waiting listed no note call in four minutes.", ctx.save("waiting-always-none.txt", (await ctx.type("enclavis-connect waiting")).out));
+      const { kind, harness, decisions } = state.alwaysItem;
+      if (kind !== "approval" || harness !== "OpenCode" || !["once", "always", "deny"].every((each) => decisions.includes(each))) fail(`The waiting item reads kind ${kind}, harness ${harness}, answers ${decisions.join(", ")}.`, state.alwaysPath);
+      return state.alwaysPath;
+    },
+  },
+  {
+    user: "Answers it always from the owner terminal: enclavis-connect waiting reply <id> always --confirm. Reads OpenCode's answer.",
+    see: "The call completes and Team notes saves the note. Nothing waits any more. OpenCode says the note was saved.",
+    run: async (ctx, state) => {
+      const typed = await ctx.check("reply-always", `enclavis-connect waiting reply ${state.alwaysItem.id} always --confirm`, ["\"completed\"", always]);
+      const done = await state.askingAlways;
+      const path = opencodeSaid(ctx, "opencode-answer-always.txt", askAlways, done);
+      const left = await waitingList(ctx);
+      const empty = ctx.save("always-nothing-waits.txt", `$ enclavis-connect waiting\n${left.typed.out}`);
+      if (done.code !== 0) fail(`OpenCode ended with exit ${done.code}.`, path);
+      if (!/saved/i.test(done.out)) fail("OpenCode did not say the note was saved.", path);
+      if (!state.fixtures.notes.saved.some((each) => each.text === always)) fail("Team notes did not save the note answered always.", typed.path);
+      if (left.items.length !== 0) fail("A note call still waits after the always answer.", empty);
+      return [typed.path, path, empty];
+    },
+  },
+  {
+    user: `Types: opencode run -m ${model} "${askAgain}"`,
+    see: "OpenCode adds the note at once. No card shows and nothing waits for the owner at any time. Team notes saved it, and holds three notes.",
+    run: async (ctx, state) => {
+      const asking = ctx.type(`opencode run --print-logs -m ${model} "${askAgain}"`, { timeoutMs: 600_000 });
+      const looks = [];
+      for (let done; done === undefined;) {
+        const { typed, items } = await waitingList(ctx);
+        looks.push(`${new Date().toISOString()} ${items.length} waiting`);
+        if (items.length > 0) fail("The same call showed a card again after the always answer.", ctx.save("again-card-shown.txt", `${looks.join("\n")}\n$ enclavis-connect waiting\n${typed.out}`));
+        done = await Promise.race([asking, pause(2_000)]);
+        if (done !== undefined) state.againDone = done;
+      }
+      const watched = ctx.save("again-no-card.txt", `${looks.join("\n")}\nenclavis-connect waiting was typed ${looks.length} times while OpenCode ran.\n`);
+      const path = opencodeSaid(ctx, "opencode-answer-again.txt", askAgain, state.againDone);
+      const served = ctx.save("team-notes-served-after-always.txt", `${JSON.stringify(state.fixtures.notes.saved, null, 2)}\n`);
+      if (state.againDone.code !== 0) fail(`OpenCode ended with exit ${state.againDone.code}.`, path);
+      if (!/saved/i.test(state.againDone.out)) fail("OpenCode did not say the note was saved.", path);
+      if (state.fixtures.notes.saved.map((each) => each.text).join("|") !== [note, always, again].join("|")) fail("Team notes does not hold the three allowed notes, in order.", served, path);
+      return [watched, path, served];
+    },
+  },
+  {
+    user: "Types: enclavis-connect log",
+    see: "The newest note call shows as done with no approval: the always answer covered it. The one before it shows as approved by you.",
+    run: async (ctx) => {
+      const typed = await ctx.check("activity-always", "enclavis-connect log --limit 10", []);
+      const [newest, before] = typed.out.split("\n").filter((each) => each.includes(`|  ${tool}  |`));
+      if (!/\| {2}done {2}\| {2}\d+ ms$/.test(newest ?? "")) fail("The newest note call is not done with no approval.", typed.path);
+      if (!/approved by you$/.test(before ?? "")) fail("The note call answered always does not show as approved by you.", typed.path);
+      return typed.path;
+    },
   },
 ];
