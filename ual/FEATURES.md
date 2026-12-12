@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 50 covered, 61 missing.
+Totals: 52 covered, 63 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -143,3 +143,7 @@ Totals: 50 covered, 61 missing.
 | Phone remote | phone web app | none | missing (not on main yet) |
 | Problem report to fix loop | hosted service | none | missing |
 | Local HTTP API | HTTP | none | missing |
+| A Send press in Enclavis approves one call | Enclavis socket | today-press | covered |
+| A signed webhook wakes Enclavis chat's Built tool with no model | public webhook | today-webhook | covered |
+| Gmail pushes new mail to a Built tool trigger, and the watch is made again | public webhook | today-gmail | missing |
+| Microsoft Graph tells a Built tool trigger about new mail, and the subscription is made again | public webhook | today-microsoft | missing |
