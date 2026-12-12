@@ -56,6 +56,7 @@ Totals: 63 covered, 59 missing.
 | Harness port and proxy | `service get`, `service set` | none | missing |
 | LAN dashboard: on, off, pair, remove | `lan` | none | missing |
 | Remote access and relay | `remote`, `relay` | none | missing |
+| Phone remote: point at the relay, turn on, pair a phone and confirm its six digits | `devices relay`, `devices phone on`, `devices phone pair`, `devices phone confirm` | phone-remote | covered |
 | Devices and sets | `devices`, `sets` | none | missing |
 | Team: invite, uninvite, roles | `team` | none | missing |
 | Rotate the device key | `rotate-key` | none | missing |
@@ -147,7 +148,7 @@ Totals: 63 covered, 59 missing.
 | Feature | Surface | Journey | Status |
 | --- | --- | --- | --- |
 | LAN dashboard in a phone browser | phone web app | none | missing |
-| Phone remote | phone web app | none | missing (not on main yet) |
+| Phone remote: pair with a passkey, see sessions with their harness logo, open a thread, send a follow-up that streams with its tool rows, Stop, and allow a shell command with the passkey | phone web app | phone-remote | covered |
 | Problem report to fix loop | hosted service | none | missing |
 | Local HTTP API | HTTP | none | missing |
 | A Send press in Enclavis approves one call | Enclavis socket | today-press | covered |

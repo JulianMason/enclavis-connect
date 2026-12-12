@@ -1,5 +1,6 @@
 // A real browser the journey clicks through: Chrome with a scratch profile, driven over the
-// DevTools protocol with real mouse and key events. Set UAL_CHROME to use another Chrome.
+// DevTools protocol with real mouse and key events, or touch as an iPhone. Set UAL_CHROME to use
+// another Chrome.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { fail } from "./scratch.mjs";
 const chromePath = () => process.env.UAL_CHROME ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"].find(existsSync);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const openBrowser = async (ctx, { width = 1280, height = 860, profile = join(ctx.dir, "browser-profile"), log = join(ctx.dir, "browser.log") } = {}) => {
+export const openBrowser = async (ctx, { width = 1280, height = 860, profile = join(ctx.dir, "browser-profile"), log = join(ctx.dir, "browser.log"), phone = false } = {}) => {
   const chrome = chromePath();
   if (!chrome) fail("No Chrome found. Set UAL_CHROME to a Chrome or Chromium program.");
   mkdirSync(profile, { recursive: true });
@@ -24,10 +25,11 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
   const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const socket = new WebSocket(pages.find((page) => page.type === "page").webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  let next = 0; const waiting = new Map(); let onLoad = () => {};
+  let next = 0; const waiting = new Map(); const listeners = new Map(); let onLoad = () => {};
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.method === "Page.loadEventFired") onLoad();
+    listeners.get(message.method)?.(message.params);
     const pending = waiting.get(message.id);
     if (!pending) return;
     waiting.delete(message.id);
@@ -44,6 +46,12 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
   let shots = 0;
   ctx.onStop(() => socket.close());
   await send("Page.enable");
+  // An iPhone screen at 2x, with touch: the size and agent a phone browser gives.
+  if (phone) {
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", platform: "iPhone" });
+  }
 
   const browser = {
     evaluate,
@@ -89,10 +97,14 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
       let box = await find();
       for (const deadline = Date.now() + timeoutMs; !box && Date.now() < deadline; box = await find()) await pause(300);
       if (!box) fail(`No visible control said "${words}".`, await browser.shot(`no-${words.replace(/\W+/g, "-").toLowerCase()}`));
-      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
+      if (phone) for (const [type, touchPoints] of [["touchStart", [box]], ["touchEnd", []]]) await send("Input.dispatchTouchEvent", { type, touchPoints });
+      else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
       await pause(300);
     },
     close: () => socket.close(),
+    /** The DevTools protocol itself, for what a journey sets up around the page. */
+    send, evaluate,
+    on: (method, handler) => { listeners.set(method, handler); },
   };
   return browser;
 };
