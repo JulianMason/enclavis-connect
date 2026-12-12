@@ -1,0 +1,59 @@
+diff --git a/packages/app/vite.config.ts b/packages/app/vite.config.ts
+index 7eed5fd..84eda53 100644
+--- a/packages/app/vite.config.ts
++++ b/packages/app/vite.config.ts
+@@ -39,7 +39,14 @@ const testFixtureInput = [
+   "e2e/utils/windows-menu.html",
+ ]
+ 
+-const build: UserConfig["build"] = { assetsDir: "_assets", target: "esnext", sourcemap: true }
++// The phone page's content security policy allows data: addresses for images and fonts only, so the notification
++// sounds stay files on the page's own origin instead of being inlined.
++const build: UserConfig["build"] = {
++  assetsDir: "_assets",
++  target: "esnext",
++  sourcemap: true,
++  assetsInlineLimit: (file) => (file.endsWith(".aac") ? false : undefined),
++}
+ 
+ if (process.env.VITE_OPENCODE_TEST_FIXTURES === "1") build.rolldownOptions = { input: testFixtureInput }
+ 
+diff --git a/packages/app/vite.js b/packages/app/vite.js
+index a2bbcc4..44c5fa4 100644
+--- a/packages/app/vite.js
++++ b/packages/app/vite.js
+@@ -1,13 +1,8 @@
+-import { readFileSync } from "node:fs"
+ import { createRequire } from "node:module"
+ import solidPlugin from "vite-plugin-solid"
+ import tailwindcss from "@tailwindcss/vite"
+ import { fileURLToPath } from "url"
+ 
+-const theme = fileURLToPath(new URL("./public/oc-theme-preload.js", import.meta.url))
+-
+-const themeScript = readFileSync(theme, "utf8")
+-
+ const tailwind = tailwindcss()
+ 
+ const tailwindGenerate = tailwind.find((plugin) => plugin.name === "@tailwindcss/vite:generate:serve")
+@@ -123,20 +118,6 @@ export default [
+     },
+   },
+   dropUnloadedOfficeFiles,
+-  {
+-    name: "opencode-desktop:theme-preload",
+-    transformIndexHtml: {
+-      order: "pre",
+-      handler: inlineThemePreload,
+-    },
+-  },
+   ...tailwind,
+   solidPlugin(),
+ ]
+-
+-export function inlineThemePreload(html) {
+-  return html.replace(
+-    /<script id="oc-theme-preload-script" src="(?:\.\/|\/)oc-theme-preload\.js"><\/script>/,
+-    `<script id="oc-theme-preload-script">${themeScript}</script>`,
+-  )
+-}

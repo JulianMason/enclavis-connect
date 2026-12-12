@@ -10,9 +10,21 @@ export const relay = "relay.enclavis.io";
 export const dist = join(repo, "apps/phone/dist");
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".txt": "text/plain", ".wasm": "application/wasm" };
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The relay's live policy, so a journey sees any inline script or style the real phone page would block.
+export const csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' wss://relay.enclavis.io; base-uri 'none'; frame-ancestors 'none'; object-src 'none'";
+// Runs in each page before its own scripts: notes what the policy blocks, and the colour scheme the
+// page has when its body starts, which is the scheme of the first paint.
+const probe = `window.__phone = { blocked: [] };
+document.addEventListener("securitypolicyviolation", (event) => __phone.blocked.push(event.violatedDirective + " blocked " + (event.blockedURI || "?") + " at " + event.sourceFile + ":" + event.lineNumber));
+new MutationObserver((_, observer) => { if (!document.body) return; __phone.firstPaint = document.documentElement.dataset.colorScheme ?? "none"; observer.disconnect(); }).observe(document, { childList: true, subtree: true });`;
+const policyHeld = async (browser, name) => {
+  const blocked = await browser.evaluate("window.__phone?.blocked ?? []");
+  if (blocked.length) fail(`The relay's content security policy blocked part of the phone page:\n${blocked.join("\n")}`, await browser.shot(`${name}-blocked`));
+};
 
 /** Each screen in light, then in dark, as the phone's own setting shows it. */
 export const both = async (browser, name) => {
+  await policyHeld(browser, name);
   const light = await browser.shot(`${name}-light`);
   await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await pause(400);
@@ -93,7 +105,7 @@ export const phoneSteps = [
         const found = file.startsWith(dist) && existsSync(file) && statSync(file).isFile() ? file : path.startsWith("/api/") ? undefined : join(dist, "index.html");
         const answer = found === undefined
           ? { requestId, responseCode: 404, body: "" }
-          : { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: types[extname(found)] ?? "application/octet-stream" }], body: readFileSync(found).toString("base64") };
+          : { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: types[extname(found)] ?? "application/octet-stream" }, { name: "content-security-policy", value: csp }], body: readFileSync(found).toString("base64") };
         browser.root.send("Fetch.fulfillRequest", answer).catch(() => {});
       });
       await browser.root.send("Fetch.enable", { patterns: [{ urlPattern: `https://${relay}/*`, requestStage: "Request" }] });
@@ -101,7 +113,11 @@ export const phoneSteps = [
       state.console = [];
       browser.on("Runtime.consoleAPICalled", ({ type, args }) => { if (type === "error" || type === "warning") state.console.push(`${type}: ${args.map((arg) => arg.value ?? arg.description ?? "").join(" ").slice(0, 400)}`); });
       browser.on("Runtime.exceptionThrown", ({ exceptionDetails }) => state.console.push(`exception: ${(exceptionDetails.exception?.description ?? exceptionDetails.text).slice(0, 400)}`));
+      // What Chrome itself logs, such as a content security policy refusal.
+      browser.on("Log.entryAdded", ({ entry }) => { if (entry.level === "error" || entry.level === "warning") state.console.push(`${entry.source} ${entry.level}: ${entry.text.slice(0, 400)}`); });
       await browser.send("Runtime.enable");
+      await browser.send("Log.enable");
+      await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: probe });
       return ctx.save("phone.txt", `iPhone 390x844 at 2x, touch, virtual passkey store with PRF\nApp files from ${dist.slice(repo.length + 1)}\n`);
     },
   },
@@ -121,9 +137,17 @@ export const phoneSteps = [
     see: "The phone makes its passkey and shows six digits to check on the Mac.",
     run: async (ctx, state) => {
       const { browser } = state;
+      // The phone is set to dark when it opens the link, so the first paint must already be dark.
+      await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
       await browser.go(state.link);
       await browser.see("Pair this phone", { name: "no-pair-screen" });
-      const first = await both(browser, "pair");
+      await policyHeld(browser, "pair");
+      const firstPaint = await browser.evaluate("window.__phone?.firstPaint");
+      if (firstPaint !== "dark") fail(`The phone is set to dark, but the page's first paint was ${firstPaint}.`, await browser.shot("first-paint-not-dark"));
+      const openedDark = await browser.shot("pair-opened-dark");
+      await browser.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+      await pause(400);
+      const first = [openedDark, ...await both(browser, "pair")];
       await browser.click("Make passkey and pair");
       await browser.see("Check this code on your Mac", { timeoutMs: 60_000, name: "no-pair-code" });
       state.code = await browser.evaluate(`document.querySelector("[data-slot=enclavis-pair-code]")?.innerText.trim()`);
