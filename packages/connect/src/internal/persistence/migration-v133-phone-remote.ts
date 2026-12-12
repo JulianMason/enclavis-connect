@@ -4,11 +4,12 @@ import { pairedDevicesV119Columns } from "./migration-v119-governance.js";
 
 export const pairedDevicesV133Columns = [...pairedDevicesV119Columns, "kind"] as const;
 
-/* One row. Off until the owner turns it on in the Connect window. */
-export const phoneRemoteColumns = ["settings_id", "on_flag", "set_at"] as const;
+/* One row. The remote is off until the owner turns it on; keep awake is on until they turn it off. */
+export const phoneRemoteColumns = ["settings_id", "on_flag", "awake_flag", "set_at"] as const;
 const phoneRemote = `CREATE TABLE phone_remote (
   settings_id INTEGER PRIMARY KEY CHECK (settings_id = 1),
   on_flag     INTEGER NOT NULL CHECK (on_flag IN (0, 1)),
+  awake_flag  INTEGER NOT NULL DEFAULT 1 CHECK (awake_flag IN (0, 1)),
   set_at      TEXT NOT NULL CHECK (length(set_at) <= 64)
 ) STRICT`;
 

@@ -24,7 +24,7 @@ const usage: Record<string, string> = {
   relay: "Usage: enclavis-connect relay --port <number> [--host <address>] [--cert <file> --key <file>]",
   remote: "Usage: enclavis-connect remote pair --relay <wss address> --code <code> [--name <name>] | remote sso --team <team address> [--name <name>] | remote run [--port <number>] | remote token | remote team <action> [input as JSON]",
   team: "Usage: enclavis-connect team <action> [input as JSON] | team sso [show] | team sso set --issuer <https address> --client-id <id> --secret-file <file> --domains <a.com,b.com> [--role member|admin] [--open-join] [--confirm] | team sso off [--confirm] | team sso invite <email> [--role member|admin] [--confirm] | team sso uninvite <email> [--confirm]",
-  devices: "Usage: enclavis-connect devices list | pair [--name <name>] [--confirm] | phone on|off|cancel | phone pair [--name <name>] [--confirm] | phone confirm <six digits> [--confirm] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
+  devices: "Usage: enclavis-connect devices list | pair [--name <name>] [--confirm] | phone on|off|cancel | phone awake on|off | phone pair [--name <name>] [--confirm] | phone confirm <six digits> [--confirm] | rename <device> <name> | reach <device> reads|full | remove <device> | relay <wss address | none>",
   "rotate-key": "Usage: enclavis-connect rotate-key harness <harness> <token id> [--overlap <minutes>] | rotate-key device <device> [--confirm] | rotate-key owner",
   sets: "Usage: enclavis-connect sets list | export <name> [--out <file>] | preview <file> | import <file> [--key-file <ref>=<file>]... [--yes]",
 };
@@ -108,6 +108,11 @@ export const runReachCommand = async (command: string, args: readonly string[]):
       return 0;
     }
     if (command === "devices" && verb === "phone" && (first === "on" || first === "off" || first === "cancel")) { out(await requestControl("devices.phone", "commit", { op: first }, undefined, undefined, confirmed)); return 0; }
+    if (command === "devices" && verb === "phone" && first === "awake" && (second === "on" || second === "off")) {
+      await requestControl("devices.phone", "commit", { op: `awake-${second}` }, undefined, undefined, confirmed);
+      out(second === "on" ? "While the phone remote is on and a phone is paired, this Mac stays awake on power." : "This Mac sleeps as usual, also while the phone remote is on.");
+      return 0;
+    }
     if (command === "devices" && verb === "phone" && first === "pair") {
       const name = flag(args, "name");
       const pairing = await requestControl("devices.phone", "commit", { op: "pair", ...(name === undefined ? {} : { name }) }, undefined, undefined, confirmed) as { link: string; expiresAt: string };

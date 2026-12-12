@@ -46,7 +46,7 @@ const signInIdleMs = 30_000;
 const phoneBodyBytes = 128 * 1024;
 const refusedText = JSON.stringify({ error: { message: "This needs the Connect window on your Mac. A paired device reaches tools and models only.", code: "connect_window_required" } });
 
-export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined }
+export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined }
 
 export interface MacLink {
   status(): MacLinkStatus;
@@ -55,6 +55,8 @@ export interface MacLink {
   pair(name: string | undefined, role?: TeamRole, kind?: DeviceKind): Promise<{ readonly code: string; readonly expiresAt: string }>;
   /** Turns the phone remote on or off. Off ends every phone link at once. */
   setPhone(on: boolean): void;
+  /** Keeps this Mac awake on power for a paired phone while the remote is on, or lets it sleep as usual. */
+  setPhoneAwake(on: boolean): void;
   /** Pairs the phone that waits, when the code the owner typed is the one the phone shows. */
   confirmPhone(code: string): string;
   /** Drops the phone that waits, if any. */
@@ -388,7 +390,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   void startListening().catch(() => undefined);
 
   return {
-    status: () => ({ relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database), phone: options.phone?.on() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() } }),
+    status: () => ({ relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database), phone: options.phone?.on() ?? false, phoneAwake: options.phone?.awake() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() } }),
     setRelay: async (url) => {
       if (url !== undefined && !/^wss:\/\/[^\s]{1,2040}$/.test(url)) throw new Error("The relay address must start with wss://.");
       await root();
@@ -403,6 +405,10 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (on) return;
       dropWaiting();
       for (const device of listPairedDevices(database)) if (device.kind === "phone") for (const link of sessions.get(device.deviceId) ?? []) link.end();
+    },
+    setPhoneAwake: (on) => {
+      if (options.phone === undefined) throw new Error("This Connect has no phone remote.");
+      options.phone.setAwake(on);
     },
     confirmPhone: (code) => {
       const held = waiting;

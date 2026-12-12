@@ -22,7 +22,7 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "devices.remove": { operation: "commit", path: "/devices/remove", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "devices.reach": { operation: "commit", path: "/devices/reach", valid: (input) => keys(input, ["deviceId", "reach"]) && text(input.deviceId, 64) && (input.reach === "reads" || input.reach === "full") },
   "devices.rotate": { operation: "commit", path: "/devices/rotate", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
-  "devices.phone": { operation: "commit", path: "/devices/phone", valid: (input) => keys(input, ["op", "code", "name"], ["op"]) && ["on", "off", "pair", "confirm", "cancel"].includes(String(input.op)) && (input.op === "confirm" ? isWireText(input.code) && /^\d{6}$/.test(input.code) : input.code === undefined) && (input.name === undefined || input.op === "pair" && name(input.name)) },
+  "devices.phone": { operation: "commit", path: "/devices/phone", valid: (input) => keys(input, ["op", "code", "name"], ["op"]) && ["on", "off", "pair", "confirm", "cancel", "awake-on", "awake-off"].includes(String(input.op)) && (input.op === "confirm" ? isWireText(input.code) && /^\d{6}$/.test(input.code) : input.code === undefined) && (input.name === undefined || input.op === "pair" && name(input.name)) },
   "sets.rotate_owner": { operation: "commit", path: "/sets/rotate-owner", valid: (input) => keys(input, []) },
   "devices.relay": { operation: "commit", path: "/devices/relay", valid: (input) => keys(input, ["url"]) && (input.url === null || text(input.url, 2048) && (input.url as string).startsWith("wss://")) },
   "team.read": { operation: "query", path: "/team/read", valid: (input) => keys(input, ["action", "input"], ["action"]) && (TEAM_READS as readonly WireValue[]).includes(input.action!) && (input.input === undefined || isWireObject(input.input)) },
@@ -48,6 +48,7 @@ const gone = (): CommandResponse => ({ status: 404, body: JSON.stringify({ error
 /** The phone remote switch, and pairing a phone: the QR link it scans, then the code it shows, typed here. */
 const phone = async (link: MacLink, input: WireObject): Promise<unknown> => {
   if (input.op === "on" || input.op === "off") { link.setPhone(input.op === "on"); return { schema: "PairedDevicesV1", ...link.status() }; }
+  if (input.op === "awake-on" || input.op === "awake-off") { link.setPhoneAwake(input.op === "awake-on"); return { schema: "PairedDevicesV1", ...link.status() }; }
   if (input.op === "confirm") return { schema: "PhonePairedV1", deviceId: link.confirmPhone(String(input.code)) };
   if (input.op === "cancel") { link.cancelPhone(); return { schema: "PairedDevicesV1", ...link.status() }; }
   const { code, expiresAt } = await link.pair(input.name === undefined ? "Phone" : String(input.name).trim(), undefined, "phone");

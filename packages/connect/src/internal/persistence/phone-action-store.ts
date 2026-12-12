@@ -9,6 +9,18 @@ export const setPhoneRemote = (db: DatabaseSync, on: boolean, at: string): void 
   db.prepare("UPDATE phone_remote SET on_flag = ?, set_at = ? WHERE settings_id = 1").run(on ? 1 : 0, at);
 };
 
+/** Whether this Mac stays awake on power for a paired phone while the remote is on. On until the owner turns it off. */
+export const phoneKeepAwake = (db: DatabaseSync): boolean =>
+  (db.prepare("SELECT awake_flag FROM phone_remote WHERE settings_id = 1").get() as { awake_flag: number } | undefined)?.awake_flag === 1;
+
+export const setPhoneKeepAwake = (db: DatabaseSync, on: boolean, at: string): void => {
+  db.prepare("UPDATE phone_remote SET awake_flag = ?, set_at = ? WHERE settings_id = 1").run(on ? 1 : 0, at);
+};
+
+/** Whether the Mac should hold its keep awake now: the remote on, keep awake on, and a phone still paired. */
+export const phoneWantsAwake = (db: DatabaseSync): boolean =>
+  db.prepare("SELECT 1 FROM phone_remote r WHERE r.settings_id = 1 AND r.on_flag = 1 AND r.awake_flag = 1 AND EXISTS (SELECT 1 FROM paired_devices d WHERE d.kind = 'phone' AND d.removed_at IS NULL)").get() !== undefined;
+
 export interface PhoneActionV1 { readonly deviceId: string; readonly operation: string; readonly target: string; readonly body: Buffer }
 
 /** One row of the append only record. Only the digest and length of the body are kept. */

@@ -24,10 +24,18 @@ The switch is off by default. It lives in table `phone_remote`, one row, migrati
 - `devices phone off` turns it off. Any local caller may do it. It ends every phone link and stops
   Connect's OpenCode server.
 - `devices remove <device>` removes a phone like any paired device.
+- `devices phone awake on|off` sets keep awake. Any local caller may do it.
+
+Keep awake is on by default, in column `awake_flag` of the same row. While the remote is on, keep
+awake is on and a phone is paired, Connect runs macOS's own `caffeinate -s -w <Connect's pid>`. The
+Mac then does not sleep while it is on power, so the phone still reaches it. On battery it sleeps as
+usual, and the hold ends with Connect. Connect checks this when a switch changes and every 10
+seconds, so removing the last phone lets it go within 10 seconds.
 
 The control action is `devices.phone`, operation `commit`, input `{ "op": "on" | "off" | "pair" |
-"confirm" | "cancel", "code"?: "123456", "name"?: "..." }`. `devices.read` shows the switch as
-`phone`, a waiting phone as `phonePending` and each device with its `kind`, `device` or `phone`.
+"confirm" | "cancel" | "awake-on" | "awake-off", "code"?: "123456", "name"?: "..." }`.
+`devices.read` shows the switch as `phone`, keep awake as `phoneAwake`, a waiting phone as
+`phonePending` and each device with its `kind`, `device` or `phone`.
 
 This change also closes an old gap. `devices.pair` and `devices.rotate` now need the window too,
 with `--confirm` as the headless stand in. Before, any local caller could open a pairing code.

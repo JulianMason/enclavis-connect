@@ -6,10 +6,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
 import type { PhonePresence } from "./phone-presence.js";
+import { createPhoneAwake } from "./phone-awake.js";
 import { createOpenCodeDriver } from "./phone-opencode.js";
 import { createWaitingDriver } from "./phone-waiting.js";
 import { createPhoneWire, type PhoneReply, type WireItem } from "./phone-wire.js";
-import { phoneRemoteOn, recordPhoneAction, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
+import { phoneKeepAwake, phoneRemoteOn, phoneWantsAwake, recordPhoneAction, setPhoneKeepAwake, setPhoneRemote, type PhoneActionV1 } from "../persistence/phone-action-store.js";
 
 export type { PhoneReply } from "./phone-wire.js";
 
@@ -17,6 +18,9 @@ export interface PhoneDoor {
   on(): boolean;
   /** Turns the remote on or off. Off stops Connect's OpenCode server; the link ends the phone links. */
   set(on: boolean): void;
+  /** Whether this Mac stays awake on power while the remote is on and a phone is paired. */
+  awake(): boolean;
+  setAwake(on: boolean): void;
   /** One request from a paired phone, its body whole, with the passkey answer when the phone sent one. Gives back a stop for a request still answering. */
   request(deviceId: string, method: string, target: URL, body: Buffer, reply: PhoneReply, presence?: string): () => void;
   close(): void;
@@ -77,9 +81,18 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
     reply.end();
   };
 
+  // Checked when a switch changes, and every 10 seconds, so pairing or removing a phone anywhere is followed.
+  const keepAwake = createPhoneAwake();
+  const awakeNow = (): void => keepAwake.sync(phoneWantsAwake(database));
+  awakeNow();
+  const awakeTimer = setInterval(awakeNow, 10_000);
+  awakeTimer.unref();
+
   return {
     on: () => phoneRemoteOn(database),
-    set: (on) => { setPhoneRemote(database, on, new Date().toISOString()); if (!on) { wire.close(); serve.stop(); } },
+    set: (on) => { setPhoneRemote(database, on, new Date().toISOString()); awakeNow(); if (!on) { wire.close(); serve.stop(); } },
+    awake: () => phoneKeepAwake(database),
+    setAwake: (on) => { setPhoneKeepAwake(database, on, new Date().toISOString()); awakeNow(); },
     request: (deviceId, method, target, body, reply, presence) => {
       const path = target.pathname;
       const refuse = (status: number, code: string, message: string): () => void => {
@@ -99,6 +112,6 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
       if (path.startsWith("/api/")) return wire.request(deviceId, method, target, body, reply, presence);
       return refuse(403, "phone_not_allowed", "A phone cannot reach that. It stays in Connect on your Mac.");
     },
-    close: () => { wire.close(); serve.stop(); },
+    close: () => { clearInterval(awakeTimer); keepAwake.close(); wire.close(); serve.stop(); },
   };
 };
