@@ -25,6 +25,7 @@ const stop = async (child: ChildProcess, signal: NodeJS.Signals = "SIGTERM") => 
 // The daemon is built once, into a folder of this file's own. Building it is
 // setup, not the behaviour under test, and the shared apps/daemon/dist is
 // deleted and rewritten by every build, so a test must not start from it.
+// A full build outlasts the default 10 second hook limit on a busy machine.
 let daemonBuildRoot: string;
 let daemon: string;
 
@@ -33,7 +34,7 @@ describe("production daemon process ownership", () => {
     daemonBuildRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-process-daemon-build-"));
     execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], { cwd: root, env: { ...process.env, ENCLAVIS_CONNECT_DAEMON_OUTDIR: daemonBuildRoot }, stdio: "pipe" });
     daemon = join(daemonBuildRoot, "main.js");
-  });
+  }, 120_000);
   afterAll(() => { rmSync(daemonBuildRoot, { recursive: true, force: true }); });
 
   it.skipIf(process.platform === "win32")("accepts every current macOS 14+ major without an upper cap and uses a monotonic millisecond clock (the macOS install script's zsh gate, so not on Windows)", () => {
