@@ -5,9 +5,8 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { allRoutes, CLEARED, moveSetup, routeOfSchedule, setupHeld, type WebhookRoute } from "../internal/persistence/webhook-route-store.js";
 import { sendOutbound } from "../internal/upstream/http-request.js";
-import { hookSecretId } from "./webhook-public.js";
 import type { WebhookProvider } from "./webhook-signatures.js";
-import { forgetWebhookSecret, keepWebhookSecret, webhookSecret } from "./webhook-trigger.js";
+import { forgetWebhookSecret, hookSecretId, keepWebhookSecret, webhookSecret } from "./webhook-trigger.js";
 
 /*
  * Setting up a trigger's hook at the provider with the person's own connection:
@@ -15,14 +14,15 @@ import { forgetWebhookSecret, keepWebhookSecret, webhookSecret } from "./webhook
  * signing secret in the Keychain, takes the hook away when the address goes,
  * and checks now and then that the provider still has it.
  */
-export const NAMES: Readonly<Record<WebhookProvider, string>> = { generic: "", github: "GitHub", linear: "Linear", stripe: "Stripe", slack: "Slack", google: "Google" };
-const API: Readonly<Record<string, string>> = { github: "https://api.github.com", linear: "https://api.linear.app", stripe: "https://api.stripe.com", slack: "https://slack.com", google: "https://www.googleapis.com" };
-/* Slack and Google are signed in to through Enclavis's own app there. Until the owner gives that app's client, no hook can be set up at either. */
-const SIGN_IN_CLIENT: Readonly<Record<string, string>> = { slack: "ENCLAVIS_CONNECT_SLACK_CLIENT_ID", google: "ENCLAVIS_CONNECT_GOOGLE_CLIENT_ID" };
+export const NAMES: Readonly<Record<WebhookProvider, string>> = { generic: "", github: "GitHub", linear: "Linear", stripe: "Stripe", slack: "Slack", google: "Google", gmail: "Gmail", microsoft: "Microsoft" };
+const API: Readonly<Record<string, string>> = { github: "https://api.github.com", linear: "https://api.linear.app", stripe: "https://api.stripe.com", slack: "https://slack.com", google: "https://www.googleapis.com", gmail: "https://gmail.googleapis.com", microsoft: "https://graph.microsoft.com" };
+/* Slack, Google, Gmail and Microsoft are signed in to through Enclavis's own app there. Until the owner gives that app's client, no hook can be set up at any of them. */
+const SIGN_IN_CLIENT: Readonly<Record<string, string>> = { slack: "ENCLAVIS_CONNECT_SLACK_CLIENT_ID", google: "ENCLAVIS_CONNECT_GOOGLE_CLIENT_ID", gmail: "ENCLAVIS_CONNECT_GOOGLE_CLIENT_ID", microsoft: "ENCLAVIS_CONNECT_MICROSOFT_CLIENT_ID" };
 export const WAITING = "Waiting for sign in setup";
 export const CHANGED = "This trigger changed while Connect set up its hook. Look again.";
 /** Providers whose sign in setup the owner has not given yet. */
-export const setupWaiting = (): WebhookProvider[] => (["slack", "google"] as const).filter((provider) => !process.env[SIGN_IN_CLIENT[provider]!]);
+export const setupWaiting = (): WebhookProvider[] => (["slack", "google", "gmail", "microsoft"] as const).filter((provider) => !process.env[SIGN_IN_CLIENT[provider]!]);
+const DAY_MS = 86_400_000;
 const CHECK_MS = 3_600_000;
 const TRIES = 14;
 const later = (tries: number): number => Math.min(5_000 * 2 ** tries, CHECK_MS);
@@ -151,7 +151,39 @@ const REGISTRARS: Readonly<Partial<Record<WebhookProvider, Registrar>>> = {
       const answer = await call("google", token, "POST", "/calendar/v3/channels/stop", { id, resourceId });
       return ok(answer) || gone(answer) ? undefined : refused("google", answer);
     },
-    holds: async (_token, _target, hook, _url, now) => Number(hook.split(" ")[2]) - now > 86_400_000,
+    holds: async (_token, _target, hook, _url, now) => Number(hook.split(" ")[2]) - now > DAY_MS,
+  },
+  /*
+   * A watch on the inbox. Gmail tells the owner's Pub/Sub topic, named as the
+   * target, and the topic's push subscription sends to the public address. The
+   * hook keeps the last history id read and when the watch ends. Gmail ends a
+   * watch after a week, so it is made again a day before.
+   */
+  gmail: {
+    target: /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][\w.~+%-]{2,200}$/,
+    make: async (token, target) => {
+      const answer = await call("gmail", token, "POST", "/gmail/v1/users/me/watch", { topicName: target, labelIds: ["INBOX"], labelFilterBehavior: "INCLUDE" });
+      return ok(answer) && /^\d{1,20}$/.test(String(answer.json?.historyId)) && /^\d{1,15}$/.test(String(answer.json?.expiration)) ? { hook: `${answer.json.historyId} ${answer.json.expiration}` } : refused("gmail", answer);
+    },
+    // ponytail: Gmail stops every watch of the account at once; a second Gmail trigger on the same account would lose its watch until its own check makes it again.
+    drop: async (token) => { const answer = await call("gmail", token, "POST", "/gmail/v1/users/me/stop", {}); return ok(answer) || gone(answer) ? undefined : refused("gmail", answer); },
+    holds: async (_token, _target, hook, _url, now) => Number(hook.split(" ")[1]) - now > DAY_MS,
+  },
+  // A Graph subscription to new mail in the inbox, or to a resource under me/ when one is named. Connect makes it for three days and makes it again a day before it ends.
+  microsoft: {
+    target: /^(?:|me\/[\w/'(),.-]{1,200})$/,
+    make: async (token, target, url, secret) => {
+      const answer = await call("microsoft", token, "POST", "/v1.0/subscriptions", { changeType: "created", notificationUrl: url, resource: target || "me/mailFolders('Inbox')/messages", expirationDateTime: new Date(Date.now() + 3 * DAY_MS).toISOString(), clientState: secret });
+      const ends = Date.parse(String(answer.json?.expirationDateTime));
+      return ok(answer) && typeof answer.json?.id === "string" && /^[\w-]{1,128}$/.test(answer.json.id) && Number.isFinite(ends) ? { hook: `${answer.json.id} ${ends}` } : refused("microsoft", answer);
+    },
+    drop: async (token, _target, hook) => { const answer = await call("microsoft", token, "DELETE", `/v1.0/subscriptions/${encodeURIComponent(hook.split(" ")[0]!)}`); return ok(answer) || gone(answer) ? undefined : refused("microsoft", answer); },
+    holds: async (token, _target, hook, url, now) => {
+      if (Number(hook.split(" ")[1]) - now <= DAY_MS) return false;
+      const answer = await call("microsoft", token, "GET", `/v1.0/subscriptions/${encodeURIComponent(hook.split(" ")[0]!)}`);
+      return ok(answer) ? answer.json?.notificationUrl === url : gone(answer) ? false : refused("microsoft", answer);
+    },
+    find: async (token, _target, url) => { const answer = await call("microsoft", token, "GET", "/v1.0/subscriptions"); return ok(answer) && Array.isArray(answer.json?.value) ? answer.json.value.filter((hook: any) => hook?.notificationUrl === url).map((hook: any) => String(hook.id)) : refused("microsoft", answer); },
   },
 };
 
@@ -193,6 +225,44 @@ const make = async (database: DatabaseSync, credentials: CredentialStore, route:
   }
   console.error(JSON.stringify({ event: "webhook_hook_registered", provider: route.provider }));
   return undefined;
+};
+
+const MAIL_PAGES = 5;
+/**
+ * The new inbox mail since the watch's last history id, read from Gmail with
+ * the owner's connection, and the history id moved on past it. Empty when
+ * nothing new came. A watch Gmail no longer has history for starts again from
+ * now and says so, so the tool can look at the inbox itself.
+ */
+export const gmailNews = async (database: DatabaseSync, credentials: CredentialStore, route: WebhookRoute): Promise<Record<string, unknown>> => {
+  const [start, ends] = (route.setupHook ?? "").split(" ");
+  if (route.setupConnection === undefined || !/^\d{1,20}$/.test(start ?? "") || ends === undefined) return { messages: [], said: "Connect has no Gmail watch for this trigger, so it read no mail. Set the watch up again." };
+  const read = await reached(async () => {
+    const token = await tokenOf(database, credentials, route.setupConnection!);
+    const messages: { readonly id: string; readonly threadId?: string }[] = [];
+    let last = start!; let page: string | undefined;
+    // ponytail: five pages of history per call; more than that says more and the tool reads the inbox itself.
+    for (let pages = 0; pages < MAIL_PAGES; pages += 1) {
+      const answer = await call("gmail", token, "GET", `/gmail/v1/users/me/history?startHistoryId=${start}&historyTypes=messageAdded&labelId=INBOX${page === undefined ? "" : `&pageToken=${encodeURIComponent(page)}`}`);
+      if (answer.status === 404) {
+        const profile = await call("gmail", token, "GET", "/gmail/v1/users/me/profile");
+        return ok(profile) && /^\d{1,20}$/.test(String(profile.json?.historyId)) ? { messages, last: String(profile.json.historyId), said: "Gmail no longer had the history since the last call, so Connect starts again from now. Look in the inbox for mail that came meanwhile." } : refused("gmail", profile);
+      }
+      if (!ok(answer)) return refused("gmail", answer);
+      for (const entry of Array.isArray(answer.json?.history) ? answer.json.history : []) for (const added of Array.isArray(entry?.messagesAdded) ? entry.messagesAdded : []) {
+        if (typeof added?.message?.id === "string" && !messages.some((each) => each.id === added.message.id)) messages.push({ id: added.message.id, ...(typeof added.message.threadId === "string" ? { threadId: added.message.threadId } : {}) });
+      }
+      if (/^\d{1,20}$/.test(String(answer.json?.historyId))) last = String(answer.json.historyId);
+      page = typeof answer.json?.nextPageToken === "string" ? answer.json.nextPageToken : undefined;
+      if (page === undefined) return { messages, last };
+    }
+    return { messages, last, said: "More new mail came than Connect lists in one call. Look in the inbox for the rest." };
+  }, "gmail");
+  // A failed read keeps the history id, so the next push reads this mail too.
+  if (typeof read === "string") return { messages: [], said: read };
+  // ponytail: two pushes read at once may both name the same mail; the tool keys its work by message id.
+  if (read.last !== start) moveSetup(database, route, "check", "registered", { hook: `${read.last} ${ends}` });
+  return { messages: read.messages, ...(read.said === undefined ? {} : { said: read.said }) };
 };
 
 /** Why a hook cannot be set up for this provider and target, known before anything changes. */

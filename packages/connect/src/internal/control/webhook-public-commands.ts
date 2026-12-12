@@ -1,9 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ScheduleChangeV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
-import { hookSecretId } from "../../catalogue/webhook-public.js";
 import { CHANGED, dropHook, NAMES, setupRefusal, setUpHook } from "../../catalogue/webhook-registration.js";
-import { forgetWebhookSecret, issueWebhookSecret, keepWebhookSecret, webhookSecret } from "../../catalogue/webhook-trigger.js";
+import { forgetWebhookSecret, hookSecretId, issueWebhookSecret, keepWebhookSecret, webhookSecret } from "../../catalogue/webhook-trigger.js";
 import type { WebhookRoutes } from "../adapters/enclavis/webhook-routes.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -11,8 +10,8 @@ import { dropRoute, movedRoute, routeOfSchedule, saveRoute, setRouteProvider } f
 import type { CommandResponse } from "./connection-commands.js";
 
 type Place = { readonly credentials: CredentialStore; readonly routes?: WebhookRoutes };
-/* GitHub and Google take a secret the person types in; Linear, Stripe and Slack make their own, which the person copies here. Setting the hook up at the provider makes or fetches it instead, except Slack's. */
-const MADE_HERE = new Set(["github", "google"]);
+/* GitHub, Google and Microsoft take a secret the person types in; Linear, Stripe and Slack make their own, which the person copies here. Setting the hook up at the provider makes or fetches it instead, except Slack's. Gmail has no secret: Connect reads the mail itself through the watch it sets up. */
+const MADE_HERE = new Set(["github", "google", "microsoft"]);
 const refuse = (message: string): CommandResponse => ({ status: 409, body: JSON.stringify({ error: "schedule_changed", message }) });
 
 /** Turns a webhook trigger's public address on or off, or changes who signs the calls that come to it. */
@@ -35,6 +34,7 @@ export const changePublicWebhook = async (database: DatabaseSync, place: Place |
   const setup = asked.setup !== undefined && provider !== "slack";
   const refusal = asked.setup === undefined ? undefined : setupRefusal(provider, asked.setup.target ?? "");
   if (refusal !== undefined) return refuse(refusal);
+  if (provider === "gmail" && switching && !setup) return refuse("Gmail sends only to a watch Connect sets up. Pick the Gmail connection and the Pub/Sub topic.");
   if (provider !== "generic" && !MADE_HERE.has(provider) && switching && asked.secret === undefined && !setup) return refuse(`Paste the signing secret ${NAMES[provider]} shows for this address.`);
   let publicUrl = route?.publicUrl;
   if (route === undefined) {

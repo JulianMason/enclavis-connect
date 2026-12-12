@@ -1,8 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 /** Who signs a trigger's calls. Generic is the Standard Webhooks scheme Connect's own address uses. */
-export type WebhookProvider = "generic" | "github" | "linear" | "stripe" | "slack" | "google";
-export const WEBHOOK_PROVIDERS: readonly WebhookProvider[] = ["generic", "github", "linear", "stripe", "slack", "google"];
+export type WebhookProvider = "generic" | "github" | "linear" | "stripe" | "slack" | "google" | "gmail" | "microsoft";
+export const WEBHOOK_PROVIDERS: readonly WebhookProvider[] = ["generic", "github", "linear", "stripe", "slack", "google", "gmail", "microsoft"];
 /** A call that passed: the key the replay guard holds it by, and whether it runs the tool. */
 export type Verified = { readonly key: string; readonly run: boolean };
 /** Checks one call against the trigger's secret. A string is the plain reason it failed. */
@@ -33,8 +33,9 @@ const within = (seconds: string, now: number, most: number): boolean => /^\d{1,1
  * so a call is known by its body digest and signed time: the same call sent
  * again within a day is seen, and a later one fails the time check. GitHub
  * signs no time, so its key is the digest alone, and Google's key is its
- * channel and message number. With no signed time a copy never gets too old,
- * so the replay guard keeps those two keys for as long as the trigger lives.
+ * channel and message number. Microsoft signs no time either, so its key is
+ * the digest. With no signed time a copy never gets too old, so the replay
+ * guard keeps those keys for as long as the trigger lives.
  */
 const github: Verify = (headers, rawBody, secret) => {
   if (!same(headers["x-hub-signature-256"] ?? "", `sha256=${hmacHex(secret, rawBody)}`)) return MISMATCH;
@@ -72,4 +73,26 @@ const google: Verify = (headers, _rawBody, secret) => {
   return { key: `google:${channel}:${message}`, run: headers["x-goog-resource-state"] !== "sync" };
 };
 
-export const VERIFIERS: Readonly<Record<WebhookProvider, Verify>> = { generic, github, linear, stripe, slack, google };
+/*
+ * Gmail sends through the owner's Pub/Sub push, whose token Enclavis does not
+ * pass on, so no secret is checked here. The push only says to look: the run's
+ * input is what Gmail itself gives the owner's connection (gmailNews), never the
+ * push body, so a forged push can make Connect look but cannot make it run.
+ */
+const gmail: Verify = (_headers, rawBody) => {
+  let message: { messageId?: unknown; data?: unknown } | undefined;
+  try { message = (JSON.parse(rawBody.toString("utf8")) as { message?: typeof message }).message; } catch { message = undefined; }
+  let data: { historyId?: unknown } | undefined;
+  try { data = JSON.parse(Buffer.from(String(message?.data ?? ""), "base64").toString("utf8")) as typeof data; } catch { data = undefined; }
+  if (typeof message?.messageId !== "string" || !/^[\w-]{1,128}$/.test(message.messageId) || !/^\d{1,20}$/.test(String(data?.historyId))) return "Send Gmail's Pub/Sub push: a message with a messageId and data that names a historyId.";
+  return { key: `gmail:${message.messageId}`, run: true };
+};
+/* Microsoft Graph sends the clientState Connect gave the subscription with each notification; every one in the call must carry it. */
+const microsoft: Verify = (_headers, rawBody, secret) => {
+  let value: unknown;
+  try { value = (JSON.parse(rawBody.toString("utf8")) as { value?: unknown }).value; } catch { value = undefined; }
+  if (!Array.isArray(value) || value.length === 0) return "Send Microsoft Graph's change notifications: a value list.";
+  return value.every((each: { clientState?: unknown } | null) => typeof each?.clientState === "string" && same(each.clientState, secret)) ? { key: `microsoft:${digest(rawBody)}`, run: true } : "The clientState does not match this trigger's secret.";
+};
+
+export const VERIFIERS: Readonly<Record<WebhookProvider, Verify>> = { generic, github, linear, stripe, slack, google, gmail, microsoft };

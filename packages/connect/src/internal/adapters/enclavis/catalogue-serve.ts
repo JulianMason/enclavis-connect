@@ -5,18 +5,23 @@ import type { Catalogue } from "../../../catalogue/index.js";
 import type { InvocationFailureReasonV1, InvocationOutcomeV1, InvocationOutputV1, InvocationRequestV1, ResourceAddressV1, SearchPageV1 } from "../../../contracts/types.js";
 import type { ArtifactStore } from "../../artifacts/local-owner.js";
 import { waitForOwner } from "../../agents/approval-wait.js";
-import { ensureEnclavisChatCaller, releaseEnclavisChatCaller } from "../../agents/enclavis-chat-caller.js";
+import { enclavisChatAgentId, ensureEnclavisChatCaller, releaseEnclavisChatCaller } from "../../agents/enclavis-chat-caller.js";
+import { noteAnsweredVia } from "../../persistence/approval-rule-store.js";
+import { createApprovalResume } from "../../../contracts/validation.js";
 import { trustOn } from "../../trust/trust-settings.js";
 import { policyForToolRecipe } from "../../catalogue/tool-policy.js";
 import { listCatalogueTools } from "../../persistence/tool-connection-store.js";
 import type { BackgroundClock } from "../../background-clock.js";
 import type { CatalogueServeHandlerV1, RemoteChannel } from "./remote-channel.js";
+import { checkPress, PRESS_REFUSED } from "./press.js";
 
 /**
  * Enclavis chat uses this Mac's tools. Enclavis asks over the channel this Mac already holds
  * open; Connect answers from its own catalogue as the Enclavis chat caller, whatever caller the ask
  * names. Only local tools are found, described or run. A call that changes things waits for the
  * owner's answer in Connect within its budget, like any harness call, and no code from Enclavis runs here.
+ * The one exception is the owner's own press in Enclavis, checked in press.ts: it answers the approval
+ * of the one call it names, unless the owner wants Touch ID or their own press in Connect for a yes.
  */
 export interface CatalogueServeOptions {
   readonly database: DatabaseSync;
@@ -90,7 +95,9 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
     const body = readable(stored.mediaType) ? stored.bytes.toString("utf8") : JSON.stringify({ omitted: `This result is ${stored.mediaType}, ${stored.bytes.length} bytes. Connect sends only text to Enclavis chat.` });
     return { ...outcome, output: inline(body, readable(stored.mediaType) ? stored.mediaType : "application/json") };
   };
-  const start = async (payload: JsonV1, signal: AbortSignal): Promise<InvocationOutcomeV1> => {
+  // A press is good once: a call that already has a row under Enclavis chat, under any of its rows, used it.
+  const pressUsed = (asked: string): boolean => database.prepare("SELECT 1 AS hit FROM invocations WHERE attachment_id IN (SELECT attachment_id FROM attachments WHERE agent_id = ?) AND client_request_id = ?").get(enclavisChatAgentId, asked) !== undefined;
+  const start = async (payload: JsonV1, signal: AbortSignal, pressKey: Buffer | undefined): Promise<InvocationOutcomeV1> => {
     const asked = object(payload) ? payload.clientRequestId : undefined;
     if (object(payload) && payload.schema === "ConductorRunRequestV1") return failed(asked, "invalid_request", "Enclavis chat cannot run code on this Mac. Ask for one tool at a time.");
     if (!object(payload) || payload.schema !== "InvocationRequestV1" || !text(asked) || !count(payload.catalogueRevision) || !object(payload.input)) return failed(asked, "invalid_request", "Connect could not read this call.");
@@ -98,17 +105,27 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
     const attachmentId = caller();
     if (attachmentId === undefined) return failed(asked, "permission_denied", off);
     if (signal.aborted) return failed(asked, "cancelled", "Enclavis stopped asking before the call started.");
+    const pressed = payload.press !== undefined;
+    if (pressed) {
+      const refused = checkPress(payload.press, pressKey, asked, payload.address, payload.input) ?? (pressUsed(asked) ? "press_replayed" : undefined);
+      if (refused !== undefined) { console.error(JSON.stringify({ event: "enclavis_press_refused", reason: refused })); return failed(asked, refused, PRESS_REFUSED[refused]); }
+    }
     const budgetMs = budgetOf(payload);
     // Only the fields of the call itself go on; the caller is always this Mac's own Enclavis chat row.
     const request: InvocationRequestV1 = { schema: "InvocationRequestV1", clientRequestId: asked, address: payload.address, attachmentId, catalogueRevision: payload.catalogueRevision, input: payload.input };
-    const outcome = await waitForOwner(database, await catalogue.invoke(request, budgetMs), budgetMs, () => signal.aborted);
+    const first = await catalogue.invoke(request, budgetMs);
+    if (pressed && first.status === "continuation" && first.continuationKind === "approval" && first.authorityId !== "enclavis" && !trustOn(database, "touch_id") && !trustOn(database, "press_for_yes")) {
+      noteAnsweredVia(database, first.invocationId, new Date().toISOString(), "press");
+      await catalogue.resume({ schema: "ResumeRequestV1", invocationId: first.invocationId, continuationId: first.continuationId, completion: createApprovalResume({ invocationId: first.invocationId, continuationId: first.continuationId, decision: "approve" }) });
+    }
+    const outcome = await waitForOwner(database, first, budgetMs, () => signal.aborted);
     if (outcome.status === "continuation") {
       await catalogue.cancel({ schema: "InvocationInspectRequestV1", invocationId: outcome.invocationId, continuationId: outcome.continuationId }).catch(() => undefined);
       return failed(asked, "permission_denied", "This call needs a step only Connect can take, so Enclavis chat cannot make it. Run it from Connect instead.");
     }
     return output(outcome);
   };
-  const answer = async (kind: CatalogueServeKindV1, payload: JsonV1, signal: AbortSignal): Promise<JsonV1> => {
+  const answer = async (kind: CatalogueServeKindV1, payload: JsonV1, signal: AbortSignal, pressKey: Buffer | undefined): Promise<JsonV1> => {
     if (kind === "catalogue.search") {
       const query = object(payload) ? payload : {};
       const attachmentId = caller();
@@ -128,13 +145,13 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
       if (attachmentId === undefined) return json({ schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" });
       return json(await catalogue.describe(address, revision, attachmentId));
     }
-    if (kind === "invocation.start") return json(await start(payload, signal));
+    if (kind === "invocation.start") return json(await start(payload, signal, pressKey));
     // A call waits for the owner inside its own start, so nothing is left to look at, resume or cancel.
     if (kind === "invocation.inspect") return object(payload) && payload.schema === "RemoteInvocationResultRequestV1" ? json(failed(payload.invocationId, "invalid_request", "No call from Enclavis chat waits on this Mac.")) : json({ schema: "InvocationInspectionV1", status: "ready", continuations: [] });
     if (kind === "invocation.resume") return json(failed(object(payload) ? payload.invocationId : undefined, "invalid_request", "No call from Enclavis chat waits on this Mac."));
     return json({ schema: "InvocationContinuationResultV1", status: "unsupported", operation: "cancel", reason: "owner_not_supported" });
   };
-  const serve: CatalogueServeHandlerV1 = async (kind, payload, signal) => {
+  const serve: CatalogueServeHandlerV1 = async (kind, payload, signal, pressKey) => {
     if (open >= maximumOpen) return catalogueServeBusy(kind, payload, "This Mac is busy with other calls from Enclavis chat. Try again shortly.");
     open += 1;
     try {
@@ -142,7 +159,7 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
       // search or description answers within four seconds, and a call within its budget and one more.
       let timer: NodeJS.Timeout | undefined;
       const late = new Promise<JsonV1>((resolve) => { timer = setTimeout(() => resolve(catalogueServeBusy(kind, payload, "This Mac took too long to answer. Try again.")), kind === "invocation.start" ? budgetOf(payload) + 1_000 : lookupDeadlineMs); });
-      const result = await Promise.race([answer(kind, payload, signal), late]).finally(() => clearTimeout(timer));
+      const result = await Promise.race([answer(kind, payload, signal, pressKey), late]).finally(() => clearTimeout(timer));
       console.error(JSON.stringify({ event: "enclavis_chat_served", kind, status: object(result) ? result.status : "unknown" }));
       return result;
     } catch (error) {

@@ -321,6 +321,7 @@ const v127Expectation: SchemaExpectation = { ...v126Expectation, version: 127, t
 const v128Expectation: SchemaExpectation = { ...v127Expectation, version: 128, tables: [...v127Expectation.tables, { name: "session_projects", columns: ["project"] }, { name: "session_reads", columns: ["seq", "at", "attachment", "agent", "action", "label", "refused"] }] };
 const v129Expectation: SchemaExpectation = { ...v128Expectation, version: 129, tables: [...v128Expectation.tables, { name: "harness_updates", columns: [...harnessUpdatesColumns] }, { name: "harness_update_events", columns: [...harnessUpdateEventsColumns] }] };
 const v130Expectation: SchemaExpectation = { ...v129Expectation, version: 130, triggers: [...(v129Expectation.triggers ?? []), { name: "program_code_forget", table: "invocations", statement: programCodeForgetTrigger }] };
+const v131Expectation: SchemaExpectation = { ...v130Expectation, version: 131, tables: v130Expectation.tables.map((table) => table.name === "harness_tokens" ? { ...table, columns: [...table.columns, "models_json"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -647,7 +648,9 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v128Expectation,
   v129Expectation,
   v130Expectation,
-  { ...v130Expectation, version: 131, tables: v130Expectation.tables.map((table) => table.name === "harness_tokens" ? { ...table, columns: [...table.columns, "models_json"] } : table) },
+  v131Expectation,
+  // v133 rebuilds approval_answers and webhook_routes with the same columns, so only the version moves.
+  { ...v131Expectation, version: 133 },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

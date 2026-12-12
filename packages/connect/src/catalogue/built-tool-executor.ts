@@ -1,5 +1,5 @@
 import type { BuiltToolProposalRequestV1, BuiltToolSourceReportV1 } from "../contracts/built-tool-types.js";
-import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
+import { CODE_RUNNER_UNAVAILABLE, loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { bundled } from "./built-tool-folder.js";
 
 /*
@@ -143,8 +143,9 @@ export const executorProposal = async (attachmentId: string, folder: Folder, lab
   if (unknown.size > 0) return `This app uses ${[...unknown].sort().join(", ")} from apps, which Connect does not bring in. Connect brings in queries, mutations, routers, schemas and schedules.`;
   const code = Object.keys(files).filter((path) => path !== SHIM_PATH);
   brought.push(`The app's code: ${code.join(", ")}. Its import lines now load files with use, and "apps" is executor/apps.js.`);
-  const { runConductor } = await loadConductorRuntime();
-  const ran = await runConductor({ code: bundled({ source: `return use(${JSON.stringify(SHIM_PATH)}).describe(use(${JSON.stringify(entry)}).default);`, files }), timeoutMs: 10_000, maxOutputBytes: 256 * 1024 }, {});
+  const runner = await loadConductorRuntime().catch(() => undefined);
+  if (runner === undefined) return CODE_RUNNER_UNAVAILABLE;
+  const ran = await runner.runConductor({ code: bundled({ source: `return use(${JSON.stringify(SHIM_PATH)}).describe(use(${JSON.stringify(entry)}).default);`, files }), timeoutMs: 10_000, maxOutputBytes: 256 * 1024 }, {});
   if (ran.status !== "completed" || !isObject(ran.value) || !Array.isArray(ran.value.actions)) return `Connect could not read the app's tools: ${ran.status === "failed" ? ran.message : "its default export is not defineApp."}`;
   const app = ran.value as unknown as Described;
   if (app.actions.length === 0) return "The app has no query or mutation in tools, so there is nothing to run.";

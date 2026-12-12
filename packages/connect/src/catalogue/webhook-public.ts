@@ -8,7 +8,8 @@ import { findSchedule } from "../internal/persistence/schedule-store.js";
 import { routeById } from "../internal/persistence/webhook-route-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { VERIFIERS, WEBHOOK_PROVIDERS, type WebhookProvider } from "./webhook-signatures.js";
-import { admitWebhookCall, isLiveWebhook, webhookSecret } from "./webhook-trigger.js";
+import { gmailNews } from "./webhook-registration.js";
+import { admitWebhookCall, hookSecretId, isLiveWebhook, webhookSecret } from "./webhook-trigger.js";
 
 /** A call Enclavis forwards may carry up to 1 MiB, the public address's own cap; the run input made from it is held to RUN_INPUT_BYTES. This Mac's door keeps LOCAL_BODY_BYTES. */
 export const HOSTED_BODY_BYTES = 1_048_576;
@@ -16,9 +17,6 @@ export const HOSTED_BODY_BYTES = 1_048_576;
 /** Enclavis keeps a call for up to a week while this Mac is away, and a little clock difference either side. */
 const HOLD_MS = 7 * 86_400_000;
 const SKEW_MS = 300_000;
-
-/** A provider's secret is kept apart from the trigger's own, so this Mac's address keeps working with the one shown when it was made. */
-export const hookSecretId = (scheduleId: string, provider: WebhookProvider): string => provider === "generic" ? scheduleId : `${scheduleId}.hook`;
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, most: number): value is string => typeof value === "string" && value.length >= 1 && value.length <= most;
@@ -34,8 +32,9 @@ export const publicChangeValid = (item: Record<string, unknown>): boolean => {
     && (setup === undefined || change.on === true && object(setup) && Object.keys(setup).every((key) => ["connection", "target"].includes(key)) && printable(setup.connection, 128) && (setup.target === undefined || setup.target === "" || printable(setup.target, 256)));
 };
 
-/* What the tool gets: a JSON object as it came, form fields (Slack's payload field read as JSON), Google's notice from its headers, or else the text as body. Never a header with a secret. */
+/* What the tool gets: a JSON object as it came, form fields (Slack's payload field read as JSON), Google's notice from its headers, Microsoft's notices without their clientState, or else the text as body. Never a header or field with a secret. */
 const inputOf = (provider: WebhookProvider, headers: Readonly<Record<string, string>>, raw: Buffer): Record<string, unknown> => {
+  if (provider === "microsoft") { const { value } = JSON.parse(raw.toString("utf8")) as { value: Record<string, unknown>[] }; return { value: value.map(({ clientState: _secret, ...notice }) => notice) }; }
   if (provider === "google") return Object.fromEntries(Object.entries(headers).filter(([name]) => name.startsWith("x-goog-") && name !== "x-goog-channel-token").map(([name, value]) => [name.slice("x-goog-".length).replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase()), value]));
   const body = raw.toString("utf8");
   try { const parsed: unknown = JSON.parse(body); if (object(parsed)) return parsed; } catch { /* not JSON */ }
@@ -83,7 +82,10 @@ export const deliverWebhook = async (database: DatabaseSync, credentials: Creden
     const verified = held === undefined || held.ended ? undefined : VERIFIERS[route.provider](headers, raw, held.secret, receivedAt);
     if (verified === undefined || typeof verified === "string") return "bad_signature";
     if (!verified.run) return undefined;
-    const input = inputOf(route.provider, headers, raw);
+    // A Gmail push names only a history id; the mail is read from Gmail with the owner's connection, after the replay check so a push sent again reads nothing.
+    if (route.provider === "gmail" && database.prepare("SELECT 1 FROM webhook_calls WHERE schedule_id = ? AND delivery_id = ?").get(route.scheduleId, verified.key) !== undefined) return "replayed";
+    const input = route.provider === "gmail" ? await gmailNews(database, credentials, route) : inputOf(route.provider, headers, raw);
+    if (route.provider === "gmail" && (input.messages as unknown[]).length === 0 && input.said === undefined) return undefined;
     // The run carries the schedule's input with the call's on top, so a call whose run would pass RUN_INPUT_BYTES is refused here rather than failing its run.
     const canonical = canonicalJson({ ...findSchedule(database, route.scheduleId)?.input, ...input });
     if (canonical === undefined || Buffer.byteLength(canonical) > RUN_INPUT_BYTES) return "too_large";

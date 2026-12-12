@@ -7,7 +7,6 @@ import { actionWords, refusalForPerson, toolWords, type RunFixV1 } from "../cont
 import { agentDisplayName } from "../internal/agents/agent-adapter.js";
 import type { Catalogue } from "./index.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
-import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { BUILT_TOOLS_LABEL, isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
 import { actionKey } from "./built-tool-folder.js";
@@ -351,7 +350,7 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
     const when = parseTimetable(change.when);
     if (typeof when === "string") return "Choose when it runs.";
     if (when.kind === "event" && when.event.startsWith(`${change.tool}.`)) return "A tool never runs on its own events.";
-    if (database.prepare("SELECT 1 AS found FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get(change.agentId ?? "") === undefined || change.agentId === enclavisChatAgentId) return "Choose an attached harness to run it as.";
+    if (database.prepare("SELECT 1 AS found FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get(change.agentId ?? "") === undefined) return "Choose an attached harness to run it as.";
     const first = next(when);
     if (first === null && when.kind !== "webhook" && when.kind !== "event") return "That timetable names no time to run.";
     return { scheduleId: insertSchedule(database, { tool: change.tool, ...(change.action === undefined ? {} : { action: change.action }), input, when, agentId: change.agentId!, status: "live", version, ...(first === null ? {} : { nextAt: first }) }, at) };

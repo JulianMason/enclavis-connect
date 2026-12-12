@@ -50,7 +50,7 @@ const when = (iso: string): string => {
 const about = (entry: Entry, kid?: boolean): string => [
   kid ? undefined : entry.startedBy ? `${STARTED[entry.startedBy]}, as ${entry.agent.label}` : entry.scheduled ? `A schedule, as ${entry.agent.label}` : entry.agent.label,
   entry.account?.label,
-  entry.approval && !(entry.approval.status === "not_answered" && byHarness(entry)) ? `${APPROVAL[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : ""}` : undefined,
+  entry.approval && !(entry.approval.status === "not_answered" && byHarness(entry)) ? `${APPROVAL[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : entry.approval.via === "press" ? " by your press in Enclavis" : ""}` : undefined,
   entry.builtTool ? `Version ${entry.builtTool.version}` : undefined,
 ].filter(Boolean).join(" · ");
 

@@ -97,7 +97,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   let roomWake: RoomWakeOwner | undefined;
   let catalogueServe: { serve: CatalogueServeHandlerV1; close(): void } | undefined;
   // The route exists from the first handshake, so Enclavis is offered chat reads at once. Until they start, it hears that Connect is starting.
-  channel.onServe(async (kind, payload, signal) => catalogueServe === undefined ? catalogueServeBusy(kind, payload, "Connect is still starting on this Mac. Try again shortly.") : catalogueServe.serve(kind, payload, signal));
+  channel.onServe(async (kind, payload, signal, pressKey) => catalogueServe === undefined ? catalogueServeBusy(kind, payload, "Connect is still starting on this Mac. Try again shortly.") : catalogueServe.serve(kind, payload, signal, pressKey));
   let webhooks: ReturnType<typeof startWebhookRoutes> | undefined;
   // Enclavis hands over held calls right after the handshake, which can come before webhooks start. Calls wait for the start
   // and are answered one at a time, so they run in the order Enclavis received them.

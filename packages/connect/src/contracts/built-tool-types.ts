@@ -233,7 +233,7 @@ export interface ScheduleChangeV1 {
   /** For public: on gives a webhook trigger an address at Enclavis, which keeps calls while this Mac is away; off takes it away. The provider says who signs its calls, and a secret the provider made is given here. */
   readonly public?: { readonly on: boolean; readonly provider?: WebhookProviderV1; readonly secret?: string; readonly setup?: WebhookSetupV1 };
 }
-export type WebhookProviderV1 = "generic" | "github" | "linear" | "stripe" | "slack" | "google";
+export type WebhookProviderV1 = "generic" | "github" | "linear" | "stripe" | "slack" | "google" | "gmail" | "microsoft";
 /** Sets the hook up at the provider with one of the person's connections. The target is the GitHub repository as owner/name, the Linear team id or empty for every public team, the Slack app id, or the Google calendar or empty for the primary one; Stripe takes none. */
 export interface WebhookSetupV1 { readonly connection: string; readonly target?: string }
 /** A webhook trigger's public address, which Enclavis keeps, who signs the calls that come to it, and the hook Connect set up at the provider. */

@@ -555,7 +555,8 @@ export interface InvocationInlineOutputV1 { readonly kind: "inline_json"; readon
 export interface InvocationArtifactOutputV1 { readonly kind: "artifact"; readonly authorityId?: AuthorityIdV1; readonly artifactId: string; readonly sha256: string; readonly mediaType: string; readonly size: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] }
 export type InvocationOutputV1 = InvocationInlineOutputV1 | InvocationArtifactOutputV1;
 export interface InvocationCompletedV1 { readonly schema: "InvocationResultV1"; readonly status: "completed"; readonly invocationId: string; readonly output: InvocationOutputV1 }
-export type InvocationFailureReasonV1 = "invalid_request" | "stale_address" | "dispatch_failed" | "permission_denied" | "policy_changed" | "cancelled" | "unsupported_in_c0";
+/** The press_ reasons answer only a call that carried the owner's press from Enclavis, which the press did not let run. */
+export type InvocationFailureReasonV1 = "invalid_request" | "stale_address" | "dispatch_failed" | "permission_denied" | "policy_changed" | "cancelled" | "unsupported_in_c0" | "press_invalid" | "press_expired" | "press_mismatch" | "press_replayed";
 export interface InvocationFailedV1 { readonly schema: "InvocationResultV1"; readonly status: "failed"; readonly invocationId: string; readonly reason: InvocationFailureReasonV1; readonly message: string }
 export interface InvocationEffectUnknownV1 { readonly schema: "InvocationResultV1"; readonly status: "effect_unknown"; readonly invocationId: string; readonly reconciliationId: string; readonly reason: "provider_timeout" | "connection_lost" | "process_crash" }
 export type InvocationResultV1 = InvocationCompletedV1 | InvocationFailedV1 | InvocationEffectUnknownV1;

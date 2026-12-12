@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { wakeSchedule } from "../internal/persistence/schedule-store.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
-import { VERIFIERS } from "./webhook-signatures.js";
+import { VERIFIERS, type WebhookProvider } from "./webhook-signatures.js";
 
 /**
  * Webhook triggers and event addresses sign with the Standard Webhooks scheme
@@ -29,6 +29,8 @@ export const keepWebhookSecret = async (credentials: CredentialStore, id: string
   await credentials.put(locator(id), `${secret}@${madeAt}`);
   known.set(id, { secret, madeAt });
 };
+/** A provider's secret is kept apart from the trigger's own, so this Mac's address keeps working with the one shown when it was made. */
+export const hookSecretId = (scheduleId: string, provider: WebhookProvider): string => provider === "generic" ? scheduleId : `${scheduleId}.hook`;
 export const forgetWebhookSecret = async (credentials: CredentialStore, id: string): Promise<void> => { known.delete(id); await credentials.remove(locator(id)); };
 /** The secret, and whether it is older than the lifetime. A secret made before lifetimes existed never ends. */
 export const webhookSecret = async (credentials: CredentialStore, id: string, lifetimeMs: number | undefined, now = Date.now()): Promise<{ readonly secret: string; readonly ended: boolean } | undefined> => {
@@ -82,13 +84,13 @@ export const isLiveWebhook = (database: DatabaseSync, scheduleId: string): boole
  * Enclavis: 202 when it waits to run, 200 when its key was seen (a replay),
  * 429 when a hundred already wait. Run calls are kept 8 days for the replay guard,
  * which outlasts every signed time check, read against when Enclavis received a
- * call it held for up to a week. GitHub and Google sign no time, so
+ * call it held for up to a week. GitHub, Google and Microsoft sign no time, so
  * their keys stay while the trigger lives; a run call keeps only its key.
  */
 export const admitWebhookCall = (database: DatabaseSync, scheduleId: string, key: string, input: Record<string, unknown>, now: number): 202 | 200 | 429 => {
   const at = new Date(now).toISOString();
   // ponytail: untimed keys grow by one small row per call; prune them by count if a trigger ever holds millions.
-  database.prepare("DELETE FROM webhook_calls WHERE run_id IS NOT NULL AND received_at < ? AND delivery_id NOT LIKE 'github:%' AND delivery_id NOT LIKE 'google:%'").run(new Date(now - 8 * 86_400_000).toISOString());
+  database.prepare("DELETE FROM webhook_calls WHERE run_id IS NOT NULL AND received_at < ? AND delivery_id NOT LIKE 'github:%' AND delivery_id NOT LIKE 'google:%' AND delivery_id NOT LIKE 'microsoft:%'").run(new Date(now - 8 * 86_400_000).toISOString());
   const waiting = (database.prepare("SELECT COUNT(*) AS waiting FROM webhook_calls WHERE schedule_id = ? AND run_id IS NULL").get(scheduleId) as { waiting: number }).waiting;
   if (waiting >= 100) return 429;
   const added = database.prepare("INSERT INTO webhook_calls (schedule_id, delivery_id, input_json, received_at, run_id) VALUES (?, ?, ?, ?, NULL) ON CONFLICT DO NOTHING").run(scheduleId, key, JSON.stringify(input), at).changes === 1;

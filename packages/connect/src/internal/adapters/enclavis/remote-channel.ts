@@ -5,6 +5,7 @@ import WebSocket, { type ClientOptions } from "ws";
 import { catalogueServeCapabilityV1, catalogueServeKindsV1, decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, invocationInputCapabilityV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, webhookDeliveryCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeLandedCapabilityV1, roomWakeWorksCapabilityV1, roomWakeDecideCapabilityV1, roomWakeDiffCapabilityV1, type CatalogueServeKindV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityInvocationInputLimitsV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
+import { pressKeyOf } from "./press.js";
 import { openAttemptMs, stepClock } from "../../upstream/http-request.js";
 
 export type RemoteChannelStateV1 = "idle" | "connecting" | "handshaking" | "replaying" | "ready" | "refreshing_auth" | "reauth_required" | "reconnecting" | "draining" | "closed";
@@ -56,7 +57,8 @@ export interface RemoteChannel {
 export type WebhookDeliveryHandlerV1 = (payload: JsonV1) => Promise<void>;
 export interface RoomWakeChannelHandlerV1 { ready(): void; offer(payload: JsonV1): void; cancel(payload: JsonV1): void; lower(payload: JsonV1): void; decide(payload: JsonV1): void }
 /** One answer per ask. It must always settle with the kind's own shape; the signal ends when the socket that asked is gone. */
-export type CatalogueServeHandlerV1 = (kind: CatalogueServeKindV1, payload: JsonV1, signal: AbortSignal) => Promise<JsonV1>;
+/** pressKey is the key of the socket the ask came on, so a press checks against that socket alone. */
+export type CatalogueServeHandlerV1 = (kind: CatalogueServeKindV1, payload: JsonV1, signal: AbortSignal, pressKey: Buffer | undefined) => Promise<JsonV1>;
 const serveKinds: ReadonlySet<string> = new Set(catalogueServeKindsV1);
 
 const maximumQueue = 256;
@@ -149,6 +151,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let retrying: Promise<void> | undefined;
   let roomWake: RoomWakeChannelHandlerV1 | undefined;
   let serveHandler: CatalogueServeHandlerV1 | undefined;
+  let pressKey: Buffer | undefined;
   let webhookHandler: WebhookDeliveryHandlerV1 | undefined;
   let readyHandler = (): void => undefined;
   let acknowledgedHandler = (_attachmentId: string): void => undefined;
@@ -299,7 +302,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   };
   const serve = (actorGeneration: number, kind: CatalogueServeKindV1, requestId: string, payload: JsonV1, handler: CatalogueServeHandlerV1): void => {
     const controller = new AbortController(); serving.set(requestId, { generation: actorGeneration, controller });
-    void handler(kind, payload, controller.signal).catch(() => undefined).then((answer) => {
+    void handler(kind, payload, controller.signal, pressKey).catch(() => undefined).then((answer) => {
       if (serving.get(requestId)?.controller !== controller) return;
       serving.delete(requestId);
       if (answer === undefined || actorGeneration !== generation || socket?.readyState !== WebSocket.OPEN) return;
@@ -381,7 +384,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     }
     const session = `${accountSnapshot.principal}\u0000${accountSnapshot.sessionGeneration}`;
     if (session !== refusedSession) { refused.clear(); refusedSession = session; }
-    generation += 1; const actorGeneration = generation; state = "connecting"; negotiated = new Set(); early = []; limits = { maximumFrameBytes: defaultFrameBytes };
+    generation += 1; const actorGeneration = generation; pressKey = pressKeyOf(token); state = "connecting"; negotiated = new Set(); early = []; limits = { maximumFrameBytes: defaultFrameBytes };
     if (capabilityTier > 0 && Date.now() >= capabilityRetryAt) capabilityTier = 0;
     // A forwarded webhook call carries up to 1 MiB of body as base64, about 1.4 MiB, so a frame from Enclavis may be up to 2 MiB.
     const address = deploymentSocketUrl(accountSnapshot.deployment!);

@@ -11,9 +11,9 @@ type Schedule = BuiltToolsReadV1["schedules"][number];
 export type PublicUnavailable = BuiltToolsReadV1["publicUnavailable"];
 export type PublicSetup = BuiltToolsReadV1["publicSetup"];
 /* What each provider's hook is set up for; Stripe takes the whole account. */
-const TARGET: Partial<Record<WebhookProviderV1, string>> = { github: "Repository, as owner/name", linear: "Team id, or empty for every public team", slack: "Slack app id", google: "Calendar, or empty for the main one" };
-const PROVIDERS: Record<WebhookProviderV1, string> = { generic: "Standard Webhooks", github: "GitHub", linear: "Linear", stripe: "Stripe", slack: "Slack", google: "Google" };
-/* Linear, Stripe and Slack make the signing secret; it is pasted here. GitHub and Google take one Connect makes. */
+const TARGET: Partial<Record<WebhookProviderV1, string>> = { github: "Repository, as owner/name", linear: "Team id, or empty for every public team", slack: "Slack app id", google: "Calendar, or empty for the main one", gmail: "Pub/Sub topic, as projects/name/topics/name", microsoft: "Graph resource, or empty for the inbox" };
+const PROVIDERS: Record<WebhookProviderV1, string> = { generic: "Standard Webhooks", github: "GitHub", linear: "Linear", stripe: "Stripe", slack: "Slack", google: "Google", gmail: "Gmail", microsoft: "Microsoft" };
+/* Linear, Stripe and Slack make the signing secret; it is pasted here. GitHub, Google and Microsoft take one Connect makes. Gmail has none. */
 const PASTED: ReadonlySet<WebhookProviderV1> = new Set(["linear", "stripe", "slack"]);
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 /** Opens the Account page, where the person signs in to Enclavis. */
@@ -90,7 +90,7 @@ export function PublicWebhook({ schedule, unavailable, setup, onChange }: { sche
                       <input id={`${id}-for`} value={target} onChange={(event) => setTarget(event.target.value)} spellCheck={false} autoComplete="off" />
                     </div>
                   ) : null}
-                  <div className="note-acts"><button type="button" className="pill" disabled={busy || !connection || ((provider === "github" || provider === "slack") && !target.trim())} onClick={() => void setUp()}>{busy ? "Working" : hook ? `Set up at ${PROVIDERS[provider]} again` : `Set up at ${PROVIDERS[provider]}`}</button></div>
+                  <div className="note-acts"><button type="button" className="pill" disabled={busy || !connection || ((provider === "github" || provider === "slack" || provider === "gmail") && !target.trim())} onClick={() => void setUp()}>{busy ? "Working" : hook ? `Set up at ${PROVIDERS[provider]} again` : `Set up at ${PROVIDERS[provider]}`}</button></div>
                 </>
               ) : <p className="k-said">Add a {PROVIDERS[provider]} connection first, on Connections.</p>}
             </>

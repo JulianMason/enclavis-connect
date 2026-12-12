@@ -44,8 +44,8 @@ export const alwaysAllowAdds = (db: DatabaseSync, agentId: string, connectionId:
   return names.some((name) => !given.has(name));
 };
 
-/** Notes where this waiting call was answered outside the Connect window: a macOS notification, the harness's own prompt, or its model. A call that no longer waits keeps what it had. */
-export const noteAnsweredVia = (db: DatabaseSync, invocationId: string, at: string, via: "notification" | "harness" | "model" = "notification"): void => {
+/** Notes where this waiting call was answered outside the Connect window: a macOS notification, the harness's own prompt, its model, or the owner's press in Enclavis. A call that no longer waits keeps what it had. */
+export const noteAnsweredVia = (db: DatabaseSync, invocationId: string, at: string, via: "notification" | "harness" | "model" | "press" = "notification"): void => {
   db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, ?, ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(via, at, invocationId);
 };
 
