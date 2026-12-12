@@ -29,6 +29,7 @@ import { loginChoicesColumns, loginVaultColumns } from "./migration-v125-logins.
 import { loginGrantsColumns, loginRequestsForgetTrigger } from "./migration-v126-login-grants.js";
 import { loginItemsColumns } from "./migration-v127-login-items.js";
 import { harnessUpdateEventsColumns, harnessUpdatesColumns } from "./migration-v129-harness-updates.js";
+import { savedLoginProgramForgetTrigger } from "./migration-v130-saved-login-programs.js";
 import { billedAttemptsColumns, billedAttemptsInsertTrigger, billedAttemptsUpdateTrigger } from "./migration-v104-attempt-billing.js";
 import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { oauthClientsColumns } from "./migration-v94-oauth-clients.js";
@@ -318,6 +319,7 @@ const v125Expectation: SchemaExpectation = { ...v124Expectation, version: 125, t
 const v126Expectation: SchemaExpectation = { ...v125Expectation, version: 126, tables: [...v125Expectation.tables.filter((table) => table.name !== "login_choices"), { name: "login_grants", columns: [...loginGrantsColumns] }], triggers: [...(v125Expectation.triggers ?? []), { name: "login_requests_forget", table: "invocations", statement: loginRequestsForgetTrigger }] };
 const v127Expectation: SchemaExpectation = { ...v126Expectation, version: 127, tables: [...v126Expectation.tables, { name: "login_items", columns: [...loginItemsColumns] }] };
 const v128Expectation: SchemaExpectation = { ...v127Expectation, version: 128, tables: [...v127Expectation.tables, { name: "session_projects", columns: ["project"] }, { name: "session_reads", columns: ["seq", "at", "attachment", "agent", "action", "label", "refused"] }] };
+const v129Expectation: SchemaExpectation = { ...v128Expectation, version: 129, tables: [...v128Expectation.tables, { name: "harness_updates", columns: [...harnessUpdatesColumns] }, { name: "harness_update_events", columns: [...harnessUpdateEventsColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -642,7 +644,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v126Expectation,
   v127Expectation,
   v128Expectation,
-  { ...v128Expectation, version: 129, tables: [...v128Expectation.tables, { name: "harness_updates", columns: [...harnessUpdatesColumns] }, { name: "harness_update_events", columns: [...harnessUpdateEventsColumns] }] },
+  v129Expectation,
+  { ...v129Expectation, version: 130, triggers: [...(v129Expectation.triggers ?? []), { name: "saved_login_program_forget", table: "invocations", statement: savedLoginProgramForgetTrigger }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
