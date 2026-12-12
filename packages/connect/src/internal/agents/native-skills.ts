@@ -106,18 +106,20 @@ export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstall
 };
 
 /**
- * Pi 0.80.3 reads `<agent dir>/skills` and the cross harness `~/.agents/skills`
+ * Pi 0.80.3 and 1.10.0 read `<agent dir>/skills` and the cross harness `~/.agents/skills`
  * (package-manager.js, user scope). The agent dir is the one holding Pi's
  * `models.json`: `~/.pi/agent` or `PI_CODING_AGENT_DIR`. Only Pi reads it, so
  * Connect writes there. Earlier builds wrote `~/.agents/skills`, which Codex
  * and OpenCode read too; a copy left there is still found and taken out.
  *
- * Pi discovers Skills when a new process is created. This leaf therefore
- * advertises only the exact version exercised by the loader canary.
+ * Pi discovers Skills when a new process is created.
+ *
+ * This leaf and those below follow their harness's proven range, the
+ * versions Connect attaches, rather than one exact version.
  */
 export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
-  if (installation.agentId !== "pi" || installation.binaryVersion !== "0.80.3" || !installation.supported) return undefined;
-  return nativeSkillLeaf("pi", "0.80.3", join(dirname(installation.configPath), "skills"), "new_process", [sharedAgentsSkills()], [join(home, ".agents", "skills")]);
+  if (installation.agentId !== "pi" || !installation.supported) return undefined;
+  return nativeSkillLeaf("pi", installation.binaryVersion, join(dirname(installation.configPath), "skills"), "new_process", [sharedAgentsSkills()], [join(home, ".agents", "skills")]);
 };
 
 /** The OpenCode versions whose Skill loader has the roots named below. */
@@ -144,31 +146,30 @@ export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1
   return nativeSkillLeaf("opencode", installation.binaryVersion, join(configDirectory, "skills"), "new_process", [join(home, ".claude", "skills"), sharedAgentsSkills()], [join(home, ".agents", "skills")]);
 };
 
-/** Hermes's documented personal directory is `~/.hermes/skills`; 0.11.0 is
- * the exact attachment line used by this adapter's certified leaf. */
+/** Hermes's documented personal directory is `~/.hermes/skills`. */
 export const createHermesNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
-  installation.agentId === "hermes" && installation.binaryVersion === "0.11.0" && installation.supported
-    ? nativeSkillLeaf("hermes", "0.11.0", join(home, "skills"), "new_process") : undefined;
+  installation.agentId === "hermes" && installation.supported
+    ? nativeSkillLeaf("hermes", installation.binaryVersion, join(home, "skills"), "new_process") : undefined;
 
-/** Grok Build 1.0.5 discovers `<GROK_HOME>/skills/<name>/SKILL.md`. */
+/** Grok Build discovers `<GROK_HOME>/skills/<name>/SKILL.md`. */
 export const createGrokNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
-  installation.agentId === "grok-build" && installation.binaryVersion === "1.0.5" && installation.supported
-    ? nativeSkillLeaf("grok-build", "1.0.5", join(home, "skills"), "new_process") : undefined;
+  installation.agentId === "grok-build" && installation.supported
+    ? nativeSkillLeaf("grok-build", installation.binaryVersion, join(home, "skills"), "new_process") : undefined;
 
 /** Kimi's user Skills root moves with KIMI_CODE_HOME. */
 export const createKimiNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
-  installation.agentId === "kimi-code" && installation.binaryVersion === "0.40.1" && installation.supported
-    ? nativeSkillLeaf("kimi-code", "0.40.1", join(home, "skills"), "new_process") : undefined;
+  installation.agentId === "kimi-code" && installation.supported
+    ? nativeSkillLeaf("kimi-code", installation.binaryVersion, join(home, "skills"), "new_process") : undefined;
 
-/** Kilo 7.4.23 uses the profile-local `~/.kilo/skills` root. */
+/** Kilo uses the profile-local `~/.kilo/skills` root. */
 export const createKiloNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
-  installation.agentId === "kilo-code" && installation.binaryVersion === "7.4.23" && installation.supported
-    ? nativeSkillLeaf("kilo-code", "7.4.23", join(home, "skills"), "new_process") : undefined;
+  installation.agentId === "kilo-code" && installation.supported
+    ? nativeSkillLeaf("kilo-code", installation.binaryVersion, join(home, "skills"), "new_process") : undefined;
 
-/** Droid 0.174.0 discovers personal Skills from `~/.factory/skills`. */
+/** Droid discovers personal Skills from `~/.factory/skills`. */
 export const createDroidNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
-  installation.agentId === "droid" && installation.binaryVersion === "0.174.0" && installation.supported
-    ? nativeSkillLeaf("droid", "0.174.0", join(home, "skills"), "new_process") : undefined;
+  installation.agentId === "droid" && installation.supported
+    ? nativeSkillLeaf("droid", installation.binaryVersion, join(home, "skills"), "new_process") : undefined;
 
 /** Every harness Connect writes Skills for, in the order a Package picks its first target. */
 export const nativeSkillsLeaves = [

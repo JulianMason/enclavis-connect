@@ -1,7 +1,7 @@
 // One harness at a new version, end to end: the person installs it the way its vendor says, attaches
 // it to Connect, asks it in plain words to add a team note, allows the call once, and reads Activity.
 // The harness runs on the loopback stand in model through Connect, so no key and no local model is used.
-import { cpSync } from "node:fs";
+import { cpSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fail } from "./scratch.mjs";
 import { startFixtures } from "./fixtures.mjs";
@@ -15,6 +15,8 @@ export const npmInstall = async (ctx, name, spec, version) => {
   cpSync(dirname(dirname(process.execPath)), node, { recursive: true, verbatimSymlinks: true });
   const env = { PATH: `${join(node, "bin")}:${ctx.env.PATH}` };
   const installed = await ctx.check("install", `npm install --global ${spec}`, [], { env, timeoutMs: 600_000 });
+  // Their Node is on their PATH, ahead of any copy this Mac's own account has.
+  rmSync(join(ctx.bin, name), { force: true }); symlinkSync(join(node, "bin", name), join(ctx.bin, name));
   return [installed.path, (await ctx.check("installed-version", `${name} --version`, version, { env })).path];
 };
 
