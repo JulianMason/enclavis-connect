@@ -25,6 +25,8 @@ export const codexFileOnly = (bytes: string): boolean =>
 
 interface ListedHook { readonly key: string; readonly sourcePath: string; readonly isManaged: boolean; readonly currentHash: string; readonly trustStatus: string }
 type Send = (method: string, params: unknown) => Promise<{ readonly result?: unknown; readonly error?: unknown }>;
+/** Where Codex keeps the trust for one hook in its settings. */
+const stateKey = (key: string): string => `hooks.state.${JSON.stringify(key)}`;
 
 /** One short talk with `codex app-server` for this Codex home. It ends when the talk does, or after 30 seconds. */
 const withAppServer = async <T>(binaryPath: string, configPath: string, talk: (send: Send) => Promise<T>): Promise<T> => {
@@ -92,19 +94,40 @@ export const trustConnectHooks = async (binaryPath: string, configPath: string):
       if (mine.length !== hookEvents.length) return { refused: "Codex does not list Connect's hook as one it may run. An admin setting may allow only their own hooks." };
       const due = mine.filter((hook) => hook.trustStatus !== "trusted");
       if (due.length === 0) return { wrote: false };
-      const wrote = await send("config/batchWrite", { edits: [{ keyPath: "hooks.state", value: Object.fromEntries(due.map((hook) => [hook.key, { trusted_hash: hook.currentHash }])), mergeStrategy: "upsert" }], reloadUserConfig: true });
+      // One entry per hook, at the hash Codex gives, so Codex writes no bare table of its own around them.
+      const wrote = await send("config/batchWrite", { edits: due.map((hook) => ({ keyPath: stateKey(hook.key), value: { trusted_hash: hook.currentHash }, mergeStrategy: "upsert" })), reloadUserConfig: true });
       return wrote.result === undefined ? { refused: "Codex turned down Connect's request to trust its hook." } : { wrote: true };
     });
   } catch { return { refused: "Codex's app server did not answer, so Connect could not trust its hook." }; }
 };
 
-/** Takes Connect's trust out of Codex, while its hooks are still listed. Never fails a detach. */
+/** The trust entries in the owner's own Codex settings, as Codex reads them, with the version a write must match. */
+const ownState = async (send: Send): Promise<{ readonly table: boolean; readonly keys: readonly string[]; readonly version?: string } | undefined> => {
+  const layers = ((await send("config/read", { includeLayers: true })).result as { layers?: { name?: { type?: string }; version?: string; config?: { hooks?: { state?: unknown } } }[] } | undefined)?.layers;
+  // Codex runs with its home at this config file's folder, so its user layer is this file.
+  const own = layers?.find((layer) => layer.name?.type === "user");
+  if (own === undefined) return undefined;
+  const state = own.config?.hooks?.state;
+  const table = typeof state === "object" && state !== null;
+  return { table, keys: table ? Object.keys(state) : [], ...(own.version === undefined ? {} : { version: own.version }) };
+};
+
+/** Takes Connect's trust out of Codex, while its hooks are still listed, and leaves no empty trust table. Never fails a detach. */
 export const forgetConnectHooks = async (binaryPath: string, configPath: string): Promise<void> => {
   if (await keychainRefusal(configPath) !== undefined) return;
   try {
     await withAppServer(binaryPath, configPath, async (send) => {
-      const trusted = connectHooks(configPath, await send("hooks/list", { cwds: [dirname(configPath)] })).filter((hook) => hook.trustStatus !== "untrusted");
-      if (trusted.length > 0) await send("config/batchWrite", { edits: trusted.map((hook) => ({ keyPath: `hooks.state.${JSON.stringify(hook.key)}`, value: null, mergeStrategy: "replace" })), reloadUserConfig: false });
+      const mine = new Set(connectHooks(configPath, await send("hooks/list", { cwds: [dirname(configPath)] })).map((hook) => hook.key));
+      // A second try reads the settings again, in case the person changed them in between.
+      for (let tries = 0; tries < 2; tries += 1) {
+        const state = await ownState(send);
+        if (state === undefined) return;
+        const gone = state.keys.filter((key) => mine.has(key));
+        const emptied = state.table && state.keys.length === gone.length;
+        const edits = [...gone.map((key) => ({ keyPath: stateKey(key), value: null, mergeStrategy: "replace" })), ...emptied ? [{ keyPath: "hooks.state", value: null, mergeStrategy: "replace" }] : []];
+        if (edits.length === 0) return;
+        if ((await send("config/batchWrite", { edits, ...(state.version === undefined ? {} : { expectedVersion: state.version }), reloadUserConfig: false })).result !== undefined) return;
+      }
     });
   } catch { /* the hook comes out below, and a trust with no hook runs nothing */ }
 };

@@ -37,13 +37,19 @@ export const withoutConnectHooks = (hooks: unknown, harness: string): Hooks | un
   return Object.keys(kept).length === 0 ? undefined : kept;
 };
 
-/** The person's hooks with Connect's group added after theirs for each event Connect watches. */
+/** The person's hooks with Connect's group for each event Connect watches: where it was, or after theirs when new. */
 export const withConnectHooks = (hooks: unknown, harness: string): Hooks | undefined => {
   // A hooks value Connect cannot read as events stays exactly as the person wrote it.
   if (hooks !== undefined && !record(hooks)) return hooks as Hooks;
   const kept = withoutConnectHooks(hooks, harness) ?? {};
   if (hookCommand(harness) === undefined) return Object.keys(kept).length === 0 ? undefined : kept;
-  return { ...kept, ...Object.fromEntries(hookEvents.map(([event, timeout]) => [event, [...(Array.isArray(kept[event]) ? kept[event] : []), connectHookGroup(harness, timeout)]])) };
+  // Codex keys each trusted hook by its place in the list, so Connect's group never moves, and no trust is left pointing at another group.
+  return { ...kept, ...Object.fromEntries(hookEvents.map(([event, timeout]) => {
+    const others = Array.isArray(kept[event]) ? kept[event] : [];
+    const at = record(hooks) && Array.isArray(hooks[event]) ? hooks[event].findIndex(ours(harness)) : -1;
+    const group = connectHookGroup(harness, timeout);
+    return [event, at < 0 ? [...others, group] : [...others.slice(0, at), group, ...others.slice(at)]];
+  })) };
 };
 
 /** Claude Code: Connect's hooks go in the same settings file as its other lines. */

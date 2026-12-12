@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 32 covered, 66 missing.
+Totals: 33 covered, 65 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -21,7 +21,7 @@ Totals: 32 covered, 66 missing.
 | Allow a waiting call once | `control invocations.resume` | harness-asks-connect | covered |
 | Repair a harness and read its progress as plain text, or as JSON with `--json` | `control agents.attach`, `control agents.progress` | repair-progress | covered |
 | Deny a waiting call, also after the harness has waited 90 seconds | `control invocations.resume` | harness-asks-connect | covered |
-| Always allow a waiting call | `control invocations.resume` | none | missing |
+| Always allow a waiting call from the waiting list, so the same call runs with no card next time | `waiting reply always` | harness-asks-connect | covered |
 | Add a model provider | `control connections.add` | none | missing |
 | Add a tool source (OpenAPI, MCP, A2A card) | `control connections.add` | none | missing |
 | Attach a harness for Connect's tools while Connect has no model | `control agents.attach` | attach-own-model | covered |
@@ -71,8 +71,8 @@ Totals: 32 covered, 66 missing.
 | A held own ask denied from the waiting list is refused and leaves the list | Claude Code hook input, owner terminal | harness-own-asks | covered |
 | A harness's own ask nobody answers gives no decision in time | Claude Code hook input | harness-own-asks | covered |
 | Codex's own tools seen with no setup in Codex: Connect trusts its own hook and nothing else | Codex on the loopback stand in | harness-own-tools-codex | covered |
-| A Connect update that writes its Codex hook anew is trusted again | Codex | harness-own-tools-codex | covered |
-| Detaching Codex takes Connect's hook and its trust out of Codex | Codex, owner terminal | harness-own-tools-codex | covered |
+| A Connect update that moves its helper writes its Codex hook anew in the same place, trusted again with no old trust left | Codex | harness-own-tools-codex | covered |
+| Detaching Codex takes Connect's hook and its trust out of Codex, with no empty trust table left | Codex, owner terminal | harness-own-tools-codex | covered |
 | Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi | none | missing |
