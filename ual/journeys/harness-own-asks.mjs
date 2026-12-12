@@ -3,23 +3,13 @@
 // Claude Code is never run here. Each step feeds the hook the JSON Claude Code documents for that
 // event, through the exact command Connect's carrier runs, and reads what Claude Code would read.
 import { join } from "node:path";
+import { bash, hook, saved } from "../lib/claude-hook.mjs";
 import { fail } from "../lib/scratch.mjs";
 
 export const title = "Harness own asks";
 export const needs = [];
 
-const session = "ual-claude-session";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** What Claude Code's carrier runs for one hook event, with the event's JSON on stdin. */
-const hook = (ctx, event, { socket } = {}) => {
-  const started = Date.now();
-  const line = `"$ENCLAVIS_CONNECT_SIDECAR" hook --harness claude-code --socket "${socket ?? join(ctx.data, "connectd.sock")}"`;
-  return ctx.type(line, { input: JSON.stringify({ session_id: session, transcript_path: join(ctx.home, "transcript.jsonl"), cwd: ctx.work, permission_mode: "default", ...event }), timeoutMs: 70_000 })
-    .then((result) => ({ ...result, ms: Date.now() - started }));
-};
-const saved = (ctx, name, event, result) => ctx.save(name, `$ echo '${JSON.stringify(event)}' | connectd hook --harness claude-code\nexit ${result.code} after ${result.ms} ms\n--- stdout\n${result.out}\n--- stderr\n${result.err}`);
-const bash = (command) => ({ tool_name: "Bash", tool_input: { command, description: command } });
 
 const pending = async (ctx, words) => {
   const status = await ctx.type("enclavis-connect status");

@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 63 covered, 59 missing.
+Totals: 66 covered, 59 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -149,6 +149,7 @@ Totals: 63 covered, 59 missing.
 | --- | --- | --- | --- |
 | LAN dashboard in a phone browser | phone web app | none | missing |
 | Phone remote: pair with a passkey, see sessions with their harness logo, open a thread, send a follow-up that streams with its tool rows, Stop, and allow a shell command with the passkey | phone web app | phone-remote | covered |
+| Phone remote: a harness's own ask held for the phone shows in its list with the harness logo and a countdown, Allow once with the passkey runs it, Deny blocks it, and the remote off hands the ask back at once | phone web app, Claude Code hook input | phone-held-asks | covered |
 | Problem report to fix loop | hosted service | none | missing |
 | Local HTTP API | HTTP | none | missing |
 | A Send press in Enclavis approves one call | Enclavis socket | today-press | covered |
