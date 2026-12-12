@@ -39,7 +39,7 @@ const trustInCodex = (ctx) => new Promise((resolve, reject) => {
     await send("initialize", { clientInfo: { name: "ual", title: "UAL", version: "1" } });
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "initialized" })}\n`);
     const listed = await send("hooks/list", { cwds: [ctx.work] });
-    const hooks = (listed.result?.data ?? []).flatMap((entry) => entry.hooks).filter((hook) => hook.handler?.command?.includes(" hook --harness codex ") && hook.trustStatus !== "trusted");
+    const hooks = (listed.result?.data ?? []).flatMap((entry) => entry.hooks).filter((hook) => hook.command?.includes(" hook --harness codex ") && hook.trustStatus !== "trusted");
     const wrote = hooks.length === 0 ? undefined : await send("config/batchWrite", { edits: [{ keyPath: "hooks.state", value: Object.fromEntries(hooks.map((hook) => [hook.key, { trusted_hash: hook.currentHash }])), mergeStrategy: "upsert" }], reloadUserConfig: true });
     clearTimeout(timer); child.stdin.end(); child.kill("SIGTERM");
     resolve({ hooks, wrote, transcript: said.join("\n") });
@@ -86,11 +86,11 @@ export const steps = [
     },
   },
   {
-    user: `Types: codex exec --skip-git-repo-check "${ask}"`,
+    user: `Types: codex exec --skip-git-repo-check '${ask}'`,
     see: "Codex runs ls with its own shell tool and answers.",
     run: async (ctx, state) => {
-      const done = await ctx.type(`codex exec --skip-git-repo-check "${ask}"`, { timeoutMs: 300_000 });
-      const path = ctx.save("codex-answer.txt", `$ codex exec --skip-git-repo-check "${ask}"\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
+      const done = await ctx.type(`codex exec --skip-git-repo-check '${ask}'`, { timeoutMs: 300_000 });
+      const path = ctx.save("codex-answer.txt", `$ codex exec --skip-git-repo-check '${ask}'\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
       const model = ctx.save("model-calls.json", `${JSON.stringify(state.fixtures.model.calls.slice(-3), null, 2)}\n`);
       if (done.code !== 0) fail(`Codex ended with exit ${done.code}.`, path, model);
       return [path, model];

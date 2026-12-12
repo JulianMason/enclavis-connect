@@ -298,11 +298,13 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // that means "no stored login" for certain (an expired one reads as not
   // logged in), and a file that already holds the helper says nothing either,
   // since the logout after it may have failed. So the logout runs, and the
-  // plan names it, whenever Connect writes the helper.
+  // plan names it, whenever Connect writes the helper and Codex could hold one.
   const writesHelper = (bytes: string | undefined): bytes is string => bytes !== undefined && tomlValueAt(bytes, helperKey) !== undefined;
+  // With both stores "file", Codex reads a tool sign in only from its file, so the logout is needed only when the file holds one.
+  const logsOut = (bytes: string | undefined): bytes is string => writesHelper(bytes) && (!fileOnly(bytes) || heldInFile(bytes));
 
   // The logout always tries the keychain first (rmcp-client oauth.rs, 0.172.0).
-  // Without it, Codex keeps both its sign ins in files only when the file it
+  // Codex keeps both its sign ins in files only when the file it
   // reads after this change says "file" for both, in so many words. An admin
   // requirements file or managed profile can override that file, so then
   // Connect cannot tell and treats the change as one that opens the keychain.
@@ -310,17 +312,17 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     try { return ["/etc/codex/requirements.toml", "/etc/codex/managed_config.toml", "/Library/Managed Preferences/com.openai.codex.plist", join("/Library/Managed Preferences", userInfo().username, "com.openai.codex.plist")].some((path) => existsSync(path)); }
     catch { return true; }
   };
-  const opensKeychain = (_installation: AgentInstallationV1, bytes: string | undefined): boolean =>
-    bytes === undefined || tomlValueAt(bytes, helperKey) !== undefined
-    || tomlValueAt(bytes, "mcp_oauth_credentials_store") !== '"file"' || tomlValueAt(bytes, "cli_auth_credentials_store") !== '"file"'
-    || adminManaged();
+  const fileOnly = (bytes: string): boolean =>
+    tomlValueAt(bytes, "mcp_oauth_credentials_store") === '"file"' && tomlValueAt(bytes, "cli_auth_credentials_store") === '"file"' && !adminManaged();
+  const opensKeychain = (_installation: AgentInstallationV1, bytes: string | undefined): boolean => bytes === undefined || !fileOnly(bytes) || logsOut(bytes);
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
-    if (writesHelper(bytes)) await requireUsableKeychain();
+    const logout = logsOut(bytes);
+    if (logout) await requireUsableKeychain();
     replaceOwnedFile(installation.configPath, bytes, expected);
     followCodexHooks(installation.configPath, holdsTomlFragment(bytes));
-    if (!writesHelper(bytes)) return;
+    if (!logout) return;
     const printed = await ask(installation.binaryPath, ["mcp", "logout", ownName], 10_000, { ...probeEnvironment(), CODEX_HOME: home });
     keychainSeen = undefined;
     const cleared = printed !== undefined && new RegExp(`^Removed OAuth credentials for '${ownName}'\\.$`, "m").test(printed);
@@ -338,16 +340,21 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // is kept a short while; a keychain Connect cannot use gives none.
   const loginKey = (url: string): string => `${ownName}|${createHash("sha256").update(JSON.stringify({ type: "http", url, headers: {} })).digest("hex").slice(0, 16)}`;
   let keychainSeen: { readonly key: string; readonly held: boolean; readonly at: number } | undefined;
-  const keptLogin = async (source: string | undefined): Promise<"file" | "keychain" | "none" | undefined> => {
+  const keyOf = (source: string | undefined): string | undefined => {
     const quoted = source === undefined ? undefined : tomlValueAt(source, `mcp_servers.${ownName}.url`);
     let url: unknown;
     try { url = quoted === undefined ? undefined : JSON.parse(quoted); } catch { url = undefined; }
-    if (typeof url !== "string") return "none";
-    const key = loginKey(url);
+    return typeof url === "string" ? loginKey(url) : undefined;
+  };
+  const heldInFile = (source: string | undefined): boolean => {
+    const key = keyOf(source);
+    try { return key !== undefined && Object.hasOwn(JSON.parse(readFileSync(join(home, ".credentials.json"), "utf8")) as object, key); } catch { return false; }
+  };
+  const keptLogin = async (source: string | undefined): Promise<"file" | "keychain" | "none" | undefined> => {
+    const key = keyOf(source);
+    if (key === undefined) return "none";
     const store = source === undefined ? undefined : tomlValueAt(source, "mcp_oauth_credentials_store");
-    if (store !== '"keyring"') {
-      try { if (Object.hasOwn(JSON.parse(readFileSync(join(home, ".credentials.json"), "utf8")) as object, key)) return "file"; } catch { /* no file store */ }
-    }
+    if (store !== '"keyring"' && heldInFile(source)) return "file";
     if (store === '"file"' || process.platform !== "darwin") return "none";
     if (keychainSeen?.key !== key || Date.now() - keychainSeen.at > 30_000) {
       const found = await itemPresent("Codex MCP Credentials", key).catch(() => undefined);
@@ -365,7 +372,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // that OpenAI signed read an item a Codex made, but asks the owner about an
   // item another program made. So the plan says so before the owner confirms.
   const clearsEarlierLogin = async (bytes: string | undefined): Promise<string | undefined> => {
-    if (!writesHelper(bytes)) return undefined;
+    if (!logsOut(bytes)) return undefined;
     const line = "Clears any earlier Connect sign in that Codex kept.";
     return await keptLogin(bytes) === "keychain" ? `${line} That sign in is in your keychain, so macOS may ask you to let Codex use it. Allow it so Codex can clear it.` : line;
   };

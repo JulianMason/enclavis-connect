@@ -7,6 +7,7 @@ import { policyContext } from "../../catalogue/frozen-policy.js";
 import { canonicalJson } from "../canonical-json.js";
 import { approvalLifetimeMs, beginInvocation, claimInvocation, invocationMoved, refusePendingApprovals, replayInvocation, requestInvocationApproval, settleInvocation, stillRunning } from "../persistence/invocation-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
+import { HARNESS_HOLD_MS } from "./approval-wait.js";
 import { carrierState } from "./harness-hook-carriers.js";
 
 /*
@@ -19,8 +20,6 @@ import { carrierState } from "./harness-hook-carriers.js";
 export const HARNESS_TOOL_SCHEMA = "HarnessToolAddressV1";
 const names: Readonly<Record<string, string>> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
 export const harnessHookIds = Object.keys(names);
-/** The longest a harness's own ask waits for an answer in Connect, inside every carrier's hook timeout. */
-const ASK_MS = 45_000;
 /** The words invocation-store.ts keeps for the person's own Deny. */
 const OWNER_DENIED = "the owner denied this invocation";
 
@@ -138,7 +137,8 @@ const asked = async (db: DatabaseSync, harness: string, call: HookEvent, canAnsw
   if (pending.status !== "pending") return "";
   projectionChanged(db);
   console.log(`${built.name} asks to ${verbs[built.kind][0].toLowerCase()} ${built.preview} in ${built.folder}. Waiting for an answer in Connect.`);
-  const deadline = Date.now() + Math.min(approvalLifetimeMs(db) ?? ASK_MS, ASK_MS);
+  // The same hold as a call to Connect's own tools: past it the call goes back to the harness, which asks itself.
+  const deadline = Date.now() + Math.min(approvalLifetimeMs(db) ?? HARNESS_HOLD_MS, HARNESS_HOLD_MS);
   for (;;) {
     const row = db.prepare("SELECT lifecycle_state, approval_decision, failure_message FROM invocations WHERE invocation_id = ?").get(invocationId) as { lifecycle_state: string; approval_decision: string | null; failure_message: string | null };
     if (row.lifecycle_state === "accepted" && row.approval_decision === "approve") return allow(call.event);
