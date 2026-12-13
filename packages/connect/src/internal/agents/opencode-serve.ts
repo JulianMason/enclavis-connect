@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./adapters/agent-binary.js";
-import { provedBelow, provedFrom } from "./adapters/opencode.js";
+import { provedFrom } from "./adapters/opencode.js";
 import { windowsProcess } from "../lifecycle/windows-host.js";
 import { sendOutbound } from "../upstream/http-request.js";
 
@@ -59,7 +59,9 @@ export interface OpenCodeServe {
   stop(): Promise<void>;
 }
 
-const inRange = (text: string | undefined): boolean => { const version = versionOf(text ?? ""); return version !== undefined && atLeast(version, provedFrom) && !atLeast(version, provedBelow); };
+/** The phone remote speaks OpenCode 1.x's server only, so Connect starts its own server only on 1.x. */
+const serveBelow = [2, 0, 0] as const;
+const inRange = (text: string | undefined): boolean => { const version = versionOf(text ?? ""); return version !== undefined && atLeast(version, provedFrom) && !atLeast(version, serveBelow); };
 
 /** Says in the log why Connect's OpenCode server is not there. */
 const unavailable = (reason: string, detail?: string): undefined => { console.error(JSON.stringify({ event: "opencode_serve_unavailable", reason, ...(detail === undefined ? {} : { detail }) })); return undefined; };

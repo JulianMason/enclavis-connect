@@ -149,7 +149,7 @@ describe("the OpenCode configuration Connect writes", () => {
         const run = (body: string): Record<string, unknown> => {
           writeFileSync(helper, body);
           const runner = join(directory, "run.mjs");
-          writeFileSync(runner, `const plugin = await import(${JSON.stringify(plugin)}); const config = { provider: { "enclavis-connect": { options: { baseURL: "http://127.0.0.1/v1" } } }, mcp: { "enclavis-connect": {} } }; try { await (await plugin.EnclavisConnect()).config(config); console.log(JSON.stringify(config)); } catch (error) { console.log(JSON.stringify({ error: error instanceof Error ? error.message : String(error), config })); }`);
+          writeFileSync(runner, `const plugin = await import(${JSON.stringify(plugin)}); const config = { provider: { "enclavis-connect": { options: { baseURL: "http://127.0.0.1/v1" } } }, mcp: { "enclavis-connect": {} } }; try { await (await plugin.default.server({})).config(config); console.log(JSON.stringify(config)); } catch (error) { console.log(JSON.stringify({ error: error instanceof Error ? error.message : String(error), config })); }`);
           return JSON.parse(execFileSync(runtime, [runner], { encoding: "utf8" }));
         };
         const key = "a".repeat(43);

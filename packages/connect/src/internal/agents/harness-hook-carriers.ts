@@ -90,18 +90,33 @@ export const ownToolsStep = "Adds a hook, so Connect sees the harness's own shel
 export const codexTrustStep = "Codex runs a new hook only once it is trusted, so Connect trusts its own hook in Codex for you. It trusts nothing else.";
 
 /**
- * OpenCode: the hooks the Connect plugin adds, as plugin source. They wait for Connect, and never fail a call.
- * The folder is the session's project, which OpenCode gives the plugin: a server Connect starts runs from home.
- * A call that throws, as one the person denied in OpenCode's prompt does, never reaches the after hook, so
- * its failed tool part ends it.
+ * OpenCode: the one line of plugin source that hands a hook event to Connect. It waits for Connect, and
+ * never fails a call.
  */
-export const openCodeHookSource = (command: string): string => {
+export const openCodeHookSender = (command: string): string => {
   const args = JSON.stringify(["hook", "--harness", "opencode", "--socket", controlSocketPath()]);
-  const send = (payload: string): string => `try { const { spawn } = await import("node:child_process"); await new Promise((resolve) => { const child = spawn(${command}, ${args}, { stdio: ["pipe", "ignore", "ignore"] }); child.once("error", resolve); child.once("close", resolve); child.stdin.on("error", () => {}); child.stdin.end(JSON.stringify(${payload})); }); } catch {}`;
+  return `const hook = async (payload) => { try { const { spawn } = await import("node:child_process"); await new Promise((resolve) => { const child = spawn(${command}, ${args}, { stdio: ["pipe", "ignore", "ignore"] }); child.once("error", resolve); child.once("close", resolve); child.stdin.on("error", () => {}); child.stdin.end(JSON.stringify(payload)); }); } catch {} };`;
+};
+
+/**
+ * OpenCode 1.x: the hooks the plugin's server adds. The folder is the session's project, which OpenCode
+ * gives the plugin: a server Connect starts runs from home. A call that throws, as one the person denied
+ * in OpenCode's prompt does, never reaches the after hook, so its failed tool part ends it.
+ */
+export const openCodeHookSource = (): string => {
   const cwd = "cwd: context?.directory ?? process.cwd()";
   const common = `session_id: input.sessionID, ${cwd}, tool_name: input.tool, tool_use_id: input.callID`;
-  const failed = `const part = event?.type === "message.part.updated" ? event.properties?.part : undefined; if (part?.type !== "tool" || part.state?.status !== "error") return; ${send(`{ hook_event_name: "PostToolUseFailure", session_id: part.sessionID, ${cwd}, tool_name: part.tool, tool_use_id: part.callID, tool_input: part.state.input, error: part.state.error }`)}`;
-  return `, "tool.execute.before": async (input, output) => { ${send(`{ hook_event_name: "PreToolUse", ${common}, tool_input: output.args }`)} }, "tool.execute.after": async (input, output) => { ${send(`{ hook_event_name: "PostToolUse", ${common}, tool_input: input.args, tool_response: output?.output }`)} }, event: async ({ event }) => { ${failed} }`;
+  return `, "tool.execute.before": async (input, output) => { await hook({ hook_event_name: "PreToolUse", ${common}, tool_input: output.args }); }, "tool.execute.after": async (input, output) => { await hook({ hook_event_name: "PostToolUse", ${common}, tool_input: input.args, tool_response: output?.output }); }, event: async ({ event }) => { const part = event?.type === "message.part.updated" ? event.properties?.part : undefined; if (part?.type !== "tool" || part.state?.status !== "error") return; await hook({ hook_event_name: "PostToolUseFailure", session_id: part.sessionID, ${cwd}, tool_name: part.tool, tool_use_id: part.callID, tool_input: part.state.input, error: part.state.error }); }`;
+};
+
+/**
+ * OpenCode 2.x: the same hooks from the plugin's setup, with the same events for Connect. A tool error
+ * reaches the after hook. A call the person declined in OpenCode's prompt never does, so its
+ * session.tool.failed event ends it, with the call the before hook saw.
+ */
+export const openCodeSetupHookSource = (): string => {
+  const common = "session_id: event.sessionID, cwd: ctx.location.directory, tool_name: event.tool, tool_use_id: event.id, tool_input: event.input";
+  return ` const calls = new Map(); await ctx.tool.hook("execute.before", async (event) => { calls.set(event.id, event); await hook({ hook_event_name: "PreToolUse", ${common} }); }); await ctx.tool.hook("execute.after", async (event) => { calls.delete(event.id); await hook(event.status === "error" ? { hook_event_name: "PostToolUseFailure", ${common}, error: event.error?.message ?? String(event.error) } : { hook_event_name: "PostToolUse", ${common}, tool_response: event.result?.output }); }); void (async () => { for await (const failed of ctx.event.subscribe({ types: ["session.tool.failed"] })) { const event = calls.get(failed.data?.id); if (event === undefined) continue; calls.delete(event.id); await hook({ hook_event_name: "PostToolUseFailure", ${common}, error: failed.data.error?.message ?? "The tool failed." }); } })().catch(() => {});`;
 };
 
 /**

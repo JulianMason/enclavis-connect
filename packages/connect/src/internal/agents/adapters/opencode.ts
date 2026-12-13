@@ -12,7 +12,7 @@ import { addressOnThisMachine } from "./local-address.js";
 import { openCodeImageModel, takesImages } from "../model-endpoint-cards.js";
 import { readOwnedFile, replaceOwnedFile, shownPath, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
-import { openCodeHookSource, ownToolsStep } from "../harness-hook-carriers.js";
+import { openCodeHookSender, openCodeHookSource, openCodeSetupHookSource, ownToolsStep } from "../harness-hook-carriers.js";
 import { controlSocketPath } from "../../control/control-client.js";
 import { toolsRoot } from "../../../catalogue/tools-folder.js";
 
@@ -22,7 +22,7 @@ const ownName = "enclavis-connect";
 const schema = "https://opencode.ai/config.json";
 const providerPackage = "@ai-sdk/openai-compatible";
 export const provedFrom = [1, 14, 0] as const;
-export const provedBelow = [2, 0, 0] as const;
+export const provedBelow = [3, 0, 0] as const;
 const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "cached" as const, removal: "revoke_store_entry" as const };
 const legacyApiKey = `{env:${connectTokenEnvName}}`;
@@ -125,7 +125,9 @@ const pluginPathFor = (installation: AgentInstallationV1): string => join(dirnam
  * plugins, so the `.mjs` an early build wrote is never loaded and is left.
  */
 const connectPluginShape = /^(?:\/\/ ENCLAVIS_CONNECT_PLUGIN_V1\n)?export const EnclavisConnect = async \((?:context)?\) => \(\{ config: async \(config\) => \{[^\n]* \} \}\);\n$/;
-const ownPlugin = (bytes: string | undefined): boolean => bytes !== undefined && connectPluginShape.test(bytes);
+/** The shape this build writes: one line for each part both OpenCode 1.x and 2.x load. */
+const connectPluginShapeV2 = /^\/\/ ENCLAVIS_CONNECT_PLUGIN_V2\n(?:const (?:credential|models|hook|server|setup) = async [^\n]*;\n){5}export default \{ id: "enclavis-connect", server, setup \};\n$/;
+const ownPlugin = (bytes: string | undefined): boolean => bytes !== undefined && (connectPluginShape.test(bytes) || connectPluginShapeV2.test(bytes));
 const providerModel = (value: unknown): { readonly baseURL: string; readonly modelKeys: readonly string[]; readonly legacy: boolean } | undefined => {
   if (!record(value) || !exactKeys(value, ["name", "npm", "options", "models"]) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || !record(value.models) || typeof value.options.baseURL !== "string") return undefined;
   const legacy = exactKeys(value.options, ["baseURL", "apiKey"]) && value.options.apiKey === legacyApiKey;
@@ -183,12 +185,25 @@ const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   // server are set here again, so a project config read after the owner's
   // cannot point the pass anywhere else. The OpenCode CLI runs plugins under
   // Bun and its desktop app under Node, so the plugin uses only what both have.
+  // OpenCode 1.x runs the plugin's server and 2.x its setup. 1.18 also runs setup in a part of 2.x it
+  // carries, with no location, so setup ends there and server does the work.
+  const own = JSON.stringify(ownName);
   const models = JSON.stringify(`${surface.modelOrigin}/v1/models`);
   const base = JSON.stringify(`${surface.modelOrigin}/v1`);
   const tools = JSON.stringify(surface.toolUrl ?? null);
   // The tools folder Connect writes for each harness is outside any project, so OpenCode is let read it.
   const folder = JSON.stringify(join(toolsRoot(), "**"));
-  return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async (context) => ({ config: async (config) => { let output = "", code; try { const { spawn } = await import("node:child_process"); code = await new Promise((resolve, reject) => { const child = spawn(${command}, ${args}, { stdio: ["ignore", "pipe", "ignore"] }); child.stdout.on("data", (chunk) => { output += chunk; }); child.once("error", reject); child.once("close", resolve); }); } catch { throw new Error("Enclavis Connect credential unavailable: spawn_failed"); } if (code !== 0) throw new Error("Enclavis Connect credential unavailable: exit_nonzero"); const key = output.trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Enclavis Connect credential unavailable: stdout_empty_or_invalid"); const provider = config.provider?.[${JSON.stringify(ownName)}]; if (provider) { provider.options = { ...provider.options, baseURL: ${base}, apiKey: key }; try { const listed = await fetch(${models}, { headers: { Authorization: \`Bearer \${key}\` }, signal: AbortSignal.timeout(5000) }); const cards = listed.ok ? ((await listed.json()).data ?? []).filter((model) => typeof model?.id === "string") : []; if (cards.length > 0) provider.models = Object.fromEntries(cards.map((model) => [model.id, { name: model.id, ...(Array.isArray(model.input_modalities) && model.input_modalities.includes("image") ? ${JSON.stringify(openCodeImageModel)} : {}) }])); } catch {} } const server = config.mcp?.[${JSON.stringify(ownName)}]; if (server && ${tools} !== null) { Object.assign(server, { type: "remote", url: ${tools}, headers: { Authorization: \`Bearer \${key}\` } }); const asked = config.permission?.external_directory; if (typeof config.permission !== "string") config.permission = { ...config.permission, external_directory: { ...(typeof asked === "string" ? { "*": asked } : asked), [${folder}]: "allow" } }; } }${openCodeHookSource(command)} });\n`;
+  const image = JSON.stringify(openCodeImageModel);
+  return [
+    "// ENCLAVIS_CONNECT_PLUGIN_V2",
+    `const credential = async () => { let output = "", code; try { const { spawn } = await import("node:child_process"); code = await new Promise((resolve, reject) => { const child = spawn(${command}, ${args}, { stdio: ["ignore", "pipe", "ignore"] }); child.stdout.on("data", (chunk) => { output += chunk; }); child.once("error", reject); child.once("close", resolve); }); } catch { throw new Error("Enclavis Connect credential unavailable: spawn_failed"); } if (code !== 0) throw new Error("Enclavis Connect credential unavailable: exit_nonzero"); const key = output.trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Enclavis Connect credential unavailable: stdout_empty_or_invalid"); return key; };`,
+    `const models = async (key) => { try { const listed = await fetch(${models}, { headers: { Authorization: \`Bearer \${key}\` }, signal: AbortSignal.timeout(5000) }); return listed.ok ? ((await listed.json()).data ?? []).filter((model) => typeof model?.id === "string") : []; } catch { return []; } };`,
+    openCodeHookSender(command),
+    `const server = async (context) => ({ config: async (config) => { const key = await credential(); const provider = config.provider?.[${own}]; if (provider) { provider.options = { ...provider.options, baseURL: ${base}, apiKey: key }; const cards = await models(key); if (cards.length > 0) provider.models = Object.fromEntries(cards.map((model) => [model.id, { name: model.id, ...(model.input_modalities?.includes?.("image") ? ${image} : {}) }])); } const server = config.mcp?.[${own}]; if (server && ${tools} !== null) { Object.assign(server, { type: "remote", url: ${tools}, headers: { Authorization: \`Bearer \${key}\` } }); const asked = config.permission?.external_directory; if (typeof config.permission !== "string") config.permission = { ...config.permission, external_directory: { ...(typeof asked === "string" ? { "*": asked } : asked), [${folder}]: "allow" } }; } }${openCodeHookSource()} });`,
+    `const setup = async (ctx) => { if (ctx.location === undefined) return; const key = await credential(); const cards = await models(key); await ctx.model.transform((editor) => { if (editor.provider.get(${own}) === undefined || cards.length === 0) return; const live = new Set(cards.map((card) => card.id)); for (const card of cards) editor.update(${own}, card.id, (model) => { model.name = card.id; model.enabled = true; model.capabilities = { ...model.capabilities, input: card.input_modalities?.includes?.("image") ? ["text", "image"] : ["text"] }; }); for (const model of editor.list(${own})) if (!live.has(model.id)) editor.update(${own}, model.id, (draft) => { draft.enabled = false; }); }); await ctx.session.hook("model.request", (event) => { event.baseURL = ${base}; event.headers.authorization = \`Bearer \${key}\`; }, { providerID: ${own} }); if (${tools} !== null) await ctx.mcp.transform((editor) => { if (editor.get(${own}) !== undefined) editor.update(${own}, (draft) => { Object.assign(draft, { type: "remote", url: ${tools}, headers: { Authorization: \`Bearer \${key}\` } }); }); });${openCodeSetupHookSource()} };`,
+    `export default { id: ${own}, server, setup };`,
+    "",
+  ].join("\n");
 };
 const helperLeaf = (generation: number) => ({ ...attachmentCredentialLeaf, args: [...attachmentCredentialLeaf.args, "--generation", String(generation), "--socket", controlSocketPath()] });
 /** The Connect address in Connect's lines: its provider's, or with no provider, its tool server's. */
@@ -279,7 +294,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const binaryPath = onPath("opencode", searchPath); if (!binaryPath) return undefined;
     const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
     const parsed = versionOf(version);
-    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom) && !atLeast(parsed, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom), provedRange: provedWindow(provedFrom, provedBelow) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => sourceBytes({ config: readOwnedFile(installation.configPath), plugin: readOwnedFile(pluginPathFor(installation)) });
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
@@ -438,7 +453,9 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named ${ownName}_invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call or answer normally. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
-        const child = spawn(request.installation.binaryPath, ["run", "--print-logs", "--format", "json", ...(givesConnectModel(true, request.surface) ? ["--model", `${ownName}/${request.surface.modelKey}`] : []), prompt], {
+        // OpenCode 2.x runs a prompt in a shared background service unless told to run it alone, and prints its logs only then.
+        const alone = (versionOf(request.installation.binaryVersion)?.[0] ?? 1) >= 2 ? ["--standalone"] : [];
+        const child = spawn(request.installation.binaryPath, ["run", ...alone, "--print-logs", "--format", "json", ...(givesConnectModel(true, request.surface) ? ["--model", `${ownName}/${request.surface.modelKey}`] : []), prompt], {
           cwd: directory,
           stdio: ["ignore", "pipe", "pipe"],
           env: {
@@ -447,6 +464,8 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
             TMPDIR: tmpdir(),
             XDG_CONFIG_HOME: join(agentHome, ".config"),
             XDG_DATA_HOME: join(agentHome, ".local", "share"),
+            XDG_STATE_HOME: join(agentHome, ".local", "state"),
+            XDG_CACHE_HOME: join(agentHome, ".cache"),
             OPENCODE_TEST_HOME: agentHome,
             OPENCODE_DISABLE_PROJECT_CONFIG: "true",
             OPENCODE_CONFIG_CONTENT: openCodeCanaryConfig(request.surface),
