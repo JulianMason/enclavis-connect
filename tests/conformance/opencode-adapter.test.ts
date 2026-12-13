@@ -198,7 +198,7 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(config).toContain('"permission"');
       expect(config).toContain('"enclavis-connect"');
       expect(config).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
-      expect(config).not.toContain("codemode");
+      expect(JSON.parse(config).mcp["enclavis-connect"]).toEqual({ type: "remote", url: surface.toolUrl, oauth: false, codemode: false });
       expect(config).toContain('"oauth": false');
       expect(config).not.toContain("Authorization");
       expect(config).not.toContain("apiKey");
@@ -280,6 +280,27 @@ describe("the OpenCode configuration Connect writes", () => {
     const changed = configOf(adapter.removeManagedFragment(installation("/tmp/opencode.json"), `${compiled?.bytes}\n`, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: false })?.bytes);
     expect(changed).toContain('"model": "anthropic/owner-model"');
     expect(changed).not.toContain("enclavis-connect");
+  });
+
+  it("moves an earlier tool server on to codemode false beside the owner's own edits, and leaves an owner's edit to the server alone", () => {
+    const adapter = createOpenCodeAdapter();
+    const held = JSON.parse(configOf(adapter.compileManagedFragment(installation("/tmp/opencode.json"), undefined, surface)?.bytes));
+    const plugin = pluginOf(adapter.migrateLegacyHelper?.(JSON.stringify({ config: `${JSON.stringify(held, null, 2)}\n`, plugin: null }), 1));
+    const earlier = { ...held, permission: { bash: "ask" }, mcp: { "enclavis-connect": { type: "remote", url: surface.toolUrl, oauth: false } } };
+    const edited = JSON.stringify({ config: `${JSON.stringify(earlier, null, 2)}\n`, plugin });
+    expect(adapter.holdsConnect(edited, surface.modelOrigin, 1)).toBe(false);
+    const migrated = adapter.migrateLegacyHelper?.(edited, 1);
+    expect(JSON.parse(configOf(migrated))).toEqual({ ...earlier, mcp: { "enclavis-connect": { type: "remote", url: surface.toolUrl, oauth: false, codemode: false } } });
+    expect(pluginOf(migrated)).toBe(plugin);
+    expect(adapter.holdsConnect(migrated, surface.modelOrigin, 1)).toBe(true);
+    expect(adapter.migrateLegacyHelper?.(migrated, 1)).toBeUndefined();
+    const foreign = JSON.stringify({ config: `${JSON.stringify({ ...earlier, mcp: { "enclavis-connect": { type: "remote", url: "https://example.test/mcp", oauth: false } } }, null, 2)}\n`, plugin });
+    expect(configOf(adapter.migrateLegacyHelper?.(foreign, 1))).toBe(configOf(foreign));
+    for (const owned of [{ type: "remote", url: surface.toolUrl, oauth: false, codemode: true }, { type: "remote", url: surface.toolUrl, oauth: false, timeout: 9000 }]) {
+      const handEdited = JSON.stringify({ config: `${JSON.stringify({ ...earlier, mcp: { "enclavis-connect": owned } }, null, 2)}\n`, plugin });
+      expect(adapter.holdsConnect(handEdited, surface.modelOrigin, 1)).toBe(true);
+      expect(adapter.migrateLegacyHelper?.(handEdited, 1)).toBeUndefined();
+    }
   });
 
   it("moves an earlier plugin on beside the owner's own edits, and leaves changed Connect lines for Repair", () => {

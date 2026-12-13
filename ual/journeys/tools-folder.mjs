@@ -100,6 +100,18 @@ const resume = (ctx, name, requestId, wants, options) => {
   writeFileSync(join(ctx.work, `${name}.js`), `return await catalogue.tool({ name: "resume", input: { requestId: "${requestId}" } });\n`);
   return ctx.check(name, `connect execute ${name}.js --as opencode`, wants, options);
 };
+/** Connect's own address and pass for OpenCode, as Connect's attach wrote them. */
+const connectAddress = async (ctx) => {
+  const configDir = join(ctx.home, ".config/opencode");
+  const configFile = ["opencode.jsonc", "opencode.json"].map((name) => join(configDir, name)).find((path) => existsSync(path));
+  const config = JSON.parse(readFileSync(configFile, "utf8"));
+  const [name, server] = Object.entries(config.mcp ?? {}).find(([, value]) => typeof value?.url === "string" && value.url.startsWith("http://127.0.0.1")) ?? [];
+  if (name === undefined) fail("OpenCode's config names no Connect MCP server.", ctx.save("opencode-config.txt", JSON.stringify(config, null, 2)));
+  const token = (await ctx.check("harness-pass", "enclavis-connect token opencode", [/^[A-Za-z0-9_-]{20,}\s*$/])).out.trim();
+  return { url: server.url, token };
+};
+const askDoor = (ctx, name, door, body, wants) => ctx.check(name, `curl -s -X POST '${door.url}' -H 'authorization: Bearer ${door.token}' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '${JSON.stringify({ jsonrpc: "2.0", id: 1, ...body })}'`, wants);
+const hello = { method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ual", version: "1" } } };
 const numbers = (run) => ({ steps: run.steps.length, firstPrompt: contextOf(run.steps[0] ?? {}), allPrompts: run.steps.reduce((sum, step) => sum + contextOf(step), 0), output: run.steps.reduce((sum, step) => sum + (step.output ?? 0) + (step.reasoning ?? 0), 0) });
 /** Asks the same task three times on each model, and keeps each run's own token counts. */
 const repeatTask = async (ctx, state, mode) => {
@@ -142,6 +154,18 @@ export const steps = [
       const file = await ctx.check("add-note-file", `cat "${join(state.folder, "servers/team_notes/add_note.ts")}"`, ["export type AddNoteInput = {\n  body: {\n    text: string;", "export async function add_note(input: AddNoteInput)", "call(\"team_notes.add_note\", input)"]);
       const readme = await ctx.check("readme", `cat "${join(state.folder, "README.md")}"`, ["servers/team_notes/: 2 tools from Team notes", "servers/team_tracker/: 40 tools from Team tracker"]);
       return [listed.path, file.path, readme.path];
+    },
+  },
+  {
+    user: "With no setting changed, asks Connect's own address for OpenCode what it offers: initialize, then tools/list.",
+    see: "Connect's instructions name the tools folder and say to send execute one program that imports its files. The list is Connect's short code list, with execute and whoami, and no Team notes tool on its own.",
+    run: async (ctx, state) => {
+      state.door = await connectAddress(ctx);
+      const named = await askDoor(ctx, "default-names-folder", state.door, hello, [`your tools are typed files in ${state.folder}`, "Send execute one program that imports the files"]);
+      if (named.out.includes("listed as its own tool")) fail("The default address lists every tool, not code mode.", named.path);
+      const tools = await askDoor(ctx, "default-code-tools", state.door, { method: "tools/list", params: {} }, ["\"execute\"", "\"whoami\""]);
+      if (/"name":\s*"team_notes\./.test(tools.out)) fail("The default address lists a Team notes tool on its own.", tools.path);
+      return [named.path, tools.path];
     },
   },
   {
@@ -247,20 +271,12 @@ export const steps = [
     },
   },
   {
-    user: "Turns code mode off for harnesses (trust.change code_surface false), gives OpenCode Connect's address with every tool listed (?tools=listed), and types the same opencode run three times on each model.",
-    see: "Connect names the tools folder beside the full list. OpenCode sees every tool as its own MCP tool, calls Team notes' list tool directly, and answers. A table holds each mode's median steps and tokens for each model.",
+    user: "Turns code mode off for harnesses (trust.change code_surface false), and types the same opencode run three times on each model, on Connect's own address.",
+    see: "Connect names the tools folder beside the full list. OpenCode sees every tool as its own MCP tool, calls Team notes' list tool directly, and answers. A table holds each mode's median steps and tokens for each model, and the folder view costs less on each.",
     run: async (ctx, state) => {
       const off = await ctx.check("code-surface-off", `enclavis-connect control trust.change commit '${JSON.stringify({ scope: "home", key: "code_surface", value: false })}' --confirm`, []);
-      const configDir = join(ctx.home, ".config/opencode");
-      const configFile = ["opencode.jsonc", "opencode.json"].map((name) => join(configDir, name)).find((path) => existsSync(path));
-      const config = JSON.parse(readFileSync(configFile, "utf8"));
-      const [name, server] = Object.entries(config.mcp ?? {}).find(([, value]) => typeof value?.url === "string" && value.url.startsWith("http://127.0.0.1")) ?? [];
-      if (name === undefined) fail("OpenCode's config names no Connect MCP server.", ctx.save("opencode-config.txt", JSON.stringify(config, null, 2)));
-      const token = (await ctx.check("harness-pass", "enclavis-connect token opencode", [/^[A-Za-z0-9_-]{20,}\s*$/])).out.trim();
-      const listedUrl = `${server.url}${server.url.includes("?") ? "&" : "?"}tools=listed`;
-      // The folder is an addition beside the full list, not a replacement: the listed address names it too.
-      const hello = await ctx.check("listed-names-folder", `curl -s -X POST '${listedUrl}' -H 'authorization: Bearer ${token}' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ual", version: "1" } } })}'`, ["each tool you may call is listed as its own tool", state.folder]);
-      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { [name]: { type: "remote", url: server.url, oauth: false, ...state.alone ? { disabled: true } : { enabled: false } }, connect_listed: { type: "remote", url: listedUrl, oauth: false, headers: { Authorization: `Bearer ${token}` }, ...state.alone ? { codemode: false } : {} } } }, null, 2));
+      // The folder is an addition beside the full list, not a replacement: the address with code mode off names it too.
+      const named = await askDoor(ctx, "listed-names-folder", state.door, hello, ["each tool you may call is listed as its own tool", state.folder]);
       const listRuns = await repeatTask(ctx, state, "tokens-full-list");
       const runs = [...state.folderRuns, ...listRuns];
       const rows = models.flatMap((using) => ["tokens-folder-view", "tokens-full-list"].map((mode) => {
@@ -273,7 +289,12 @@ export const steps = [
       for (const using of models) if (!listRuns.some((run) => run.model === using && (run.answered || run.void))) fail(`${using} never answered with the note from the full list.`, proof);
       if (!rows.some((row) => row.mode === "tokens-folder-view" && row.total !== "void" && rows.some((other) => other.model === row.model && other.mode === "tokens-full-list" && other.total !== "void"))) fail("No model gave a counted run in both modes.", proof);
       if (!listRuns.some((run) => run.calls.some((call) => /list_notes/.test(call)))) fail("OpenCode never called the listed Team notes tool.", proof);
-      return [off.path, hello.path, ...listRuns.map((run) => run.path), proof];
+      // Code mode with the folder stays the default only while it is the cheaper mode.
+      for (const row of rows) if (row.mode === "tokens-folder-view" && row.total !== "void") {
+        const full = rows.find((other) => other.model === row.model && other.mode === "tokens-full-list");
+        if (full.total !== "void" && row.total >= full.total) fail(`On ${row.model} the folder view's median total, ${row.total}, is not below the full list's, ${full.total}.`, proof);
+      }
+      return [off.path, named.path, ...listRuns.map((run) => run.path), proof];
     },
   },
 ];

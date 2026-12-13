@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 78 covered, 58 missing.
+Totals: 86 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -111,17 +111,20 @@ Totals: 78 covered, 58 missing.
 | A tool file call that changes things waits for the owner, runs once when allowed, and ends plainly when denied | connect execute, connect resume, owner terminal | tools-folder | covered |
 | A narrower scope removes a tool's file, and a program that still imports it is refused | owner terminal, connect execute | tools-folder | covered |
 | Token cost of the folder view against every tool listed: the same task three times in each mode on each model, median steps and tokens compared, runs stopped by a provider limit counted as void | OpenCode 2.x on the owner's GPT 6.2 Sol and GPT 6 Luna through a delegation, or on two free models without one | tools-folder | covered |
-| A harness with every tool listed also sees the tools folder, beside the list and not in its place | OpenCode, Connect's address with every tool listed | tools-folder | covered |
+| A harness with code mode off sees every tool listed and the tools folder named beside the list, not in its place | OpenCode, Connect's own address | tools-folder | covered |
+| With no setting changed, a harness gets code mode with the tools folder named in its instructions | OpenCode 2.x, Connect's own address | tools-folder | covered |
 
-The folder view is not cheaper in total on the median, so the folder ships as an addition beside the full tool list. Both are shown. It does not replace the list.
-Median total tokens over three runs, for the same task, on 2026-12-13:
+Connect attaches OpenCode with its own code mode off for Connect's tools. With it off, the folder view is cheaper in total on the median for both models. So code mode with the folder stays the default. When the owner turns code mode off, every tool is listed and the folder is named beside the list.
+Median total tokens over three runs, for the same task, in run e6 on 13 December 2026:
 
 | Model | Folder view | Full list |
 | --- | --- | --- |
-| GPT 6.2 Sol | 45,832 | 25,199 |
-| GPT 6 Luna | 38,668 | 21,444 |
+| GPT 6.2 Sol | 15,172 | 24,862 |
+| GPT 6 Luna | 12,716 | 21,111 |
 
-With every tool listed, each model called the notes tool directly and answered in two steps. In the folder view it took five or six steps. Both models answered in every run.
+Both models answered in every run, in two steps on the median in each mode.
+Run e7 gave the same result: 15,166 against 24,861 on GPT 6.2 Sol, and 12,708 against 21,110 on GPT 6 Luna.
+The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.x put Connect's tools inside its own code mode, so they were wrapped twice. e5 does not count.
 
 ## Connect window
 

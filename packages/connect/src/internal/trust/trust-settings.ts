@@ -56,7 +56,7 @@ export const TRUST = {
   muse_code_sign_in: { label: "Sign in to Muse Code through Connect", help: "Meta's terms do not allow a Muse Code plan or its sign in outside the Muse Code command line tool.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   antigravity_sign_in: { label: "Sign in to Antigravity through Connect", help: "Google's terms forbid using this sign in elsewhere. Google has suspended even paid accounts for it.", kind: "switch", value: false, levels: ["home"], looser: "on" },
   code_mode_changes: { label: "Code mode may change things directly", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
-  code_surface: { label: "Harnesses reach tools through code", help: "They see a short tool list and run your other tools from a small program. Off lists every tool to them.", kind: "switch", value: true, levels: ["home", "harness"], looser: "none" },
+  code_surface: { label: "Harnesses reach tools through code", help: "They see a short tool list and run your other tools from a small program. Off lists every tool to them, beside the tools folder.", kind: "switch", value: true, levels: ["home", "harness"], looser: "none" },
   idle_access_end: { label: "Tool access ends after a time without use", kind: "duration", value: null, levels: ["home", "harness", "connection"], looser: "longer" },
   always_allow_lifetime: { label: "Always allow lasts", kind: "duration", value: null, levels: ["home", "harness"], looser: "longer" },
   approval_expiry: { label: "A waiting approval lasts", kind: "duration", value: 15 * minutes, levels: ["home"], looser: "longer" },

@@ -141,7 +141,7 @@ const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
   const model = providerModel(value);
   return model !== undefined && model.baseURL === `${surface.modelOrigin}/v1` && model.modelKeys.join("\n") === modelKeysOf(surface).join("\n");
 };
-const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && exactKeys(value, ["type", "url", "oauth"]) && value.type === "remote" && value.url === surface.toolUrl && value.oauth === false;
+const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && exactKeys(value, ["type", "url", "oauth", "codemode"]) && value.type === "remote" && value.url === surface.toolUrl && value.oauth === false && value.codemode === false;
 
 /**
  * The signature Connect can still establish without the live surface that
@@ -153,8 +153,10 @@ const ownedProviderShape = (value: unknown): readonly string[] | undefined => {
   const model = providerModel(value);
   return model !== undefined && addressOnThisMachine(model.baseURL) && model.baseURL.endsWith("/v1") ? model.modelKeys : undefined;
 };
-// Older builds also wrote `codemode: false`. OpenCode reads no such key on a server in this config, so it is no longer written.
+// OpenCode 2.x wraps a tool server in its own code mode unless `codemode` is false, and Connect's server is code already. OpenCode 1.x reads no such key.
 const ownedMcpShape = (value: unknown): boolean => (record(value) && exactKeys(value, ["type", "url", "oauth"]) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.oauth === false) || record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (exactKeys(value, ["type", "url", "codemode"]) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) && record(value.headers) && exactKeys(value.headers, ["Authorization"]) && value.headers.Authorization === `Bearer ${legacyApiKey}`));
+/** Connect's own tool server as earlier builds wrote it, before `codemode`. Only this shape moves on at start; an owner's edit is left alone. */
+const earlierMcpShape = (value: unknown): value is Record<string, unknown> => record(value) && exactKeys(value, ["type", "url", "oauth"]) && ownedMcpShape(value);
 
 /**
  * The owner's setting, by its dotted name, that stops Connect writing the
@@ -279,6 +281,7 @@ export const openCodeCanaryConfig = (surface: ConnectSurfaceV1): string => JSON.
         type: "remote",
         url: surface.toolUrl,
         oauth: false,
+        codemode: false,
       },
     },
   }),
@@ -313,7 +316,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     // catalogue API, served as one remote tool server.
     const nextMcp = surface.toolUrl === undefined
       ? (mcpIsOwned ? Object.fromEntries(Object.entries(mcp).filter(([key]) => key !== ownName)) : mcp)
-      : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, oauth: false } };
+      : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, oauth: false, codemode: false } };
     // OpenCode can use a provider without naming one of its models, so the
     // owner's own `model` line is left as they wrote it. Every model on in
     // Connect is listed, and the owner picks one in OpenCode itself.
@@ -384,17 +387,21 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && (record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined || connectOriginIn(held) !== undefined); };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
-  // Given a generation, the plugin must be the one this build writes for it, so an earlier build's plugin is moved on at start.
-  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => { const prior = sourceFrom(source); const held = parse(prior?.config); const provider = held !== undefined && record(held.provider) ? held.provider[ownName] : undefined; if (!held || !(provider === undefined ? connectOriginIn(held) !== undefined : record(provider) && record(provider.options) && originAt(provider.options.baseURL, modelOrigin))) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return (server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote")) && (generation === undefined || prior?.plugin === writtenPlugin(held, generation)); };
+  // Given a generation, the plugin must be the one this build writes for it, and no tool server may be in an earlier build's shape, so those move on at start.
+  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => { const prior = sourceFrom(source); const held = parse(prior?.config); const provider = held !== undefined && record(held.provider) ? held.provider[ownName] : undefined; if (!held || !(provider === undefined ? connectOriginIn(held) !== undefined : record(provider) && record(provider.options) && originAt(provider.options.baseURL, modelOrigin))) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return (server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote")) && (generation === undefined || prior?.plugin === writtenPlugin(held, generation) && !earlierMcpShape(server)); };
   /**
-   * An earlier build's plugin, in the bytes this attachment recorded, made the
-   * one this build writes. Earlier plugins fetched the pass with Bun alone, and
+   * An earlier build's plugin and tool server, in the bytes this attachment recorded, made the
+   * ones this build writes. Earlier plugins fetched the pass with Bun alone, and
    * OpenCode's desktop app runs plugins under Node, where they always failed.
    */
   const migrateLegacyHelper = (source: string | undefined, generation: number): string | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config);
     const plugin = held === undefined ? undefined : writtenPlugin(held, generation);
-    return plugin === undefined || (prior?.plugin !== undefined && !ownPlugin(prior.plugin)) || prior?.plugin === plugin ? undefined : sourceBytes({ config: prior?.config, plugin });
+    const mcp = held !== undefined && record(held.mcp) ? held.mcp : undefined;
+    const server = mcp?.[ownName];
+    const wrapped = held !== undefined && mcp !== undefined && earlierMcpShape(server);
+    if (plugin === undefined || (prior?.plugin !== undefined && !ownPlugin(prior.plugin)) || (prior?.plugin === plugin && !wrapped)) return undefined;
+    return sourceBytes({ config: wrapped ? pretty({ ...held, mcp: { ...mcp, [ownName]: { ...server, codemode: false } } }, prior?.config) : prior?.config, plugin });
   };
   /**
    * Connect's provider and tool server in a shape it writes, for this daemon,

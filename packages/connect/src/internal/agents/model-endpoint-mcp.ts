@@ -47,6 +47,9 @@ export interface McpCallV1 {
   readonly listed: boolean;
 }
 
+/** An attach check keeps Connect's full surface unlisted, since it calls invoke with the staged credential or with the pass the canary watches. */
+const checking = ({ attachment, watchedStagingCredential }: McpCallV1): boolean => attachment?.lifecycleState === "staging" || watchedStagingCredential;
+
 /** An invoke call that names Connect's own check by every field of its address. */
 const asksConnectCheck = (message: unknown): boolean => {
   if (!asks(message, "tools/call") || toolNamed(message) !== "invoke") return false;
@@ -66,7 +69,12 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
   // A caller's project comes only from the pass Connect issued to `enclavis-connect run`, never from what the request says.
   const projectView = (principal: McpCallV1["principal"]): Catalogue => inProject(everywhere, principal.kind === "grant" ? principal.projectId : undefined);
 
-  const answerPost = async ({ request, response, principal, attachment, token, watchedStagingCredential, stopped, listed }: McpCallV1): Promise<void> => {
+  // Code mode unless the person turned it off for this harness. Off, every tool is listed, with the tools folder named beside it.
+  const codeOnly = (call: McpCallV1): boolean => !checking(call) && codeSurfaceOn(database, { agentId: call.principal.agentId });
+  const listing = (call: McpCallV1): boolean => call.listed || !checking(call) && !codeOnly(call);
+
+  const answerPost = async (call: McpCallV1): Promise<void> => {
+    const { request, response, principal, attachment, token, watchedStagingCredential, stopped } = call;
     const catalogue = projectView(principal);
     let message: unknown;
     try { message = JSON.parse(await readBody(request, response)) as unknown; }
@@ -224,10 +232,8 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
           return await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped, holdUntil);
         },
         mcpSessionOf(request.headers["mcp-session-id"]),
-        // Code mode unless the person turned it off for this harness. An attach check keeps every tool, since it calls invoke
-        // with the staged credential or with the pass the canary watches.
-        attachment?.lifecycleState !== "staging" && !watchedStagingCredential && codeSurfaceOn(database, { agentId: principal.agentId }) ? "code" : "full",
-        listed,
+        codeOnly(call) ? "code" : "full",
+        listing(call),
         principal.agentId,
       );
     } catch {
@@ -307,7 +313,7 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
     const { request, response, principal, attachment, stopped } = call;
     const catalogue = projectView(principal);
     const callerAttachment = principal.kind === "attachment" ? attachment : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId));
-    if (!call.listed || stopped !== undefined || !String(request.headers.accept ?? "").includes("text/event-stream") || (principal.kind === "attachment" && callerAttachment?.credentialToolKey !== "invoke")) { refuseStream(request, response); return; }
+    if (!listing(call) || stopped !== undefined || !String(request.headers.accept ?? "").includes("text/event-stream") || (principal.kind === "attachment" && callerAttachment?.credentialToolKey !== "invoke")) { refuseStream(request, response); return; }
     const attachmentId = callerAttachment?.attachmentId ?? "local-agent";
     const toolsNow = async (): Promise<string | undefined> => {
       const hash = createHash("sha256");
