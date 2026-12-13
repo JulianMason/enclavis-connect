@@ -260,8 +260,11 @@ try {
   await started(relay, /The relay listens on port/, "the relay");
   const relayUrl = `wss://127.0.0.1:${relayPort}`;
   await cli(["devices", "relay", relayUrl]);
+  // A new device gets power, so pairing takes the window, or --confirm on a headless Connect.
+  const unconfirmed = await cli(["devices", "pair", "--name", "smoke-device"], owner, { allowFail: true });
+  if (unconfirmed.status === 0 || !unconfirmed.stderr.includes("needs the Connect window")) fail(`devices pair without --confirm was not refused for the window: ${(unconfirmed.stderr || unconfirmed.stdout).slice(0, 300)}`);
   // The code is shown in groups of four, split by spaces.
-  const pairing = /Type this code on the other device: ([0-9A-Z ]+)/.exec((await cli(["devices", "pair", "--name", "smoke-device"])).stdout)?.[1]?.trim() ?? fail("devices pair printed no code");
+  const pairing = /Type this code on the other device: ([0-9A-Z ]+)/.exec((await cli(["devices", "pair", "--name", "smoke-device", "--confirm"])).stdout)?.[1]?.trim() ?? fail("devices pair printed no code");
   const member = (name) => ({ ...owner, ENCLAVIS_CONNECT_DATA_DIR: join(root, name), ENCLAVIS_CONNECT_SOCKET: join(root, name, "connectd.sock") });
   const device = member("device");
   await cli(["remote", "pair", "--relay", relayUrl, "--code", pairing, "--name", "smoke-device"], device);
