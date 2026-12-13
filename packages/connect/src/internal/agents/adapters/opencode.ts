@@ -22,7 +22,6 @@ const ownName = "enclavis-connect";
 const schema = "https://opencode.ai/config.json";
 const providerPackage = "@ai-sdk/openai-compatible";
 export const provedFrom = [1, 14, 0] as const;
-export const provedBelow = [3, 0, 0] as const;
 const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "cached" as const, removal: "revoke_store_entry" as const };
 const legacyApiKey = `{env:${connectTokenEnvName}}`;
@@ -294,7 +293,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const binaryPath = onPath("opencode", searchPath); if (!binaryPath) return undefined;
     const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
     const parsed = versionOf(version);
-    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom), provedRange: provedWindow(provedFrom, provedBelow) };
+    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => sourceBytes({ config: readOwnedFile(installation.configPath), plugin: readOwnedFile(pluginPathFor(installation)) });
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {

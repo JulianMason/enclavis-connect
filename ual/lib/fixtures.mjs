@@ -104,10 +104,12 @@ const replyDirect = (sent, model) => {
   if (tool && invoke && !model.skipToolCheck && (messages.at(-1)?.role === "user" || loaded)) return { call: callOf(invoke, parse(tool[1])) };
   const shell = /Run the shell command `([^`]+)`/.exec(asked.at(-1) ?? "");
   const shellTool = tools.map((each) => each.name).find((each) => ["exec_command", "shell", "bash", "Execute"].includes(each));
+  // Codex's shell takes the command as words, OpenCode 2's as one string: its schema says which.
+  const shellWords = (tools.find((each) => each.name === shellTool)?.parameters?.properties?.command?.type ?? "array") === "array";
   // Asked to run it "outside the sandbox", Codex's shell asks the person first.
   const outside = /outside the sandbox/.test(asked.at(-1) ?? "") ? { sandbox_permissions: "require_escalated", justification: `Run ${shell?.[1]} outside the sandbox?` } : {};
   // Droid's Execute refuses a call with no riskLevel.
-  const shellInput = (command) => shellTool === "exec_command" ? { cmd: command, ...outside } : shellTool === "shell" ? { command: ["bash", "-lc", command] } : shellTool === "Execute" ? { command, riskLevel: "low", summary: "Run the command asked for" } : { command, description: command };
+  const shellInput = (command) => shellTool === "exec_command" ? { cmd: command, ...outside } : shellTool === "shell" && shellWords ? { command: ["bash", "-lc", command] } : shellTool === "Execute" ? { command, riskLevel: "low", summary: "Run the command asked for" } : { command, description: command };
   if (shell && shellTool && messages.at(-1)?.role === "user") return { call: { name: shellTool, arguments: JSON.stringify(shellInput(shell[1])) } };
   const create = /Create the file `([^`]+)` that says `([^`]+)`/.exec(asked.at(-1) ?? "");
   if (create && tools.some((each) => each.name === "Create") && messages.at(-1)?.role === "user") return { call: { name: "Create", arguments: JSON.stringify({ file_path: create[1], content: create[2] }) } };

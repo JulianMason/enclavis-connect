@@ -105,8 +105,6 @@ const isLocalCliProxyRoute = (settings: Record<string, unknown>, env: Record<str
 };
 /** The first version this was proved against by running the real binary. */
 const provedFrom = [2, 1, 235] as const;
-/** Past this, the file format is not one Connect has run. */
-const provedBelow = [3, 0, 0] as const;
 
 export interface ClaudeAdapterOptions {
   /** Where the binary is looked for. The owner's own PATH by default. */
@@ -290,15 +288,15 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const version = printed === undefined ? undefined : versionOf(printed);
     // A version that cannot be read is still an installed agent. The owner is
     // shown it, and Connect does not edit its files.
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom) };
     return {
       agentId,
       displayName,
       binaryPath,
       binaryVersion: version.join("."),
       configPath,
-      supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow),
-      provedRange: provedWindow(provedFrom, provedBelow),
+      supported: atLeast(version, provedFrom),
+      provedRange: provedWindow(provedFrom),
     };
   };
 

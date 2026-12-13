@@ -1,6 +1,6 @@
 /*
- * The phone wire's OpenCode driver: Connect's own OpenCode 1.x server, read and driven in OpenCode's
- * 2.x shapes. A session's wire id carries the harness (ses.opencode.<id>); a session the phone made
+ * The phone wire's OpenCode driver: Connect's own OpenCode server. A 1.x server is read and driven
+ * here in OpenCode's 2.x shapes; a 2.x server goes to phone-opencode2.ts. A session's wire id carries the harness (ses.opencode.<id>); a session the phone made
  * keeps the id the phone gave it, stored in the session's metadata. Provider settings and keys never
  * leave this file. See docs/design/phone-remote.md.
  */
@@ -9,6 +9,7 @@ import { request, type IncomingMessage } from "node:http";
 import type { OpenCodeAsk } from "../agents/harness-tool-gate.js";
 import type { OpenCodeServe } from "../agents/opencode-serve.js";
 import { sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
+import { createOpenCode2Driver } from "./phone-opencode2.js";
 import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type PhoneFile, type WireItem } from "./phone-wire.js";
 
 type V1 = Record<string, any>;
@@ -66,7 +67,7 @@ const formOf = (question: V1, sessionID: string): WireItem => ({
 /** The owner's trust setting for OpenCode's own prompts: whether it answers one, and the ledger note once it has. */
 export interface OpenCodeSetting { allows(ask: OpenCodeAsk): boolean; answered(ask: OpenCodeAsk): void }
 
-export const createOpenCodeDriver = (serve: OpenCodeServe, setting?: OpenCodeSetting): PhoneDriver => {
+const createOpenCode1Driver = (serve: OpenCodeServe, setting?: OpenCodeSetting): PhoneDriver => {
   const phoneIds = new Map<string, string>();
   const wireIds = new Map<string, string>();
   const folders = new Map<string, string>();
@@ -380,5 +381,23 @@ export const createOpenCodeDriver = (serve: OpenCodeServe, setting?: OpenCodeSet
       };
     },
     events: follow,
+  };
+};
+
+/** The driver for the OpenCode on this Mac: each call goes to the one for the API its server speaks, 1.x or 2.x. */
+export const createOpenCodeDriver = (serve: OpenCodeServe, setting?: OpenCodeSetting): PhoneDriver => {
+  const drivers = [createOpenCode1Driver(serve, setting), createOpenCode2Driver(serve, setting)] as const;
+  const current = async (): Promise<PhoneDriver> => {
+    const held = await serve.hold();
+    if (held === undefined) return drivers[0];
+    held.release();
+    return drivers[held.server.major >= 2 ? 1 : 0];
+  };
+  const on = <Name extends Exclude<keyof PhoneDriver, "harness" | "owns" | "holds" | "decide">>(name: Name): PhoneDriver[Name] => (async (...args: unknown[]) => ((await current())[name] as (...given: unknown[]) => unknown)(...args)) as PhoneDriver[Name];
+  return {
+    harness: "opencode",
+    owns: (id) => drivers.some((driver) => driver.owns(id)),
+    projects: on("projects"), sessions: on("sessions"), active: on("active"), session: on("session"), messages: on("messages"), create: on("create"), prompt: on("prompt"), update: on("update"),
+    interrupt: on("interrupt"), busy: on("busy"), revert: on("revert"), diff: on("diff"), permissions: on("permissions"), reply: on("reply"), forms: on("forms"), answer: on("answer"), catalog: on("catalog"), find: on("find"), events: on("events"),
   };
 };

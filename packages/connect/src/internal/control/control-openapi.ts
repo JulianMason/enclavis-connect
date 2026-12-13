@@ -22,7 +22,7 @@ const b = "b".repeat(64);
  */
 const SPELLED: { readonly [key: string]: { readonly schema: Schema; readonly example: { readonly [key: string]: WireValue } } } = {
   "product.pause commit": { schema: shape({ paused: { type: "boolean" } }), example: { paused: true } },
-  "product.harness_updates commit": { schema: shape({ on: { type: "boolean", description: "Whether Connect updates each harness by itself, inside the versions it has proved." } }), example: { on: false } },
+  "product.harness_updates commit": { schema: shape({ on: { type: "boolean", description: "Whether Connect updates each harness by itself, to any release from the oldest version it has proved." } }), example: { on: false } },
   "product.lifecycle commit": { schema: shape({ action: { enum: ["stop", "uninstall-preserve", "uninstall-remove"] } }), example: { action: "stop" } },
   "product.command_line commit": { schema: shape({ op: { enum: ["link", "shell", "remove"] } }), example: { op: "remove" } },
   "product.changes query": { schema: shape({ after: shape({ boot: text(), revision: { type: "integer", minimum: 0 } }) }, []), example: { after: { boot: "boot", revision: 0 } } },

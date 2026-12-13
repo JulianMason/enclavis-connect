@@ -133,8 +133,6 @@ const ours = {
  * not know, so an older Codex would not start on this file.
  */
 const provedFrom = [0, 152, 0] as const;
-/** Past this, the file format is not one Connect has run. */
-const provedBelow = [1, 0, 0] as const;
 
 export interface CodexAdapterOptions {
   /** Where the binary is looked for. The owner's own PATH by default. */
@@ -185,15 +183,15 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const version = printed === undefined ? undefined : versionOf(printed);
     // A version that cannot be read is still an installed agent. The owner is
     // shown it, and Connect does not edit its file.
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom) };
     return {
       agentId,
       displayName,
       binaryPath,
       binaryVersion: version.join("."),
       configPath,
-      supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow),
-      provedRange: provedWindow(provedFrom, provedBelow),
+      supported: atLeast(version, provedFrom),
+      provedRange: provedWindow(provedFrom),
     };
   };
 

@@ -212,8 +212,8 @@ const installationFor = async (adapter: AgentAdapter, retryFailed = true): Promi
     return { reason: "conflict" };
   }
   // An unknown version means the bounded probe did not produce a parseable
-  // answer. Only a real, parsed version outside the adapter's proved range
-  // is an unsupported agent.
+  // answer. Only a real, parsed version older than the adapter's floor is
+  // an unsupported agent.
   if (!current.installation.supported && !/^\d+\.\d+\.\d+$/.test(current.installation.binaryVersion)) {
     console.error(JSON.stringify({ event: "agent_discovery_unusable_version", agentId: adapter.agentId, binaryVersion: current.installation.binaryVersion }));
     return { reason: "conflict" };

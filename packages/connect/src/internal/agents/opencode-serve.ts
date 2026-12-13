@@ -50,18 +50,17 @@ export const end = (child: ChildProcess): Promise<void> => new Promise((resolve)
   child.kill("SIGTERM");
 });
 
-export interface OpenCodeServer { readonly origin: string; readonly authorization: string }
+/** The server's origin, its login, and OpenCode's major version, which names the API it speaks. */
+export interface OpenCodeServer { readonly origin: string; readonly authorization: string; readonly major: number }
 
 export interface OpenCodeServe {
-  /** The running server, started when needed, held until release. Undefined when OpenCode is missing, out of range or will not start. */
+  /** The running server, started when needed, held until release. Undefined when OpenCode is missing, older than the floor or will not start. */
   hold(): Promise<{ readonly server: OpenCodeServer; readonly release: () => void } | undefined>;
   /** Stops the server; done once its process has ended. */
   stop(): Promise<void>;
 }
 
-/** The phone remote speaks OpenCode 1.x's server only, so Connect starts its own server only on 1.x. */
-const serveBelow = [2, 0, 0] as const;
-const inRange = (text: string | undefined): boolean => { const version = versionOf(text ?? ""); return version !== undefined && atLeast(version, provedFrom) && !atLeast(version, serveBelow); };
+const inRange = (text: string | undefined): boolean => { const version = versionOf(text ?? ""); return version !== undefined && atLeast(version, provedFrom); };
 
 /** Says in the log why Connect's OpenCode server is not there. */
 const unavailable = (reason: string, detail?: string): undefined => { console.error(JSON.stringify({ event: "opencode_serve_unavailable", reason, ...(detail === undefined ? {} : { detail }) })); return undefined; };
@@ -70,7 +69,9 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
   await stopLeftOver(file);
   const binary = onPath("opencode", process.env.PATH ?? "");
   if (binary === undefined) return unavailable("not_found");
-  if (!inRange(await ask(binary, ["--version"], 10_000, probeEnvironment()))) return unavailable("version_out_of_range");
+  const version = await ask(binary, ["--version"], 10_000, probeEnvironment());
+  if (!inRange(version)) return unavailable("version_out_of_range");
+  const major = versionOf(version ?? "")![0];
   const password = randomBytes(32).toString("base64url");
   const environment = probeEnvironment();
   // OpenCode installs its plugin package into its config folder on first use, with npm inside its own
@@ -93,13 +94,14 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
     });
     child.once("exit", () => { ended = true; clearTimeout(timer); resolve(undefined); });
   });
-  const server = { origin: origin ?? "", authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` };
+  const server = { origin: origin ?? "", authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`, major };
   let detail: string | undefined;
   // The core client, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
-  const health = origin === undefined ? undefined : await sendOutbound({ url: `${origin}/global/health`, method: "GET", headers: { authorization: server.authorization }, timeoutMs: 5_000, maximumBytes: 64 * 1024, proxy: "direct", quiet: true })
+  // OpenCode 2.x answers its health and version at /api/info, and its web app at any other path.
+  const health = origin === undefined ? undefined : await sendOutbound({ url: `${origin}${major >= 2 ? "/api/info" : "/global/health"}`, method: "GET", headers: { authorization: server.authorization }, timeoutMs: 5_000, maximumBytes: 64 * 1024, proxy: "direct", quiet: true })
     .then((answer) => { detail = `status ${answer.status}`; return JSON.parse(answer.body) as { healthy?: unknown; version?: unknown }; })
     .catch((error: unknown) => { detail ??= String((error as { code?: unknown }).code ?? (error as Error).name); return undefined; });
-  if (origin === undefined || health?.healthy !== true || !inRange(String(health.version))) { void end(child); return unavailable(origin !== undefined ? "unhealthy" : ended ? "stopped_while_starting" : "slow_to_start", health === undefined ? detail : `version ${String(health.version)}`); }
+  if (origin === undefined || (major < 2 && health?.healthy !== true) || !inRange(String(health?.version))) { void end(child); return unavailable(origin !== undefined ? "unhealthy" : ended ? "stopped_while_starting" : "slow_to_start", health === undefined ? detail : `version ${String(health.version)}`); }
   await record(Number(new URL(origin).port));
   return { server, child };
 };

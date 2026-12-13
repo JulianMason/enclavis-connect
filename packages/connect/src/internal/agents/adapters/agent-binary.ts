@@ -35,13 +35,8 @@ export const versionOf = (text: string): readonly number[] | undefined => {
   return found === null ? undefined : [Number(found[1]), Number(found[2]), Number(found[3])];
 };
 
-/** The versions Connect has run, said as the owner reads them. */
-export const provedWindow = (from: readonly number[], below: readonly number[]): string => `${from.join(".")} or later, below ${below.join(".")}`;
-/** The versions in a proved window, read back from the words provedWindow wrote. */
-export const provedBounds = (range: string): { readonly from: readonly number[]; readonly below: readonly number[] } | undefined => {
-  const [from, below] = range.split(" or later, below ").map(versionOf);
-  return from === undefined || below === undefined ? undefined : { from, below };
-};
+/** The versions Connect has run, said as the owner reads them: a floor, and every later version is checked live. */
+export const provedWindow = (from: readonly number[]): string => `${from.join(".")} or later`;
 export const atLeast = (version: readonly number[], floor: readonly number[]): boolean => {
   for (let part = 0; part < 3; part += 1) {
     const left = version[part] ?? 0;

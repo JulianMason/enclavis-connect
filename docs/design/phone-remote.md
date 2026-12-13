@@ -254,9 +254,13 @@ with a fresh 32 byte password, the owner's HOME and the three value probe enviro
 `npm_config_audit=false`. On first use OpenCode installs its plugin package into its config folder
 with npm inside its own process, and on a cold npm cache npm's audit of that install holds the
 server for minutes, so it answers nothing. OpenCode never reads the audit. The server
-starts on the first phone request, checks `/global/health` and the version range of the OpenCode
-adapter, and stops after ten idle minutes or when the switch goes off. If OpenCode is missing or
-out of range, the phone gets `503` `agent_unavailable`.
+starts on the first phone request, checks `/global/health` on OpenCode 1.x or `/api/info` on 2.x,
+and that the version is at least the OpenCode adapter's floor, with no upper bound. On 1.x Connect reads the server and gives the phone
+2.x shapes; on 2.x the server already speaks them, so Connect passes them through with the session
+ids and folders mapped, and provider settings left out. A 2.x server loads a folder's models in
+stages and sends `provider.updated`, `model.updated` and `agent.updated` after each stage; Connect
+passes these on, so the phone reads the catalog again. The server stops after ten idle minutes
+or when the switch goes off. If OpenCode is missing or older than the floor, the phone gets `503` `agent_unavailable`.
 
 Connect writes the server down in `opencode-serve.json` in its data folder: the pid, the start time
 and command line the system shows, and the port. When Connect starts, and before it starts a

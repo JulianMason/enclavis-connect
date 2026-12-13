@@ -1,5 +1,5 @@
 // Harness update: an old OpenCode from npm is in the person's home. Connect updates it by itself,
-// to the newest release its adapter has proved, and shows the update in Activity. Then the owner turns it off.
+// to its newest release with no upper bound, and shows the update in Activity. Then the owner turns it off.
 import { cpSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fail } from "../lib/scratch.mjs";
@@ -33,9 +33,9 @@ export const steps = [
   },
   {
     user: "Waits, then types: enclavis-connect log",
-    see: `Activity says "Connect updated OpenCode from ${from} to" a newer 1.x version "with npm."`,
+    see: `Activity says "Connect updated OpenCode from ${from} to" the newest release "with npm."`,
     run: async (ctx, state) => {
-      const wanted = new RegExp(`OpenCode {2}\\| {2}Connect updated OpenCode from ${from.replaceAll(".", "\\.")} to (1\\.\\d+\\.\\d+) with npm\\.`);
+      const wanted = new RegExp(`OpenCode {2}\\| {2}Connect updated OpenCode from ${from.replaceAll(".", "\\.")} to (\\d+\\.\\d+\\.\\d+) with npm\\.`);
       for (let tries = 0; tries < 120; tries += 1) {
         const log = await ctx.type("enclavis-connect log --limit 10");
         const found = wanted.exec(log.out);

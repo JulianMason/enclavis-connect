@@ -11,7 +11,6 @@ const displayName = "Cursor CLI";
 const ownName = "enclavis-connect";
 const bearer = `Bearer \${env:${connectTokenEnvName}}`;
 const provedFrom = [2026, 5, 5] as const;
-const provedBelow = [2027, 0, 0] as const;
 const canaryError = (value: string, secret: string): string => value.trim().slice(-1_000)
   .replaceAll(secret, "[redacted]")
   .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
@@ -60,8 +59,8 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
     const binaryPath = onPath("cursor-agent", searchPath); if (binaryPath === undefined) return undefined;
     const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
-    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom) };
+    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {

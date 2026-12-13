@@ -15,7 +15,6 @@ const ownName = "enclavis-connect";
 // The shipped 1.x CLI retains the documented config.toml custom-model and
 // MCP contracts. Pre-1.0 releases were early access and remain unsupported.
 const provedFrom = [1, 0, 0] as const;
-const provedBelow = [2, 0, 0] as const;
 const modelTable = `model.${ownName}`;
 const mcpTable = `mcp_servers.${ownName}`;
 
@@ -95,8 +94,8 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     if (binaryPath === undefined) return undefined;
     const printed = await ask(binaryPath, ["version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
-    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom) };
+    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom), provedRange: provedWindow(provedFrom) };
   };
 
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);

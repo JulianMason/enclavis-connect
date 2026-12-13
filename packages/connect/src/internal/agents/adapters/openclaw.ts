@@ -12,7 +12,6 @@ const agentId = "openclaw";
 const displayName = "OpenClaw";
 const ownName = "enclavis-connect";
 const provedFrom = [2026, 7, 0] as const;
-const provedBelow = [2027, 0, 0] as const;
 const apiKeyValue = `\${${connectTokenEnvName}}`;
 const bearer = `Bearer \${${connectTokenEnvName}}`;
 
@@ -72,7 +71,7 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     const binaryPath = onPath("openclaw", searchPath); if (!binaryPath) return undefined;
     const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
     const parsed = versionOf(version);
-    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom) && !atLeast(parsed, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {

@@ -414,7 +414,7 @@ describe("the Claude Code settings Connect writes", () => {
     const { adapter, installation } = await installed("2.1.234", home);
     expect(installation.supported).toBe(false);
     expect(adapter.compileManagedFragment(installation, undefined, surface)).toBeUndefined();
-    expect((await installed("3.0.0", claudeHome())).installation.supported).toBe(false);
+    expect((await installed("3.0.0", claudeHome())).installation.supported).toBe(true);
   });
 });
 

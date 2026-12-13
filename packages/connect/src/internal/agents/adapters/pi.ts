@@ -17,7 +17,6 @@ const agentId = "pi";
 const displayName = "Pi";
 const ownName = "enclavis-connect";
 const provedFrom = [0, 80, 0] as const;
-const provedBelow = [2, 0, 0] as const;
 const bridgePath = (runtime?: AgentLaunchRuntimeV1): string => runtime?.piExtensionPath ?? process.env.ENCLAVIS_CONNECT_PI_EXTENSION ?? join(process.cwd(), "packages", "connect", "src", "runtime", "pi-connect-extension.mjs");
 
 export interface PiAdapterOptions { readonly searchPath?: string; readonly agentDir?: string }
@@ -59,7 +58,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     const binaryPath = onPath("pi", searchPath); if (!binaryPath) return undefined;
     const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
     const parsed = versionOf(version);
-    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom) && !atLeast(parsed, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {

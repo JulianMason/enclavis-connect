@@ -8290,7 +8290,7 @@
             "properties": {
               "on": {
                 "type": "boolean",
-                "description": "Whether Connect updates each harness by itself, inside the versions it has proved."
+                "description": "Whether Connect updates each harness by itself, to any release from the oldest version it has proved."
               }
             },
             "title": "HarnessUpdatesV1",

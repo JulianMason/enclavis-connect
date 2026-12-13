@@ -49,7 +49,6 @@ const sharedAgentsSkills = (): string => join(homedir(), ".agents", "skills");
 
 /** The Codex versions a fresh process was seen to read `$CODEX_HOME/skills` on. */
 const codexSkillsFrom = [0, 145, 0] as const;
-const codexSkillsBelow = [1, 0, 0] as const;
 
 /**
  * Codex discovers Skills from `$CODEX_HOME/skills/<skill>/SKILL.md` when a new
@@ -61,39 +60,42 @@ const codexSkillsBelow = [1, 0, 0] as const;
 export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   const version = versionOf(installation.binaryVersion);
   if (installation.agentId !== "codex" || !installation.supported || version === undefined) return undefined;
-  if (!atLeast(version, codexSkillsFrom) || atLeast(version, codexSkillsBelow)) return undefined;
+  if (!atLeast(version, codexSkillsFrom)) return undefined;
   return nativeSkillLeaf("codex", installation.binaryVersion, join(home, "skills"), "new_process", [sharedAgentsSkills()]);
 };
 
+/** The Claude Code versions this leaf was proved on, and every later one. */
+const claudeSkillsFrom = [2, 1, 235] as const;
+
 /**
  * Claude Code's personal Skills directory is `~/.claude/skills/<name>/SKILL.md`.
- * Claude Code 2.1.235 through (but excluding) 3.0.0 is the same version
- * contract already used by the Claude adapter; unknown and unsupported
- * installations remain ineligible. Claude watches this directory, so a
+ * Claude Code 2.1.235 or later is the same version floor the Claude adapter
+ * uses; unknown and unsupported installations remain ineligible. Claude watches this directory, so a
  * projection is visible to the current session after its documented live
  * reload (a newly-created top-level directory may require a new process).
  * Claude Code 2.1.283 reads no other personal root and lists a Skill by its
  * folder name. OpenCode also reads this root, which its leaf says.
  */
 export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
-  if (installation.agentId !== "claude-code" || !installation.supported) return undefined;
-  const version = installation.binaryVersion.split(".").map(Number);
-  if (version.length !== 3 || version.some((part) => !Number.isInteger(part) || part < 0)) return undefined;
-  const [major, minor, patch] = version;
-  if (major !== 2 || minor < 1 || (minor === 1 && patch < 235)) return undefined;
+  const version = versionOf(installation.binaryVersion);
+  if (installation.agentId !== "claude-code" || !installation.supported || version === undefined || !atLeast(version, claudeSkillsFrom)) return undefined;
   return nativeSkillLeaf("claude-code", installation.binaryVersion, join(home, "skills"), "live");
 };
 
-/** Claude 2.1.238's skills-directory plugin agent leaf. Only markdown agents
+/** The Claude Code versions the plugin agent leaf was proved on, and every later one. */
+const claudeEngineExtensionFrom = [2, 1, 238] as const;
+
+/** Claude's skills-directory plugin agent leaf, from 2.1.238. Only markdown agents
  * plus the plugin manifest are projected; hooks, commands, MCP and executables
  * remain outside this certified surface. */
 export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
-  if (installation.agentId !== "claude-code" || installation.binaryVersion !== "2.1.238" || !installation.supported) return undefined;
+  const version = versionOf(installation.binaryVersion);
+  if (installation.agentId !== "claude-code" || !installation.supported || version === undefined || !atLeast(version, claudeEngineExtensionFrom)) return undefined;
   const discoveryRoot = join(home, "skills");
   return Object.freeze({
     schema: "NativeSkillsLeafV1" as const,
     agentId: "claude-code" as const,
-    binaryVersion: "2.1.238",
+    binaryVersion: installation.binaryVersion,
     discoveryRoot,
     alsoReads: Object.freeze([]),
     reload: "live" as const,
@@ -124,7 +126,6 @@ export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1, home
 
 /** The OpenCode versions whose Skill loader has the roots named below. */
 const openCodeSkillsFrom = [1, 15, 0] as const;
-const openCodeSkillsBelow = [2, 0, 0] as const;
 
 /**
  * OpenCode reads Skills from `~/.claude/skills` and `~/.agents/skills`, then
@@ -132,7 +133,8 @@ const openCodeSkillsBelow = [2, 0, 0] as const;
  * global `~/.config/opencode`. It keys Skills by their own name, so the same
  * Skill in two roots is one entry. Source: anomalyco/opencode
  * `packages/opencode/src/skill/index.ts`, the same at v1.15.0, v1.18.20 and
- * v1.18.30, and opencode.ai/docs/skills. Only OpenCode reads
+ * v1.18.30; at v2.5.1 `packages/core/src/config/plugin/skill.ts` reads the
+ * same roots; and opencode.ai/docs/skills. Only OpenCode reads
  * `~/.config/opencode/skills`, so Connect writes there; a custom config file
  * elsewhere does not move that root, so such an install gets no copy. A fresh
  * OpenCode process is the reload boundary.
@@ -140,7 +142,7 @@ const openCodeSkillsBelow = [2, 0, 0] as const;
 export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   const version = versionOf(installation.binaryVersion);
   if (installation.agentId !== "opencode" || !installation.supported || version === undefined) return undefined;
-  if (!atLeast(version, openCodeSkillsFrom) || atLeast(version, openCodeSkillsBelow)) return undefined;
+  if (!atLeast(version, openCodeSkillsFrom)) return undefined;
   const configDirectory = dirname(installation.configPath);
   if (resolve(configDirectory) !== resolve(home, ".config", "opencode")) return undefined;
   return nativeSkillLeaf("opencode", installation.binaryVersion, join(configDirectory, "skills"), "new_process", [join(home, ".claude", "skills"), sharedAgentsSkills()], [join(home, ".agents", "skills")]);

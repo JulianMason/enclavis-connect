@@ -18,10 +18,8 @@ const canaryError = (value: string, grantToken: string): string => value.trim().
   .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
   .replace(/((?:api[_-]?key|token)\s*[=:]\s*)[^\s"']+/gi, "$1[redacted]");
 // The settings.json/customModels and user mcp.json contracts are bound to the
-// current Droid CLI line. A future major is refused until its files have been
-// exercised; this is deliberately not a claim that an unrun binary is safe.
+// current Droid CLI line. A newer version is checked live when it appears.
 const provedFrom = [0, 36, 0] as const;
-const provedBelow = [2, 0, 0] as const;
 // Droid 1.32 dropped the "mcp__" prefix from MCP tool names (Factory changelog, CLI v1.32.0).
 const invokeName = (installation: AgentInstallationV1): string => { const version = versionOf(installation.binaryVersion); return version !== undefined && atLeast(version, [1, 32, 0]) ? `${ownServer}__invoke` : `mcp__${ownServer}__invoke`; };
 
@@ -168,8 +166,8 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     const binaryPath = onPath("droid", searchPath); if (binaryPath === undefined) return undefined;
     const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath: settingsPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
-    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath: settingsPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath: settingsPath, supported: false, provedRange: provedWindow(provedFrom) };
+    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath: settingsPath, supported: atLeast(version, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (_installation: AgentInstallationV1): Promise<string | undefined> => {
     const settings = readOwnedFile(settingsPath); const mcp = readOwnedFile(mcpPath);

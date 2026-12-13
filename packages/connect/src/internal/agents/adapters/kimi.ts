@@ -11,10 +11,8 @@ const displayName = "Kimi Code";
 const ownName = "enclavis-connect";
 const modelMetadata = "x-enclavis-connect";
 // Kimi Code's current 0.34.x release documents both mcp.json and the
-// launch-only KIMI_MODEL_* provider. A future major stays fail-closed until
-// its files and invocation contract have been exercised.
+// launch-only KIMI_MODEL_* provider.
 const provedFrom = [0, 34, 0] as const;
-const provedBelow = [3, 0, 0] as const;
 const bearerEnvName = connectTokenEnvName;
 
 export interface KimiAdapterOptions { readonly searchPath?: string; readonly acquiredSearchPath?: () => string | undefined; readonly home?: string; readonly configPath?: string }
@@ -93,8 +91,8 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     const binaryPath = onPath("kimi", searchPath()); if (binaryPath === undefined) return undefined;
     const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
-    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom) };
+    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {

@@ -34,7 +34,8 @@ type Kind = "read" | "change" | "delete" | "shell" | "network" | "mcp";
 const shells = new Set(["Bash", "bash", "shell", "exec_command", "local_shell", "unified_exec", "PowerShell", "Execute"]);
 const changes = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit", "edit", "write", "patch", "apply_patch", "multiedit", "Create", "ApplyPatch"]);
 const network = new Set(["WebFetch", "WebSearch", "webfetch", "websearch", "web_search", "FetchUrl"]);
-const openCodeOwn = new Set(["read", "grep", "glob", "list", "todoread", "todowrite", "task", "skill", "lsp", "codesearch", "question", "invalid"]);
+// OpenCode 2.x names its own subagent, todo list and folder change subagent, todo and cd.
+const openCodeOwn = new Set(["read", "grep", "glob", "list", "todoread", "todowrite", "task", "skill", "lsp", "codesearch", "question", "invalid", "subagent", "todo", "cd"]);
 const verbs: Readonly<Record<Kind, readonly [string, string]>> = { read: ["Read", "read"], change: ["Change", "changed"], delete: ["Delete", "deleted"], shell: ["Run", "ran"], network: ["Fetch", "fetched"], mcp: ["Use", "used"] };
 
 const wants: Readonly<Record<Kind, string>> = { read: "read files", change: "change a file", delete: "delete a file", shell: "run a shell command", network: "fetch from the web", mcp: "use a tool" };
@@ -134,8 +135,8 @@ const after = (db: DatabaseSync, harness: string, call: HookEvent, failed: boole
   if (begun.status !== "accepted" && !stillRunning(db, built.identity.invocationId)) { built = identityOf(db, harness, call, `${call.callId}:ran`); begun = beginInvocation(db, built.identity, at); }
   const { identity, name, kind, preview, folder } = built;
   if (!claimInvocation(db, identity.invocationId, at)) return;
-  // OpenCode ends a call the person said no to in its own prompt with this error. Activity shows it as denied there.
-  const denied = failed && harness === "opencode" && /rejected permission/i.test(said(call.error) ?? "");
+  // OpenCode ends a call the person said no to in its own prompt with this error (1.x, then 2.x). Activity shows it as denied there.
+  const denied = failed && harness === "opencode" && /rejected permission|declined this tool call/i.test(said(call.error) ?? "");
   if (denied) noteDeniedInHarness(db, identity.invocationId, at);
   settleInvocation(db, denied
     ? { schema: "InvocationResultV1", status: "failed", invocationId: identity.invocationId, reason: "permission_denied", message: `You said no in ${name}'s own prompt, so it did not run.` }
@@ -215,7 +216,7 @@ const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: (
  * OpenCode's own permission types that name one call Connect can sort into a trust category. Every
  * other type goes to the person: a folder outside the project, a repeated call, and any type OpenCode adds later.
  */
-const openCodeAskTypes = new Set(["bash", "edit", "read", "glob", "grep", "list", "webfetch", "websearch", "codesearch"]);
+const openCodeAskTypes = new Set(["bash", "shell", "edit", "read", "glob", "grep", "list", "webfetch", "websearch", "codesearch"]);
 
 /** OpenCode's own permission prompt, with the call it asks for. */
 export interface OpenCodeAsk { readonly permission: string; readonly session: string; readonly folder: string; readonly tool: string; readonly input: Record<string, unknown>; readonly callId: string }

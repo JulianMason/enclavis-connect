@@ -56,7 +56,7 @@ export interface Holds {
   changePhone(change: PhoneChange): Promise<{ readonly link?: string; readonly expiresAt?: string }>;
   /** The versions Connect keeps from before its updates, newest first, with when each was set aside, and the other service version it can switch to in one step. */
   updates(): Promise<{ readonly kept: readonly { readonly version: string; readonly at: string }[]; readonly other: { readonly version: string; readonly newer: boolean; readonly refused?: string } | null }>;
-  /** Whether Connect updates each harness by itself, inside the versions it has proved. */
+  /** Whether Connect updates each harness by itself, to any release from the oldest version it has proved. */
   harnessUpdates(): Promise<boolean>;
   /** Turns that on or off; answers Connect's reason when it did not. */
   setHarnessUpdates(on: boolean): Promise<string | undefined>;

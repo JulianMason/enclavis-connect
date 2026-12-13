@@ -175,7 +175,7 @@ function CommandLine({ off }: { off?: string }) {
   );
 }
 
-/** Harness updates: Connect updates each harness by itself, inside the versions it has proved. On until the person turns it off. */
+/** Harness updates: Connect updates each harness by itself, to any release from the oldest version it has proved. On until the person turns it off. */
 function HarnessUpdates() {
   const holds = useHolds();
   const [on, setOn] = useState<boolean>();
@@ -184,7 +184,7 @@ function HarnessUpdates() {
   useEffect(() => { if (holds) void holds.harnessUpdates().then(setOn, () => undefined); }, [ready]);
   if (!holds || on === undefined) return null;
   const flip = async (next: boolean) => { setRefused(await holds.setHarnessUpdates(next)); setOn(await holds.harnessUpdates()); };
-  const line = refused ?? (on ? "Once a day, Connect updates each harness to the newest version it has tested. It waits while a harness runs, and shows each update in Activity." : "Harnesses stay on the version they have until you update them.");
+  const line = refused ?? (on ? "Once a day, Connect updates each harness to its newest release. It waits while a harness runs, and shows each update in Activity." : "Harnesses stay on the version they have until you update them.");
   return (
     <div className="set" data-find="set-harness-updates">{ICONS.fresh}<span>Harness updates<small>{line}</small></span>
       <Switch aria-label="Harness updates" checked={on} onCheckedChange={(next) => void flip(next)} />

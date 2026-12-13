@@ -1,9 +1,9 @@
 /**
  * Keeps each harness current by itself.
  *
- * Once a day for each harness, Connect looks for a newer release inside the
- * versions its adapter has proved, in the same major version, and updates to
- * it the way that harness was installed: Connect's own pinned copy, Homebrew,
+ * Once a day for each harness, Connect looks for a newer release from the
+ * version its adapter has proved up, and updates to it the way that harness
+ * was installed: Connect's own pinned copy, Homebrew,
  * npm, or OpenCode's own installer. A copy Connect cannot identify is left
  * alone. A harness that is running is skipped and tried again within the
  * hour. Each update, and each one that failed, is a row in Activity.
@@ -20,7 +20,7 @@ import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { BackgroundClock } from "../background-clock.js";
 import { sendOutbound } from "../upstream/http-request.js";
 import { agentDisplayName, type AgentAdapter, type AgentInstallationV1 } from "./agent-adapter.js";
-import { atLeast, probeEnvironment, provedBounds, versionOf } from "./adapters/agent-binary.js";
+import { atLeast, probeEnvironment, versionOf } from "./adapters/agent-binary.js";
 
 /** The npm package each harness is published as, for an npm install and for its list of releases. */
 const NPM_PACKAGES: Readonly<Record<string, string>> = {
@@ -86,7 +86,10 @@ const running = async (binaryPath: string): Promise<boolean> => {
   try { real = realpathSync(binaryPath); } catch { /* the path and name still find it */ }
   const root = dirname(dirname(real));
   const inside = (file: string): boolean => {
-    try { const found = realpathSync(file); return found === real || found.startsWith(root + sep); } catch { return true; }
+    // A program file since removed, as an upgrade removes the old one, is still named by its path.
+    let found = file;
+    try { found = realpathSync(file); } catch { if (file.length === 0) return true; }
+    return found === real || found.startsWith(root + sep);
   };
   try {
     const listed = await run("/bin/ps", ["-Ao", "pid=,stat=,args="], probeEnvironment());
@@ -106,14 +109,14 @@ const running = async (binaryPath: string): Promise<boolean> => {
 
 type Version = readonly number[];
 const newer = (left: Version, right: Version): boolean => !atLeast(right, left);
-/** The newest release inside the proved window, in the installed major version, and newer than the installed one. */
+/** The newest release from the proved floor up, and newer than the installed one. */
 const newestInRange = (releases: readonly string[], installed: Version, range: string | undefined): string | undefined => {
-  const bounds = range === undefined ? undefined : provedBounds(range);
-  if (bounds === undefined) return undefined;
+  const floor = range === undefined ? undefined : versionOf(range);
+  if (floor === undefined) return undefined;
   let best: Version | undefined;
   for (const release of releases) {
     const version = /^\d+\.\d+\.\d+$/.test(release) ? versionOf(release) : undefined;
-    if (version === undefined || version[0] !== installed[0] || !atLeast(version, bounds.from) || atLeast(version, bounds.below) || !newer(version, installed)) continue;
+    if (version === undefined || !atLeast(version, floor) || !newer(version, installed)) continue;
     if (best === undefined || newer(version, best)) best = version;
   }
   return best?.join(".");

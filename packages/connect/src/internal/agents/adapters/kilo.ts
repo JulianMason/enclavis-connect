@@ -15,9 +15,8 @@ const schema = "https://app.kilo.ai/config.json";
 const bearer = `Bearer {env:${connectTokenEnvName}}`;
 const apiKey = `{env:${connectTokenEnvName}}`;
 // Kilo CLI 7.x is the current official distribution. Its documented JSON
-// provider/MCP contract is unchanged; a future major remains fail-closed.
+// provider/MCP contract is unchanged.
 const provedFrom = [7, 0, 0] as const;
-const provedBelow = [8, 0, 0] as const;
 
 export interface KiloAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
 type KiloJsonValue = string | number | boolean | null | KiloJsonValue[] | KiloJsonRecord;
@@ -88,8 +87,8 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     const binaryPath = onPath("kilo", searchPath); if (binaryPath === undefined) return undefined;
     const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
-    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom) };
+    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {

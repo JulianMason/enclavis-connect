@@ -95,11 +95,11 @@ describe("Hermes adapter", () => {
     const binary = writeFakeBinary(join(root, "hermes"), "#!/bin/sh\nprintf 'Hermes Agent v1.0.2\\n'\n");
     const adapter = createHermesAdapter({ searchPath: root, home: root });
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "hermes", binaryPath: binary, binaryVersion: "1.0.2", configPath: join(root, "config.yaml"), supported: true });
-    // Connect proves Hermes 1.0 only, so it does not attach 0.x or 1.1.
-    for (const version of ["0.11.0", "1.1.0"]) {
+    // Connect proves Hermes from 1.0, so it does not attach 0.x, and attaches every later version.
+    for (const [version, supported] of [["0.11.0", false], ["1.1.0", true]] as const) {
       const { root: other } = fixture();
       writeFakeBinary(join(other, "hermes"), `#!/bin/sh\nprintf 'Hermes Agent v${version}\\n'\n`);
-      await expect(createHermesAdapter({ searchPath: other, home: other }).detect()).resolves.toMatchObject({ binaryVersion: version, supported: false });
+      await expect(createHermesAdapter({ searchPath: other, home: other }).detect()).resolves.toMatchObject({ binaryVersion: version, supported });
     }
   });
 });

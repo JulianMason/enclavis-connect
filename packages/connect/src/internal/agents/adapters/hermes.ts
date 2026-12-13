@@ -13,7 +13,6 @@ const agentId = "hermes";
 const displayName = "Hermes";
 const ownName = "enclavis-connect";
 const provedFrom = [1, 0, 0] as const;
-const provedBelow = [1, 1, 0] as const;
 // What Connect wrote before Hermes asked for its own pass. Read only so a detach can still take it out.
 const bearer = `Bearer \${${connectTokenEnvName}}`;
 // Hermes 1.0 runs every session in one long lived gateway, which never sees the pass a launcher carries.
@@ -94,7 +93,7 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     const binaryPath = onPath("hermes", searchPath); if (!binaryPath) return undefined;
     const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
     const parsed = versionOf(version);
-    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom) && !atLeast(parsed, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
+    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom), provedRange: provedWindow(provedFrom) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
