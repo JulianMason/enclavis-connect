@@ -12,7 +12,7 @@ import { canonicalTargetPath } from "../internal/agents/package-projection.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import { findLiveAttachment, lastAttachmentGeneration, liveAttachments } from "../internal/persistence/attachment-store.js";
-import { attachmentRepairRequired, enclavisModelsState } from "../internal/persistence/attachment-repair-store.js";
+import { attachmentRepairRequired, enclavisModelsState, findAttachmentRepair } from "../internal/persistence/attachment-repair-store.js";
 import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
 import { compareVersions } from "../internal/update/update-verify.js";
 import { nativeProjectionHome } from "./agent-access-primitives.js";
@@ -20,6 +20,7 @@ import { findAgentAcquisition, findConnectManagedAgentAcquisition, findConnectMa
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { realRoot } from "./package-projection-owner.js";
 import { ownToolsState } from "../internal/agents/harness-tool-gate.js";
+import { versionCheckPlanId } from "./version-checks.js";
 
 interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
@@ -136,6 +137,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if (leftOpen && adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) needsRepair = true;
       // A repair that ended with lines nothing checked, or that a stop left part way, is not an attachment to trust.
       if (attached && row !== undefined && attachmentRepairRequired(database, row.attachmentId, row.generation)) { attached = false; needsRepair = true; }
+      // A new version that failed the check Connect made after the update says so, with what failed.
+      const checked = row?.lifecycleState === "attached" && needsRepair ? findAttachmentRepair(database, versionCheckPlanId(row)) : undefined;
+      if (checked?.state === "repair_required" && checked.result?.status === "rejected" && checked.result.detail !== undefined) repair = { reason: "version_check_failed", cause: checked.result.detail, fix: `Choose Repair. Connect sets ${adapter.displayName} up again and checks it.` };
       if (attached && installation !== undefined) {
         try {
           const source = await adapter.readSource(installation);

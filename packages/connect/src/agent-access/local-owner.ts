@@ -49,6 +49,7 @@ import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, at
 import { createPackageProjectionOwner } from "./package-projection-owner.js";
 import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
+import { createVersionChecks } from "./version-checks.js";
 import { createAttachmentRecovery } from "./attachment-recovery.js";
 import { createAttachmentResults } from "./attachment-results.js";
 import { createAgentSummaries } from "./agent-summaries.js";
@@ -98,7 +99,8 @@ export const createLocalAgentAccess = ({
   const plans = createPlanLifecycle<HeldAgentPlan, AgentResultV1, OwnerConfirmationV1>({ failed: (planId) => rejectedResult(planId, "apply_failed"), durable: (planId, planDigest) => settledResult(planId, planDigest) ?? acquisition.settled(planId, planDigest) });
   const acquisitions = createAcquisitionPlans({ database, acquisition, newId, plans });
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
-  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
+  // A harness found at a new version is checked at once, in the change queue, while it stays attached.
+  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials, versionMoved: (attachmentId, from) => { void serialize(() => versionChecks(attachmentId, from)).catch(() => undefined); } });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: { readonly deadlineMs: number; readonly expiresAtMs: number }, atMs: number, wallMs: number): boolean => !(plan.deadlineMs > atMs) || !(plan.expiresAtMs > wallMs);
@@ -205,6 +207,7 @@ export const createLocalAgentAccess = ({
   const runCanaries = createAttachmentCanaries({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs, checking });
   const repairInPlace = createRepairInPlace({ database, credentials, modelOrigin, runCanaries, attachmentCredentials, capabilities });
   const allowedModelChecks = createAllowedModelChecks({ database, byId, installationFor, cachedAttachmentCredential, runCanaries, surfaceNow, now });
+  const versionChecks = createVersionChecks({ database, byId, installationFor, cachedAttachmentCredential, runCanaries, surfaceNow, now });
 
   const planned = createAgentPlanner({ database, modelOrigin, credentials, toolkits, byId, installationFor, capabilities, surfaceNow });
 

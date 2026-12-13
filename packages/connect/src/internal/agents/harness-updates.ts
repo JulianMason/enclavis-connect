@@ -58,7 +58,8 @@ export const harnessUpdateActivity = (database: DatabaseSync, query: ToolCallLog
   }));
 };
 
-const record = (database: DatabaseSync, agentId: string, from: string, to: string, updated: boolean, said: string): void => {
+/** One line in Activity for a harness that moved to a new version: Connect updated it, or Connect checked it after an update. */
+export const recordHarnessUpdate = (database: DatabaseSync, agentId: string, from: string, to: string, updated: boolean, said: string): void => {
   database.prepare("INSERT INTO harness_update_events (at, agent_id, from_version, to_version, outcome, said) VALUES (?, ?, ?, ?, ?, ?)").run(new Date().toISOString(), agentId, from, to, updated ? "updated" : "failed", said);
   console.error(JSON.stringify({ event: "harness_update", agentId, from, to, outcome: updated ? "updated" : "failed" }));
 };
@@ -210,16 +211,16 @@ export const startHarnessUpdates = (clock: BackgroundClock, { database, adapters
     const name = adapter.displayName;
     const plan = await agentAccess.prepare({ kind: "update", agentId: adapter.agentId }, undefined);
     const result = plan.status === "ready" ? await agentAccess.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "harness-updates", confirmedAt: new Date().toISOString() })) : undefined;
-    if (result?.status === "updated") record(database, adapter.agentId, from, to, true, `Connect updated ${name} from ${from} to ${to}. It checked the download against the pinned digest first, and kept ${from} to go back to.${await repairWords(adapter.agentId, name)}`);
-    else record(database, adapter.agentId, from, to, false, `Connect could not update ${name} to ${to}. ${name} ${from} is still installed. Connect tries again tomorrow.`);
+    if (result?.status === "updated") recordHarnessUpdate(database, adapter.agentId, from, to, true, `Connect updated ${name} from ${from} to ${to}. It checked the download against the pinned digest first, and kept ${from} to go back to.${await repairWords(adapter.agentId, name)}`);
+    else recordHarnessUpdate(database, adapter.agentId, from, to, false, `Connect could not update ${name} to ${to}. ${name} ${from} is still installed. Connect tries again tomorrow.`);
   };
   const vendor = async (adapter: AgentAdapter, installation: AgentInstallationV1, way: VendorWay, to: string): Promise<void> => {
     const name = adapter.displayName;
     const from = installation.binaryVersion;
     const failed = await way.update(to).then(() => undefined, () => `${way.by} stopped with an error.`);
     const now = failed === undefined ? (await adapter.detect().catch(() => undefined))?.binaryVersion : undefined;
-    if (failed === undefined && now === to) record(database, adapter.agentId, from, to, true, `Connect updated ${name} from ${from} to ${to} with ${way.by}.${await repairWords(adapter.agentId, name)}`);
-    else record(database, adapter.agentId, from, to, false, `Connect could not update ${name} to ${to}. ${failed ?? `${way.by} finished, but ${name} reports ${now ?? "no version"}.`} Connect tries again tomorrow.`);
+    if (failed === undefined && now === to) recordHarnessUpdate(database, adapter.agentId, from, to, true, `Connect updated ${name} from ${from} to ${to} with ${way.by}.${await repairWords(adapter.agentId, name)}`);
+    else recordHarnessUpdate(database, adapter.agentId, from, to, false, `Connect could not update ${name} to ${to}. ${failed ?? `${way.by} finished, but ${name} reports ${now ?? "no version"}.`} Connect tries again tomorrow.`);
   };
   const once = async (): Promise<void> => {
     await ready;

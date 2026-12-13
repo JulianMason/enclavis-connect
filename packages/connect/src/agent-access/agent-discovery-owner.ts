@@ -15,9 +15,11 @@ interface AgentDiscoveryOwnerOptions {
   readonly witness: CanaryWitness;
   readonly modelOrigin: () => string;
   readonly credentials?: CredentialStore;
+  /** Told once when an attached harness is found at a new version it still holds, with the version it had. */
+  readonly versionMoved?: (attachmentId: string, from: string) => void;
 }
 
-export const createAgentDiscoveryOwner = ({ database, adapters, witness, modelOrigin, credentials }: AgentDiscoveryOwnerOptions) => {
+export const createAgentDiscoveryOwner = ({ database, adapters, witness, modelOrigin, credentials, versionMoved }: AgentDiscoveryOwnerOptions) => {
 const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
 const capabilities = (adapter: AgentAdapter): { readonly model: boolean; readonly tools: boolean } => adapter.capabilities ?? { model: true, tools: true };
 type Discovery =
@@ -78,7 +80,10 @@ const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | un
     // this generation. The owner's own settings beside Connect's lines are
     // theirs to change, and changing one does not move where the pass goes.
     if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row.generation)) return undefined;
-    if (!sameVersion && recordAttachedBinaryVersion(database, row, installation.binaryVersion, new Date().toISOString())) console.error(JSON.stringify({ event: "attachment_binary_updated", agentId: row.agentId, generation: row.generation, from: row.binaryVersion, to: installation.binaryVersion }));
+    if (!sameVersion && recordAttachedBinaryVersion(database, row, installation.binaryVersion, new Date().toISOString())) {
+      console.error(JSON.stringify({ event: "attachment_binary_updated", agentId: row.agentId, generation: row.generation, from: row.binaryVersion, to: installation.binaryVersion }));
+      versionMoved?.(row.attachmentId, row.binaryVersion);
+    }
     return adapter;
   } catch { return undefined; }
 };
