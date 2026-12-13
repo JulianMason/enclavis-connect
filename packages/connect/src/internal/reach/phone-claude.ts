@@ -8,7 +8,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFile, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { onPath, probeEnvironment } from "../agents/adapters/agent-binary.js";
@@ -16,7 +16,7 @@ import { pastHomes } from "../agents/memory-backfill-read.js";
 import { end, seen } from "../agents/opencode-serve.js";
 import { sweepLeftOver } from "../agents/stdio-serve.js";
 import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
-import { createTranscriptScan } from "./transcript-scan.js";
+import { createTranscriptScan, readEnds } from "./transcript-scan.js";
 
 type V = Record<string, any>;
 const prefix = "ses.claude.";
@@ -38,19 +38,18 @@ const modelOf = (message: V | undefined): WireItem => ({ id: String(message?.mod
 
 interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string; readonly model?: string }
 
-const readRows = async (file: string): Promise<V[] | undefined> => {
-  const text = await readFile(file, "utf8").catch(() => undefined);
-  return text?.split("\n").filter(Boolean).flatMap((line) => { try { const row: unknown = JSON.parse(line); return typeof row === "object" && row !== null ? [row as V] : []; } catch { return []; } });
-};
-const readSession = async (file: string): Promise<{ readonly known: Known; readonly rows: V[] } | undefined> => {
-  const [rows, facts] = await Promise.all([readRows(file), stat(file).catch(() => undefined)]);
+/** The list reads a session's first and last rows; the phone's transcript shows its most recent rows. */
+const listEdge = 1024 * 1024;
+const transcriptTail = 8 * 1024 * 1024;
+const readSession = async (file: string): Promise<{ readonly known: Known } | undefined> => {
+  const [rows, facts] = await Promise.all([readEnds(file, listEdge, listEdge), stat(file).catch(() => undefined)]);
   const first = rows?.find((row) => typeof row.sessionId === "string" && typeof row.cwd === "string");
   if (rows === undefined || facts === undefined || first === undefined || rows.every((row) => !byPerson(row))) return undefined;
   const named = rows.filter((row) => row.type === "custom-title" && typeof row.customTitle === "string").at(-1)?.customTitle ?? rows.find((row) => row.type === "summary" && typeof row.summary === "string")?.summary;
   const asked = textOf(rows.find((row) => byPerson(row) && !stopped.test(textOf(row.message.content)))?.message?.content);
   // Claude Code writes its own notes as "<synthetic>" answers; the model is the last one that answered.
   const model = rows.filter((row) => row.type === "assistant" && typeof row.message?.model === "string" && row.message.model !== "<synthetic>").at(-1)?.message.model as string | undefined;
-  return { known: { id: String(first.sessionId), file, cwd: String(first.cwd), created: Date.parse(first.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title: String(named ?? (asked.slice(0, 200) || "Claude Code session")), model }, rows };
+  return { known: { id: String(first.sessionId), file, cwd: String(first.cwd), created: Date.parse(first.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title: String(named ?? (asked.slice(0, 200) || "Claude Code session")), model } };
 };
 
 /**
@@ -197,7 +196,7 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
     },
     messages: async (wireId) => {
       const found = await native(wireId);
-      const rows = await readRows(found.file);
+      const rows = await readEnds(found.file, 0, transcriptTail);
       if (rows === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
       return transcript(rows, runs.has(found.id)).reverse();
     },

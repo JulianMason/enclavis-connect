@@ -6,13 +6,13 @@
  * asks reach the phone as held asks. See docs/design/phone-remote.md.
  */
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { onPath } from "../agents/adapters/agent-binary.js";
 import { createStdioServe, sweepLeftOver, type JsonRecord, type StdioServe } from "../agents/stdio-serve.js";
 import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
-import { createTranscriptScan } from "./transcript-scan.js";
+import { createTranscriptScan, readEnds } from "./transcript-scan.js";
 
 type V = Record<string, any>;
 const prefix = "ses.pi.";
@@ -28,11 +28,14 @@ const modelOf = (message: V | undefined): WireItem => ({ id: String(message?.mod
 
 interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string; readonly model?: V }
 
-/** One session file: its header, its name or first words, and the entries in it. */
-const readSession = async (file: string): Promise<{ readonly known: Known; readonly entries: V[] } | undefined> => {
-  const [text, facts] = await Promise.all([readFile(file, "utf8").catch(() => undefined), stat(file).catch(() => undefined)]);
-  if (text === undefined || facts === undefined) return undefined;
-  const lines = text.split("\n").filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as V]; } catch { return []; } });
+/** The list reads a session's first and last entries; the phone's transcript shows its most recent entries. */
+const listEdge = 1024 * 1024;
+const transcriptTail = 8 * 1024 * 1024;
+
+/** One session file: its header, and its name or first words, from its first and last entries. */
+const readSession = async (file: string): Promise<{ readonly known: Known } | undefined> => {
+  const [lines, facts] = await Promise.all([readEnds(file, listEdge, listEdge), stat(file).catch(() => undefined)]);
+  if (lines === undefined || facts === undefined) return undefined;
   const header = lines[0];
   if (header?.type !== "session" || typeof header.id !== "string") return undefined;
   const entries = lines.slice(1);
@@ -42,7 +45,7 @@ const readSession = async (file: string): Promise<{ readonly known: Known; reado
   // The model Pi is on: its last model change, or the model of its last answer.
   const picked = entries.filter((entry) => (entry.type === "model_change" && typeof entry.modelId === "string") || (entry.type === "message" && entry.message?.role === "assistant" && typeof entry.message.model === "string")).at(-1);
   const model = picked === undefined ? undefined : picked.type === "model_change" ? { model: picked.modelId, provider: picked.provider } : picked.message;
-  return { known: { id: header.id, file, cwd: String(header.cwd ?? homedir()), created: Date.parse(header.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title, model }, entries };
+  return { known: { id: header.id, file, cwd: String(header.cwd ?? homedir()), created: Date.parse(header.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title, model } };
 };
 
 /** The entries on the branch Pi is on now: from the last entry back to the root. */
@@ -255,9 +258,9 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
     },
     messages: async (wireId) => {
       const found = await native(wireId);
-      const read = await readSession(found.file);
-      if (read === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
-      return transcript(read.entries).reverse();
+      const entries = await readEnds(found.file, 0, transcriptTail);
+      if (entries === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
+      return transcript(entries.filter((entry) => entry.type !== "session")).reverse();
     },
     create: refused("Start a Pi session in Pi on your Mac."),
     prompt: async (wireId, messageId, text, _choice, files, signal) => {
