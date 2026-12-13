@@ -325,13 +325,13 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     const asked = params.protocolVersion;
     const protocolVersion = negotiatedVersion(asked);
     // Only a listing harness hears tools/list_changed, on the stream it opens with GET; any other reads what changed in a new session.
-    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface, listing ? undefined : shownToolsFolder(attachmentId));
+    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface, shownToolsFolder(attachmentId), listing);
     return result(id, { protocolVersion, capabilities: capabilities(listing), serverInfo: { name: serverName, version: serverVersion }, instructions });
   }
   // A client of revision 2026-07-28 sends no initialize. It may ask server/discover, and the notice reaches it there.
   // The notice changes as the owner connects things, so nobody keeps it. Connect names only the revisions it speaks.
   if (method === "server/discover") {
-    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface, listing ? undefined : shownToolsFolder(attachmentId));
+    const { instructions } = connectNotice(await catalogue.reach?.(attachmentId) ?? [], surface, shownToolsFolder(attachmentId), listing);
     return result(id, { resultType: "complete", supportedVersions: [...supportedProtocolVersions], capabilities: capabilities(listing), _meta: { "io.modelcontextprotocol/serverInfo": { name: serverName, version: serverVersion } }, instructions, ttlMs: 0, cacheScope: "private" });
   }
   // A notification carries no identifier and expects no answer.

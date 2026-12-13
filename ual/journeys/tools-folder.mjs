@@ -1,20 +1,23 @@
 // Tools as a folder: Connect writes one typed, read only file for each tool a harness may call, and a
 // program the harness sends to execute imports those files. Each call still goes through Connect, so
-// scope, approvals and Activity apply. OpenCode runs on one of its own free models. The deterministic
-// steps use the connect command acting as OpenCode, which reaches the same execute tool.
+// scope, approvals and Activity apply. OpenCode runs on one of its own free models, or with a delegation
+// (ual/lib/delegation.mjs) on the owner's models. The deterministic steps use the connect command acting
+// as OpenCode, which reaches the same execute tool.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail } from "../lib/scratch.mjs";
+import { delegationProvider, journeyModel } from "../lib/delegation.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { attach, connectModelAndNotes, connectTracker } from "../lib/setup.mjs";
 
 export const title = "Tools as a folder";
 export const needs = ["opencode"];
 
-// DeepSeek V4.1 Flash, the Go free model, which Zen also serves free with no key.
-const model = process.env.UAL_ZEN_MODEL ?? "opencode/deepseek-v4.1-flash-free";
-// The token comparison runs each mode three times on each model. glm-5.3 needs an OpenCode Go key: name it here with one.
-const models = (process.env.UAL_TOKEN_MODELS ?? `${model},opencode/big-pickle`).split(",");
+const delegated = process.env.UAL_DELEGATION_FILE !== undefined;
+// With a delegation, the owner's model. Without one, DeepSeek V4.1 Flash, the Go free model, which Zen also serves free with no key.
+const model = delegated ? `${journeyModel.provider}/${journeyModel.id}` : process.env.UAL_ZEN_MODEL ?? "opencode/deepseek-v4.1-flash-free";
+// The token comparison runs each mode three times on each model: the journey's model and a cheaper one.
+const models = (process.env.UAL_TOKEN_MODELS ?? `${model},${delegated ? `${delegationProvider}/gpt-6-luna` : "opencode/big-pickle"}`).split(",");
 /* A run the model service stopped on its own limit says nothing about the mode, so it is void, kept as evidence but not counted. */
 const limited = /FreeUsageLimitError|usage limit reached|rate limit exceeded|quota exceeded|too many requests/i;
 const repeats = 3;
@@ -47,15 +50,22 @@ const toolsFolder = async (ctx) => {
 
 /* OpenCode's --format json prints one event per line: tool calls, text, and each step's tokens. */
 const events = (out) => out.split("\n").flatMap((line) => { try { const value = JSON.parse(line); return value && typeof value === "object" ? [value] : []; } catch { return []; } });
-const callsOf = (list) => list.filter((event) => event.type === "tool_use").map((event) => ({ tool: event.part?.tool ?? "", input: event.part?.state?.input ?? {}, status: event.part?.state?.status ?? "" }));
+/* OpenCode 2.x reaches an MCP server's tools from its own execute tool, as tools["server"].name(...), so each such call counts as server_name, the name 1.x gives it. */
+const inner = /tools(?:\[["']([^"']+)["']\]|\.(\w+))\.(\w+)\(/g;
+const callsOf = (list) => list.filter((event) => event.type === "tool_use").flatMap((event) => {
+  const tool = event.part?.tool ?? ""; const input = event.part?.state?.input ?? {}; const status = event.part?.state?.status ?? "";
+  const named = tool === "execute" ? [...String(input.code ?? "").matchAll(inner)].map(([, quoted, bare, name]) => `${quoted ?? bare}_${name}`) : [];
+  return (named.length > 0 ? named : [tool]).map((each) => ({ tool: each, input, status }));
+});
 const answerOf = (list) => list.filter((event) => event.type === "text").map((event) => event.part?.text ?? "").join("\n");
 const stepTokens = (list) => list.filter((event) => event.type === "step_finish").map((event) => event.part?.tokens ?? {});
 const contextOf = (tokens) => (tokens.input ?? 0) + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0);
 
 /* A run that printed no event at all never reached the model service, so it is tried again, twice at most, and each try is kept. */
-const askOpenCode = async (ctx, name, ask, using = model, options = {}) => {
+const askOpenCode = async (ctx, state, name, ask, using = model, options = {}) => {
   // OpenCode retries a refused model call without a word on stdout, so its logs show the provider's reason.
-  const line = `opencode run --print-logs --format json -m ${using} "${ask}"`;
+  // OpenCode 2.x runs a prompt in a shared background service unless told to run it alone, and prints its logs only then.
+  const line = `opencode run${state.alone ? " --standalone" : ""} --print-logs --format json -m ${using} "${ask}"`;
   for (let tries = 1; ; tries += 1) {
     const done = await ctx.type(line, { timeoutMs: 300_000 });
     const list = events(done.out);
@@ -92,10 +102,10 @@ const resume = (ctx, name, requestId, wants, options) => {
 };
 const numbers = (run) => ({ steps: run.steps.length, firstPrompt: contextOf(run.steps[0] ?? {}), allPrompts: run.steps.reduce((sum, step) => sum + contextOf(step), 0), output: run.steps.reduce((sum, step) => sum + (step.output ?? 0) + (step.reasoning ?? 0), 0) });
 /** Asks the same task three times on each model, and keeps each run's own token counts. */
-const repeatTask = async (ctx, mode) => {
+const repeatTask = async (ctx, state, mode) => {
   const runs = [];
   for (const using of models) for (let round = 1; round <= repeats; round += 1) {
-    const run = await askOpenCode(ctx, `${mode}-${using.split("/").pop()}-${round}`, task, using, { voidable: true });
+    const run = await askOpenCode(ctx, state, `${mode}-${using.split("/").pop()}-${round}`, task, using, { voidable: true });
     if (run.steps.length === 0 && !run.void) fail("OpenCode reported no token counts.", run.path);
     runs.push({ model: using, mode, void: run.void, answered: run.answer.includes("ledger fix"), calls: run.calls.map((call) => call.tool), path: run.path, ...numbers(run) });
   }
@@ -108,6 +118,9 @@ export const steps = [
   {
     setup: "Connect has a model, the Team notes service (list and add) and the Team tracker service (40 tools). OpenCode is attached, with no project config. Team notes holds one note.",
     run: async (ctx, state) => {
+      const missing = models.filter((using) => ctx.delegatedModels && using.startsWith(`${delegationProvider}/`) && !ctx.delegatedModels.includes(using));
+      if (missing.length > 0) fail(`The delegation does not reach ${missing.join(" or ")}. Name models it reaches in UAL_TOKEN_MODELS.`);
+      state.alone = Number(/(\d+)\./.exec((await ctx.type("opencode --version")).out)?.[1] ?? 1) >= 2;
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
       state.fixtures.notes.saved.push({ text: kept });
@@ -135,7 +148,7 @@ export const steps = [
     user: `Types: opencode run -m ${model} and asks it to find its tools folder, read the README and the add_note file, then name the files and the input add_note takes.`,
     see: "OpenCode asks whoami, reads files in the tools folder, and names list_notes and add_note and the text field.",
     run: async (ctx, state) => {
-      const run = await askOpenCode(ctx, "opencode-reads-folder", "Use Enclavis Connect. Ask its whoami tool where your tools folder is. Read README.md in that folder and the file servers/team_notes/add_note.ts. Then tell me the name of every tool file in servers/team_notes and the fields add_note takes. Do not call any tool other than whoami.");
+      const run = await askOpenCode(ctx, state, "opencode-reads-folder", "Use Enclavis Connect. Ask its whoami tool where your tools folder is. Read README.md in that folder and the file servers/team_notes/add_note.ts. Then tell me the name of every tool file in servers/team_notes and the fields add_note takes. Call no Enclavis Connect tool other than whoami.");
       if (!run.calls.some((call) => /whoami$/.test(call.tool))) fail("OpenCode did not ask whoami.", run.path);
       if (!run.calls.some((call) => call.tool !== "" && !/enclavis|connect/i.test(call.tool) && JSON.stringify(call.input).includes(state.folder))) fail("OpenCode did not read a file in the tools folder.", run.path);
       for (const want of ["list_notes", "add_note", "text"]) if (!run.answer.includes(want)) fail(`OpenCode's answer does not name ${want}.`, run.path);
@@ -153,8 +166,8 @@ export const steps = [
     see: "OpenCode sends a program that imports servers/team_notes/list_notes.ts, and answers with the note. Team notes served the list.",
     run: async (ctx, state) => {
       const before = state.fixtures.notes.listed;
-      const run = await askOpenCode(ctx, "opencode-calls-through-folder", "Use Enclavis Connect. Send one program to its execute tool that imports list_notes from ./servers/team_notes/list_notes.ts, a file in your tools folder, and returns await list_notes({}). Then tell me the text of each note.");
-      const program = run.calls.find((call) => /execute$/.test(call.tool) && /import[^;]*list_notes[^;]*servers\/team_notes\/list_notes\.ts/.test(String(call.input.code ?? "")));
+      const run = await askOpenCode(ctx, state, "opencode-calls-through-folder", "Use Enclavis Connect. Send one program to its execute tool that imports list_notes from ./servers/team_notes/list_notes.ts, a file in your tools folder, and returns await list_notes({}). Then tell me the text of each note.");
+      const program = run.calls.find((call) => /enclavis-connect_execute$/.test(call.tool) && /import[^;]*list_notes[^;]*servers\/team_notes\/list_notes\.ts/.test(String(call.input.code ?? "")));
       if (program === undefined) fail("OpenCode sent no execute program that imports list_notes from the tools folder.", run.path);
       if (!run.answer.includes("ledger fix")) fail("OpenCode's answer does not hold the note.", run.path);
       if (state.fixtures.notes.listed <= before) fail("Team notes never served the list.", run.path, served(ctx, state, "team-notes-after-list.txt"));
@@ -228,14 +241,14 @@ export const steps = [
     user: `Types: opencode run --format json -m MODEL "${task}" three times on each of ${models.join(" and ")}, with Connect's default code mode and the tools folder.`,
     see: "OpenCode answers each time. Its own token counts are kept for the comparison.",
     run: async (ctx, state) => {
-      state.folderRuns = await repeatTask(ctx, "tokens-folder-view");
+      state.folderRuns = await repeatTask(ctx, state, "tokens-folder-view");
       for (const using of models) if (!state.folderRuns.some((run) => run.model === using && (run.answered || run.void))) fail(`${using} never answered with the note in the folder view.`, ...state.folderRuns.map((run) => run.path));
       return state.folderRuns.map((run) => run.path);
     },
   },
   {
     user: "Turns code mode off for harnesses (trust.change code_surface false), gives OpenCode Connect's address with every tool listed (?tools=listed), and types the same opencode run three times on each model.",
-    see: "OpenCode sees every tool as its own MCP tool, calls Team notes' list tool directly, and answers. A table holds each mode's median steps and tokens for each model.",
+    see: "Connect names the tools folder beside the full list. OpenCode sees every tool as its own MCP tool, calls Team notes' list tool directly, and answers. A table holds each mode's median steps and tokens for each model.",
     run: async (ctx, state) => {
       const off = await ctx.check("code-surface-off", `enclavis-connect control trust.change commit '${JSON.stringify({ scope: "home", key: "code_surface", value: false })}' --confirm`, []);
       const configDir = join(ctx.home, ".config/opencode");
@@ -245,8 +258,10 @@ export const steps = [
       if (name === undefined) fail("OpenCode's config names no Connect MCP server.", ctx.save("opencode-config.txt", JSON.stringify(config, null, 2)));
       const token = (await ctx.check("harness-pass", "enclavis-connect token opencode", [/^[A-Za-z0-9_-]{20,}\s*$/])).out.trim();
       const listedUrl = `${server.url}${server.url.includes("?") ? "&" : "?"}tools=listed`;
-      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { [name]: { type: "remote", url: server.url, oauth: false, enabled: false }, connect_listed: { type: "remote", url: listedUrl, oauth: false, headers: { Authorization: `Bearer ${token}` } } } }, null, 2));
-      const listRuns = await repeatTask(ctx, "tokens-full-list");
+      // The folder is an addition beside the full list, not a replacement: the listed address names it too.
+      const hello = await ctx.check("listed-names-folder", `curl -s -X POST '${listedUrl}' -H 'authorization: Bearer ${token}' -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "ual", version: "1" } } })}'`, ["each tool you may call is listed as its own tool", state.folder]);
+      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { [name]: { type: "remote", url: server.url, oauth: false, ...state.alone ? { disabled: true } : { enabled: false } }, connect_listed: { type: "remote", url: listedUrl, oauth: false, headers: { Authorization: `Bearer ${token}` }, ...state.alone ? { codemode: false } : {} } } }, null, 2));
+      const listRuns = await repeatTask(ctx, state, "tokens-full-list");
       const runs = [...state.folderRuns, ...listRuns];
       const rows = models.flatMap((using) => ["tokens-folder-view", "tokens-full-list"].map((mode) => {
         const set = runs.filter((run) => run.model === using && run.mode === mode && !run.void);
@@ -258,7 +273,7 @@ export const steps = [
       for (const using of models) if (!listRuns.some((run) => run.model === using && (run.answered || run.void))) fail(`${using} never answered with the note from the full list.`, proof);
       if (!rows.some((row) => row.mode === "tokens-folder-view" && row.total !== "void" && rows.some((other) => other.model === row.model && other.mode === "tokens-full-list" && other.total !== "void"))) fail("No model gave a counted run in both modes.", proof);
       if (!listRuns.some((run) => run.calls.some((call) => /list_notes/.test(call)))) fail("OpenCode never called the listed Team notes tool.", proof);
-      return [off.path, ...listRuns.map((run) => run.path), proof];
+      return [off.path, hello.path, ...listRuns.map((run) => run.path), proof];
     },
   },
 ];

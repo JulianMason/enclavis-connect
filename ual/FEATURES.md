@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 77 covered, 58 missing.
+Totals: 78 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -106,11 +106,22 @@ Totals: 77 covered, 58 missing.
 | A harness uses a login that a browser sync changed | connect command line as OpenCode | logins-browsers | covered |
 | Cross harness session threads | harness lists | none | missing |
 | Connect updates a harness by itself to the newest proved version, and shows it in Activity | OpenCode from npm, owner terminal, Activity | harness-update | covered |
-| Connect keeps a folder of typed, read only files, one for each tool a harness may call, and the harness reads it with no setup step | OpenCode on its own free model, tools folder | tools-folder | covered |
+| Connect keeps a folder of typed, read only files, one for each tool a harness may call, and the harness reads it with no setup step | OpenCode, tools folder | tools-folder | covered |
 | A program imports tool files from the folder and each call runs through Connect, shown inside code in Activity | OpenCode, connect execute | tools-folder | covered |
 | A tool file call that changes things waits for the owner, runs once when allowed, and ends plainly when denied | connect execute, connect resume, owner terminal | tools-folder | covered |
 | A narrower scope removes a tool's file, and a program that still imports it is refused | owner terminal, connect execute | tools-folder | covered |
-| Token cost of the folder view against every tool listed: the same task three times in each mode on each model, median steps and tokens compared, runs stopped by a provider limit counted as void | OpenCode on DeepSeek V4.1 Flash and a second free model | tools-folder | covered |
+| Token cost of the folder view against every tool listed: the same task three times in each mode on each model, median steps and tokens compared, runs stopped by a provider limit counted as void | OpenCode 2.x on the owner's GPT 6.2 Sol and GPT 6 Luna through a delegation, or on two free models without one | tools-folder | covered |
+| A harness with every tool listed also sees the tools folder, beside the list and not in its place | OpenCode, Connect's address with every tool listed | tools-folder | covered |
+
+The folder view is not cheaper in total on the median, so the folder ships as an addition beside the full tool list. Both are shown. It does not replace the list.
+Median total tokens over three runs, for the same task, on 2026-12-13:
+
+| Model | Folder view | Full list |
+| --- | --- | --- |
+| GPT 6.2 Sol | 45,832 | 25,199 |
+| GPT 6 Luna | 38,668 | 21,444 |
+
+With every tool listed, each model called the notes tool directly and answered in two steps. In the folder view it took five or six steps. Both models answered in every run.
 
 ## Connect window
 

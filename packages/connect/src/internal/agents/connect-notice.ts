@@ -22,10 +22,17 @@ const howToWork = {
   code: "How to work: search first, describe a tool to read its input, then do all tool work in one execute program: catalogue.invoke({ path, input }) calls a tool, and one program makes as many calls as the work needs, side by side with Promise.all. Connect's other tools run inside execute too, as catalogue.tool({ name, input }).",
 } as const;
 export type ToolSurface = keyof typeof howToWork;
-/** With its tools folder written, a harness is pointed at the files first; search and describe stay for the rest. */
-const header = (surface: ToolSurface, toolsFolder?: string): string => [
+/**
+ * With its tools folder written, a harness is pointed at the files first; search and describe stay for the rest.
+ * A harness with every tool listed sees the folder beside the list, not in place of it: the folder cost more
+ * tokens than the full list on the owner's main model.
+ */
+const header = (surface: ToolSurface, toolsFolder?: string, listing = false): string => [
   "Enclavis Connect holds the tools of the connections the owner set up for you.",
-  ...toolsFolder === undefined ? [
+  ...toolsFolder !== undefined && listing ? [
+    `How to work: each tool you may call is listed as its own tool, so call it directly. The same tools are also typed files in ${toolsFolder}: for work with many calls, send execute one program that imports the files it needs.`,
+    "whoami shows each connection's health.",
+  ] : toolsFolder === undefined ? [
     howToWork[surface],
     "To see the tools of one connection, pass its name below, exactly as written, as sourceLabel to search. whoami shows each connection's health.",
   ] : [
@@ -58,11 +65,11 @@ const grouped = (reach: readonly ReachV1[], room: number): string[] => {
  * instructions and the kinds named in the search tool. It holds only names and
  * kinds, in a fixed order, so it changes only when what this harness may use changes.
  */
-export const connectNotice = (reach: readonly ReachV1[], surface: ToolSurface = "full", toolsFolder?: string): { readonly instructions: string; readonly searchKinds: string } => {
+export const connectNotice = (reach: readonly ReachV1[], surface: ToolSurface = "full", toolsFolder?: string, listing = false): { readonly instructions: string; readonly searchKinds: string } => {
   const unique = [...new Map(reach.map((item) => [`${item.kind}\u0000${item.label}`, item])).values()]
     .sort((left, right) => byCodeUnit(left.label, right.label) || byCodeUnit(left.kind, right.kind));
-  if (unique.length === 0) return { instructions: `${header(surface, toolsFolder)}\n${nothing}`, searchKinds: "Nothing is connected for you yet." };
-  const intro = `${header(surface, toolsFolder)}\nConnections you can use:\n`;
+  if (unique.length === 0) return { instructions: `${header(surface, toolsFolder, listing)}\n${nothing}`, searchKinds: "Nothing is connected for you yet." };
+  const intro = `${header(surface, toolsFolder, listing)}\nConnections you can use:\n`;
   const lines = unique.map(line);
   const body = `${intro}${lines.join("\n")}`.length <= budget ? lines : grouped(unique, budget - intro.length - kindOrder.length);
   const nouns = kindOrder.filter((kind) => unique.some((item) => item.kind === kind)).map((kind) => kinds[kind].noun);
