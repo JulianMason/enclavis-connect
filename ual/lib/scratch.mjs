@@ -48,6 +48,10 @@ export const scratch = async (dir) => {
   // The work folder is its own git project, so a harness that looks for project files in the
   // folders above stops here and never reads the person's own home folder.
   execFileSync("/usr/bin/git", ["init", "-q"], { cwd: work, env: { HOME: home, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" }, stdio: "ignore" });
+  // OpenCode 2 starts a shared background service for a command such as `opencode session list`, on the
+  // fixed port the person's own OpenCode service holds. With it off, each OpenCode command runs a private server.
+  mkdirSync(join(home, ".config/opencode"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, ".config/opencode/service.json"), "{ \"disabled\": true }\n");
   const sidecar = join(runtime, "connectd");
   copyFileSync(sidecarBuild, sidecar); chmodSync(sidecar, 0o755);
   for (const name of ["conductor-runtime.cjs", "conductor-runtime-manifest.json"]) copyFileSync(join(artifacts, name), join(runtime, name));
