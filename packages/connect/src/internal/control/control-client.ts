@@ -111,7 +111,9 @@ export const requestBrowserReceipt = (ticketSha256: string, socketPath = control
   req.on("error", () => fail(new Error("connectd is not answering. Start it, then try again."))); req.end();
 });
 
-export const requestAttachmentCredential = (agentId: string, generation: number, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<string> => new Promise((resolve, reject) => {
+// A busy daemon may take seconds to restore and attest a harness file before it answers, so the helper waits for it. A daemon
+// that is not running fails at once: the socket is missing or refuses.
+export const requestAttachmentCredential = (agentId: string, generation: number, socketPath = controlSocketPath(), timeoutMs = 30_000): Promise<string> => new Promise((resolve, reject) => {
   const startedAt = Date.now();
   const trace = (event: string, status?: number): void => console.error(JSON.stringify({ event, agent: "internal", generation: Number.isSafeInteger(generation) ? generation : "invalid", elapsedMs: Date.now() - startedAt, ...(status === undefined ? {} : { status }) }));
   trace("credential_helper_start");

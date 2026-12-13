@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 87 covered, 58 missing.
+Totals: 90 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -87,6 +87,9 @@ Totals: 87 covered, 58 missing.
 | Never ask, allow everything lets every kind of call from every harness through with no card, and Activity says the setting allowed it | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
 | Turning Never ask off brings the asking back | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
 | Something edits Connect's own lines in a harness, and the next call still works: Connect puts them back with no restart, and Activity says so. When it cannot write them, the harness needs Repair | OpenCode, owner terminal | settings-restore | covered |
+| OpenCode keeps working across a Connect restart: its plugin loads in a new project while Connect is down, and once Connect is back calls answer on the same OpenCode server, with no OpenCode restart | OpenCode 2.x server | opencode-connect-restart | covered |
+| A Connect restart writes neither OpenCode file when its bytes already match, also after the owner edits beside Connect's lines | OpenCode 2.x | opencode-connect-restart | covered |
+| With no pass to be had, an OpenCode call gets Connect's grant error. Once the pass helper works again, the same OpenCode server answers and connects Connect's tools | OpenCode 2.x server | opencode-connect-restart | covered |
 | Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi 1.x | pi-tool-call | covered |

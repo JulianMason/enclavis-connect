@@ -281,7 +281,7 @@ export const startControlServer = async ({
       const startedAt = Date.now();
       const traceAgentId = agentId !== null && agentIds.includes(agentId) ? agentId : "invalid";
       const traceGeneration = Number.isSafeInteger(generation) ? generation : "invalid";
-      // Only a refused or failed ask is logged, since agents ask often.
+      // Only a refused, failed or slow ask is logged, since agents ask often.
       const trace = (event: string, status: number): void => console.error(JSON.stringify({ event, agentId: traceAgentId, generation: traceGeneration, elapsedMs: Date.now() - startedAt, status }));
       void (async () => {
         const secret = agentId === null || !Number.isSafeInteger(generation) ? undefined : await attachmentCredential(agentId, generation);
@@ -292,6 +292,7 @@ export const startControlServer = async ({
         const finalSecret = current.lifecycleState === "staging" ? await attachmentCredential(agentId!, generation) : secret;
         const final = liveAttachments(database.database).find((candidate) => candidate.attachmentId === current.attachmentId && candidate.generation === current.generation && candidate.verifierDigest === current.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
         if (finalSecret !== secret || final === undefined) { trace("credential_response_status", 404); res.writeHead(404); res.end(); return; }
+        if (Date.now() - startedAt > 1_000) trace("credential_response_status", 200);
         res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" }); res.end(finalSecret);
       })().catch(() => { if (!res.headersSent) { trace("credential_response_status", 500); res.writeHead(500); res.end(); } });
       return;

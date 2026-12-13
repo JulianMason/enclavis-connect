@@ -136,7 +136,7 @@ describe("the OpenCode configuration Connect writes", () => {
     expect(JSON.stringify(config)).not.toContain("mcp.playwright");
   });
 
-  it.skipIf(process.platform === "win32")("awaits the helper before applying a valid attachment credential under Bun (the CLI) and Node (the desktop app); the Windows runner has no Bun", () => {
+  it.skipIf(process.platform === "win32")("awaits the helper before applying a valid attachment credential, and loads without one, under Bun (the CLI) and Node (the desktop app); the Windows runner has no Bun", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-plugin-"));
     try {
       const helper = join(directory, "helper.mjs");
@@ -154,8 +154,12 @@ describe("the OpenCode configuration Connect writes", () => {
         };
         const key = "a".repeat(43);
         expect(run(`process.stdout.write(${JSON.stringify(key)})`)).toMatchObject({ provider: { "enclavis-connect": { options: { apiKey: key } } }, mcp: { "enclavis-connect": { headers: { Authorization: `Bearer ${key}` } } } });
-        expect(run("process.exit(1)")).toMatchObject({ error: "Enclavis Connect credential unavailable: exit_nonzero", config: { provider: { "enclavis-connect": { options: { baseURL: "http://127.0.0.1/v1" } } } } });
-        expect(run("")).toMatchObject({ error: "Enclavis Connect credential unavailable: stdout_empty_or_invalid" });
+        for (const body of ["process.exit(1)", ""]) {
+          const config = run(body);
+          expect(config).not.toHaveProperty("error");
+          expect(JSON.stringify(config)).not.toContain("apiKey");
+          expect(JSON.stringify(config)).not.toContain("Authorization");
+        }
       }
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
