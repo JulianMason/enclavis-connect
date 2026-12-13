@@ -113,10 +113,14 @@ export const openCodeHookSource = (): string => {
  * OpenCode 2.x: the same hooks from the plugin's setup, with the same events for Connect. A tool error
  * reaches the after hook. A call the person declined in OpenCode's prompt never does, so its
  * session.tool.failed event ends it, with the call the before hook saw.
+ *
+ * A call that reaches a folder outside the project always asks the person. OpenCode 1.x asks by default;
+ * 2.x does not, so the setup turns its yes into an ask, and the person answers in OpenCode, in Connect or
+ * on the phone. Its own no stays a no.
  */
 export const openCodeSetupHookSource = (): string => {
   const common = "session_id: event.sessionID, cwd: ctx.location.directory, tool_name: event.tool, tool_use_id: event.id, tool_input: event.input";
-  return ` const calls = new Map(); await ctx.tool.hook("execute.before", async (event) => { calls.set(event.id, event); await hook({ hook_event_name: "PreToolUse", ${common} }); }); await ctx.tool.hook("execute.after", async (event) => { calls.delete(event.id); await hook(event.status === "error" ? { hook_event_name: "PostToolUseFailure", ${common}, error: event.error?.message ?? String(event.error) } : { hook_event_name: "PostToolUse", ${common}, tool_response: event.result?.output }); }); void (async () => { for await (const failed of ctx.event.subscribe({ types: ["session.tool.failed"] })) { const event = calls.get(failed.data?.id); if (event === undefined) continue; calls.delete(event.id); await hook({ hook_event_name: "PostToolUseFailure", ${common}, error: failed.data.error?.message ?? "The tool failed." }); } })().catch(() => {});`;
+  return ` await ctx.permission?.hook?.("evaluate", (event) => { if (event.action === "external_directory" && event.effect === "allow") event.effect = "ask"; }); const calls = new Map(); await ctx.tool.hook("execute.before", async (event) => { calls.set(event.id, event); await hook({ hook_event_name: "PreToolUse", ${common} }); }); await ctx.tool.hook("execute.after", async (event) => { calls.delete(event.id); await hook(event.status === "error" ? { hook_event_name: "PostToolUseFailure", ${common}, error: event.error?.message ?? String(event.error) } : { hook_event_name: "PostToolUse", ${common}, tool_response: event.result?.output }); }); void (async () => { for await (const failed of ctx.event.subscribe({ types: ["session.tool.failed"] })) { const event = calls.get(failed.data?.id); if (event === undefined) continue; calls.delete(event.id); await hook({ hook_event_name: "PostToolUseFailure", ${common}, error: failed.data.error?.message ?? "The tool failed." }); } })().catch(() => {});`;
 };
 
 /**

@@ -1,7 +1,8 @@
 // OpenCode's own prompts under the owner's one always allow setting: on the phone remote, an OpenCode
 // prompt for a kind of call the setting allows is answered by Connect, and never reaches the phone.
 // With that kind turned off, the prompt reaches the phone again. A file outside the project always
-// asks the person, even with every kind allowed: OpenCode 2 asks for it only when its settings say so. OpenCode is attached to Connect, so its hook writes
+// asks the person, even with every kind allowed. OpenCode 2 lets a call reach outside the project with
+// no ask by default, so Connect's plugin turns that call into an ask. OpenCode is attached to Connect, so its hook writes
 // each call to the ledger: Activity names the session's project folder, not the folder OpenCode's
 // server runs from, and a call denied on the phone ends as denied, not running. The model is the
 // loopback stand in in ual/lib/fixtures.mjs.
@@ -64,7 +65,7 @@ const deniedOnPhone = async (ctx, browser, name) => {
 
 export const steps = [
   {
-    setup: "Connect has the loopback stand in as its model. OpenCode is attached to Connect. A project folder with its own OpenCode settings: the stand in model, and ask before any shell command and before any file outside the project. A file in a folder beside the project. One past OpenCode session in the project.",
+    setup: "Connect has the loopback stand in as its model. OpenCode is attached to Connect. A project folder with its own OpenCode settings: the stand in model, and ask before any shell command. A file in a folder beside the project. One past OpenCode session in the project.",
     run: async (ctx, state) => {
       if (!existsSync(join(dist, "index.html"))) fail("The phone app is not built. Run node apps/phone/build.mjs first.");
       state.fixtures = await startFixtures();
@@ -74,7 +75,7 @@ export const steps = [
       const secret = join(dirname(ctx.work), "outside", "secret.txt");
       mkdirSync(dirname(secret), { recursive: true });
       writeFileSync(secret, "Outside the project.\n");
-      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ model: "ual/echo", small_model: "ual/echo", permission: { bash: "ask", external_directory: "ask" }, provider: { ual: { npm: "@ai-sdk/openai-compatible", name: "UAL echo", options: { baseURL: `${state.fixtures.origin}/v1`, apiKey: "scratch" }, models: { echo: { name: "Echo" } } } } }));
+      writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ model: "ual/echo", small_model: "ual/echo", permission: { bash: "ask" }, provider: { ual: { npm: "@ai-sdk/openai-compatible", name: "UAL echo", options: { baseURL: `${state.fixtures.origin}/v1`, apiKey: "scratch" }, models: { echo: { name: "Echo" } } } } }));
       return [...setup, (await ctx.check("past-session", `opencode run -m ual/echo "${past}"`, [], { timeoutMs: 180_000 })).path];
     },
   },
