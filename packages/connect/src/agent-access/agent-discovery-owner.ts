@@ -17,9 +17,14 @@ interface AgentDiscoveryOwnerOptions {
   readonly credentials?: CredentialStore;
   /** Told once when an attached harness is found at a new version it still holds, with the version it had. */
   readonly versionMoved?: (attachmentId: string, from: string) => void;
+  /** Runs a restore in the change queue while no change runs, else answers false, so a restore never races or waits on a change. */
+  readonly whenIdle?: (work: () => Promise<boolean>) => Promise<boolean>;
 }
 
-export const createAgentDiscoveryOwner = ({ database, adapters, witness, modelOrigin, credentials, versionMoved }: AgentDiscoveryOwnerOptions) => {
+/** After a restore that did not put the lines back, the next one waits this long, so a burst of requests tries once. */
+const restoreRetryMs = 10_000;
+
+export const createAgentDiscoveryOwner = ({ database, adapters, witness, modelOrigin, credentials, versionMoved, whenIdle }: AgentDiscoveryOwnerOptions) => {
 const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
 const capabilities = (adapter: AgentAdapter): { readonly model: boolean; readonly tools: boolean } => adapter.capabilities ?? { model: true, tools: true };
 type Discovery =
@@ -110,7 +115,7 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
     // back from the store as soon as it does again, with no restart. So does a
     // pass stopped because a repair ended with a file nobody checked, once a
     // later repair settles.
-    if ((row.lifecycleState === "attached" ? attachmentUsable(database, row) : held) && await attestedAttachment(row) !== undefined && (held || await remember(row, "request"))) {
+    if ((row.lifecycleState === "attached" ? attachmentUsable(database, row) : held) && await attestedOrRestored(row) !== undefined && (held || await remember(row, "request"))) {
       const current = liveAttachments(database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.verifierDigest === row.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
       const secret = attachmentCredentials.get(agentId)?.secret;
       if (secret !== undefined && ((current !== undefined && attachmentUsable(database, current)) || (current?.lifecycleState === "staging" && witness.isWatched(secret)))) return secret;
@@ -171,6 +176,33 @@ const reconcileAttachment = async (row: AttachmentRow, stopping?: AbortSignal): 
   console.error(JSON.stringify({ event: recorded ? "attachment_reconciled" : "attachment_reconcile_conflict", agentId: row.agentId, generation: row.generation }));
   return recorded;
 };
+
+/**
+ * Puts back an attached harness's own lines while Connect runs, the way start
+ * does, when something changed them. Requests that come during one restore
+ * share it. Activity says so when the lines are back.
+ */
+const restoring = new Map<string, Promise<boolean>>();
+const lastFailedAt = new Map<string, number>();
+const restoreLive = (row: AttachmentRow): Promise<boolean> => {
+  const running = restoring.get(row.agentId);
+  if (running !== undefined) return running;
+  if (whenIdle === undefined || Date.now() - (lastFailedAt.get(row.agentId) ?? -Infinity) < restoreRetryMs) return Promise.resolve(false);
+  const work = whenIdle(() => reconcileAttachment(row)).catch(() => false).then((restored) => {
+    if (!restored) { lastFailedAt.set(row.agentId, Date.now()); return false; }
+    lastFailedAt.delete(row.agentId);
+    try {
+      database.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES (?, 'harness_restore', '\"restored\"', 'harness', ?, ?)").run(`harness:${row.agentId}`, `Connect put back its ${byId.get(row.agentId)?.displayName ?? row.agentId} settings after they were changed`, new Date().toISOString());
+      projectionChanged(database);
+    } catch { /* the lines are back either way */ }
+    return true;
+  }).finally(() => restoring.delete(row.agentId));
+  restoring.set(row.agentId, work);
+  return work;
+};
+/** An attached row whose own lines drifted is restored first and attested again, so its pass never goes out for a file that is not Connect's. */
+const attestedOrRestored = async (row: AttachmentRow): Promise<AgentAdapter | undefined> =>
+  await attestedAttachment(row) ?? (row.lifecycleState === "attached" && await restoreLive(row) ? await attestedAttachment(row) : undefined);
 
 /** Fills the pass cache at start. A stop ends the checks and keychain reads, which only look. */
 const rehydrateAttachmentCredentials = async (stopping?: AbortSignal): Promise<void> => {

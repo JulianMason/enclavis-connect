@@ -100,7 +100,7 @@ export const createLocalAgentAccess = ({
   const acquisitions = createAcquisitionPlans({ database, acquisition, newId, plans });
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   // A harness found at a new version is checked at once, in the change queue, while it stays attached.
-  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials, versionMoved: (attachmentId, from) => { void serialize(() => versionChecks(attachmentId, from)).catch(() => undefined); } });
+  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials, versionMoved: (attachmentId, from) => { void serialize(() => versionChecks(attachmentId, from)).catch(() => undefined); }, whenIdle: (work) => changing === 0 ? serialize(work) : Promise.resolve(false) });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: { readonly deadlineMs: number; readonly expiresAtMs: number }, atMs: number, wallMs: number): boolean => !(plan.deadlineMs > atMs) || !(plan.expiresAtMs > wallMs);

@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 86 covered, 58 missing.
+Totals: 87 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -86,6 +86,7 @@ Totals: 86 covered, 58 missing.
 | Always allow on a harness's own ask lets that harness make that kind of call with no card and no prompt of its own, while another harness is still asked | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
 | Never ask, allow everything lets every kind of call from every harness through with no card, and Activity says the setting allowed it | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
 | Turning Never ask off brings the asking back | Claude Code hook input, Codex, owner terminal | harness-always-allow | covered |
+| Something edits Connect's own lines in a harness, and the next call still works: Connect puts them back with no restart, and Activity says so. When it cannot write them, the harness needs Repair | OpenCode, owner terminal | settings-restore | covered |
 | Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi 1.x | pi-tool-call | covered |
