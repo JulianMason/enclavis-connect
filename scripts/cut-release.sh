@@ -127,7 +127,7 @@ public_key="$(cat "$updater_key.pub")"
 ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_UPDATER_PRIVATE_KEY="$updater_key" \
   ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" \
   ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run release:c5
-ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" pnpm run validate:c5
+ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run validate:c5
 
 # 4. Put the signed DMG, its update signature and latest.json in the release.
 cp "artifacts/$dmg" "artifacts/$dmg.sig" artifacts/latest.json "$files/"
