@@ -55,7 +55,7 @@ const answered = async (ctx, planId, name) => {
 
 /* A Connect pass starts with this prefix. The evidence names it in words only, so a grep of the evidence for it stays clean. */
 const passPrefix = ["ecd", "_"].join("");
-const grep = (ctx, text) => ({ "the planted key": text.includes(plantedKey), "the planted email": text.includes(plantedEmail), "the scratch home path": text.includes(ctx.home), "any /Users/ path": text.includes("/Users/"), "a Connect pass": text.includes(passPrefix) });
+const grep = (ctx, text) => ({ "the planted key": text.includes(plantedKey), "the planted email": text.includes(plantedEmail), "the scratch home path": text.includes(ctx.home), "any home folder path": /\/(?:Users|home)\/[^/\s"]+\//.test(text), "a Connect pass": text.includes(passPrefix) });
 
 /** Greps the bundle the doctor sent for what must never leave the Mac, and for the marks that show Connect took them out. */
 const grepBundle = (ctx, state) => {
