@@ -6,7 +6,7 @@
  * steps live in memory for the length of this start, which is as long as a
  * window can be waiting on one.
  */
-import type { CanaryStopV1, RepairFileV1, RepairProgressV1, RepairStepEventV1, RepairStepStateV1, RepairStepV1 } from "../contracts/types.js";
+import type { AgentResultV1, CanaryStopV1, RepairDoctorV1, RepairFileV1, RepairProgressV1, RepairStepEventV1, RepairStepStateV1, RepairStepV1 } from "../contracts/types.js";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { changedFiles } from "./repair-diff.js";
 
@@ -18,10 +18,16 @@ export interface RepairSteps {
   /** Fails every step still working, as when the work under them threw. */
   stop(): void;
   /** The repair has its answer: nothing more is added. */
-  end(): void;
+  end(result?: AgentResultV1): void;
 }
 
-interface Repair { readonly beganMs: number; readonly events: RepairStepEventV1[]; readonly states: Map<RepairStepV1, RepairStepStateV1>; ended: boolean }
+interface Repair { readonly beganMs: number; readonly events: RepairStepEventV1[]; readonly states: Map<RepairStepV1, RepairStepStateV1>; ended: boolean; doctor?: RepairDoctorV1 }
+
+/** One repair whose own steps failed, as the doctor reads it. */
+export interface FailedRepair { readonly agentId: string; readonly events: readonly RepairStepEventV1[]; readonly result: AgentResultV1 | undefined }
+let doctor: ((repair: FailedRepair) => Promise<RepairDoctorV1>) | undefined;
+/** Who asks the owner's model about a repair whose own steps failed. With none, a failed repair just ends. */
+export const setRepairDoctor = (next: typeof doctor): void => { doctor = next; };
 
 const repairs = new Map<string, Repair>();
 const listeners = new Set<() => void>();
@@ -31,7 +37,7 @@ const holdMs = 25_000;
 const changed = (): void => { for (const listener of [...listeners]) listener(); };
 
 /** The reporter for one repair. A step starts or is skipped once, and only a started step is done or failed. */
-export const repairSteps = (planId: string): RepairSteps => {
+export const repairSteps = (planId: string, agentId: string): RepairSteps => {
   const repair: Repair = { beganMs: Date.now(), events: [], states: new Map(), ended: false };
   repairs.delete(planId);
   repairs.set(planId, repair);
@@ -50,7 +56,18 @@ export const repairSteps = (planId: string): RepairSteps => {
     fail: (step, say) => add(step, "failed", say),
     skip: (step) => add(step, "skipped"),
     stop,
-    end: () => { if (repair.ended) return; stop(); repair.ended = true; changed(); },
+    end: (result) => {
+      if (repair.ended) return;
+      stop();
+      repair.ended = true;
+      const ask = doctor;
+      if (ask !== undefined && result?.status !== "applied" && repair.events.some((event) => event.state === "failed")) {
+        repair.doctor = { state: "thinking" };
+        const said = (answer: RepairDoctorV1): void => { repair.doctor = answer; changed(); };
+        void ask({ agentId, events: [...repair.events], result }).then(said, () => said({ state: "unavailable", why: "Connect could not ask your model." }));
+      }
+      changed();
+    },
   };
 };
 
@@ -60,7 +77,8 @@ export const repairSteps = (planId: string): RepairSteps => {
  * repair yet is waited on too, since the window asks as soon as it confirms.
  */
 export const readRepairProgress = async (planId: string, after: number): Promise<RepairProgressV1> => {
-  const ready = (): boolean => { const repair = repairs.get(planId); return repair !== undefined && (repair.ended || repair.events.length > after); };
+  // An ended repair whose doctor still asks is waited on, so the window hears the answer as soon as it comes.
+  const ready = (): boolean => { const repair = repairs.get(planId); return repair !== undefined && (repair.ended && repair.doctor?.state !== "thinking" || repair.events.length > after); };
   if (!ready() && listeners.size < maxWaiting) {
     await new Promise<void>((resolve) => {
       const settle = (): void => { clearTimeout(timer); listeners.delete(listener); resolve(); };
@@ -71,7 +89,7 @@ export const readRepairProgress = async (planId: string, after: number): Promise
     });
   }
   const repair = repairs.get(planId);
-  return { schema: "RepairProgressV1", planId, events: repair?.events ?? [], ended: repair?.ended ?? false, nowMs: repair === undefined ? 0 : Date.now() - repair.beganMs };
+  return { schema: "RepairProgressV1", planId, events: repair?.events ?? [], ended: repair?.ended ?? false, nowMs: repair === undefined ? 0 : Date.now() - repair.beganMs, ...(repair?.doctor === undefined ? {} : { doctor: repair.doctor }) };
 };
 
 /** The write step done, with each changed file and its change, every secret hidden. */

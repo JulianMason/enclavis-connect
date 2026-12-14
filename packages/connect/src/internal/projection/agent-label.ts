@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1 } from "../../contracts/types.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
 import { enclavisChatAgentId, enclavisChatDisplayName } from "../agents/enclavis-chat-caller.js";
-import { memoryAgentId } from "../persistence/memory-store.js";
+import { doctorAgentId, memoryAgentId } from "../persistence/memory-store.js";
 import { signedInAppName } from "../persistence/oauth-client-store.js";
 import { DELEGATION_AGENT, delegationLabel } from "../persistence/harness-token-store.js";
 
@@ -12,6 +12,7 @@ export const agentLabelFor = (agents: AgentSnapshotV1, agentId: string | undefin
   if (agentId === "local") return "Local harness";
   if (agentId === enclavisChatAgentId) return enclavisChatDisplayName;
   if (agentId === memoryAgentId) return "Brain";
+  if (agentId === doctorAgentId) return "Repair doctor";
   return agents.agents.find((agent) => agent.agentId === agentId)?.displayName ?? agentDisplayName(agentId) ?? "Unknown harness";
 };
 

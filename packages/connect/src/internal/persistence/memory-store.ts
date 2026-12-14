@@ -3,6 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 
 /** The caller Brain's own model calls run as. Usage names it Brain. */
 export const memoryAgentId = "connect-memory";
+/** The pass the repair doctor asks the owner's model under. Brain never learns from it. */
+export const doctorAgentId = "connect-doctor";
 
 export type MemorySessionMode = "learn_only" | "private";
 export interface MemorySessionRow {

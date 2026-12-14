@@ -55,6 +55,7 @@ import { startOAuthCallbackServer, type OAuthCallbackServer } from "../credentia
 import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startMemoryRunner } from "../agents/memory-runner.js";
+import { startRepairDoctor } from "../../agent-access/repair-doctor.js";
 import { startModelEndpoint } from "../agents/model-endpoint.js";
 import { answerInsideExecute } from "../agents/mcp-resource.js";
 import { HARNESS_HOLD_MS, waitForOwner } from "../agents/approval-wait.js";
@@ -423,6 +424,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     startModelPriceFeed(clock, database.database);
     startHarnessUpdates(clock, { database: database.database, adapters, agentAccess, acquisitionRoot, ready: agentsRecovered });
     startMemoryRunner(clock, database.database, () => startedAgent.origin, grants);
+    startRepairDoctor(database.database, adapters, grants, () => startedAgent.origin);
     startEventSender(clock, database.database, credentials);
     await startTelemetryExport(clock, database.database, credentials);
     // Each harness's own setting is followed from the first start on, so a home made before the Trust page gets it too.

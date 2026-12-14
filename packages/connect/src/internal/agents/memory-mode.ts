@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { memoryAgentId, readMemorySession, setMemorySessionMode, sha256, touchMemorySession, type MemorySessionMode } from "../persistence/memory-store.js";
+import { doctorAgentId, memoryAgentId, readMemorySession, setMemorySessionMode, sha256, touchMemorySession, type MemorySessionMode } from "../persistence/memory-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import { projectKeyOf } from "./memory-project.js";
 import { isWireArray, isWireObject, isWireText, type WireObject, type WireValue } from "./wire-value.js";
@@ -75,7 +75,7 @@ export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: Wi
     // A call that states no folder, such as one after compaction, stays in its session's project.
     const project = stated === undefined ? session?.project ?? null : stated;
     const place = { agentId: call.agentId };
-    let mode: MemoryMode = call.agentId === memoryAgentId || !trustOn(database, "memory_learn", place) ? "private" : trustOn(database, "memory_use", place) ? "on" : "learn_only";
+    let mode: MemoryMode = call.agentId === memoryAgentId || call.agentId === doctorAgentId || !trustOn(database, "memory_learn", place) ? "private" : trustOn(database, "memory_use", place) ? "on" : "learn_only";
     mode = stricterMode(mode, call.launched);
     mode = stricterMode(mode, memoryModeNamed(typeof call.header === "string" ? call.header.trim().toLowerCase() : undefined));
     const marked = humans.map((text) => markerMode(sessionMarker.exec(text))).reduce<MemoryMode>((most, found) => stricterMode(most, found), mode === "private" ? "private" : "on");

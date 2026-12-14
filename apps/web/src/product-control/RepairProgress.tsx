@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { RepairFileV1, RepairProgressV1, RepairStepEventV1, RepairStepV1 } from "../../../../packages/connect/src/contracts/types";
+import type { RepairDoctorV1, RepairFileV1, RepairFixV1, RepairProgressV1, RepairStepEventV1, RepairStepV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { ICONS } from "../ui/icons";
 import { WarnNote } from "../ui/Note";
@@ -34,7 +34,9 @@ export const useRepairProgress = (transport: ControlTransport, planId: string | 
         if (!open || answer?.schema !== "RepairProgressV1") return;
         if (answer.events.length > 0) setSeen({ progress: answer, at: Date.now() });
         /* A change refused before its repair began has no steps, so the wait ends once its answer is in. */
-        if (answer.ended || (answer.events.length === after && answered.current)) return;
+        /* A failed repair may wait on the owner's model, so the sheet asks until that answer is in too. */
+        const thinking = answer.doctor?.state === "thinking";
+        if (!thinking && (answer.ended || (answer.events.length === after && answered.current))) return;
         after = answer.events.length;
       }
     })();
@@ -84,7 +86,7 @@ const clock = (ms: number): string => { const all = Math.floor(ms / 1000); retur
 const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 const files = (count: number): string => count === 1 ? "the file" : count === 2 ? "both files" : "the files";
 
-export function RepairProgress({ name, seen, end, onTryAgain, onClose }: { name: string; seen: Seen; end: RepairEnd | undefined; onTryAgain: () => void; onClose: () => void }) {
+export function RepairProgress({ name, seen, end, onTryAgain, onApplyFix, onClose }: { name: string; seen: Seen; end: RepairEnd | undefined; onTryAgain: () => void; onApplyFix: (fix: RepairFixV1) => void; onClose: () => void }) {
   const { progress } = seen;
   const [, tick] = useState(0);
   const [opened, setOpened] = useState<Record<string, boolean>>({});
@@ -114,6 +116,8 @@ export function RepairProgress({ name, seen, end, onTryAgain, onClose }: { name:
     : state === "done" ? <p className="acct-note ok" role="status">{ICONS["done"]}<span><strong>{`${name} is repaired.`}</strong> {[reached.length ? `It reached your ${reached.map((step) => step === "model" ? "models" : "tools").join(" and ")} through Connect.` : "Connect wrote its settings.", end?.ok ? end.after : undefined].filter(Boolean).join(" ")}</span></p>
     : failed === undefined ? <WarnNote role="alert">{end?.ok === false ? end.message : "Connect stopped the repair."}</WarnNote>
     : <WarnNote role="alert"><strong>{stopped(failed, name)[0]}</strong> {[rows.get(failed)?.say, back ? `Connect put ${files(written.length)} back, so ${name} works as it did before.` : restore?.say, stopped(failed, name)[1]].filter(Boolean).join(" ")}</WarnNote>;
+  const doctor = state === "failed" ? progress.doctor : undefined;
+  const proposed = doctor?.state === "proposed" ? doctor.fix : undefined;
   const failedRow = failed === undefined ? undefined : rows.get(failed);
   const details = [
     failedRow?.startMs !== undefined && failedRow.endMs !== undefined ? `Step ${six.indexOf(failedRow.step) + 1} ran for ${seconds(failedRow.endMs - failedRow.startMs).replace(" s", " seconds")}.` : undefined,
@@ -123,6 +127,7 @@ export function RepairProgress({ name, seen, end, onTryAgain, onClose }: { name:
 
   return <>
     {lead}
+    {doctor ? <DoctorNote name={name} doctor={doctor} /> : null}
     <section className="scroll">
       <div className={`rp-progress${state === "failed" ? " off" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={six.length} aria-valuenow={finished} aria-label={`${finished} of ${six.length} steps done`}>
         <div className="rp-progress-top"><span>{top}</span><span>{state === "working" ? `${finished} of ${six.length} done · ${clock(nowMs)}` : clock(nowMs)}</span></div>
@@ -157,10 +162,18 @@ export function RepairProgress({ name, seen, end, onTryAgain, onClose }: { name:
     </section>
     <div className="note-acts">
       {state === "working" ? <><button className="cta" type="button" aria-busy="true" disabled><span className="spin" aria-hidden="true" />Repairing…</button><button className="pill" type="button" disabled>Cancel</button></>
-        : state === "failed" ? <><button className="cta" type="button" data-first="" onClick={onTryAgain}>Try again</button><button className="pill" type="button" aria-expanded={more} aria-controls="rp-more" onClick={() => setMore(!more)}><span className="swap"><span>Show details</span><span>Hide details</span></span></button><button className="pill" type="button" onClick={onClose}>Close</button></>
+        : state === "failed" ? <>{proposed ? <button className="cta" type="button" data-first="" onClick={() => onApplyFix(proposed)}>Apply the fix</button> : <button className="cta" type="button" data-first="" onClick={onTryAgain}>Try again</button>}<button className="pill" type="button" aria-expanded={more} aria-controls="rp-more" onClick={() => setMore(!more)}><span className="swap"><span>Show details</span><span>Hide details</span></span></button><button className="pill" type="button" onClick={onClose}>Close</button></>
         : <button className="cta" type="button" data-first="" onClick={onClose}>Done</button>}
     </div>
   </>;
+}
+
+/** What the owner's model said about the failed repair. Connect makes the fix only when the owner presses Apply. */
+function DoctorNote({ name, doctor }: { name: string; doctor: RepairDoctorV1 }) {
+  if (doctor.state === "thinking") return <p className="ask" role="status"><span className="spin" aria-hidden="true" /> Connect is asking your model how to fix this.</p>;
+  if (doctor.state !== "proposed") return <p className="ask" role="status">{doctor.why}</p>;
+  const fix = doctor.fix === "new_pass" ? `Give ${name} a new pass, then test it again.` : `Repair ${name} again.`;
+  return <p className="ask" role="status"><strong>Your model proposes a fix.</strong> {[fix, doctor.why].filter(Boolean).join(" ")}</p>;
 }
 
 const fileSay = (file: RepairFileV1, back: boolean) => back ? "Put back as it was"

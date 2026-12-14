@@ -1,8 +1,9 @@
-import { hostname, userInfo } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import { scrubText } from "../upstream/otlp-export.js";
 
 /* Common key shapes. A match becomes [key]. */
 const KEY_PATTERNS: readonly RegExp[] = [
+  /\becd_[A-Za-z0-9_-]{8,}/g,
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{16,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{16,}/g,
@@ -46,6 +47,19 @@ export const redactText = (text: string): string => {
     .replace(/"[^"\n]*"/g, (quoted) => `"[${quoted.length - 2} chars]"`)
     .replace(/`[^`\n]*`/g, (quoted) => `\`[${quoted.length - 2} chars]\``)
     .replace(/'[^'\n]*'/g, (quoted) => /^'[A-Za-z_$][\w$.]{0,40}'$/.test(quoted) ? quoted : `'[${quoted.length - 2} chars]'`);
+  for (const pattern of KEY_PATTERNS) out = out.replace(pattern, "[key]");
+  for (const name of own()) out = out.replace(new RegExp(`\\b${escape(name)}\\b`, "gi"), "[name]");
+  return scrubText(out);
+};
+
+/**
+ * Keeps a settings or error line readable for the owner's own model: setting names and quoted words stay,
+ * and keys, tokens, emails, the device and person names and every path in a home folder go.
+ */
+export const redactLine = (text: string): string => {
+  const home = homedir();
+  let out = (home.length > 1 ? text.split(home).join("~") : text)
+    .replace(/(?:~(?=[\\/])|\/Users\/[^\s/"'`]+|\/home\/[^\s/"'`]+)(?:[\\/][^\s"'`,;)]*)?/g, "[path]");
   for (const pattern of KEY_PATTERNS) out = out.replace(pattern, "[key]");
   for (const name of own()) out = out.replace(new RegExp(`\\b${escape(name)}\\b`, "gi"), "[name]");
   return scrubText(out);

@@ -34,6 +34,7 @@ import { sendLoopback } from "../upstream/http-request.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
+import { noteRefusal } from "../agents/refusal-watch.js";
 import { harnessHook } from "../agents/harness-tool-gate.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { ProviderLimitV1, UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
@@ -282,7 +283,10 @@ export const startControlServer = async ({
       const traceAgentId = agentId !== null && agentIds.includes(agentId) ? agentId : "invalid";
       const traceGeneration = Number.isSafeInteger(generation) ? generation : "invalid";
       // Only a refused, failed or slow ask is logged, since agents ask often.
-      const trace = (event: string, status: number): void => console.error(JSON.stringify({ event, agentId: traceAgentId, generation: traceGeneration, elapsedMs: Date.now() - startedAt, status }));
+      const trace = (event: string, status: number): void => {
+        console.error(JSON.stringify({ event, agentId: traceAgentId, generation: traceGeneration, elapsedMs: Date.now() - startedAt, status }));
+        if (status === 404 && traceAgentId !== "invalid") noteRefusal(database.database, traceAgentId, "credential_helper");
+      };
       void (async () => {
         const secret = agentId === null || !Number.isSafeInteger(generation) ? undefined : await attachmentCredential(agentId, generation);
         const row = secret === undefined ? undefined : liveAttachments(database.database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));

@@ -13,12 +13,17 @@ export const needs = ["opencode"];
 
 const settings = (ctx) => join(ctx.home, ".config/opencode/opencode.jsonc");
 const digest = (ctx) => createHash("sha256").update(readFileSync(settings(ctx))).digest("hex");
-const reachesConnect = (ctx) => JSON.parse(readFileSync(settings(ctx), "utf8")).mcp?.["enclavis-connect"] !== undefined;
+const toolsAt = (ctx) => JSON.parse(readFileSync(settings(ctx), "utf8")).mcp?.["enclavis-connect"]?.url;
+const reachesConnect = (ctx, state) => toolsAt(ctx) === state.toolsUrl;
 
-/** The person's own OpenCode settings lose the Connect tools entry, as a hand edit might do. */
+/**
+ * A hand edit points the Connect tools entry in the owner's OpenCode settings at an address Connect does not serve.
+ * Connect puts back only lines it can tell are still its own, so this one waits for the owner's Repair.
+ */
 const drift = (ctx, state, { toolCheckFails }) => {
   const config = JSON.parse(readFileSync(settings(ctx), "utf8"));
-  config.mcp = {};
+  state.toolsUrl ??= config.mcp["enclavis-connect"].url;
+  config.mcp["enclavis-connect"].url = "http://127.0.0.1:9/mcp";
   writeFileSync(settings(ctx), `${JSON.stringify(config, null, 2)}\n`);
   state.fixtures.model.skipToolCheck = toolCheckFails;
   state.drifted = digest(ctx);
@@ -48,7 +53,7 @@ export const steps = [
     },
   },
   {
-    setup: "The owner's OpenCode settings drift: the Connect tools entry is gone from opencode.jsonc.",
+    setup: "The owner's OpenCode settings drift: a hand edit points the Connect tools entry in opencode.jsonc at another address.",
     run: async (ctx, state) => drift(ctx, state, { toolCheckFails: false }),
   },
   {
@@ -76,14 +81,14 @@ export const steps = [
   },
   {
     user: "Waits for the repair to end, then clicks Done.",
-    see: "\"Repaired. 6 of 6 steps done\" and \"OpenCode is repaired.\" The settings file has the Connect tools entry again.",
+    see: "\"Repaired. 6 of 6 steps done\" and \"OpenCode is repaired.\" The Connect tools entry in the settings file points at Connect again.",
     run: async (ctx, state) => {
       await state.browser.see("Repaired. 6 of 6 steps done", { timeoutMs: 120_000, name: "not-repaired" });
       await state.browser.see("OpenCode is repaired.", { name: "no-repaired-note" });
       const shot = await state.browser.shot("repaired");
       await state.browser.click("Done");
       const file = ctx.save("settings-after-window-repair.txt", readFileSync(settings(ctx), "utf8"));
-      if (!reachesConnect(ctx)) fail("The repair said done, but opencode.jsonc has no Connect tools entry.", shot, file);
+      if (!reachesConnect(ctx, state)) fail("The repair said done, but opencode.jsonc does not point the Connect tools entry at Connect.", shot, file);
       return [shot, file];
     },
   },
@@ -120,7 +125,7 @@ export const steps = [
       const repair = await ctx.change("cli-repair", "agents.attach", { kind: "repair", agentId: "opencode" }, { timeoutMs: 300_000 });
       if (repair.result.status !== "applied") fail(`The repair was not applied: ${repair.result.reason ?? repair.result.status}.`, repair.paths);
       state.planId = repair.result.planId;
-      if (!reachesConnect(ctx)) fail("The repair said applied, but opencode.jsonc has no Connect tools entry.", repair.paths);
+      if (!reachesConnect(ctx, state)) fail("The repair said applied, but opencode.jsonc does not point the Connect tools entry at Connect.", repair.paths);
       return repair.paths;
     },
   },

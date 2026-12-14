@@ -9,6 +9,7 @@ import { attachmentRepairRequired, markAttachmentRepairAttempted, settleAttachme
 import { keptForRepair, rejectedResult, rollbackReason, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 import { appliedVerification, fileAfterCanaries, restoreOwed, type CanaryTally, type createAttachmentCanaries } from "./attachment-canaries.js";
 import { repairSay, reportCheck, reportWrite, type RepairSteps } from "./repair-progress.js";
+import { forgetRefusals, keepsRefusing, workedSince } from "../internal/agents/refusal-watch.js";
 
 type CachedPass = { readonly attachmentId: string; readonly generation: number; readonly verifierDigest: string; readonly managedDigest: string; readonly secret: string };
 
@@ -27,11 +28,16 @@ export const afterPassChanged = async (adapter: AgentAdapter, installation: Agen
 };
 
 /**
- * Why the harness's own running copy stopped using Connect, read on this Mac, unless the owner turned that
- * watch off with ENCLAVIS_CONNECT_HARNESS_WATCH=off. A harness with no way to tell says nothing.
+ * Why the harness's own running copy stopped using Connect, unless the owner turned that watch off with
+ * ENCLAVIS_CONNECT_HARNESS_WATCH=off: what the harness itself wrote on this Mac, or Connect refusing it again and
+ * again. Either one is over once a call from the harness works again.
  */
-export const harnessFailing = async (adapter: AgentAdapter, installation: AgentInstallationV1): Promise<string | undefined> =>
-  process.env.ENCLAVIS_CONNECT_HARNESS_WATCH === "off" ? undefined : await adapter.harnessFailure?.(installation).catch(() => undefined);
+export const harnessFailing = async (adapter: AgentAdapter, installation: AgentInstallationV1): Promise<string | undefined> => {
+  if (process.env.ENCLAVIS_CONNECT_HARNESS_WATCH === "off") return undefined;
+  const own = await adapter.harnessFailure?.(installation).catch(() => undefined);
+  if (own !== undefined && !workedSince(adapter.agentId, own.atMs)) return own.cause;
+  return keepsRefusing(adapter.agentId) ? `Connect refused ${installation.displayName} again and again. A ${installation.displayName} window that was open before its pass changed may still use the old pass. Quit that window and open it again.` : undefined;
+};
 
 interface RepairInPlaceOptions {
   readonly database: DatabaseSync;
@@ -138,6 +144,8 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
       // The key was read above. A harness whose own running copy turned Connect off starts again on these settings.
       failing = await harnessFailing(adapter, installation);
       const stopped = failing !== undefined && await adapter.stopBackgroundServer?.(installation).catch(() => false) === true;
+      // The harness starts again on these settings, so what Connect refused before does not count after this.
+      if (failing !== undefined) forgetRefusals(adapter.agentId);
       reportWrite(steps, adapter, installation, source, plan.bytes, failing === undefined ? undefined : repairSay.service(name, stopped));
       await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally, false, steps);
     } catch (error) {

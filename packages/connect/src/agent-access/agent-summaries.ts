@@ -150,7 +150,7 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       }
       // Settings that hold can still be off in the harness's own running copy. The pass is fine, so it stays attached.
       const failing = attached && !needsRepair && installation !== undefined ? await harnessFailing(adapter, installation) : undefined;
-      if (failing !== undefined) { needsRepair = true; repair = { reason: "harness_failing", cause: failing, fix: `Choose Repair. Connect checks its settings and its key, then stops ${adapter.displayName}'s background service. The next ${adapter.displayName} window loads Connect again.` }; }
+      if (failing !== undefined) { needsRepair = true; repair = { reason: "harness_failing", cause: failing, fix: adapter.stopBackgroundServer === undefined ? `Quit ${adapter.displayName} and open it again. If it still fails, choose Repair.` : `Choose Repair. Connect checks its settings and its key, then stops ${adapter.displayName}'s background service. The next ${adapter.displayName} window loads Connect again.` }; }
       const adapterCapabilities = capabilities(adapter);
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
