@@ -32,6 +32,7 @@ import { createUpstreamForward } from "./model-upstream.js";
 import { answerResponsesSocket } from "./model-endpoint-websocket.js";
 import { answerRealtimeSocket, realtimeBridge } from "./model-endpoint-realtime.js";
 import { answerInteraction } from "./gemini-interactions.js";
+import { noteRefusal, noteWorked, oldPassOwner } from "./refusal-watch.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
@@ -101,6 +102,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // veto the canary before the agent can prove that route.
       if (attachment?.lifecycleState === "attached" && !(await isAgentCurrent(attachment.agentId))) {
         const repairFirst = attachmentRepairRequired(database, attachment.attachmentId, attachment.generation);
+        noteRefusal(database, attachment.agentId, "model_endpoint");
         send(response, 401, failure(repairFirst ? `Repair ${agentDisplayName(attachment.agentId) ?? "this harness"} in Connect.` : "This attachment no longer reaches the current Connect endpoint.", "invalid_grant"));
         return;
       }
@@ -127,9 +129,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 300_000, isCurrent: attachmentStaysCurrent(database, attachment.attachmentId, attachment.generation) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
+        // A pass this harness held before its pass changed: a copy of it that was already running still sends it.
+        const owner = token === undefined || watchedStagingCredential ? undefined : oldPassOwner(database, token);
+        if (owner !== undefined) noteRefusal(database, owner, "model_endpoint");
         send(response, 401, failure("This request carried no live Connect grant.", "invalid_grant"), isMcpRequest ? { "www-authenticate": signInChallenge(origin) } : {});
         return;
       }
+      // A call from the harness itself, not one of Connect's own checks, got in, so it uses Connect again.
+      if (principal.kind === "attachment" && !watchedStagingCredential) noteWorked(principal.agentId);
 
       // A delegation reaches the model calls and the model list, and nothing else: no tools, no MCP, no artifacts, no control.
       if (principal.kind === "delegation" && !(request.method === "GET" && /^\/v1\/models(?:\/[^/]+)?$/.test(path) || request.method === "POST" && relayedPaths[path] !== undefined)) { send(response, 403, failure("A model delegation reaches this Connect's models only.", "invalid_scope")); return; }

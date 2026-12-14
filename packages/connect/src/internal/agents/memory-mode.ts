@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { memoryAgentId, readMemorySession, setMemorySessionMode, sha256, touchMemorySession, type MemorySessionMode } from "../persistence/memory-store.js";
+import { doctorAgentId, memoryAgentId, readMemorySession, setMemorySessionMode, sha256, touchMemorySession, type MemorySessionMode } from "../persistence/memory-store.js";
 import { projectById, projectContaining } from "../persistence/project-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import { projectKeyOf, registeredMemoryKey } from "./memory-project.js";
@@ -118,7 +118,7 @@ export const memoryCallFor = (database: DatabaseSync, call: { readonly asked: Wi
     // Preserve stricter choices saved before Brain preferred transcript IDs.
     const legacy = call.cacheKey && call.cacheKey !== call.sessionKey ? readMemorySession(database, sha256(call.cacheKey)) : undefined;
     const place = { agentId: call.agentId };
-    let mode: MemoryMode = call.agentId === memoryAgentId || !trustOn(database, "memory_learn", place) ? "private" : trustOn(database, "memory_use", place) ? "on" : "learn_only";
+    let mode: MemoryMode = call.agentId === memoryAgentId || call.agentId === doctorAgentId || !trustOn(database, "memory_learn", place) ? "private" : trustOn(database, "memory_use", place) ? "on" : "learn_only";
     mode = stricterMode(mode, call.launched);
     mode = stricterMode(mode, memoryModeNamed(typeof call.header === "string" ? call.header.trim().toLowerCase() : undefined));
     const marked = stricterMode(stricterMode(mode === "private" ? "private" : sessionMode, legacy?.mode), session?.mode);

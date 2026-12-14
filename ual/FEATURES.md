@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 92 covered, 65 missing, 6 pending live evidence.
+Totals: 96 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -22,6 +22,8 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | See what waits for approval | `status` | harness-asks-connect | covered |
 | Allow a waiting call once | `control invocations.resume` | harness-asks-connect | covered |
 | Repair a harness and read its progress as plain text, or as JSON with `--json` | `control agents.attach`, `control agents.progress` | repair-progress | covered |
+| A failed Repair says what the owner's model proposes, and a fix that is not on the list is refused | `control agents.progress` | repair-doctor | covered |
+| Read the problem report a failed Repair filed | `report list` | repair-doctor | covered |
 | Deny a waiting call, also after the harness has waited 90 seconds | `control invocations.resume` | harness-asks-connect | covered |
 | Always allow a waiting call from the waiting list, so the same call runs with no card next time | `waiting reply always` | harness-asks-connect | covered |
 | Add a model provider | `control connections.add` | none | missing |
@@ -152,6 +154,8 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | Repair a harness, watch each step and the changed file | Harnesses | repair-progress | covered |
 | A failed repair puts the file back | Harnesses | repair-progress | covered |
 | A harness that stopped using Connect shows a Fix card on Home with the cause, and Needs attention on Harnesses. Fix runs Repair, which stops the harness's background service, and the next chat answers with no restart by hand | Home, Harnesses | opencode-fix | covered |
+| A harness window that Connect keeps refusing shows the same Fix card. One refusal shows no card, and the card goes when the harness works again by itself | Home | harness-refusals | covered |
+| A Repair whose own steps fail asks the owner's model for one fix from a short list, with keys, emails and home paths taken out. The window shows the proposal, Apply runs it and tests again. A repair that passes asks no model | Harnesses | repair-doctor | covered |
 | Setup guide: set up all | Home | none | missing |
 | Allow, always allow or deny in the Connect app | review sheet | none | missing (needs the desktop app window) |
 | Attach or install a harness | Harnesses | none | missing |

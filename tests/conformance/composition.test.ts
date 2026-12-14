@@ -550,7 +550,7 @@ describe("an interrupted model connection write", () => {
       // account remains an independently selectable connection target.
       const secondAccount = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1/", label: "uncredentialed vLLM account", credential: { kind: "none" } }));
       await expect(owner.apply(secondAccount.planId, approve(secondAccount))).resolves.toMatchObject({ status: "applied" });
-      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ models: [expect.any(Object), expect.objectContaining({ label: "uncredentialed vLLM account" })] });
+      expect((await owner.snapshot({ authorityId: "local" })).models.map((model) => model.label).sort()).toEqual(["uncredentialed vLLM account", "vllm at models.example"]);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

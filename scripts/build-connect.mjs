@@ -19,7 +19,9 @@ cpSync(join(packageRoot, "src/runtime/pi-connect-extension.mjs"), join(dist, "ru
 // npm installs the package's own dependencies beside it. Bundling them would inline CommonJS
 // (ws needs require("events")) into these ESM files, where require does not exist.
 const external = Object.keys(JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).dependencies);
-await build({ entryPoints: [join(packageRoot, "src/index.ts")], outfile: join(publicDist, "index.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, external });
-await build({ entryPoints: [join(packageRoot, "src/client.ts")], outfile: join(publicDist, "client.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, external });
-await build({ entryPoints: [join(packageRoot, "src/cli.ts")], outfile: join(publicDist, "cli.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, external, banner: { js: "// #!/usr/bin/env node" } });
+// The bundles move away from the skills folder, so each carries the repair doctor's skill text.
+const define = { "process.env.ENCLAVIS_CONNECT_DOCTOR_SKILL": JSON.stringify(readFileSync(join(packageRoot, "skills/connect-doctor/SKILL.md"), "utf8")) };
+await build({ entryPoints: [join(packageRoot, "src/index.ts")], outfile: join(publicDist, "index.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, define, external });
+await build({ entryPoints: [join(packageRoot, "src/client.ts")], outfile: join(publicDist, "client.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, define, external });
+await build({ entryPoints: [join(packageRoot, "src/cli.ts")], outfile: join(publicDist, "cli.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, define, external, banner: { js: "// #!/usr/bin/env node" } });
 chmodSync(join(publicDist, "cli.js"), 0o755);

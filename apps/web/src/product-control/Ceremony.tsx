@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
-import type { ConnectionSnapshotV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ConnectionSnapshotV1, RepairFixV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
@@ -428,6 +428,13 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     }
     await settle(result, decision === "deny");
   };
+  /* The doctor's fix runs as a new Repair of the same harness, so its steps and tests show again. */
+  const applyFix = async (fix: RepairFixV1): Promise<void> => {
+    if (intent.kind !== "agent_action") return;
+    const plan = record(await run("agents.attach", "prepare", { kind: "repair", agentId: intent.agentId, ...(fix === "new_pass" ? { newPass: true } : {}) }));
+    if (typeof plan?.planId !== "string" || typeof plan.planDigest !== "string") { setRepairEnd({ ok: false, message: "Connect could not plan the fix. Try again." }); return; }
+    await decide({ label: intent.label, actionId: "agents.attach", planId: plan.planId, planDigest: plan.planDigest, plan }, "approve");
+  };
   const direct = async (decision?: Decision, remember?: true | "session") => {
     if (intent.kind === "disconnect" && intent.browser) {
       const result = record(await run("browser.remove", "commit", { connectionId: intent.connectionId }));
@@ -554,7 +561,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   return <Sheet label={intentTitle(intent)} onClose={leave}>
     <div className="panel" aria-label={intentTitle(intent)}>
       <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
-      {repairShown && intent.kind === "agent_action" ? <RepairProgress name={intent.label} seen={repairSeen} end={repairEnd} onTryAgain={() => { setRepairPlan(null); setRepairEnd(undefined); setMessage(null); setTrouble(null); void show(); }} onClose={leave} /> : <>
+      {repairShown && intent.kind === "agent_action" ? <RepairProgress name={intent.label} seen={repairSeen} end={repairEnd} onTryAgain={() => { setRepairPlan(null); setRepairEnd(undefined); setMessage(null); setTrouble(null); void show(); }} onApplyFix={(fix) => void applyFix(fix)} onClose={leave} /> : <>
       {message ? <WarnNote fix={fix}>{message}</WarnNote> : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
       {done ? <section className="scroll">

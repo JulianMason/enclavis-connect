@@ -311,4 +311,14 @@ export interface RepairProgressV1 {
   readonly ended: boolean;
   /** Milliseconds since the repair began, as this answer left. */
   readonly nowMs: number;
+  /** After a repair whose own steps failed: what the owner's own model proposes. */
+  readonly doctor?: RepairDoctorV1;
 }
+/** The fixes the doctor may propose. Each one is a change Connect already makes, and only after the owner confirms it. */
+export type RepairFixV1 = "repair" | "new_pass";
+/** The doctor's answer for one repair: still asking, a fix to confirm, no fix it can propose, or no model to ask. */
+export type RepairDoctorV1 =
+  | { readonly state: "thinking" }
+  | { readonly state: "proposed"; readonly fix: RepairFixV1; readonly why: string }
+  | { readonly state: "no_fix"; readonly why: string }
+  | { readonly state: "unavailable"; readonly why: string };

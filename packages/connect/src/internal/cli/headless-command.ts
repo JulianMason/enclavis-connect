@@ -58,7 +58,12 @@ export const repairProgressText = (progress: RepairProgressV1): string => {
   const end = !progress.ended ? (progress.events.length === 0 ? "This repair has not started yet, or Connect restarted since it ran." : "Still working. Run this again to see the next steps.")
     : failed !== undefined ? `Stopped at step ${String(repairStepOrder.indexOf(failed) + 1)}.${putBack ? " Your settings are back as they were." : ""}`
     : finished === repairStepOrder.length ? `Repaired. ${String(finished)} of ${String(repairStepOrder.length)} steps done.` : "Stopped.";
-  return [...lines, end].join("\n");
+  const doctor = progress.doctor;
+  const said = doctor === undefined ? undefined
+    : doctor.state === "thinking" ? "Connect is asking your model how to fix this. Run this again to see its answer."
+    : doctor.state === "proposed" ? [`Your model proposes a fix: ${doctor.fix === "new_pass" ? "give the harness a new pass" : "repair the harness again"}.`, doctor.why, "Connect makes the fix only when you confirm it."].filter(Boolean).join(" ")
+    : doctor.why;
+  return [...lines, end, ...(said === undefined ? [] : [said])].join("\n");
 };
 
 /** enclavis-connect control <action> <query|prepare|commit|resume|cancel|retry> [input as JSON] [--confirm] [--json]. An approval is invocations.resume resume. */

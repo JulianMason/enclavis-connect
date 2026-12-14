@@ -4,6 +4,8 @@ import { TRUST, trustOn } from "../trust/trust-settings.js";
 
 /** The caller Brain's own model calls run as. Usage names it Brain. */
 export const memoryAgentId = "connect-memory";
+/** The pass the repair doctor asks the owner's model under. Brain never learns from it. */
+export const doctorAgentId = "connect-doctor";
 
 /** Undefined while private, otherwise the last time learning resumed (empty if never interrupted).
  * Replay only this harness and home, in commit order: clearing an override can also make a harness private. */

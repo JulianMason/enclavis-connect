@@ -404,8 +404,9 @@ export const createLocalAgentAccess = ({
       let keepBackup = false;
       // The steps of a repair, as the window shows them while it waits.
       let steps: RepairSteps | undefined;
+      let result: AgentResultV1 | undefined;
       try {
-        return await change(async () => {
+        return result = await change(async () => {
           // Anything an earlier change left unfinished is undone before this one
           // reads the world, so no plan is judged against a half changed state.
           await recoverStaged();
@@ -506,7 +507,7 @@ export const createLocalAgentAccess = ({
               return detached;
             }
 
-            if (plan.command.kind === "repair") steps = repairSteps(planId);
+            if (plan.command.kind === "repair") steps = repairSteps(planId, plan.command.agentId);
             const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
             if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
             // A repair that keeps its pass writes no pass and uses the one its plan just read, so only an agent that opens the keychain needs it.
@@ -664,7 +665,7 @@ export const createLocalAgentAccess = ({
           }) ?? rejectedResult(planId, "invalid_confirmation");
         });
       } finally {
-        steps?.end();
+        steps?.end(result);
         if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
         // The hold ends with the wait, so a plan whose confirmation never came
         // back is swept like any other. A second window confirming the same

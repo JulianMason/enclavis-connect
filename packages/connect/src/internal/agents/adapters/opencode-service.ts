@@ -49,33 +49,38 @@ const tail = (path: string): string => {
 };
 
 /**
- * True when OpenCode logged, after `sinceMs`, that Connect's plugin failed to load or was turned off. OpenCode keeps
+ * When OpenCode last logged, after `sinceMs`, that Connect's plugin failed to load or was turned off. OpenCode keeps
  * a plugin that failed off in that project until the service starts again, and a later load in another project
  * does not bring it back there.
  */
 // ponytail: an edit to the plugin file also brings it back without a restart, and the log does not say which
-// project a failure was in, so the signal can stay on until the service restarts. Fix then only restarts it.
-export const pluginTurnedOff = (log: string, sinceMs: number): boolean => log.split("\n").some((line) => {
-  if (!line.includes("enclavis-connect") || !/\b(?:msg|message)="(?:failed to load plugin|failed to restore plugin|[^"]*deactivat)/.test(line)) return false;
-  const at = Date.parse(/\btimestamp=(\S+)/.exec(line)?.[1] ?? "");
-  return Number.isFinite(at) && at >= sinceMs;
-});
+// project a failure was in. A call from OpenCode that works after the failure ends the signal (running-harness.ts),
+// even when it came from another project.
+export const pluginTurnedOffAt = (log: string, sinceMs: number): number | undefined => {
+  let last: number | undefined;
+  for (const line of log.split("\n")) {
+    if (!line.includes("enclavis-connect") || !/\b(?:msg|message)="(?:failed to load plugin|failed to restore plugin|[^"]*deactivat)/.test(line)) continue;
+    const at = Date.parse(/\btimestamp=(\S+)/.exec(line)?.[1] ?? "");
+    if (Number.isFinite(at) && at >= sinceMs && (last === undefined || at > last)) last = at;
+  }
+  return last;
+};
 
-let read: { readonly key: string; readonly off: boolean } | undefined;
+let read: { readonly key: string; readonly offAt: number | undefined } | undefined;
 
-/** Why OpenCode's background service stopped using Connect, or undefined when it did not. */
-export const openCodeServiceFailure = async (installation: AgentInstallationV1): Promise<string | undefined> => {
+/** Why OpenCode's background service stopped using Connect and when it last said so, or undefined when it did not. */
+export const openCodeServiceFailure = async (installation: AgentInstallationV1): Promise<{ readonly cause: string; readonly atMs: number } | undefined> => {
   const startedMs = serviceStartedMs();
   if (startedMs === undefined) return undefined;
-  let off: boolean;
+  let offAt: number | undefined;
   try {
     const path = logPath();
     const { size, mtimeMs } = statSync(path);
     const key = `${path}:${String(size)}:${String(mtimeMs)}:${String(startedMs)}`;
-    if (read?.key !== key) read = { key, off: pluginTurnedOff(tail(path), startedMs) };
-    off = read.off;
+    if (read?.key !== key) read = { key, offAt: pluginTurnedOffAt(tail(path), startedMs) };
+    offAt = read.offAt;
   } catch { return undefined; }
-  return off ? `${installation.displayName}'s background service turned off Connect's plugin. Chats through Connect fail until that service starts again.` : undefined;
+  return offAt === undefined ? undefined : { cause: `${installation.displayName}'s background service turned off Connect's plugin. Chats through Connect fail until that service starts again.`, atMs: offAt };
 };
 
 /**

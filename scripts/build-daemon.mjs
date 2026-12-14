@@ -39,7 +39,10 @@ const releaseUpdate = process.env.ENCLAVIS_RELEASE_MODE === "production" ? (() =
 })() : undefined;
 await build({
   entryPoints: [join(root, "apps/daemon/src/main.ts")],
-  define: { "process.env.ENCLAVIS_CONNECT_RELEASE_UPDATE": releaseUpdate === undefined ? "undefined" : JSON.stringify(JSON.stringify(releaseUpdate)) },
+  define: {
+    "process.env.ENCLAVIS_CONNECT_RELEASE_UPDATE": releaseUpdate === undefined ? "undefined" : JSON.stringify(JSON.stringify(releaseUpdate)),
+    "process.env.ENCLAVIS_CONNECT_DOCTOR_SKILL": JSON.stringify(readFileSync(join(root, "packages/connect/skills/connect-doctor/SKILL.md"), "utf8")),
+  },
   outfile: join(outdir, "daemon.js"),
   bundle: true,
   platform: "node",

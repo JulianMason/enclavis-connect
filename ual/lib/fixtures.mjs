@@ -2,6 +2,7 @@
 // model: an OpenAI compatible chat and Responses server. It answers Connect's own attach checks the way a working
 //   model would, and otherwise echoes what it was sent, so a resumed session shows its history.
 //   Set model.skipToolCheck and it answers the tool check without calling the tool, so that check fails.
+//   Set model.reply to a function of the request; a text it returns is the answer, as a scripted model would say it.
 //   Asked to "Run the shell command `x`", it calls the harness's own shell tool once with x; "outside the sandbox" makes Codex ask first.
 //   With "tell me what it printed", it then says the last line the command printed.
 //   Asked to "Create the file `x` that says `y`", it calls Droid's Create tool once.
@@ -90,6 +91,8 @@ const noteSteps = (sent, note) => {
 
 const reply = (sent, model) => throughBridge(sent, replyDirect(sent, model));
 const replyDirect = (sent, model) => {
+  const scripted = model.reply?.(sent);
+  if (scripted) return { say: scripted };
   const messages = sent.messages ?? [];
   const asked = messages.filter(asks).map(text);
   const note = noteAsk.exec(asked.at(-1) ?? "");
