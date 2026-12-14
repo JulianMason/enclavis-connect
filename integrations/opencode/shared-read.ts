@@ -4,6 +4,7 @@ import { continuation, ownerLink, readShared, ReadRefused, type Runtime } from "
 
 const name = "enclavis_shared_read";
 const astra = "gpt-6.3-astra";
+const luna = "gpt-6-luna";
 const unavailable = () => new Error("Shared replies unavailable.");
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -19,8 +20,8 @@ function withoutOldReads<T extends { content: readonly { type: string; name?: st
 // arguments cannot choose a session, executable, provider or cursor.
 export function sharedRead(runtime: Runtime) {
   const provider = runtime.data ? "connect-delegation" : "enclavis-connect";
-  const verified = (ref?: { providerID: string; id: string; variant?: string }) =>
-    ref?.providerID === provider && ref.id === astra && (ref.variant === undefined || ref.variant === "default");
+  const verified = (model: string, ref?: { providerID: string; id: string; variant?: string }) =>
+    ref?.providerID === provider && ref.id === model && (ref.variant === undefined || ref.variant === "default");
   return Plugin.define({
     id: "enclavis.shared-read",
     async setup(ctx) {
@@ -34,21 +35,22 @@ export function sharedRead(runtime: Runtime) {
         const auto = link.auto !== undefined;
         const read = auto ? link.auto : link.read;
         if (!read || (read.agent !== "codex" && read.agent !== "claude-code") || !Number.isSafeInteger(read.after) || read.after < 0
-          || read.model !== `${provider}/${astra}` || typeof read.baseURL !== "string"
+          || (read.model !== `${provider}/${astra}` && (read.agent !== "codex" || read.model !== `${provider}/${luna}`)) || typeof read.baseURL !== "string"
           || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(read.baseURL)) return;
         if (auto && (Object.keys(read).length !== 4 || Object.keys(link).length !== 4)) return;
+        const model = read.model === `${provider}/${luna}` ? luna : astra;
         const scope = [project, sessionID, link.conversationId, read.agent, read.model];
         const key = hash(JSON.stringify(auto ? ["auto", ...scope] : scope));
-        return { link, read, auto, key, pendingKey: hash(`idle:${key}`), fingerprint: hash(JSON.stringify(link)) };
+        return { link, read, auto, key, pendingKey: hash(`idle:${key}`), fingerprint: hash(JSON.stringify(link)), model };
       }
 
       // A request authorizes one call in one execution. OpenCode records a
       // new busy time even when it resumes after an interrupted execution.
-      async function execution(sessionID: string, signal?: AbortSignal) {
+      async function execution(sessionID: string, model: string, signal?: AbortSignal) {
         const session = await ctx.session.get({ sessionID }, signal ? { signal } : {});
         const { busy, idle } = session.time;
         if (session.id !== sessionID || session.parentID || session.fork || session.revert || session.time.archived != null
-          || session.location.directory !== project || session.projectID !== ctx.location.project.id || !verified(session.model)
+          || session.location.directory !== project || session.projectID !== ctx.location.project.id || !verified(model, session.model)
           || busy === undefined || !Number.isSafeInteger(busy) || (idle !== undefined && idle > busy)) throw unavailable();
         return `${busy}:${idle ?? ""}`;
       }
@@ -88,11 +90,11 @@ export function sharedRead(runtime: Runtime) {
       async function start(access: NonNullable<ReturnType<typeof grant>>, signal: AbortSignal) {
         const { sessionID } = access.link;
         const [run, models, saved, pending] = await Promise.all([
-          execution(sessionID, signal), ctx.model.list({ location: { directory: project } }, { signal }),
+          execution(sessionID, access.model, signal), ctx.model.list({ location: { directory: project } }, { signal }),
           ctx.storage.get(access.key), ctx.storage.get(access.pendingKey),
         ]);
-        if (models.location.directory !== project || !models.data.some(m => m.providerID === provider && m.id === astra
-          && m.modelID === astra && m.enabled && m.status === "active" && (!m.type || m.type === "chat") && m.capabilities.tools)) throw unavailable();
+        if (models.location.directory !== project || !models.data.some(m => m.providerID === provider && m.id === access.model
+          && m.modelID === access.model && m.enabled && m.status === "active" && (!m.type || m.type === "chat") && m.capabilities.tools)) throw unavailable();
         const cursor = saved === undefined ? 0 : saved;
         if (typeof cursor !== "number" || !Number.isSafeInteger(cursor) || cursor < 0) throw unavailable();
         let confirmed = cursor;
@@ -165,13 +167,13 @@ export function sharedRead(runtime: Runtime) {
           const access = grant(event.sessionID);
           const primary = kind === "context";
           const state = sessions.get(event.sessionID);
-          if ("tools" in event && (!primary || !access || access.auto || !verified(event.model))) delete event.tools[name];
+          if ("tools" in event && (!primary || !access || access.auto || !verified(access.model, event.model))) delete event.tools[name];
           // Input queued during a run can start another step without an idle
           // transition. A different run must start at the durable cursor.
           if (primary && state) {
             delete state.route;
             delete state.dispatch;
-            const run = access && verified(event.model) ? await execution(event.sessionID) : undefined;
+            const run = access && verified(access.model, event.model) ? await execution(event.sessionID, access.model) : undefined;
             const reset = (item: Route) => item.run !== run || item.fingerprint !== access?.fingerprint;
             if (state.last && (reset(state.last) || event.messages.at(-1)?.role === "user")) delete state.last;
             if (state.staged && reset(state.staged)) delete state.staged;
@@ -199,7 +201,7 @@ export function sharedRead(runtime: Runtime) {
             }
           }
           const last = state?.last;
-          let keep = primary && access && !access.auto && verified(event.model) && "agent" in event && last
+          let keep = primary && access && !access.auto && verified(access.model, event.model) && "agent" in event && last
             && last.agent === event.agent && last.fingerprint === access.fingerprint ? last.id : undefined;
           for (let i = event.messages.length - 1; i >= 0; i--) {
             const message = event.messages[i]!;
@@ -232,7 +234,7 @@ export function sharedRead(runtime: Runtime) {
           return;
         }
         if (access.auto && !primary) return;
-        if (!verified(event.model) || request.method !== "POST" || event.response
+        if (!verified(access.model, event.model) || request.method !== "POST" || event.response
           || request.url !== `${access.read.baseURL}/chat/completions`) throw unavailable();
         const state = stateFor(sessionID);
         const dispatch = {};
@@ -240,13 +242,13 @@ export function sharedRead(runtime: Runtime) {
           delete state.route;
           state.dispatch = dispatch;
         }
-        const valid = () => !request.signal.aborted && event.request === request && !event.response && verified(event.model)
+        const valid = () => !request.signal.aborted && event.request === request && !event.response && verified(access.model, event.model)
           && (!primary || state.dispatch === dispatch && state.last === current) && grant(sessionID)?.fingerprint === access.fingerprint;
         // Raw body overrides apply after model resolution. Never inspect headers.
         try {
           const body = JSON.parse(await request.clone().text());
-          if (body.model !== astra || !Array.isArray(body.messages)) throw unavailable();
-          const run = primary ? await execution(sessionID, request.signal) : undefined;
+          if (body.model !== access.model || !Array.isArray(body.messages)) throw unavailable();
+          const run = primary ? await execution(sessionID, access.model, request.signal) : undefined;
           if (!valid() || (current && current.run !== run)) throw unavailable();
           // Check the lowered call as well as its result. A stale exchange or
           // repeated call ID cannot stand in for the current tool invocation.
@@ -334,7 +336,7 @@ export function sharedRead(runtime: Runtime) {
         if (turn?.sent && turn.through !== undefined) {
           const sent = turn.sent;
           delete turn.sent;
-          if (!access?.auto || access.fingerprint !== turn.fingerprint || turn.agent !== event.agent || !verified(event.model)
+          if (!access?.auto || access.fingerprint !== turn.fingerprint || turn.agent !== event.agent || !verified(access.model, event.model)
             || !event.response.ok || event.response.redirected || event.request.method !== "POST"
             || event.request.url !== `${access.read.baseURL}/chat/completions`) return;
           if (hash(await event.request.clone().text()) !== sent || state.attempt !== turn || state.dispatch !== dispatch
@@ -343,7 +345,7 @@ export function sharedRead(runtime: Runtime) {
           return;
         }
         if (!route) return;
-        if (!access || route.fingerprint !== access.fingerprint || route.agent !== event.agent || !verified(event.model) || !event.response.ok
+        if (!access || route.fingerprint !== access.fingerprint || route.agent !== event.agent || !verified(access.model, event.model) || !event.response.ok
           || event.request.signal.aborted || event.response.redirected || event.request.url !== `${access.read.baseURL}/chat/completions`) {
           delete state.route;
           return;
@@ -389,10 +391,11 @@ export function sharedRead(runtime: Runtime) {
           await ctx.storage.set(key, tail.id);
           return tail;
         });
-        if (!reply || !delivery || !state || delivery.run !== (await execution(sessionID))) return;
+        const bound = grant(sessionID)?.model;
+        if (!reply || !delivery || !state || !bound || delivery.run !== (await execution(sessionID, bound))) return;
         const access = grant(sessionID);
         if (access?.fingerprint !== delivery.fingerprint || reply.agent !== delivery.agent
-          || !verified(reply.model) || reply.time.created < Number(delivery.run.split(":")[0])) return;
+          || access.model !== bound || !verified(access.model, reply.model) || reply.time.created < Number(delivery.run.split(":")[0])) return;
         if (access.auto) {
           try { await readShared(runtime, access.link, delivery.cursor, AbortSignal.timeout(10000)); }
           catch { return; }

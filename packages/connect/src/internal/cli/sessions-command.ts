@@ -22,7 +22,7 @@ export const sessionProject = async (folder: string, exact = false): Promise<str
 const usage = () => {
   console.error(`Usage: enclavis-connect sessions link --project <path> --agent <agent> --session <id> [--conversation <id>] --confirm
        enclavis-connect sessions read --project <path> --conversation <id> [--after <sequence>] [--agent <agent> --session <id>]
-       enclavis-connect sessions preview-auto --project <path> --conversation <id> --agent <codex|claude-code> --session <OpenCode id> [--after 0]
+       enclavis-connect sessions preview-auto --project <path> --conversation <id> --agent <codex|claude-code> --session <OpenCode id> [--after 0] [--model <gpt-6.3-astra|gpt-6-luna (codex only)>]
        enclavis-connect sessions preview-resume --project <path> --conversation <id> --agent <codex|claude-code> --session <destination UUID> [--after 0] [--model <gpt-6.3-astra|gpt-6-luna (codex only)>]
        enclavis-connect sessions unlink --project <path> --conversation <id> --confirm`);
   return 2;
@@ -47,7 +47,7 @@ export const runSessionsCommand = async (args: readonly string[]): Promise<numbe
       project: { type: "string" }, conversation: { type: "string" }, agent: { type: "string" },
       session: { type: "string" }, after: { type: "string" }, model: { type: "string" }, confirm: { type: "boolean", default: false },
     } });
-    if (resume) {
+    if (preview) {
       const names = parsed.tokens.flatMap(token => token.kind === "option" ? [token.name] : []);
       if (new Set(names).size !== names.length) return usage();
     }
@@ -55,9 +55,9 @@ export const runSessionsCommand = async (args: readonly string[]): Promise<numbe
   } catch { return usage(); }
   const { agent, session, conversation: conversationId, confirm } = values;
   if (!values.project?.trim() || (conversationId !== undefined && !conversationId.trim())) return usage();
-  if (values.model !== undefined && !resume) return usage();
+  if (values.model !== undefined && !preview) return usage();
   const model = values.model ?? "gpt-6.3-astra";
-  if (resume && !resumeModelAllowed(agent, model)) return usage();
+  if (preview && !resumeModelAllowed(agent, model)) return usage();
   if (preview) {
     if (confirm || (agent !== "codex" && agent !== "claude-code") || !session
       || (resume ? !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(session) : !/^ses_[\w-]+$/.test(session))
@@ -98,9 +98,9 @@ export const runSessionsCommand = async (args: readonly string[]): Promise<numbe
       const origin = (await createConnectClient().status()).agent.modelOrigin;
       if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) || new URL(origin).origin !== origin) throw new Error();
       const mapping = JSON.stringify({ project: folder, sessionID: session, conversationId,
-        auto: { agent, after: values.after === undefined ? page.revision : 0, model: "enclavis-connect/gpt-6.3-astra", baseURL: `${origin}/v1` } });
+        auto: { agent, after: values.after === undefined ? page.revision : 0, model: `enclavis-connect/${model}`, baseURL: `${origin}/v1` } });
       if (Buffer.byteLength(mapping) >= 4096) throw new Error();
-      console.error("Preview only. Installing this mapping allows the model to receive linked questions and answers.");
+      console.error(`Preview only. Installing this mapping allows ${model} to receive linked questions and answers.`);
       console.log(mapping);
       return 0;
     }
