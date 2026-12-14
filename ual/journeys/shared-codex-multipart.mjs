@@ -10,7 +10,9 @@ import { fail } from "../lib/scratch.mjs";
 
 export const title = "Share a native multipart Codex turn unless a cleaned part starts with [private]";
 export const needs = ["codex"];
-const model = "gpt-6.3-astra";
+// Astra by default. Luna only when explicitly selected for this isolated journey; never a fallback.
+const lunaFlag = process.env.UAL_MULTIPART_LUNA;
+const model = lunaFlag === "1" ? "gpt-6-luna" : "gpt-6.3-astra";
 const parent = '"$HOME/work"';
 const project = '"$HOME/work/ledger"';
 const folder = ctx => join(ctx.work, "ledger");
@@ -26,18 +28,21 @@ const note = "<system-reminder>Label follows.</system-reminder>";
 const clean = text => text.replace(/<(system-reminder|environment_context|user_instructions|command-message|local-command-stdout)>[\s\S]*?<\/\1>/g, "").trim();
 const edge = text => /^\[(private|no memory)\]|\[(private|no memory)\]$/i.test(text.trim());
 const marked = text => [text, clean(text)].some(value => edge(value) || /\[(private|no memory) session\]|\[truncated\]|<truncated(?:_content)?\s*\/?>/i.test(value));
+const diag = "enclavis-resume-diag shared_read 409 codex_part";
+const diagCount = ctx => readFileSync(join(ctx.dir, "daemon.log"), "utf8").split("\n").filter(line => line.trimEnd().endsWith(diag)).length;
 
 export function beforeStart(ctx) {
   ctx.checkIsolation();
-  if (process.env.UAL_ZEN_MODEL || !/^phoneual\.[a-f0-9]{32}$/.test(ctx.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "")
+  if (process.env.UAL_ZEN_MODEL || (lunaFlag !== undefined && lunaFlag !== "1") || process.env.UAL_DELEGATION_MODEL !== model || !/^phoneual\.[a-f0-9]{32}$/.test(ctx.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "")
     || !process.env.UAL_CODEX?.startsWith("/") || journeyModel.provider !== delegationProvider || journeyModel.id !== model || !ctx.delegatedModels?.includes(`${delegationProvider}/${model}`)
     || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(process.env.UAL_DELEGATION_URL ?? "")
     || ctx.home !== join(ctx.dir, "home") || ctx.work !== join(ctx.home, "work") || ctx.env.HOME !== ctx.home
     || ctx.env.CODEX_HOME || realpathSync(ctx.work) !== ctx.work || realpathSync(join(ctx.home, ".codex")) !== join(ctx.home, ".codex")
     || !verifiedCodex(ctx)) {
-    fail("Requires isolated scratch Codex and verified Connect delegation to Astra.");
+    fail(`Requires isolated scratch Codex and verified Connect delegation to ${model}.`);
   }
   ctx.env.CODEX_HOME = join(ctx.home, ".codex");
+  ctx.env.ENCLAVIS_RESUME_DIAG = "1";
 }
 
 function snapshot(ctx, session) {
@@ -165,14 +170,15 @@ function inspect(ctx, proof, turns, restricted) {
   proof.answerSHA256 = hash(answer);
   // shared-codex.ts:81–88 can independently veto a canonical message via either event mirror.
   proof.mirrors = [];
-  for (const { type, payload: p } of suffix) {
+  for (const row of suffix) {
+    const { type, payload: p } = row;
     if (/(?:^|[^a-z0-9])(?:handoff_private|handoff_group|project_inbox|offline_send|offline_inbox|offline_revoke)\b/i.test(
       JSON.stringify([p.name, p.invocation, p.arguments, p.input, p.namespace]))) fail("UNPROVEN: independent private action in native task.");
     if (type !== "event_msg") continue;
-    if (p.type === "user_message") proof.mirrors.push({ kind: p.type, blocked: marked(p.message) });
+    if (p.type === "user_message") proof.mirrors.push({ kind: p.type, row: rows.indexOf(row) + 1, blocked: marked(p.message) });
     if (p.type === "item_completed" && p.item?.type === "UserMessage" && Array.isArray(p.item.content)) {
       const texts = p.item.content.map(part => part.text);
-      proof.mirrors.push({ kind: p.type, count: texts.length, blocked: texts.some(marked) || marked(texts.map(clean).join("\n")) });
+      proof.mirrors.push({ kind: p.type, row: rows.indexOf(row) + 1, count: texts.length, blocked: texts.some(marked) || marked(texts.map(clean).join("\n")) });
     }
   }
   // Require the same native record kinds on both paths. Token and reasoning counts can vary.
@@ -192,12 +198,19 @@ async function exercise(ctx, state, restricted) {
   ];
   const member = () => `--project ${project} --agent codex --session ${proof.session}`;
   async function page(after, expected, id = proof.conversation) {
+    const diagBefore = restricted && !expected ? diagCount(ctx) : null;
     const result = await ctx.type(`enclavis-connect sessions read ${member()} --conversation ${id} --after ${after}`);
+    const diagAfter = diagBefore === null ? null : diagCount(ctx);
     const read = { after, code: result.code, stdoutBytes: Buffer.byteLength(result.out), stderrBytes: Buffer.byteLength(result.err) };
     proof.reads.push(read);
     if (!expected) {
       read.refused = result.code === 1 && result.out === "" && result.err === "Shared session unavailable.\n";
       if (!read.refused) fail("Expected exact refusal with no shared data.");
+      if (diagBefore !== null) {
+        read.diag = { before: diagBefore, after: diagAfter };
+        if (diagAfter !== diagBefore + 1) fail("UNPROVEN: expected exactly one codex_part refusal diagnostic for this denied read.");
+        proof.codexPartRefusals = (proof.codexPartRefusals ?? 0) + 1;
+      }
       return;
     }
     const events = expected.map((text, index) => {
@@ -241,7 +254,10 @@ async function exercise(ctx, state, restricted) {
       proof.publicRecheck = await state.recheck();
       if (!equal(proof.recordKinds, state.recordKinds)) fail("UNPROVEN: native record kinds differ from the published control.");
     }
-    if (proof.mirrors.some(m => m.blocked)) fail("UNPROVEN: an event mirror independently vetoes this native input.");
+    if (proof.mirrors.some(m => m.blocked)) {
+      proof.mirrorVeto = { codexPartRefusals: proof.codexPartRefusals ?? 0, canonicalFirst: proof.mirrors.every(m => m.row > proof.canonicalRow) };
+      if (!restricted || proof.mirrorVeto.codexPartRefusals !== 2 || !proof.mirrorVeto.canonicalFirst) fail("UNPROVEN: an event mirror independently vetoes this native input.");
+    }
     proof.passed = true;
     return save();
   } catch (error) {

@@ -34,7 +34,7 @@ export function protectExistingLinks(db: DatabaseSync) {
 }
 
 // Keep ordering and fingerprints locally. Recheck the native text and access on every read.
-export type SharedStage = "admission" | "snapshot" | "prefix" | "exclusion" | "grant" | "data_version" | "codex_turn" | "codex_record";
+export type SharedStage = "admission" | "snapshot" | "prefix" | "exclusion" | "grant" | "data_version" | "codex_turn" | "codex_record" | "codex_part";
 export async function sharedSession(db: DatabaseSync, request: Request, resume?: (current: () => boolean, protect: () => boolean) => void,
   stage?: (stage: SharedStage) => void) {
   stage?.("admission");
