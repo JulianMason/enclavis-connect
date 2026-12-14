@@ -475,10 +475,10 @@ export interface Attend {
   controlApproval?: { authorityId?: "local" | "enclavis"; invocationId: string; continuationId: string; prompt: string; card?: import("../../../../packages/connect/src/contracts/types").ApprovalCardV1 };
   /** A harness's own question that waits for the person. */
   controlQuestion?: import("../../../../packages/connect/src/contracts/types").HarnessQuestionV1;
-  controlAction?: "workbench_update" | "restart_connect" | "check_keychain" | "agent_detach";
+  controlAction?: "workbench_update" | "restart_connect" | "check_keychain" | "agent_detach" | "agent_repair";
   /** A waiting MCP app sign in whose request sheet Open shows again. */
   signInRequestId?: string;
-  /** The harness a Detach from Needs you takes out. */
+  /** The harness a Detach or Fix from Needs you acts on. */
   controlAgentId?: string;
   /** A plan sign in on this Mac that Connect can finish or cancel. */
   controlSignIn?: { planId: string; planDigest: string; connectionId: string; label: string };

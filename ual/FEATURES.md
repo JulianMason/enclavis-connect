@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 90 covered, 58 missing.
+Totals: 92 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -90,6 +90,7 @@ Totals: 90 covered, 58 missing.
 | OpenCode keeps working across a Connect restart: its plugin loads in a new project while Connect is down, and once Connect is back calls answer on the same OpenCode server, with no OpenCode restart | OpenCode 2.x server | opencode-connect-restart | covered |
 | A Connect restart writes neither OpenCode file when its bytes already match, also after the owner edits beside Connect's lines | OpenCode 2.x | opencode-connect-restart | covered |
 | With no pass to be had, an OpenCode call gets Connect's grant error. Once the pass helper works again, the same OpenCode server answers and connects Connect's tools | OpenCode 2.x server | opencode-connect-restart | covered |
+| OpenCode's background service turns Connect's plugin off and keeps it off while the plugin file stays the same: chats get Connect's grant error, and Connect's status says OpenCode needs repair. With Connect's harness watch off, it does not say so | OpenCode 2.x service, owner terminal | opencode-fix | covered |
 | Claude Code's own tools seen in a live Claude Code run | Claude Code | none | missing (needs the owner) |
 | A harness chats through a Connect model | OpenCode, Pi | none | missing |
 | Pi attached to Connect uses a tool | Pi 1.x | pi-tool-call | covered |
@@ -139,6 +140,7 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | A waiting call shows on Home, and the browser tab says to answer in the app | Home, review sheet | harness-asks-connect | covered |
 | Repair a harness, watch each step and the changed file | Harnesses | repair-progress | covered |
 | A failed repair puts the file back | Harnesses | repair-progress | covered |
+| A harness that stopped using Connect shows a Fix card on Home with the cause, and Needs attention on Harnesses. Fix runs Repair, which stops the harness's background service, and the next chat answers with no restart by hand | Home, Harnesses | opencode-fix | covered |
 | Setup guide: set up all | Home | none | missing |
 | Allow, always allow or deny in the Connect app | review sheet | none | missing (needs the desktop app window) |
 | Attach or install a harness | Harnesses | none | missing |

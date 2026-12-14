@@ -21,6 +21,7 @@ import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { realRoot } from "./package-projection-owner.js";
 import { ownToolsState } from "../internal/agents/harness-tool-gate.js";
 import { versionCheckPlanId } from "./version-checks.js";
+import { harnessFailing } from "./running-harness.js";
 
 interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
@@ -147,6 +148,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
           else if ((repair = await adapter.heldToolLogin?.(installation, source)) !== undefined) { attached = false; needsRepair = true; }
         } catch { attached = false; needsRepair = true; }
       }
+      // Settings that hold can still be off in the harness's own running copy. The pass is fine, so it stays attached.
+      const failing = attached && !needsRepair && installation !== undefined ? await harnessFailing(adapter, installation) : undefined;
+      if (failing !== undefined) { needsRepair = true; repair = { reason: "harness_failing", cause: failing, fix: `Choose Repair. Connect checks its settings and its key, then stops ${adapter.displayName}'s background service. The next ${adapter.displayName} window loads Connect again.` }; }
       const adapterCapabilities = capabilities(adapter);
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,

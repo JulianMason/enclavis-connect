@@ -345,6 +345,11 @@ export interface AgentAdapter {
    */
   stopBackgroundServer?(installation: AgentInstallationV1): Promise<boolean>;
   /**
+   * Why the harness's own running copy stopped using Connect, read on this Mac from what the harness itself
+   * wrote, in plain words; undefined when nothing says so. Nothing it reads leaves this Mac.
+   */
+  harnessFailure?(installation: AgentInstallationV1): Promise<string | undefined>;
+  /**
    * Its binary may read its own sign ins in the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow.
    * A function answers for one change: the bytes Connect writes (undefined removes the file) over the file there now.
    */

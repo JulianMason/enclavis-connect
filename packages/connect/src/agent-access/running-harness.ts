@@ -26,6 +26,13 @@ export const afterPassChanged = async (adapter: AgentAdapter, installation: Agen
   return stopped ? { runningHarness: "restart_required", backgroundServerStopped: true } : { runningHarness: "restart_required" };
 };
 
+/**
+ * Why the harness's own running copy stopped using Connect, read on this Mac, unless the owner turned that
+ * watch off with ENCLAVIS_CONNECT_HARNESS_WATCH=off. A harness with no way to tell says nothing.
+ */
+export const harnessFailing = async (adapter: AgentAdapter, installation: AgentInstallationV1): Promise<string | undefined> =>
+  process.env.ENCLAVIS_CONNECT_HARNESS_WATCH === "off" ? undefined : await adapter.harnessFailure?.(installation).catch(() => undefined);
+
 interface RepairInPlaceOptions {
   readonly database: DatabaseSync;
   readonly credentials?: CredentialStore;
@@ -121,13 +128,17 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     // harness may have cleared the sign in its old lines used, as a write that
     // finished may have.
     let touched = false;
+    let failing: string | undefined;
     try {
       steps?.start("write");
       markAttachmentRepairAttempted(database, planId);
       await adapter.applyManagedFragment(installation, plan.bytes, source);
       wrote = true;
       touched = true;
-      reportWrite(steps, adapter, installation, source, plan.bytes);
+      // The key was read above. A harness whose own running copy turned Connect off starts again on these settings.
+      failing = await harnessFailing(adapter, installation);
+      const stopped = failing !== undefined && await adapter.stopBackgroundServer?.(installation).catch(() => false) === true;
+      reportWrite(steps, adapter, installation, source, plan.bytes, failing === undefined ? undefined : repairSay.service(name, stopped));
       await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally, false, steps);
     } catch (error) {
       if (!wrote) steps?.fail("write", repairSay.notWritten);
@@ -142,7 +153,11 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     if (passed) {
       steps?.start("check");
       const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, written.managedDigest, restore.restoreBytes, live.generation, modelOrigin());
-      reportCheck(steps, name, holds, rewrite !== undefined);
+      const stillFailing = holds && failing !== undefined && await harnessFailing(adapter, installation) !== undefined;
+      if (stillFailing) steps?.fail("check", repairSay.stillOff(name));
+      else reportCheck(steps, name, holds, rewrite !== undefined);
+      // The settings are Connect's and they work, so they stay. Only the harness's running copy did not start again.
+      if (stillFailing) return settleRepair(database, repair, "settled", rejectedResult(planId, "apply_failed", `${name} still has Connect turned off. Quit ${name}, open it again, then choose Fix again.`), false, at);
       held = holds;
       if (holds) {
         const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: live.generation, verification: appliedVerification(model, tool), runningHarness: "kept_working" };

@@ -14,6 +14,7 @@ import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import type { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 import { binaryIdentity, longestRestorableSource, sourceDigest, type PreparedPlan } from "./agent-access-primitives.js";
 import { planSignedInApp } from "./signed-in-app-access.js";
+import { harnessFailing } from "./running-harness.js";
 
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
 
@@ -278,8 +279,8 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       // longer matches the exact bytes Connect recorded as its own.
       const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(adapter, live!.generation) }, live!.generation);
       // Lines that already match still need writing again when the agent keeps a sign in that Repair must clear,
-      // or when an earlier repair ended with lines nothing checked.
-      if (current === undefined || (command.kind !== "repair" || command.newPass !== true) && (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined)) return { reason: "conflict" };
+      // when an earlier repair ended with lines nothing checked, or when the harness's running copy turned Connect off.
+      if (current === undefined || (command.kind !== "repair" || command.newPass !== true) && (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined && (command.kind !== "repair" || await harnessFailing(adapter, installation) === undefined))) return { reason: "conflict" };
       repairBaseline = kept;
       restoreAfterApply = kept;
       fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);
@@ -298,7 +299,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     const newPass = command.kind === "repair" && command.newPass === true;
     // A new pass changes the pass and nothing the owner set, so it lists only that, and anything old it must clear.
     const changes = newPass ? [`Makes a new pass for ${installation.displayName}. The old pass stops working at once.`, `Restart any open copy of ${installation.displayName} so it uses the new pass.`, ...leftoverChanges, ...(clearsLogin !== undefined && await adapter.heldToolLogin?.(installation, source) !== undefined ? [clearsLogin] : [])] : undefined;
-    const completedPlan = { ...shared, nextGeneration: generation, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: changes ?? [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin]), ...(keepsPass ? [`Keeps the pass ${installation.displayName} already has, so a ${installation.displayName} that is running keeps working.`] : [])], surface: plannedSurface };
+    const completedPlan = { ...shared, nextGeneration: generation, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: changes ?? [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin]), ...(keepsPass ? [`Keeps the pass ${installation.displayName} already has, so a ${installation.displayName} that is running keeps working.`] : []), ...(command.kind === "repair" && adapter.stopBackgroundServer !== undefined && await harnessFailing(adapter, installation) !== undefined ? [`Stops ${installation.displayName}'s background service, so the next ${installation.displayName} window loads Connect again.`] : [])], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
   return planned;

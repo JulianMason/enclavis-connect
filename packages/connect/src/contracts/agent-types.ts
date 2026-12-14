@@ -84,7 +84,7 @@ export interface AgentSummaryV1 {
   /** Last allocated generation, retained after a rollback or detach. */
   readonly lastGeneration: number;
 }
-export interface AgentRepairNeedV1 { readonly reason: "stale_tool_login" | "version_check_failed"; readonly cause: string; readonly fix: string }
+export interface AgentRepairNeedV1 { readonly reason: "stale_tool_login" | "version_check_failed" | "harness_failing"; readonly cause: string; readonly fix: string }
 export interface AgentKeptSkillCopyV1 { readonly packageId: string; readonly packageRevision: number; readonly contributionId: string; /** Shown with ~ for the home folder. */ readonly folder: string; readonly reason: "edited" }
 export type AgentSkillProjectionStateV1 = "pending" | "present" | "withdrawn" | "edited" | "failed" | "recovery_required";
 export interface AgentSkillProjectionV1 {

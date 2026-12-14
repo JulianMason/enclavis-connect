@@ -264,7 +264,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     if (readOnly && item.controlSignIn) { onProductIntent?.({ kind: "finish_sign_in", ...item.controlSignIn }); return; }
     if (readOnly && item.controlAction === "restart_connect") { onProductIntent?.({ kind: "lifecycle", action: "restart", ...(!desktop ? { unavailableReason: inApp("This page cannot restart Connect, because the page itself runs through Connect.") } : {}) }); return; }
     if (readOnly && item.controlAction === "check_keychain") { void onRefresh?.(); return; }
-    if (readOnly && item.controlAction === "agent_detach") { const thing = (world.agents.rows ?? world.agents.marks).find((row) => row.agentControl?.agentId === item.controlAgentId); if (thing) agentControl?.(thing, "detach"); return; }
+    if (readOnly && (item.controlAction === "agent_detach" || item.controlAction === "agent_repair")) { const thing = (world.agents.rows ?? world.agents.marks).find((row) => row.agentControl?.agentId === item.controlAgentId); if (thing) agentControl?.(thing, item.controlAction === "agent_detach" ? "detach" : undefined); return; }
     if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: inApp(`This page cannot install or update the Harness Orchestration Pane, because that changes programs on ${THIS_MAC}.`) }); return; }
     const ask = askById(world, item.id);
     if (ask) { start(approveFlow(world, ask)); return; }

@@ -15,6 +15,7 @@ import { packagedHelperCommand } from "../attachment-credentials.js";
 import { openCodeHookSender, openCodeHookSource, openCodeSetupHookSource, ownToolsStep } from "../harness-hook-carriers.js";
 import { controlSocketPath } from "../../control/control-client.js";
 import { toolsRoot } from "../../../catalogue/tools-folder.js";
+import { openCodeServiceFailure, stopOpenCodeService } from "./opencode-service.js";
 
 const agentId = "opencode";
 const displayName = "OpenCode";
@@ -505,5 +506,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const files = sourceFrom(source);
     return [{ path: installation.configPath, text: files?.config }, { path: pluginPathFor(installation), text: files?.plugin }];
   };
-  return { agentId, displayName, attachmentCredentialLeaf, capabilities: { model: true, tools: true, toolsWithoutModel: true }, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, sourceFiles, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, ownsManagedLines, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, capabilities: { model: true, tools: true, toolsWithoutModel: true }, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, sourceFiles, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, ownsManagedLines, launchArguments, runCanary, stopBackgroundServer: stopOpenCodeService, harnessFailure: openCodeServiceFailure };
 };

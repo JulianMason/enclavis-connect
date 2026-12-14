@@ -75,12 +75,13 @@ export const readRepairProgress = async (planId: string, after: number): Promise
 };
 
 /** The write step done, with each changed file and its change, every secret hidden. */
-export const reportWrite = (steps: RepairSteps | undefined, adapter: AgentAdapter, installation: AgentInstallationV1, source: string | undefined, bytes: string | undefined): void => {
+export const reportWrite = (steps: RepairSteps | undefined, adapter: AgentAdapter, installation: AgentInstallationV1, source: string | undefined, bytes: string | undefined, more?: string): void => {
   if (steps === undefined) return;
   let files: RepairFileV1[] | undefined;
   try { files = changedFiles(adapter, installation, source, bytes); } catch { files = undefined; }
   const count = files?.length ?? 1;
-  steps.done("write", count === 1 ? "1 file written." : `${String(count)} files written.`, files);
+  const written = count === 1 ? "1 file written." : `${String(count)} files written.`;
+  steps.done("write", more === undefined ? written : `${written} ${more}`, files);
 };
 
 /** The file read again after the tests: done when it still holds Connect's settings. */
@@ -97,6 +98,8 @@ export const repairSay = {
     : stop === "setup_failed" ? "Connect could not set up the test." : `${name} would not start.`,
   model: (name: string, pass: boolean): string => pass ? `${name} got a model reply through Connect.` : `${name} did not get a model reply through Connect.`,
   tool: (name: string, pass: boolean): string => pass ? `${name} used a Connect tool.` : `${name} did not use a Connect tool.`,
+  service: (name: string, stopped: boolean): string => stopped ? `The key works. ${name}'s background service stopped, and the next ${name} window loads Connect again.` : `The key works. ${name}'s background service did not stop.`,
+  stillOff: (name: string): string => `${name} still has Connect turned off.`,
   back: "Your files are as they were before the repair.",
   notBack: "The file changed while Connect checked, so Connect left it as it is.",
   keptNew: (name: string): string => `${name} may have signed out with its old settings, so Connect kept the new ones.`,
