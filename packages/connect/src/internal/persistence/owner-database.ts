@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, statSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { classifyOwnerSchema, latestSchemaVersion, migrateOwnerDatabase, verifyOwnerSchema } from "./migrations.js";
@@ -140,7 +140,13 @@ export const plannedTableNames = [
   "login_grants",
   "login_items",
   "session_projects",
+  "shared_sources",
+  "shared_events",
+  "private_boxes",
+  "private_messages",
   "session_reads",
+  "project_claims",
+  "project_handoffs",
   "harness_updates",
   "harness_update_events",
   "phone_remote",
@@ -154,27 +160,37 @@ export const dataDirectory = (): string =>
 export const databasePath = (): string =>
   process.env.ENCLAVIS_CONNECT_DATABASE ?? join(dataDirectory(), "connect.sqlite");
 
+/** SQLite associates its journals with the pathname. A second name can detach them from the data. */
+export const checkDatabaseFiles = (path: string): string | undefined => {
+  let identity: string | undefined;
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    const file = lstatSync(path + suffix, { bigint: true, throwIfNoEntry: false });
+    if (!file) continue;
+    if (!file.isFile() || file.nlink !== 1n || process.platform !== "win32" && Number(file.uid) !== process.getuid?.()) throw new Error("Check the Connect database files. Use regular files owned by this account without links.");
+    if (!suffix) identity = `${file.dev}:${file.ino}`;
+    else if (!identity) throw new Error("Connect found database sidecars without the database. Preserve them for recovery.");
+  }
+  return identity;
+};
+
 /** The schema the data at `path` is on, read without changing it; undefined when there is no data yet. */
 export const storedSchemaVersion = (path: string): number | undefined => {
-  if (!existsSync(path)) return undefined;
+  if (!checkDatabaseFiles(path)) return undefined;
   const db = new DatabaseSync(path, { readOnly: true });
   try { return sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version"); } finally { db.close(); }
 };
 
 /** Read-only ownership check used by the host lifecycle before destructive removal. */
 export const isConnectDatabase = (path: string): boolean => {
-  if (!existsSync(path)) return false;
   try {
+    if (!checkDatabaseFiles(path)) return false;
     const db = new DatabaseSync(path, { readOnly: true });
-    const version = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
-    const actualApplicationId = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
-    const userTables = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all());
-    const planned = new Set<string>(plannedTableNames);
-    if (version < 1 || version > latestSchemaVersion || actualApplicationId !== applicationId || userTables.some((table) => !planned.has(table))) {
-      db.close();
-      return false;
-    }
     try {
+      const version = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
+      const actualApplicationId = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
+      const userTables = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all());
+      const planned = new Set<string>(plannedTableNames);
+      if (version < 1 || version > latestSchemaVersion || actualApplicationId !== applicationId || userTables.some((table) => !planned.has(table))) return false;
       return classifyOwnerSchema(db, version) !== "unknown";
     } finally {
       db.close();
@@ -186,12 +202,14 @@ export const isConnectDatabase = (path: string): boolean => {
 
 /** The file a handle was opened on, by device and inode rather than by name. */
 const fileIdentity = (path: string): string => {
-  const stats = statSync(path);
-  return `${stats.dev}:${stats.ino}`;
+  const id = checkDatabaseFiles(path);
+  if (!id) throw new Error("Missing Connect owner database");
+  return id;
 };
 
 export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
   assertLocalFilesystem(dirname(path));
+  checkDatabaseFiles(path);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   // The file is created here, exclusively, rather than by SQLite. Only that
   // proves a database this start writes to is one this start made: an existence
@@ -204,7 +222,13 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
     if (!(error instanceof Error) || sqliteErrorCode(error) !== "EEXIST") throw error;
   }
   const existed = !created;
+  const identity = fileIdentity(path);
   const db = new DatabaseSync(path);
+  const verifyOpenedFile = () => {
+    try { if (fileIdentity(path) !== identity) throw new Error("The Connect database changed during startup."); }
+    catch (error) { db.close(); throw error; }
+  };
+  verifyOpenedFile();
   const versionBefore = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
   const applicationIdBefore = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
   const userTablesBefore = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all());
@@ -234,6 +258,7 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
     }
   }
   // secure_delete zeroes the bytes a rewritten or deleted row leaves behind, such as a forgotten login request.
+  verifyOpenedFile();
   db.exec(`PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA application_id = ${applicationId};`);
   chmodSync(path, 0o600);
   try {
@@ -263,7 +288,7 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
   }
   const installationIdentity = sqliteText(db.prepare("SELECT installation_identity FROM connect_installation WHERE singleton = 1").get(), "installation_identity");
   if (!/^[A-Za-z0-9_-]{43}$/.test(installationIdentity)) { db.close(); throw new Error("connectd database has no installation identity"); }
-  const identity = fileIdentity(path);
+  verifyOpenedFile();
   return {
     path,
     schemaVersion: version,
@@ -279,7 +304,7 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
 };
 
 export const prepareOwnerDatabaseForPreservation = (path: string): void => {
-  if (!existsSync(path)) throw new Error("cannot prepare a missing Connect owner database for preservation");
+  const identity = fileIdentity(path);
   const db = new DatabaseSync(path, { readOnly: false });
   try {
     // Ownership is judged through the same handle that then writes. Validating
@@ -293,6 +318,7 @@ export const prepareOwnerDatabaseForPreservation = (path: string): void => {
       throw new Error("cannot prepare a foreign or invalid Connect database for preservation");
     }
     classifyExistingSchema(db, openedVersion);
+    if (fileIdentity(path) !== identity) throw new Error("Connect database changed before preservation.");
     const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
     const busy = sqliteNumber(checkpoint, "busy");
     const log = sqliteNumber(checkpoint, "log");
@@ -309,5 +335,6 @@ export const prepareOwnerDatabaseForPreservation = (path: string): void => {
   } finally {
     db.close();
   }
+  if (fileIdentity(path) !== identity) throw new Error("Connect database changed during preservation.");
   if (existsSync(`${path}-wal`) || existsSync(`${path}-shm`)) throw new Error("Connect owner database preservation left SQLite sidecars present");
 };

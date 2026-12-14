@@ -1,0 +1,15 @@
+--- a/packages/ui/src/feedback/toast/toast.tsx
++++ b/packages/ui/src/feedback/toast/toast.tsx
+@@ -51,8 +51,8 @@
+       <Toaster
+-        position={isRTL(i18n.locale()) ? "bottom-left" : "bottom-right"}
+-        offset={isRTL(i18n.locale()) ? { left: 32, bottom: 48 } : { right: 32, bottom: 48 }}
+-        mobileOffset={16}
++        position={isRTL(i18n.locale()) ? "top-left" : "top-right"}
++        offset={isRTL(i18n.locale()) ? { left: 32, top: 48 } : { right: 32, top: 48 }}
++        mobileOffset={{ top: "calc(env(safe-area-inset-top, 0px) + 16px)", left: 16, right: 16 }}
+         gap={12}
+         duration={5000}
+-        swipeDirections={["bottom"]}
++        swipeDirections={["top"]}
+         className={["toast-v2-region", local.className, local.class].filter(Boolean).join(" ")}

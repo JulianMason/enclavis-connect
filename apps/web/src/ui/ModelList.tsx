@@ -101,7 +101,7 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
   }
 
   const isOn = (m: Thing): boolean => moving[keyOf(m)] ?? m.modelControl?.enabled ?? false;
-  const canSwitch = (m: Thing): boolean => !!onSwitch && m.modelControl?.authorityId === "local";
+  const canSwitch = (m: Thing): boolean => !!onSwitch && m.modelControl?.authorityId === "local" && m.modelControl.connectionIds.length > 0;
   const flip = (list: Thing[], enabled: boolean, whole: boolean) => {
     if (!onSwitch) return;
     setFailed(null);
@@ -231,7 +231,7 @@ export function ModelSwitchRow({ thing, onSwitch }: { thing: Thing; onSwitch: (c
   const [moving, setMoving] = useState<boolean | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const control = thing.modelControl;
-  if (!control || control.authorityId !== "local") return null;
+  if (!control || control.authorityId !== "local" || !control.connectionIds.length) return null;
   const on = moving ?? control.enabled;
   const flip = () => {
     setFailed(null);

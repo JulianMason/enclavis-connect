@@ -7,6 +7,7 @@ import { policyContext } from "../../catalogue/frozen-policy.js";
 import { canonicalJson } from "../canonical-json.js";
 import { approvalLifetimeMs, beginInvocation, claimInvocation, invocationMoved, refusePendingApprovals, replayInvocation, requestInvocationApproval, settleInvocation, stillRunning } from "../persistence/invocation-store.js";
 import { noteAllowedBySetting, noteDeniedInHarness } from "../persistence/approval-rule-store.js";
+import { isHeld } from "../persistence/connect-hold-store.js";
 import { phoneRemoteOn } from "../persistence/phone-action-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { HARNESS_ASKS, harnessAskAllowed, setTrust } from "../trust/trust-settings.js";
@@ -175,6 +176,12 @@ const allowedBySetting = (db: DatabaseSync, harness: string, call: HookEvent): s
   return allow(call.event);
 };
 
+/** Check the same ask before saving a yes and again before handing it to the harness. */
+export const harnessApprovalRefusal = (db: DatabaseSync, harness: unknown, attachmentId: string | undefined): string | undefined => {
+  if (typeof harness !== "string" || !Object.hasOwn(names, harness) || isHeld(db, "harness", harness) || attachmentOf(db, harness) !== attachmentId) return "This harness is no longer available for this approval.";
+  return harness !== "droid" && !phoneRemoteOn(db) ? "The phone remote went off." : undefined;
+};
+
 /**
  * The harness's own ask, as a normal approval in Connect, only while the phone remote is on: then the
  * window or the phone answers it. It never waits past the harness's hook timeout. With the phone remote
@@ -183,9 +190,10 @@ const allowedBySetting = (db: DatabaseSync, harness: string, call: HookEvent): s
  * in Connect, for as long as an approval lasts, and no answer means no.
  */
 const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: () => boolean): Promise<string> => {
+  const hosted = harness === "droid";
+  if (isHeld(db, "harness", harness)) return hosted ? deny(call.event) : "";
   const allowed = allowedBySetting(db, harness, call);
   if (allowed !== undefined) return allowed;
-  const hosted = harness === "droid";
   if (!hosted && !phoneRemoteOn(db)) return "";
   const built = identityOf(db, harness, call, `ask:${randomBytes(8).toString("hex")}`);
   const digest = built.identity.inputDigest;
@@ -201,13 +209,22 @@ const asked = async (db: DatabaseSync, harness: string, call: HookEvent, gone: (
   const deadline = Date.now() + (hosted ? approvalLifetimeMs(db) ?? Number.POSITIVE_INFINITY : Math.min(approvalLifetimeMs(db) ?? HARNESS_HOLD_MS, HARNESS_HOLD_MS));
   for (;;) {
     const row = db.prepare("SELECT lifecycle_state, approval_decision, failure_message FROM invocations WHERE invocation_id = ?").get(invocationId) as { lifecycle_state: string; approval_decision: string | null; failure_message: string | null };
-    if (row.lifecycle_state === "accepted" && row.approval_decision === "approve") return allow(call.event);
+    const approved = row.lifecycle_state === "accepted" && row.approval_decision === "approve";
     // Only the person's own Deny answers no. An ask that expired or that a restart closed leaves the harness to ask itself.
-    if (row.lifecycle_state !== "approval_pending") return row.failure_message === OWNER_DENIED || hosted ? deny(call.event) : "";
-    if (Date.now() >= deadline || gone() || (!hosted && !phoneRemoteOn(db))) break;
+    if (!approved && row.lifecycle_state !== "approval_pending") return row.failure_message === OWNER_DENIED || hosted ? deny(call.event) : "";
+    const refusal = harnessApprovalRefusal(db, harness, built.identity.request.attachmentId);
+    if (refusal !== undefined) {
+      const at = new Date().toISOString();
+      if (approved) settleInvocation(db, { schema: "InvocationResultV1", status: "failed", invocationId, reason: "permission_denied", message: refusal }, at);
+      else refusePendingApprovals(db, refusal, at, invocationId, "cancelled");
+      projectionChanged(db);
+      return hosted ? deny(call.event) : "";
+    }
+    if (approved) return allow(call.event);
+    if (Date.now() >= deadline || gone()) break;
     await invocationMoved(invocationId, Math.min(1_000, deadline - Date.now()));
   }
-  refusePendingApprovals(db, hosted ? `Nobody answered in Connect in time, so ${built.name} did not run it.` : `${phoneRemoteOn(db) ? "Nobody answered in Connect in time" : "The phone remote went off"}, so ${built.name} asked in its own window.`, new Date().toISOString(), invocationId, "cancelled");
+  refusePendingApprovals(db, hosted ? `Nobody answered in Connect in time, so ${built.name} did not run it.` : `Nobody answered in Connect in time, so ${built.name} asked in its own window.`, new Date().toISOString(), invocationId, "cancelled");
   projectionChanged(db);
   return hosted ? deny(call.event) : "";
 };

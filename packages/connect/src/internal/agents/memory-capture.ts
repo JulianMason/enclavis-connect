@@ -1,9 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { InvocationOutputV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
-import { keepMemoryTurn, sha256 } from "../persistence/memory-store.js";
+import { keepMemoryTurn, memoryLearningSince, sha256 } from "../persistence/memory-store.js";
 import { createIncrementalModelEventParser } from "./model-contract.js";
 import type { MemoryCall } from "./memory-mode.js";
+import { currentMemoryProject } from "./memory-project.js";
+import { eraseGeneration, forgottenEvidence, remainingEvidence, retiredEvidence } from "./memory-quality.js";
 import { redactSecrets } from "./memory-redact.js";
 import { isWireArray, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
@@ -33,21 +35,64 @@ const answerIn = (dialect: "chat" | "messages" | "responses" | "gemini", record:
   return parts.flatMap((part) => isWireObject(part) && part.thought !== true && isWireText(part.text) ? [part.text] : []).join("");
 };
 
-const answerOf = (ref: MemoryTurnRef): string => {
+// Intermediate tool requests can precede the first transcript carrying a private call.
+// Wait for the final answer rather than queuing its prompt during that gap.
+const requestsTool = (record: WireObject): boolean => {
+  if (record.stop_reason === "tool_use" || (isWireObject(record.delta) && record.delta.stop_reason === "tool_use") ||
+    (isWireText(record.type) && /^response\.(?:function_call_arguments|custom_tool_call_input|mcp_call_arguments)\.(?:delta|done)$/.test(record.type))) return true;
+  if (isWireArray(record.choices) && record.choices.some(choice => isWireObject(choice) &&
+    (choice.finish_reason === "tool_calls" || choice.finish_reason === "function_call" ||
+      [choice.delta, choice.message].some(message => isWireObject(message) && (message.function_call != null ||
+        (isWireArray(message.tool_calls) && message.tool_calls.length > 0)))))) return true;
+  const tool = (item: WireValue | undefined) => isWireObject(item) && isWireText(item.type) && /(?:^|_)(?:tool_use|call)$/.test(item.type);
+  if (tool(record.content_block) || tool(record.item) || (isWireArray(record.content) && record.content.some(tool)) ||
+    (isWireArray(record.output) && record.output.some(tool))) return true;
+  return isWireArray(record.candidates) && record.candidates.some(candidate => isWireObject(candidate) && isWireObject(candidate.content) &&
+    isWireArray(candidate.content.parts) && candidate.content.parts.some(part => isWireObject(part) && part.functionCall != null));
+};
+
+export const answerOf = (ref: Pick<MemoryTurnRef, "path" | "answeredGemini" | "artifacts" | "output">): string | undefined => {
   const dialect = ref.answeredGemini ? "gemini" : ref.path === "/v1/chat/completions" ? "chat" : ref.path === "/v1/messages" ? "messages" : "responses";
   const stored = ref.output.kind === "inline_json" ? { bytes: Buffer.from(ref.output.canonicalJson), mediaType: "application/json" } : ref.artifacts?.read(ref.output.artifactId);
-  if (stored === undefined) return "";
-  if (!stored.mediaType.includes("event-stream")) { const whole = parseWireObject(JSON.parse(stored.bytes.toString("utf8"))); return whole === undefined ? "" : answerIn(dialect, whole); }
-  let text = "";
-  const parser = createIncrementalModelEventParser((event) => { if (event.kind === "data") text += answerIn(dialect, event.payload); });
+  if (stored === undefined) return undefined;
+  if (!stored.mediaType.includes("event-stream")) {
+    const whole = parseWireObject(JSON.parse(stored.bytes.toString("utf8")));
+    return whole === undefined || requestsTool(whole) ? undefined : answerIn(dialect, whole);
+  }
+  let text = "", terminalText = "", intermediate = false;
+  const parser = createIncrementalModelEventParser((event) => {
+    if (intermediate) return;
+    if (event.kind === "malformed") { intermediate = true; return; }
+    // Responses may report a tool only in the terminal output. Never append
+    // the terminal copy of answer text already received in deltas.
+    if (event.kind === "terminal" && event.event === "response.completed" && isWireObject(event.payload?.response)) {
+      intermediate = requestsTool(event.payload.response);
+      if (!intermediate && !text.trim()) terminalText = answerIn(dialect, event.payload.response);
+      return;
+    }
+    if (event.kind !== "data") return;
+    intermediate = requestsTool(event.payload);
+    if (!intermediate) text += answerIn(dialect, event.payload);
+  });
   parser.push(stored.bytes);
   parser.finish();
-  return text;
+  return intermediate ? undefined : text.trim() ? text : terminalText;
 };
 
 const keep = (ref: MemoryTurnRef): void => {
   const { memory } = ref;
-  keepMemoryTurn(ref.database, { sessionHash: memory.sessionHash, agentId: memory.agentId, project: memory.project, at: new Date().toISOString(), humanDigest: sha256(memory.human), userText: redactSecrets(memory.human), assistantText: redactSecrets(answerOf(ref).trim()) });
+  if (memory.generation !== eraseGeneration(ref.database) || !currentMemoryProject(ref.database, memory.project)) return;
+  const since = memoryLearningSince(ref.database, memory.agentId);
+  // A response from before a private interval cannot enter the new queue.
+  if (since === undefined || memory.at <= since) return;
+  const answer = answerOf(ref);
+  if (!answer?.trim()) return;
+  const userText = redactSecrets(memory.human), assistantText = redactSecrets(answer.trim());
+  // Forget may have committed while the model was answering or the queue waited.
+  const excluded = forgottenEvidence(ref.database, memory.project, true);
+  const retired = retiredEvidence(ref.database, memory.project, true);
+  const kept = remainingEvidence(userText, assistantText, text => excluded(text, true) || retired(text, memory.at));
+  if (kept) keepMemoryTurn(ref.database, { sessionHash: memory.sessionHash, agentId: memory.agentId, project: memory.project, at: memory.at, humanDigest: sha256(kept.user), userText: kept.user, assistantText: kept.assistant });
 };
 
 const queue: MemoryTurnRef[] = [];

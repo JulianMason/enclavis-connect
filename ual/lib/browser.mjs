@@ -2,35 +2,63 @@
 // DevTools protocol with real mouse and key events, or touch as an iPhone. Set UAL_CHROME to use
 // another Chrome.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fail } from "./scratch.mjs";
 
 const chromePath = () => process.env.UAL_CHROME ?? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"].find(existsSync);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const openBrowser = async (ctx, { width = 1280, height = 860, profile = join(ctx.dir, "browser-profile"), log = join(ctx.dir, "browser.log"), phone = false } = {}) => {
+export const openBrowser = async (ctx, { width = 1280, height = 860, profile = join(ctx.dir, "browser-profile"), log = join(ctx.dir, "browser.log"), phone = false, mockKeychain = true, headless = true, noLoginImport = false, observeBrowse = false } = {}) => {
   const chrome = chromePath();
   if (!chrome) fail("No Chrome found. Set UAL_CHROME to a Chrome or Chromium program.");
-  mkdirSync(profile, { recursive: true });
-  rmSync(join(profile, "DevToolsActivePort"), { force: true });
-  const child = ctx.spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${width},${height}`, "--use-mock-keychain", "--password-store=basic", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--hide-scrollbars", "about:blank"], { log });
-  let port;
+  const browseProfile = noLoginImport && join(ctx.home, "Library/Application Support/Google/Chrome");
+  if (observeBrowse && (!ctx.observeBrowse || !noLoginImport || profile !== browseProfile)) fail("Expected the dedicated Browse profile.");
+  if (noLoginImport) {
+    if (!ctx.guard || ![browseProfile, join(ctx.dir, "browser-profile")].includes(profile)) fail("Expected an isolated profile.");
+    ctx.guard();
+    mkdirSync(dirname(profile), { recursive: true, mode: 0o700 });
+    if (realpathSync(dirname(profile)) !== dirname(profile)) fail("Unexpected Chrome profile parent.");
+    mkdirSync(profile, { mode: 0o700 }); // Exclusive: never reuse even an empty profile.
+  } else {
+    mkdirSync(profile, { recursive: true });
+    rmSync(join(profile, "DevToolsActivePort"), { force: true });
+  }
+  const child = ctx.spawn(chrome, [...observeBrowse ? [] : headless ? ["--headless=new", "--disable-extensions"] : ["--disable-extensions"], "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${width},${height}`, ...noLoginImport ? ["--disable-background-networking"] : mockKeychain ? ["--use-mock-keychain"] : [], "--password-store=basic", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--hide-scrollbars", "about:blank"], { log });
+  let port, endpoint;
   for (let i = 0; i < 80 && !port; i += 1) {
     await pause(250);
-    if (existsSync(join(profile, "DevToolsActivePort"))) port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
-    if (child.exitCode !== null) fail("Chrome stopped while starting.", log);
+    if (existsSync(join(profile, "DevToolsActivePort"))) [port, endpoint] = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n");
+    if (child.failed || child.exitCode !== null || child.signalCode !== null) fail("Chrome stopped while starting.", log);
   }
   if (!port) fail("Chrome did not open its debugging port.", log);
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) fail("Invalid Chrome debugging port.");
+  const debug = async path => (await fetch(`http://127.0.0.1:${port}/json/${path}`, { signal: AbortSignal.timeout(10_000), redirect: "error" })).json();
+  const local = url => {
+    if (typeof url !== "string" || !url.startsWith(`ws://127.0.0.1:${port}/devtools/`)) fail("Unexpected Chrome debugging endpoint.");
+    return url;
+  };
+  // Verify the browser socket and its OS process before enumerating any tabs.
+  const url = local((await debug("version")).webSocketDebuggerUrl);
+  if (noLoginImport && (!/^\/devtools\/browser\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(endpoint) || url !== `ws://127.0.0.1:${port}${endpoint}`)) fail("Wrong Chrome browser socket.");
+  const root = await connect(url, "browser");
+  ctx.onStop(() => root.close());
+  if (noLoginImport) {
+    ctx.guard();
+    const processes = (await root.send("SystemInfo.getProcessInfo")).processInfo.filter(item => item.type === "browser");
+    if (processes.length !== 1 || !child.pid || processes[0].id !== child.pid || child.exitCode !== null || child.signalCode !== null) fail("Wrong Chrome process.");
+    ctx.chromePid = child.pid;
+  }
+  const pages = await debug("list");
   let onLoad = () => {};
-  const page = await connect(pages.find((each) => each.type === "page").webSocketDebuggerUrl, "page", (message) => { if (message.method === "Page.loadEventFired") onLoad(); });
-  // The browser itself: what it sets up reaches every page and worker, such as a service worker's script.
-  const root = await connect((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()).webSocketDebuggerUrl, "browser");
-  const { send } = page;
+  const tab = pages.find(each => each.type === "page" && (!noLoginImport || each.url === "about:blank"));
+  if (noLoginImport && (!tab || !/^[\da-f]{32}$/i.test(tab.id) || tab.webSocketDebuggerUrl !== `ws://127.0.0.1:${port}/devtools/page/${tab.id}` ||
+      (await root.send("Target.getTargetInfo", { targetId: tab.id })).targetInfo.url !== "about:blank")) fail("Wrong Chrome tab.");
+  const page = await connect(local(tab?.webSocketDebuggerUrl), "page", (message) => { if (message.method === "Page.loadEventFired") onLoad(); });
+  ctx.onStop(() => page.close());
+  const send = (method, params) => { ctx.guard?.(); return page.send(method, params); };
   const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
   let shots = 0;
-  ctx.onStop(() => { page.close(); root.close(); });
   await send("Page.enable");
   // An iPhone screen at 2x, with touch: the size and agent a phone browser gives.
   if (phone) {
@@ -65,6 +93,7 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
         if (wanted instanceof RegExp ? wanted.test(shown) : shown.includes(wanted)) return shown;
         await pause(300);
       }
+      if (noLoginImport) fail("The isolated page did not show the expected control.");
       const shot = await browser.shot(name);
       fail(`The window did not show: ${wanted}`, shot, ctx.save(`${name}-page.txt`, await browser.text()));
     },
@@ -82,6 +111,7 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
       })()`);
       let box = await find();
       for (const deadline = Date.now() + timeoutMs; !box && Date.now() < deadline; box = await find()) await pause(300);
+      if (!box && noLoginImport) fail("No matching isolated page control.");
       if (!box) fail(`No visible control said "${words}".`, await browser.shot(`no-${words.replace(/\W+/g, "-").toLowerCase()}`));
       if (phone) for (const [type, touchPoints] of [["touchStart", [box]], ["touchEnd", []]]) await send("Input.dispatchTouchEvent", { type, touchPoints });
       else for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
@@ -97,7 +127,11 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
 /** One DevTools socket: send waits for the answer, on hears one event. */
 const connect = async (url, name, hear = () => {}) => {
   const socket = new WebSocket(url);
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { reject(new Error("Chrome did not connect.")); socket.close(); }, 10_000);
+    socket.onopen = () => { clearTimeout(timer); resolve(); };
+    socket.onerror = () => { clearTimeout(timer); reject(new Error("Chrome debugging connection failed.")); };
+  });
   let next = 0; const waiting = new Map(); const listeners = new Map();
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);

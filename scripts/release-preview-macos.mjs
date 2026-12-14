@@ -114,6 +114,7 @@ const signWithStableIdentity = () => {
     if (hashes.size !== 1) throw new Error(`the signing keychain must hold exactly one code signing identity${signingIdentity === undefined ? "" : ` named ${signingIdentity}`}, found ${hashes.size}`);
     const [certificate] = hashes;
     const sign = (path, identifier, extra) => run("codesign", ["--force", "--options", "runtime", "--timestamp=none", "--keychain", keychain, "--sign", certificate, "--requirements", `=designated => identifier "${identifier}" and certificate leaf = H"${certificate}"`, ...extra, path], { env });
+    sign(join(app, "Contents/Resources/resources/connectd-runner"), "com.enclavis.connect.runner", ["--identifier", "com.enclavis.connect.runner"]);
     sign(appSidecar, "com.enclavis.connect.connectd", ["--identifier", "com.enclavis.connect.connectd"]);
     sign(app, "com.enclavis.connect", ["--entitlements", join(root, "apps/desktop/src-tauri/entitlements.plist")]);
   } finally {
@@ -191,6 +192,11 @@ if (production) {
   rebuildDmg();
 }
 copyFileSync(appSidecar, canonicalSidecar);
+// The desktop signature changes the sidecar after package-daemon wrote its checksum.
+writeFileSync(`${canonicalSidecar}.sha256`, `${fileHash(canonicalSidecar)}  connectd-macos-arm64\n`);
+const bundledRuntime = join(app, "Contents/Resources/resources");
+if (fileHash(join(bundledRuntime, "conductor-runtime.cjs")) !== fileHash(canonicalConductorRuntime) ||
+    fileHash(join(bundledRuntime, "conductor-runtime-manifest.json")) !== fileHash(canonicalConductorManifest)) throw new Error("Bundled Conductor bytes differ from the release artifacts");
 copyFileSync(appSidecar, join(root, "packages/connect/dist/runtime/connectd-macos-arm64"));
 run("pnpm", ["--filter", "enclavis-connect", "pack", "--pack-destination", "artifacts"]);
 if (!existsSync(npm)) throw new Error("npm preview tarball was not produced");

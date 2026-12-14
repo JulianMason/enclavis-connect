@@ -60,6 +60,14 @@ export const plannedOf = (pending: Pending): Planned => {
 };
 const safeRuleId = (value: string): string => `access-${value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 110)}`;
 export const targetKey = (target: AccessTarget): string => `${target.authorityId}:${target.connectionId}`;
+// The control bridge may reorder object keys, but rule order and every selector must match.
+export const sameCommand = (asked: unknown, planned: unknown): boolean => {
+  const canonical = (value: unknown) => JSON.stringify(value, (_, part: unknown) => {
+    const object = record(part);
+    return object ? Object.fromEntries(Object.keys(object).sort().map(key => [key, object[key]])) : part;
+  });
+  return canonical(asked) === canonical(planned);
+};
 export const packageSourceInput = (source: { readonly kind: string; readonly locator: string }): PackageSourceInputV1 | undefined => {
   if (source.kind === "local_directory") return { kind: "local_directory", rootPath: source.locator.replace(/^file:\/\//, ""), locator: source.locator };
   if (source.kind === "claude_plugin_directory") return { kind: "claude_plugin_directory", rootPath: source.locator.replace(/^file:\/\//, ""), locator: source.locator };
@@ -71,20 +79,38 @@ export const packageSourceInput = (source: { readonly kind: string; readonly loc
   }
   return undefined;
 };
+const changedTarget = (target: AccessTarget, on: boolean, limit?: Limit) => on !== target.selected || on && limit !== undefined && (target.mixed || limit !== target.limit);
+export const previewTarget = (target: AccessTarget, selected: boolean, choice?: Limit): AccessTarget => {
+  if (!changedTarget(target, selected, choice)) return target;
+  const limit = choice ?? target.limit;
+  return { ...target, selected, limit, mixed: false, actions: target.actions.map(action => ({ ...action, policy: policyFor(limit, action) })) };
+};
 export const accessCommand = (access: AccessControl, selected: Readonly<Record<string, boolean>>, limits: Readonly<Record<string, Limit>>) => {
-  const editableTargets = access.targets.filter((target) => target.disabledReason === undefined);
-  const connectionIds = [...new Set(editableTargets.map((target) => target.connectionId))];
-  const authorities = [...new Set(editableTargets.map((target) => target.authorityId))];
-  const retained = access.toolkit.rules.filter((rule) => rule.selector.connectionId === undefined || !connectionIds.includes(rule.selector.connectionId) || rule.selector.authorityId !== undefined && !authorities.includes(rule.selector.authorityId));
+  // Saving a different row must not flatten a mixed policy or change a separate toolkit.
+  const editableTargets = access.targets.filter((target) => {
+    const key = targetKey(target);
+    const on = selected[key] ?? target.selected;
+    return target.disabledReason === undefined && changedTarget(target, on, limits[key]);
+  });
+  const retained = access.toolkit.rules.filter(({ selector }) => !editableTargets.some(target =>
+    selector.connectionId === target.connectionId && selector.authorityId === target.authorityId && selector.resourceKind === "tool" &&
+    selector.operationKey?.kind === "exact" && target.actions.some(action => action.operationKey === selector.operationKey?.value)));
+  let next = retained.reduce((position, rule) => Math.max(position, rule.position + 1), 0);
+  const taken = new Set(retained.map(rule => rule.ruleId));
   const generated = [...new Map(editableTargets.map((target) => [targetKey(target), target] as const)).values()].flatMap((target) => {
     const key = targetKey(target);
     const limit = limits[key] ?? target.limit;
-    return target.actions.map((action, position) => ({
-      ruleId: safeRuleId(`${target.authorityId}-${target.connectionId}-${action.operationKey}-${position}`),
-      position: access.toolkit.rules.length + position,
-      selector: { schema: "ToolkitSelectorV1" as const, authorityId: target.authorityId, connectionId: target.connectionId, resourceKind: "tool" as const, operationKey: { kind: "exact" as const, value: action.operationKey } },
-      action: selected[key] === false ? "block" as const : policyFor(limit, action),
-    }));
+    return target.actions.map((action) => {
+      const position = next++;
+      let salt = 0, ruleId: string;
+      do { ruleId = safeRuleId(`${position}-${salt++}-${target.authorityId}-${target.connectionId}-${action.operationKey}`); } while (taken.has(ruleId));
+      taken.add(ruleId);
+      return {
+        ruleId, position,
+        selector: { schema: "ToolkitSelectorV1" as const, authorityId: target.authorityId, connectionId: target.connectionId, resourceKind: "tool" as const, operationKey: { kind: "exact" as const, value: action.operationKey } },
+        action: selected[key] === false ? "block" as const : policyFor(limit, action),
+      };
+    });
   });
   return { kind: "update" as const, toolkitId: access.toolkit.toolkitId, generation: access.toolkit.generation, slug: access.toolkit.slug, label: access.toolkit.label, defaultAction: access.toolkit.defaultAction, capabilities: access.toolkit.capabilities, rules: [...retained, ...generated] };
 };
@@ -96,8 +122,8 @@ export const raisedAccess = (access: AccessControl, selected: Readonly<Record<st
   const key = targetKey(target);
   const on = selected[key] ?? target.selected;
   const limit = limits[key] ?? target.limit;
-  if (!on || (target.selected && RANK[limit] <= RANK[target.limit])) return [];
-  const [who, what] = access.kind === "agent" ? [access.ownerLabel, target.label] : [target.label, access.ownerLabel];
-  return [limit === "read" ? `${who} can read ${what}.` : limit === "ask" ? `${who} can make changes in ${what} after you approve each one.` : `${who} can make changes in ${what} without asking.`];
+  if (!on || (target.selected && (limits[key] === undefined || !target.mixed && RANK[limit] <= RANK[target.limit]))) return [];
+  const [who, what] = access.kind === "agent" ? [[access.ownerLabel, ...(access.sharedWith ?? [])].join(", "), target.label] : [target.label, access.ownerLabel];
+  return [limit === "read" || target.actions.every(action => action.sourceFloor === "allow") ? `Read only: ${who} in ${what}.` : limit === "ask" ? `Ask before changes: ${who} in ${what}.` : `Changes permitted: ${who} in ${what}.`];
 }))];
 

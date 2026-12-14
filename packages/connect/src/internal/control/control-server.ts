@@ -1,9 +1,10 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { dataDirectory, type OwnerDatabase } from "../persistence/owner-database.js";
-import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { removeStaleControlSocket } from "../lifecycle/data-directory.js";
+import type { OwnerDatabase } from "../persistence/owner-database.js";
+import { connectEnvironment, defaultDataDirectory } from "../lifecycle/connect-environment.js";
 import { openControlPipe } from "../lifecycle/windows-host.js";
 import { projectContaining } from "../persistence/project-store.js";
 import { controlSocketPath } from "./control-client.js";
@@ -12,6 +13,7 @@ import type { Connections } from "../../connections/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
+import { bindMailbox } from "../agents/offline-mail.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Packages } from "../../packages/index.js";
@@ -21,7 +23,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { Workspaces } from "../host/herdr-workspaces.js";
 import type { Reach } from "./reach-commands.js";
 import type { ProductProjection } from "../projection/product-projection.js";
-import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
+import { createPostAuthenticationCommandDispatcher, type DesktopDelivery } from "./command-dispatcher.js";
 import { controlOpenApiDocument } from "./control-openapi.js";
 import { startControlApi, stopControlApi } from "./control-api-port.js";
 import type { AgentImports } from "../agents/agent-imports.js";
@@ -29,7 +31,7 @@ import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import { peerIsConnectWindow } from "./window-peer.js";
 import { appFrames, redactText } from "../reports/report-redact.js";
-import { watchWindow } from "./browser-access.js";
+import { headlessConfirmable, watchWindow } from "./browser-access.js";
 import { sendLoopback } from "../upstream/http-request.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
@@ -84,11 +86,7 @@ export interface ControlServer {
   close(): Promise<void>;
 }
 
-export const removeStaleControlSocket = (socketPath: string): void => {
-  try { unlinkSync(socketPath); } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-  }
-};
+export { removeStaleControlSocket };
 
 // The largest command carries a shared tool file or a skill's text, so Bring in and skill edits of normal size fit.
 const maxCommandBytes = 1024 * 1024;
@@ -148,7 +146,7 @@ export interface ControlServerParts {
   readonly updater?: AppUpdater;
 }
 
-type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch?: AgentAttachmentLeafV1 } | { readonly error: string };
+type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch?: AgentAttachmentLeafV1; readonly supplied?: readonly string[] } | { readonly error: string };
 
 export const startControlServer = async ({
   projection,
@@ -232,7 +230,7 @@ export const startControlServer = async ({
     let supplied: readonly string[] = [];
     try { const value: unknown = JSON.parse(parsed.searchParams.get("args") ?? "[]"); if (!Array.isArray(value) || value.length > 128 || value.some((entry) => typeof entry !== "string" || entry.length > 4096)) return { error: "invalid_launch_arguments" }; supplied = value; } catch { return { error: "invalid_launch_arguments" }; }
     const launch = await agents.attachmentLeaf?.(named, undefined, supplied);
-    if (launch !== undefined) return { agentId: named, revokedBefore, launch };
+    if (launch !== undefined) return { agentId: named, revokedBefore, launch, supplied };
     // An attachment to Enclavis models that waits on Allow, or failed its test after it, says so rather than not attached.
     const waiting = agents.enclavisModels?.(named);
     return { error: waiting === "waiting" ? "enclavis_allow_needed" : waiting === "failed" ? "enclavis_test_failed" : "agent_not_attached" };
@@ -250,6 +248,12 @@ export const startControlServer = async ({
   // holder at a time: a second asker is refused while the first stays. The
   // seat goes only to the Connect app's own signed code (window-peer.ts).
   let windowSeat: Buffer | undefined;
+  // Private scratch parent only. No listener, public query, log entry or persisted receipt.
+  const scratch = process.send && process.platform === "darwin" && !connectEnvironment.headless() ? connectEnvironment.dataDirectory() : undefined;
+  const delivery: DesktopDelivery | undefined = scratch && scratch !== defaultDataDirectory() && database.path === join(scratch, "connect.sqlite") &&
+    socketPath === join(scratch, "connectd.sock") && process.execPath === join(scratch, "runtime/connectd") &&
+    !process.env.ENCLAVIS_CONNECT_INSTALL_PATH && process.env.ENCLAVIS_CONNECT_WINDOW_PATH === join(scratch, "../bin/enclavis-connect-desktop") &&
+    browser.runtimeIdentity().status === "verified" ? { attempts: 0 } : undefined;
   watchWindow(() => windowSeat !== undefined);
   const holdsSeat = (req: IncomingMessage): boolean => {
     const asked = req.headers["x-connect-window"];
@@ -262,7 +266,6 @@ export const startControlServer = async ({
    * line stands in for it when it sends the explicit confirm. On such a box the owner's system account
    * is the boundary. Touch ID left on keeps the window, so that choice is never bypassed.
    */
-  const headlessConfirmable = (): boolean => connectEnvironment.headless() && !existsSync(join(dataDirectory(), "touch-id-on"));
   const headlessConfirm = (req: IncomingMessage): boolean => headlessConfirmable() && req.headers["x-connect-confirm"] === "yes";
   // One route table for both doors. The API port reaches only the document,
   // health and actions, and an action through it never sits in the window's seat.
@@ -346,10 +349,11 @@ export const startControlServer = async ({
       // the record is being read is still seen to have gone.
       let gone = false;
       res.once("close", () => { gone = true; });
-      const memoryAsked = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("memory");
+      const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;
+      const memoryAsked = query.get("memory");
       // The folder the launcher runs in names the registered project that holds it, if any. Only this
       // socket's own user can ask, so this is the person's own choice, made by where they ran the harness.
-      const folder = new URL(req.url ?? "/", "http://connect.invalid").searchParams.get("cwd");
+      const folder = query.get("cwd");
       const memory = memoryModeNamed(memoryAsked);
       if (memoryAsked !== null && memory === undefined) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "invalid_memory_mode" })); return; }
       void passFor(req.url, true).then((asked) => {
@@ -361,8 +365,18 @@ export const startControlServer = async ({
         if (gone) return;
         let held;
         const project = folder === null ? undefined : projectContaining(database.database, folder);
-        try { held = grants.issueHeld(asked.agentId, memory, project?.projectId); }
+        const mail = req.headers["x-connect-mailbox"];
+        const launch = project && folder && asked.supplied && ["agent", "args", "cwd", "memory"].every(key => query.getAll(key).length <= 1)
+          ? { folder, args: asked.supplied, attachment: { database: database.database, generation: asked.launch.attachmentGeneration, projectFolder: project.folder } } : undefined;
+        try { held = grants.issueHeld(asked.agentId, mail === undefined ? memory : "private", project?.projectId, mail === undefined ? "launch" : "mailbox", launch); }
         catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
+        if (mail !== undefined) {
+          const run = grants.runOf(held.token);
+          let bound = false;
+          try { bound = !!run && !!project && memoryAsked === null && typeof mail === "string" && bindMailbox(database.database, project.projectId, asked.agentId, run, mail); }
+          catch { /* Refuse stale or ambiguous owner state without disclosing a mailbox. */ }
+          if (!bound) { held.release(); res.writeHead(403); res.end(); return; }
+        }
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         // No content-length and no end: the body is one line now, and the rest
         // of this connection is the life of the pass.
@@ -420,7 +434,18 @@ export const startControlServer = async ({
     // delegates only its authenticated command vocabulary; grants and browser
     // tickets above remain transport-specific.
     if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
-      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", viaPort ? { kind: "local-control" } : { kind: "local-control", ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {}, ...holdsSeat(req) || headlessConfirm(req) ? { window: true as const } : {} }), "invalid_control_envelope"); return; }
+      if (req.url === "/v1/control/action") {
+        void answerCommand(req, res, (raw) => {
+          if (viaPort) return commands.executeEnvelope(raw, "desktop-window", { kind: "local-control" });
+          const seated = holdsSeat(req);
+          return commands.executeEnvelope(raw, "desktop-window", {
+            kind: "local-control",
+            ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {},
+            ...seated || headlessConfirm(req) ? { window: true as const } : {},
+          }, seated ? delivery : undefined);
+        }, "invalid_control_envelope");
+        return;
+      }
       if (!["/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
       const path = req.url.slice("/v1/control".length);
       void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window", false, undefined), "invalid_control_command");
@@ -439,6 +464,7 @@ export const startControlServer = async ({
     server.listen(process.platform === "win32" ? openControlPipe(socketPath) : socketPath, () => resolve());
   });
   if (process.platform !== "win32") chmodSync(socketPath, 0o600);
+  const bound = lstatSync(socketPath, { bigint: true });
   if (credentials !== undefined) await startControlApi(credentials, (req, res) => routes(req, res, true));
   return {
     socketPath,
@@ -453,8 +479,21 @@ export const startControlServer = async ({
       // it is enough to keep the daemon serving.
       server.close((error) => {
         if (error) { reject(error); return; }
-        if (existsSync(socketPath)) unlinkSync(socketPath);
-        resolve();
+        try {
+          const current = lstatSync(socketPath, { bigint: true, throwIfNoEntry: false });
+          if (current && current.dev === bound.dev && current.ino === bound.ino) removeStaleControlSocket(socketPath);
+        } catch (error) { reject(error); return; }
+        // Final count only after closing the socket, including retries against a vanished card.
+        if (!delivery || !process.connected || !process.send) { resolve(); return; }
+        // The daemon calls process.exit after close. Give this single write a bounded
+        // chance to finish; only the parent can verify receipt. Never resend.
+        const deadline = setTimeout(() => resolve(), 500);
+        const finish = () => { clearTimeout(deadline); resolve(); };
+        try {
+          if (browser.runtimeIdentity().status !== "verified") return finish();
+          const summary = delivery.attempts === 1 ? delivery : { attempts: delivery.attempts };
+          process.send({ schema: "DesktopDeliveryV1", ...summary }, finish);
+        } catch { finish(); }
       });
       server.closeAllConnections();
     }); },

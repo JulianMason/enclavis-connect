@@ -22,6 +22,20 @@ const runPowerShell = (script: string, input = "", environment: Record<string, s
   return result.stdout.trim();
 };
 
+/** Read only Connect's value, including on accounts with no Run key yet. Return Unicode paths losslessly. */
+export const windowsSignIn = (): string | undefined => {
+  const encoded = runPowerShell(String.raw`
+    $ErrorActionPreference = 'Stop'
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run')
+    if ($key -and $key.GetValueNames() -contains 'Enclavis Connect') {
+      if ($key.GetValueKind('Enclavis Connect') -ne 'String') { throw 'Unexpected Connect sign-in value type' }
+      $line = [string]$key.GetValue('Enclavis Connect')
+      if (!$line) { throw 'Empty Connect sign-in value' }
+      [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line)))
+    }`);
+  return encoded ? Buffer.from(encoded, "base64").toString("utf8") : undefined;
+};
+
 const dpapiScript = (verb: "Protect" | "Unprotect"): string => [
   "$ErrorActionPreference = 'Stop'",
   "Add-Type -AssemblyName System.Security",

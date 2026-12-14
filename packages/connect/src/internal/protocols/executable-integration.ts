@@ -96,6 +96,7 @@ export const createExecutableIntegrationProtocolAdapter = (
     const bridge = registration.credentialBridge;
     const authorizationContext = bridge === undefined ? undefined : bridgeContext(registration, context);
     if (bridge === undefined || authorizationContext === undefined || !await bridge.validateDelivery({ connectionId: context.connectionId, connectionGeneration: context.connectionGeneration, invocationId: context.invocationId, deadlineAtMs: context.deadlineAtMs }, authorizationContext)) return { outcome: "refused", message: "Executable integration Connection binding is no longer current." };
+    if (context.withdrawn?.()) return { outcome: "refused", message: "The schedule stopped before the integration call." };
     const hostSessionId = registration.hostSessionId;
     // SAFETY: ContractJsonObjectV1 and SDK JsonV1 share the same JSON object grammar; this conversion preserves parsed JSON values.
     const jsonInput = JSON.parse(JSON.stringify(input)) as JsonV1;

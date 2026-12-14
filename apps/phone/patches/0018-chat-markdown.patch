@@ -1,0 +1,36 @@
+--- a/packages/session-ui/src/components/markdown-cache.tsx
++++ b/packages/session-ui/src/components/markdown-cache.tsx
+@@ -1,3 +1,3 @@
+ import { checksum } from "@opencode/util/encode"
+-import { parseSmallMarkdown } from "@opencode/ui/context/marked-base"
++import { createMarkdownBase, parseSmallMarkdown } from "@opencode/ui/context/marked-base"
+ import DOMPurify from "dompurify"
+@@ -416,2 +416,14 @@
+ ): Promise<MarkdownCacheEntry> {
++  return renderWithWorker(block, key, signal).catch((error) => {
++    // A phone can lose its worker. Keep ordinary Markdown and the same sanitizer, but bound main-thread work.
++    if (signal?.aborted || error === markdownWorkerDisposed || block.src.length > 65536) throw error
++    const html = createMarkdownBase().parse(block.src, { async: false })
++    const event = parsed(0, block.raw, block.src, html)
++    if (event.type === "parse.failed") throw event.error
++    if (key) remember(key, event.entry)
++    return event.entry
++  })
++}
++
++function renderWithWorker(block: { raw: string; src: string }, key?: string, signal?: AbortSignal): Promise<MarkdownCacheEntry> {
+   if (signal?.aborted) return Promise.reject(markdownWorkerDisposed)
+--- a/packages/session-ui/src/message/message-content.tsx
++++ b/packages/session-ui/src/message/message-content.tsx
+@@ -644,3 +644,10 @@
+       <Show when={props.text}>
+-        <CurrentHighlightedText text={props.text} files={inlineFiles()} agents={agents()} references={references()} />
++        <Show
++          when={!inlineFiles().length && !agents().length && !references().length && /\*\*|__|`/.test(props.text)}
++          fallback={
++            <CurrentHighlightedText text={props.text} files={inlineFiles()} agents={agents()} references={references()} />
++          }
++        >
++          <Markdown text={props.text} />
++        </Show>
+       </Show>

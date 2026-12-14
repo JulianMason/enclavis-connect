@@ -2,21 +2,30 @@ import { useState } from "react";
 
 import { askBrowser, BROWSER_TONE, BROWSER_WORD, browserLine, useBrowser } from "../product-control/browser";
 import type { ProductIntent } from "../product-control";
+import { useRecheck } from "./ConnectionCheck";
 import { Deeds, type Deed } from "./Deeds";
 import { Face } from "./Cluster";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./Menu";
 
+function CheckBrowser({ id }: { id: string }) {
+  const { check, busy, said } = useRecheck(id, "Browser", undefined);
+  return <>
+    {said?.bad ? <span className="check-said bad" role="status">{said.text}</span> : null}
+    <button type="button" className="get" disabled={busy} aria-busy={busy} onClick={() => void check().then(() => askBrowser("browser.status"))}>{busy ? "Checking…" : "Check connection"}</button>
+  </>;
+}
+
 /** The Browser connection until it is paired: set up, the one step left to the person, and where it stands. */
-export function BrowserSetup({ onIntent }: { onIntent?: ((intent: ProductIntent) => void) | undefined }) {
+export function BrowserSetup({ attached, onIntent }: { attached: boolean; onIntent?: ((intent: ProductIntent) => void) | undefined }) {
   const status = useBrowser();
   const [working, setWorking] = useState(false);
-  if (status === null || status.paired) return null;
+  if (status === null || attached) return null;
 
-  const run = async (actionId: string, input?: Record<string, string>) => { setWorking(true); try { await askBrowser(actionId, "commit", input); } finally { setWorking(false); } };
+  const run = async (actionId: string, input?: Record<string, string | null>) => { setWorking(true); try { await askBrowser(actionId, "commit", input); } finally { setWorking(false); } };
   const setUp = (name: string) => () => { void run("browser.setup", { browser: name }); };
   const remove = () => {
-    if (status.connectionId !== undefined && onIntent) onIntent({ kind: "disconnect", connectionId: status.connectionId, authorityId: "local", label: "Browser", browser: true });
-    else void run("browser.remove");
+    if (!status.removing && status.connectionId !== undefined && onIntent) onIntent({ kind: "disconnect", connectionId: status.connectionId, authorityId: "local", label: "Browser", browser: true });
+    else void run("browser.remove", { connectionId: status.connectionId ?? null });
   };
   const deeds: Deed[] = [
     ...(status.state === "enable" ? [{ name: "Open Chrome Web Store", run: () => { void run("browser.open_store"); } }] : []),
@@ -44,6 +53,7 @@ export function BrowserSetup({ onIntent }: { onIntent?: ((intent: ProductIntent)
           <div className="row-end">
             <span className={`state${BROWSER_TONE[state]}`}>{BROWSER_WORD[state]}</span>
             {start}
+            {status.canRecheck && status.connectionId ? <CheckBrowser key={status.connectionId} id={status.connectionId} /> : null}
             {deeds.length ? <Deeds of="Browser" list={deeds} /> : null}
           </div>
         </li>

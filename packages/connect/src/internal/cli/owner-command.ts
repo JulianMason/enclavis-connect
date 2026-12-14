@@ -2,7 +2,7 @@ import { isAbsolute } from "node:path";
 import { createConnectClient } from "../../client.js";
 import { invokePackagedLifecycle } from "../host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "../../contracts/validation.js";
-import { PROJECT_SEAT_ENV, requestControl, requestGrant, requestAttachmentCredential, requestBrowserTicket } from "../control/control-client.js";
+import { harnessCredential, requestControl, requestGrant, requestBrowserTicket } from "../control/control-client.js";
 import { AGENT_METADATA } from "../agents/agent-adapter.js";
 import { runAgentCommand } from "./run-command.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../contracts/types.js";
@@ -13,11 +13,13 @@ import { runCredentialsCommand } from "./credentials-command.js";
 import { runDocsCommand } from "./docs-command.js";
 import { runMcpCommand } from "./mcp-command.js";
 import { runResetCommand } from "./reset-command.js";
+import { withLifecycleLock } from "../lifecycle/owner-lock.js";
 import { runSkillsCommand } from "./skills-command.js";
 import { runToolsCommand } from "./tools-command.js";
 import { runReachCommand } from "./reach-command.js";
 import { runProjectsCommand } from "./projects-command.js";
 import { runBrainCommand } from "./brain-command.js";
+import { runSessionsCommand } from "./sessions-command.js";
 import { runGovernanceCommand } from "./governance-command.js";
 import { runReportCommand } from "./report-command.js";
 import { runLanCommand } from "./lan-command.js";
@@ -38,8 +40,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
    * Connect's daemon-owned launch profile selects Connect without altering the
    * owner's normal agent login.
    */
-  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "setup", "delegate", "room-wake", "log", "model-log", "skills", "tools", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "team", "rotate-key", "projects", "brain", "rules", "feedback", "logins", "report", "control", "waiting", "sign-in", "lan"].includes(command)) {
-    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness> [--socket <path>]|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|brain learn|brain sessions on|off|brain import [...]|rules [...]|feedback [list|remove <note>|remove all]|logins [status|create|unlock|lock|import <file>|always <title>|ask <title>|allow-all on|off] [--confirm]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token <harness> [--socket <path>] [--json]|run <harness> [arguments]|import [--all|<item>...]|setup [--dry-run] [--json] [--use-env-keys] [--confirm]|delegate <label> --to-file <path> [--hours <n>] [--models <a,b>] [--confirm]|delegate list [--json]|delegate revoke <label>|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|waiting [reply <id> <once|always|deny>] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
+  if (!["open", "link", "status", "token", "run", "credential-helper", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall", "service", "import", "setup", "delegate", "room-wake", "log", "model-log", "skills", "tools", "doctor", "credentials", "docs", "mcp", "reset", "relay", "remote", "devices", "sets", "team", "rotate-key", "projects", "brain", "sessions", "rules", "feedback", "logins", "report", "control", "waiting", "sign-in", "lan"].includes(command)) {
+    console.error("Usage: enclavis-connect [open|link|status|docs|mcp <harness> [--socket <path>]|doctor|log|model-log <connection> [--on <minutes>|--off]|credentials prune [--apply]|reset [--apply]|skills [...]|tools [...]|projects [...]|brain learn|brain sessions on|off|brain import [...]|sessions link|read|unlink [...]|rules [...]|feedback [list|remove <note>|remove all]|logins [status|create|unlock|lock|import <file>|always <title>|ask <title>|allow-all on|off] [--confirm]|report [<what happened>|list|show|send|drop|mode|settings ...]|relay|remote pair|remote run|remote token|remote team <action> [input]|devices|sets|team <action> [input]|rotate-key [...]|token <harness> [--socket <path>] [--json]|run <harness> [arguments]|import [--all|<item>...]|setup [--dry-run] [--json] [--use-env-keys] [--confirm]|delegate <label> --to-file <path> [--hours <n>] [--models <a,b>] [--confirm]|delegate list [--json]|delegate revoke <label>|room-wake [...]|install|start|restart|stop|upgrade [version]|upgrade --rollback|versions|service get port|proxy|service set port <number>|service set proxy <address|none> [--connection <id>]|uninstall --preserve|--remove|control <action> <operation> [input] [--confirm]|waiting [reply <id> <once|always|deny>] [--confirm]|lan [status|on|pair|off|remove <device>] [--confirm]|sign-in finish <address>|service unit|install|start|stop|restart|status|uninstall]");
     process.exitCode = 2;
   } else if (command === "setup") {
     process.exitCode = await runSetupCommand(args.slice(1));
@@ -54,7 +56,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
   } else if (command === "sign-in") {
     process.exitCode = await runSignInCommand(args.slice(1));
   } else if (command === "service" && ["unit", "install", "start", "stop", "restart", "status", "uninstall"].includes(args[1] ?? "")) {
-    process.exitCode = process.platform === "win32" ? await runWindowsService(args[1]!) : await runSystemdService(args[1]!);
+    process.exitCode = process.platform === "win32" ? await runWindowsService(args[1]!, args.slice(2)) : await runSystemdService(args[1]!);
   } else if (command === "open" && connectEnvironment.noMacDesktop() || process.platform !== "darwin" && ["open", "install", "start", "restart", "stop", "upgrade", "versions", "uninstall"].includes(command)) {
     console.error("Connect has no window here. Run it with enclavis-connect service install, start, stop or uninstall, and do actions with enclavis-connect control.");
     process.exitCode = 1;
@@ -65,9 +67,14 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
   } else if (command === "model-log") {
     try { process.exitCode = await runModelLogCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "model log failed"); process.exitCode = 1; }
   } else if (command === "reset") {
-    try { process.exitCode = runResetCommand(args.slice(1)); } catch (error) { console.error(error instanceof Error ? error.message : "reset failed"); process.exitCode = 1; }
+    try {
+      const reset = () => runResetCommand(args.slice(1));
+      process.exitCode = args.includes("--apply") ? await withLifecycleLock(async () => reset()) : reset();
+    } catch (error) { console.error(error instanceof Error ? error.message : "reset failed"); process.exitCode = 1; }
   } else if (command === "brain") {
     process.exitCode = await runBrainCommand(args.slice(1));
+  } else if (command === "sessions") {
+    process.exitCode = await runSessionsCommand(args.slice(1));
   } else if (command === "projects") {
     process.exitCode = await runProjectsCommand(args.slice(1));
   } else if (command === "report") {
@@ -93,7 +100,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     const format = args.includes("--format") ? args[args.indexOf("--format") + 1] : "raw";
     if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
     // Started by `enclavis-connect run` inside a project, the harness hands over the seat Connect issued for that run; a seat that ended is refused, so this fails closed.
-    else { try { const seat = process.env[PROJECT_SEAT_ENV]?.startsWith(`${agentId}:`) === true ? process.env[PROJECT_SEAT_ENV]!.slice(agentId.length + 1) : undefined; const value = seat !== undefined && /^[A-Za-z0-9_-]{43}$/.test(seat) ? seat : await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
+    else { try { const value = await harnessCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
   } else if (command === "run") {
     await runAgentCommand(args.slice(1));
   } else if (command === "open") {
@@ -166,6 +173,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
       : verb === "proposals" && first && (second === "on" || second === "off") ? { agentKey: first, allowProposals: second === "on" }
       : verb === "link" && first && second ? { projectId: first, folder: resolve(second) }
       : verb === "unlink" && first ? { projectId: first, folder: null }
+      : verb === "review-publish" && first && !second ? { publish: first }
+      : verb === "publish" && first && second && !third && confirm ? { publish: first, review: second }
       : (verb === "accept" || verb === "discard") && first ? { proposalId: first, decision: verb }
       : verb === "levels" && first && second && third === "remove" ? { agentKey: first, audience: second, remove: true }
       : verb === "levels" && first && second && third && fourth ? { agentKey: first, audience: second, work: third, finish: fourth, ...(confirmed ? { confirmed: true } : {}) }
@@ -181,7 +190,7 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
     };
     const projectChange = (verb === "link" || verb === "unlink") && change ? change as { readonly projectId: string; readonly folder: string | null } : undefined;
     if (change === undefined && verb !== "status" && verb !== "proposals" && !(verb === "levels" && first && !second)) {
-      console.error("Usage: enclavis-connect room-wake [status|proposals|on <harness>|off <harness>|proposals <harness> on|off|link <project name or id> <folder>|unlink <project name or id>|accept <proposalId>|discard <proposalId>|levels <harness>|levels <harness> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <harness> account:<id> remove|undo <landingId>]");
+      console.error("Usage: enclavis-connect room-wake [status|proposals|on <harness>|off <harness>|proposals <harness> on|off|link <project name or id> <folder>|unlink <project name or id>|accept <proposalId>|discard <proposalId>|review-publish <branch> --confirm|publish <branch> <review> --confirm|levels <harness>|levels <harness> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <harness> account:<id> remove|undo <landingId>]");
       process.exitCode = 2;
     } else {
       try {
@@ -193,8 +202,20 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
         const sent = picked === undefined ? change : { ...projectChange!, projectId: picked.projectId };
         const account = (sent ? await requestControl("enclavis.room_wake", "commit", sent, undefined, undefined, confirm) : refreshed ?? await requestControl("enclavis.account", "query", {})) as Account;
         const wake = account.roomWake;
+        if (!wake && (verb === "review-publish" || verb === "publish")) throw new Error("Room status unavailable. Review again.");
         if (wake === undefined) process.stdout.write("Room wake starts once Connect is signed in to Enclavis.\n");
-        else if (verb === "levels") {
+        else if (verb === "review-publish") {
+          const view = wake.publication;
+          if (!view || view.branch !== first) throw new Error("Review unavailable. Try again.");
+          const mode = !view.review ? "Review only" : view.present ? "Verify only" : "Create only";
+          process.stdout.write(`${view.history}\nOrigin: ${view.destination}\n${mode}: ${view.ref}\nBase: ${view.base}\nTip: ${view.resultCommit}\n`);
+          process.stdout.write(view.review ? `Review: ${view.review}\nTo confirm within five minutes: enclavis-connect room-wake publish ${first} ${view.review} --confirm\n` : "GitHub is review only. No network access.\n");
+        } else if (verb === "publish") {
+          const verified = wake.publication;
+          const receipt = verified?.verifiedAt && verified.review === second && wake.deliveries?.find(item => item.projectId === verified.projectId && item.branch === first && item.resultCommit === verified.resultCommit && item.destination === verified.destination && item.verifiedAt === verified.verifiedAt);
+          if (!receipt) throw new Error("Publication not verified. Review again.");
+          process.stdout.write(`Verified ${receipt.destination} refs/heads/${receipt.branch} ${receipt.resultCommit} at ${receipt.verifiedAt}\n`);
+        } else if (verb === "levels") {
           const agent = wake.agents.find((item) => item.agentKey === first);
           const line = (who: string, levels: { readonly work: string; readonly finish: string }) => `${who}: while it works ${levels.work}, when it finishes ${levels.finish}`;
           process.stdout.write(agent === undefined ? "That harness is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this harness can use for teammates: ${agent.works.join(", ")}\nLevels this harness can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
@@ -239,8 +260,8 @@ export const runOwnerCommand = async (args: readonly string[]): Promise<void> =>
       // SAFETY: the sidecar's lifecycle upgrade and versions commands each print one JSON object with these fields.
       const answer = JSON.parse(await invokePackagedLifecycle([command, ...args.slice(1)])) as { from?: string | null; to?: string; current?: string | null; kept?: readonly { version: string }[] };
       process.stdout.write(command === "upgrade"
-        ? `Connect ${answer.from === answer.to ? "already runs" : "now runs"} version ${answer.to}.\n`
-        : `${(answer.kept ?? []).map(({ version }) => `${version}${version === answer.current ? " (running)" : ""}`).join("\n") || "No versions are kept on this Mac."}\n`);
+        ? `Connect version ${answer.to} is selected.\n`
+        : `${(answer.kept ?? []).map(({ version }) => `${version}${version === answer.current ? " (selected)" : ""}`).join("\n") || "No versions are kept on this Mac."}\n`);
     } catch (error) {
       // A sidecar that exits on its own has already written its reason to this terminal.
       if (!(error instanceof Error && "status" in error && error.status !== null)) console.error(error instanceof Error ? error.message : `connectd ${command} failed`);

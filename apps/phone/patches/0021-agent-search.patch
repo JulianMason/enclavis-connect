@@ -1,0 +1,77 @@
+--- a/packages/app/src/home/sessions/index.ts
++++ b/packages/app/src/home/sessions/index.ts
+@@ -40,6 +40,10 @@
+ export function mergeHomeSessionIndex(fetched: readonly SessionInfo[], known: readonly SessionInfo[]) {
++  return parseHomeSessionIndex(mergeHomeRows(fetched, known))
++}
++
++export function mergeHomeRows(fetched: readonly SessionInfo[], known: readonly SessionInfo[]) {
+   // Preserve upstream root recency; live child metadata supersedes the fetched snapshot.
+   const children = new Map<string, SessionInfo>()
+   for (const info of [...fetched, ...known]) if (info.parentID) children.set(info.id, info)
+-  return parseHomeSessionIndex([...mergeRootSessionIndex(fetched, known), ...children.values()])
++  return [...mergeRootSessionIndex(fetched, known), ...children.values()]
+ }
+--- a/packages/app/src/home/sessions/controller.tsx
++++ b/packages/app/src/home/sessions/controller.tsx
+@@ -17,7 +17,6 @@
+ import { notifySessionTabsRemoved } from "@/shell/titlebar/session-events"
+-import { HOME_SESSION_LIMIT, mergeHomeSessionIndex, retainHomeSessions } from "@/home/sessions/index"
++import { HOME_SESSION_LIMIT, mergeHomeRows, mergeHomeSessionIndex, retainHomeSessions } from "@/home/sessions/index"
+ import { useLanguage } from "@/runtime/i18n/language"
+ import { ServerConnection } from "@/runtime/server/registry"
+ import { useGlobal } from "@/runtime/server/runtime"
+-import { mergeRootSessionIndex } from "@/runtime/server/session-index"
+ import { sessionHasOpenTab, useTabs } from "@/shell/tabs/tabs"
+@@ -275,3 +274,3 @@
+     const matches = ctx.data.session
+-      .apply(mergeRootSessionIndex(found, ctx.data.session.known().filter((session) => ids.has(session.id))))
++      .apply(mergeHomeRows(found, ctx.data.session.known().filter((session) => ids.has(session.id))))
+       .filter((session) => archived || session.time.archived === undefined)
+--- a/packages/app/src/home/sessions/search.ts
++++ b/packages/app/src/home/sessions/search.ts
+@@ -5,2 +5,3 @@
+ import { sessionLabel } from "@/session/title"
++import { harnessShown } from "@/enclavis/harness"
+ import { makeEventListener } from "@solid-primitives/event-listener"
+@@ -119,2 +120,3 @@
+       .searchRecords(remote.isPending ? [] : (remote.data?.() ?? []), archived())
++      .filter((record) => harnessShown(record.session))
+       .filter((record) => `${sessionLabel(record.session)} ${record.projectName}`.toLowerCase().includes(value))
+@@ -122,5 +124,6 @@
+     const exact = selectSearchExact(searchState())
+
+-    if (!exact || records.some((record) => record.session.id === exact.session.id)) return records
++    if (!exact || !harnessShown(exact.session)) return records
++    if (records.some((record) => record.session.id === exact.session.id)) return records
+
+     return [exact, ...records]
+--- a/packages/app/src/home/sessions/view.tsx
++++ b/packages/app/src/home/sessions/view.tsx
+@@ -629,3 +629,3 @@
+   const location = createMemo(() => props.location(props.record))
+-  const showProjectName = () => props.showProjectName && props.record.projectName
++  const showProjectName = () => agentLabel(props.record) ?? (props.showProjectName && props.record.projectName)
+   const key = () => homeSessionSearchKey(props.record)
+@@ -672,3 +672,3 @@
+         <Show when={showProjectName()}>
+-          <HomeSessionProjectName name={props.record.projectName} search />
++          <HomeSessionProjectName name={showProjectName() || ""} search />
+         </Show>
+@@ -729,5 +729,3 @@
+   const location = createMemo(() => props.location(props.record))
+-  const showProjectName = () => props.record.session.parentID
+-    ? "Subagent"
+-    : harnessLabel(props.record.session) ?? (props.showProjectName && props.record.projectName)
++  const showProjectName = () => agentLabel(props.record) ?? (props.showProjectName && props.record.projectName)
+   const sessionID = () => props.record.session.id
+@@ -1054,3 +1052,9 @@
+ }
+
++function agentLabel(record: HomeSessionRecord) {
++  const label = harnessLabel(record.session)
++  if (!record.session.parentID) return label
++  return label ? `Subagent · ${label}` : "Subagent"
++}
++
+ function HomeSessionProjectName(props: { name: string; search?: boolean }) {

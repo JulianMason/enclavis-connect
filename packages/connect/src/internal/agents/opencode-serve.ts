@@ -71,9 +71,16 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
   if (binary === undefined) return unavailable("not_found");
   const version = await ask(binary, ["--version"], 10_000, probeEnvironment());
   if (!inRange(version)) return unavailable("version_out_of_range");
-  const major = versionOf(version ?? "")![0];
+  const parsed = versionOf(version ?? "")!;
+  const major = parsed[0];
   const password = randomBytes(32).toString("base64url");
   const environment = probeEnvironment();
+  // OpenCode 2.5.1 can re-encode even in-bounds PNGs above 384 KiB base64 as JPEG.
+  // Keep originals on the phone server only. Leave the owner's config and other launches alone.
+  if (major === 2 && atLeast(parsed, [2, 5, 1])) {
+    // The default 2000px edge rejects full-size iPhone screenshots in either orientation.
+    environment.OPENCODE_CONFIG_CONTENT = JSON.stringify({ media: { image: { auto_resize: false, max_width: 3000, max_height: 3000 } } });
+  }
   // OpenCode installs its plugin package into its config folder on first use, with npm inside its own
   // process. npm's audit of that install holds OpenCode's one thread for minutes on a cold npm cache,
   // and the server answers nothing until it ends. OpenCode never reads the audit, so skip it.

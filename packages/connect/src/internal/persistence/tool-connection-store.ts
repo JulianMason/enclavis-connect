@@ -166,6 +166,12 @@ const live = "lifecycle_state NOT IN ('staging', 'disconnected')";
 export const listToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
   db.prepare(`SELECT ${selectColumns(db)} FROM tool_connections WHERE ${live} ORDER BY revision, connection_id`).all().map(toRow);
 
+/** A legacy Browser record was first written after its add. Never adopt a later install at the same path. */
+export const toolPredatesSetup = (db: DatabaseSync, connectionId: string, created: number): boolean => {
+  const row = db.prepare(`SELECT created_at FROM tool_connections WHERE connection_id = ? AND ${live}`).get(connectionId);
+  return typeof row?.created_at === "string" && Date.parse(row.created_at) <= created;
+};
+
 /**
  * Finds an executable source by its durable Package authority, not by the
  * user-facing source alias or its current lifecycle state.  Package removal

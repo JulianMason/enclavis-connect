@@ -14,33 +14,36 @@
 #                                Linux: ~/Applications)
 # ENCLAVIS_CONNECT_NO_OPEN=1     install only, do not open the app
 RELEASE_BASE="${ENCLAVIS_CONNECT_RELEASE_BASE:-https://github.com/JulianMason/enclavis-connect/releases/latest/download}"
-# The public half of the key that signs SHA256SUMS (docs/release/ci.md). Until the owner puts the
-# real key here, every install stops at the signature check.
+# The public half of the key that signs SHA256SUMS (docs/release/ci.md).
 RELEASE_KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEftDXfSI8mKXrJzOmr/zk64NjjyjlYPRpgsRdjY33TA"
 RELEASE_NAMESPACE="connect-release@enclavis.io"
 
 set -eu
 
 say() { printf '%s\n' "$*"; }
-fail() { printf 'Enclavis Connect was not installed. %s\n' "$*" >&2; exit 1; }
+fail() { printf 'Enclavis Connect installer stopped. %s\n' "$*" >&2; exit 1; }
 
 work=""
 mounted=""
+menu_tmp=""
 cleanup() {
-  if [ -n "$mounted" ]; then hdiutil detach -quiet "$mounted" </dev/null >/dev/null 2>&1 || hdiutil detach -quiet -force "$mounted" </dev/null >/dev/null 2>&1 || true; fi
+  if [ -n "$menu_tmp" ]; then rm -f "$menu_tmp"; fi
+  if [ -n "$mounted" ]; then hdiutil detach -quiet "$mounted" </dev/null >/dev/null 2>&1 || hdiutil detach -quiet -force "$mounted" </dev/null >/dev/null 2>&1 || return 0; fi
   if [ -n "$work" ] && [ -d "$work" ]; then rm -rf "$work"; fi
 }
 
 # Only https leaves this computer. Plain http is allowed for a loopback address, for tests.
 fetch() {
   case "$RELEASE_BASE" in
-    http://127.0.0.1:*|http://127.0.0.1/*|http://localhost:*|http://localhost/*) proto="=http,https" ;;
+    http://127.0.0.1:*|http://127.0.0.1/*|http://localhost:*|http://localhost/*)
+      printf '%s\n' "$RELEASE_BASE" | grep -Eq '^http://(127[.]0[.]0[.]1|localhost)(:[0-9]+)?(/[^[:space:]]*)?$' || fail "Invalid local release address."
+      proto="=http,https" ;;
     https://*) proto="=https" ;;
     *) fail "The release address must start with https:// ($RELEASE_BASE)." ;;
   esac
   status=0
-  curl --fail --silent --show-error --location --proto "$proto" --proto-redir "$proto" \
-    --connect-timeout 20 --retry 2 --output "$2" "$RELEASE_BASE/$1" </dev/null 2>"$work/curl.err" || status=$?
+  curl -q --fail --silent --show-error --location --proto "$proto" --proto-redir '=https' --noproxy '127.0.0.1,localhost' \
+    --connect-timeout 20 --max-time 1800 --retry 2 --output "$2" "$RELEASE_BASE/$1" </dev/null 2>"$work/curl.err" || status=$?
   case "$status" in
     0) ;;
     6|7|28) fail "Could not reach the release server. Check the internet connection, then run this again." ;;
@@ -70,6 +73,8 @@ pick() {
   sed 's/ \*/  /' "$work/SHA256SUMS" | awk -v pattern="$1" '$2 ~ pattern { print $2, $1 }' >"$work/picked"
   [ "$(wc -l <"$work/picked")" -eq 1 ] || fail "The release has no single file for this computer ($2). Use the download page instead."
   read -r file expected <"$work/picked"
+  case "$file" in *[!a-zA-Z0-9.+_-]*) fail "Invalid release filename." ;; esac
+  printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' || fail "Invalid release checksum."
 }
 
 download_checked() {
@@ -83,6 +88,21 @@ download_checked() {
   fi
 }
 
+# This folder is on the destination disk and never part of download cleanup:
+# after an interrupted exchange it can hold the only copy of the old app.
+stage_install() {
+  case "$dir" in /*) ;; *) fail "Use an absolute installation folder." ;; esac
+  mkdir -p "$dir" || fail "Could not make the folder $dir."
+  [ ! -L "$app" ] || fail "The installation path is a link. Check $app."
+  stage="$(mktemp -d "$dir/.enclavis-install.XXXXXX")" || fail "Could not stage the app in $dir."
+}
+
+mac_valid() {
+  [ ! -L "$1" ] && [ -x "$1/Contents/MacOS/connectd" ] &&
+    [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist")" = com.enclavis.connect ] &&
+    /usr/bin/codesign --verify --deep --strict "$1"
+}
+
 install_mac() {
   major="$(sw_vers -productVersion | cut -d . -f 1)"
   [ "$major" -ge 14 ] || fail "Connect needs macOS 14 or later. This Mac has macOS $(sw_vers -productVersion). Update macOS in System Settings, then run this again."
@@ -94,28 +114,37 @@ install_mac() {
   if [ -z "$dir" ]; then
     if [ -w /Applications ]; then dir=/Applications; else dir="$HOME/Applications"; fi
   fi
-  mkdir -p "$dir" || fail "Could not make the folder $dir."
-  [ -w "$dir" ] || fail "This account cannot write to $dir. Run this again with ENCLAVIS_CONNECT_INSTALL_DIR=\"\$HOME/Applications\"."
   app="$dir/Enclavis Connect.app"
-
-  installed="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
-  if [ "$installed" = "$version" ]; then
-    say "Enclavis Connect $version is already in $dir."
-  else
-    download_checked
-    say "Installing Enclavis Connect $version in $dir"
-    mkdir "$work/disk"
-    hdiutil attach -nobrowse -noautoopen -readonly -quiet -mountpoint "$work/disk" "$work/$file" </dev/null \
-      || fail "Could not open the downloaded disk image. Run this again."
-    mounted="$work/disk"
-    [ -d "$work/disk/Enclavis Connect.app" ] || fail "The disk image has no Enclavis Connect app. Use the download page instead."
-    ditto "$work/disk/Enclavis Connect.app" "$work/Enclavis Connect.app" || fail "Could not copy the app. Check the free disk space, then run this again."
-    hdiutil detach -quiet "$work/disk" </dev/null && mounted=""
-    if [ -e "$app" ]; then mv "$app" "$work/previous.app" || fail "Could not move the old app aside. Quit Enclavis Connect, then run this again."; fi
-    if ! mv "$work/Enclavis Connect.app" "$app"; then
-      [ -e "$work/previous.app" ] && mv "$work/previous.app" "$app"
-      fail "Could not put the app in $dir. The old app is back in place."
+  download_checked
+  stage_install
+  incoming="$stage/Enclavis Connect.app"
+  mkdir "$work/disk"
+  mounted="$work/disk"
+  hdiutil attach -nobrowse -noautoopen -readonly -quiet -mountpoint "$mounted" "$work/$file" </dev/null \
+    || fail "Could not open the downloaded disk image. Run this again."
+  ditto "$mounted/Enclavis Connect.app" "$incoming" || fail "Could not copy the app. Check free disk space."
+  hdiutil detach -quiet "$mounted" </dev/null || fail "Could not eject the disk image."
+  mounted=""
+  mac_valid "$incoming" && [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$incoming/Contents/Info.plist")" = "$version" ] &&
+    [ "$(env -i HOME="$HOME" PATH=/usr/bin:/bin "$incoming/Contents/MacOS/connectd" lifecycle version)" = "$version" ] || fail "The app or its service could not be verified."
+  next_id="$(stat -f '%d:%i' "$incoming")"
+  if [ -e "$app" ]; then
+    old_id="$(stat -f '%d:%i' "$app")"
+    mac_valid "$app" || fail "Check the existing app before replacing it."
+    if diff -qr "$incoming" "$app" >/dev/null && [ "$(stat -f '%d:%i' "$app")" = "$old_id" ] && [ "$(stat -f '%d:%i' "$incoming")" = "$next_id" ]; then
+      rm -rf "$incoming"
+      rmdir "$stage"
+      say "Enclavis Connect $version is already in $dir."
+    else
+      helper=Contents/Resources/resources/connectd-runner
+      "$incoming/$helper" swap-apps "$app" "$old_id" "$incoming" "$next_id" || fail "Could not confirm the exchange. Check both $app and $incoming."
+      if [ "$(stat -f '%d:%i' "$app")" != "$next_id" ] || [ "$(stat -f '%d:%i' "$incoming")" != "$old_id" ] || ! mac_valid "$app"; then
+        fail "The new app could not be verified. Check both $app and $incoming before starting."
+      fi
+      say "Previous app retained at $incoming."
     fi
+  else
+    "$incoming/Contents/Resources/resources/connectd-runner" place-app "$incoming" "$next_id" "$app" && [ "$(stat -f '%d:%i' "$app")" = "$next_id" ] && mac_valid "$app" && rmdir "$stage" || fail "Could not confirm the app in $dir. Check $app and $stage."
   fi
 
   if [ "${ENCLAVIS_CONNECT_NO_OPEN:-}" = 1 ]; then say "Done. Open Enclavis Connect from $dir."
@@ -133,19 +162,36 @@ install_linux() {
   pick "^Enclavis-Connect-.*-linux-$chip[.]AppImage\$" "Linux $chip"
   dir="${ENCLAVIS_CONNECT_INSTALL_DIR:-$HOME/Applications}"
   app="$dir/Enclavis-Connect.AppImage"
-
-  if [ -f "$app" ] && [ "$(sha256 "$app")" = "$expected" ]; then
+  case "$dir" in *[!a-zA-Z0-9._/\ -]*) fail "Use a simple installation path suitable for the app menu." ;; esac
+  stage_install
+  [ ! -e "$app" ] || [ -f "$app" ] || fail "The installation path is not a file."
+  if [ -f "$app" ] && [ -x "$app" ] && [ "$(sha256 "$app")" = "$expected" ]; then
     say "This Enclavis Connect is already in $dir."
   else
     download_checked
-    say "Installing Enclavis Connect in $dir"
-    mkdir -p "$dir" || fail "Could not make the folder $dir."
-    chmod 755 "$work/$file"
-    mv -f "$work/$file" "$app" || fail "Could not put the app in $dir. Quit Enclavis Connect, then run this again."
-    menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-    mkdir -p "$menu"
-    printf '[Desktop Entry]\nType=Application\nName=Enclavis Connect\nExec="%s"\nCategories=Utility;\n' "$app" >"$menu/enclavis-connect.desktop"
+    cp "$work/$file" "$stage/incoming"
+    chmod 755 "$stage/incoming"
+    [ "$(sha256 "$stage/incoming")" = "$expected" ] || fail "Copy verification failed."
+    if [ -f "$app" ]; then
+      ln -T "$app" "$stage/previous.AppImage" || fail "Could not retain the previous app."
+      say "Previous app retained at $stage/previous.AppImage."
+    fi
   fi
+  menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  mkdir -p "$menu"
+  menu_tmp="$(mktemp "$menu/.enclavis.XXXXXX")"
+  printf '[Desktop Entry]\nType=Application\nName=Enclavis Connect\nExec="%s"\nCategories=Utility;\n' "$app" >"$menu_tmp"
+  if [ -f "$stage/incoming" ]; then
+    if [ -e "$stage/previous.AppImage" ]; then
+      [ ! -L "$app" ] && [ "$app" -ef "$stage/previous.AppImage" ] && mv -Tf "$stage/incoming" "$app" || fail "The app changed or could not be replaced. Check $dir and $stage."
+    else
+      ln -T "$stage/incoming" "$app" && rm "$stage/incoming" || fail "Could not put the app in $dir. Check $stage."
+    fi
+    [ ! -L "$app" ] && [ -x "$app" ] && [ "$(sha256 "$app")" = "$expected" ] || fail "Check the installed app and $stage before starting."
+  fi
+  if [ ! -e "$stage/previous.AppImage" ]; then rmdir "$stage"; fi
+  mv -Tf "$menu_tmp" "$menu/enclavis-connect.desktop" || { say "App installed. Run the installer again to repair the app menu."; exit 1; }
+  menu_tmp=""
 
   if [ "${ENCLAVIS_CONNECT_NO_OPEN:-}" = 1 ] || { [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; }; then
     say "Done. Start Enclavis Connect from the app menu, or run: \"$app\""

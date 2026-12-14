@@ -1,3 +1,4 @@
+import { borrowedSentence } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
 import type { Thing } from "../data/types";
 import { useRecheck } from "./ConnectionCheck";
 
@@ -30,6 +31,7 @@ export function SignIns({ thing, onRemove, onSignInAgain }: { thing: Thing; onRe
 function SignInRow({ row, onRemove, onSignInAgain }: { row: Row; onRemove?: (named: string) => void; onSignInAgain?: () => void }) {
   const named = `the ${row.way} sign in${row.added ? ` added ${row.added}` : ""}`;
   const local = row.control.authorityId === "local";
+  const borrowed = row.control.borrowed;
   const { busy, said, check, when } = useRecheck(row.control.connectionId, row.label, row.control.lastChecked, row.control.lastCheckFailed);
   const tail = [row.way, row.added ? `added ${row.added}` : "", local ? (when ? `checked ${when}` : "not checked yet") : ""].filter(Boolean).join(", ");
   return (
@@ -49,6 +51,7 @@ function SignInRow({ row, onRemove, onSignInAgain }: { row: Row; onRemove?: (nam
         {onSignInAgain ? <button type="button" className="field-act" aria-label={`${row.control.borrowed ? "Sign in properly" : "Sign in again"} for ${named}`} onClick={onSignInAgain}>{row.control.borrowed ? "Sign in properly" : "Sign in again"}</button> : null}
         {onRemove ? <button type="button" className="field-act" aria-label={`Remove ${named}`} onClick={() => onRemove(named)}>Remove</button> : null}
       </div>
+      {borrowed?.problem ? <span className="check-said bad">{borrowedSentence(borrowed.harness, borrowed.problem)}</span> : null}
       {said ? <span className={`check-said${said.bad ? " bad" : ""}`} role="status">{said.text}</span> : null}
     </li>
   );

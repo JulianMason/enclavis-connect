@@ -75,6 +75,11 @@ export const deliverWebhook = async (database: DatabaseSync, credentials: Creden
     if (raw.length > HOSTED_BODY_BYTES) return "too_large";
     if (createHash("sha256").update(raw).digest("hex") !== payload.bodySha256.toLowerCase()) return "bad_digest";
     if (route === undefined || !isLiveWebhook(database, route.scheduleId)) return "unknown_route";
+    const current = (): boolean => {
+      const live = routeById(database, routeId);
+      return live?.scheduleId === route.scheduleId && live.provider === route.provider && live.setupConnection === route.setupConnection &&
+        live.setupTarget === route.setupTarget && trustOn(database, "webhooks_from_internet") && isLiveWebhook(database, route.scheduleId);
+    };
     const headers: Record<string, string> = object(payload.headers) ? Object.fromEntries(Object.entries(payload.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string").map(([name, value]) => [name.toLowerCase(), value])) : {};
     const held = await webhookSecret(credentials, hookSecretId(route.scheduleId, route.provider), trustAmount(database, "webhook_secret_lifetime"), now);
     const receivedAt = typeof payload.receivedAt === "string" ? Date.parse(payload.receivedAt) : Number.NaN;
@@ -82,9 +87,11 @@ export const deliverWebhook = async (database: DatabaseSync, credentials: Creden
     const verified = held === undefined || held.ended ? undefined : VERIFIERS[route.provider](headers, raw, held.secret, receivedAt);
     if (verified === undefined || typeof verified === "string") return "bad_signature";
     if (!verified.run) return undefined;
+    if (!current()) return "unknown_route";
     // A Gmail push names only a history id; the mail is read from Gmail with the owner's connection, after the replay check so a push sent again reads nothing.
     if (route.provider === "gmail" && database.prepare("SELECT 1 FROM webhook_calls WHERE schedule_id = ? AND delivery_id = ?").get(route.scheduleId, verified.key) !== undefined) return "replayed";
     const input = route.provider === "gmail" ? await gmailNews(database, credentials, route) : inputOf(route.provider, headers, raw);
+    if (!current()) return "unknown_route";
     if (route.provider === "gmail" && (input.messages as unknown[]).length === 0 && input.said === undefined) return undefined;
     // The run carries the schedule's input with the call's on top, so a call whose run would pass RUN_INPUT_BYTES is refused here rather than failing its run.
     const canonical = canonicalJson({ ...findSchedule(database, route.scheduleId)?.input, ...input });

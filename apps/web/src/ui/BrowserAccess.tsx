@@ -12,10 +12,11 @@ import { CopyName } from "./Note";
 
 type Transport = ReturnType<typeof createControlTransport>;
 type AccessV1 = {
+  readonly askId?: string;
   readonly proof?: "link" | "ask";
   readonly app?: boolean;
   readonly leftMs?: number;
-  readonly asked?: "waiting" | "approved" | "declined";
+  readonly asked?: "waiting" | "approved" | "declined" | "expired";
   readonly asks?: readonly { readonly askId: string; readonly asker?: "tab" | "program" | "room"; readonly who?: string; readonly lines: readonly string[]; readonly expiresAt: string }[];
   /** A program ask the window approved whose plan changed before it ran. */
   readonly changed?: string;
@@ -39,13 +40,15 @@ const asking = (who: string, lines: readonly string[], answer: (op: "approve" | 
 );
 
 /** Waits up to five minutes for the app to answer this tab's ask. */
-const answered = async (transport: Transport): Promise<boolean> => {
-  for (let tries = 0; tries < 200; tries += 1) {
+const answered = async (transport: Transport, askId: string): Promise<AccessV1["asked"]> => {
+  for (const end = Date.now() + 300_000; Date.now() < end;) {
     await pause(1500);
-    const asked = await read(transport).then((value) => value.asked, () => undefined);
-    if (asked !== "waiting") return asked === "approved";
+    const value = await read(transport).catch(() => undefined);
+    if (!value) continue;
+    if (value.askId !== askId) return undefined;
+    if (value.asked !== "waiting") return value.asked;
   }
-  return false;
+  return "expired";
 };
 
 /** Offers the proof a refused setup change needs, in a toast, and in the window answers the asks. Draws nothing of its own. */
@@ -74,7 +77,13 @@ export function BrowserAccess({ on }: { on: boolean }) {
             onClick: () => {
               asking = true;
               const id = toast("Asked. Approve it in the Connect app.", { duration: Infinity });
-              void change(transport, { op: "ask" }).then(() => answered(transport), () => false).then((yes) => { toast.dismiss(id); settle(yes); });
+              void change(transport, { op: "ask" }).then(({ askId }) => askId ? answered(transport, askId) : undefined, () => undefined).then((result) => {
+                toast.dismiss(id);
+                if (result === "declined") toast("The Connect app declined this request.");
+                else if (result === "expired") toast("This request expired. Try again to send a new one.");
+                else if (result !== "approved") toast("Connect could not confirm this request. Check the app before trying again.");
+                settle(result === "approved");
+              });
             },
           },
         });
@@ -93,19 +102,26 @@ export function BrowserAccess({ on }: { on: boolean }) {
     const answered = new Set<string>();
     let stopped = false;
     const answer = (askId: string, asker: "tab" | "program" | "room" | undefined, op: "approve" | "decline") => {
+      if (stopped || shown?.askId !== askId || Date.now() >= shown.expiresAt) return;
       const program = asker === "program";
       if (shown?.askId === askId) shown = undefined;
       answered.add(askId);
       if (program && op === "approve") approved.add(askId);
       toast.dismiss(askId);
-      void change(transport, { op, askId }).catch(() => toast(program ? "That ask has ended. The program can ask again." : asker === "room" ? "That ask has ended." : "That ask has ended. The tab can ask again."));
+      void change(transport, { op, askId }).catch(() => {
+        // A cancelled system prompt leaves the same request pending. Only a fresh read may show it again.
+        answered.delete(askId);
+        approved.delete(askId);
+        if (!stopped) toast("Connect could not confirm your answer. Check whether the request is still waiting.");
+      });
     };
     void (async () => {
       while (!stopped) {
         const value = await read(transport).catch(() => undefined);
+        if (stopped) return;
         const asks = value === undefined ? undefined : value.asks ?? [];
         if (value?.changed !== undefined && approved.delete(value.changed)) toast("Something changed after the ask. Connect changed nothing.");
-        if (shown !== undefined && asks !== undefined && !asks.some((ask) => ask.askId === shown!.askId)) {
+        if (shown !== undefined && (Date.now() >= shown.expiresAt || (asks !== undefined && !asks.some((ask) => ask.askId === shown!.askId)))) {
           toast.dismiss(shown.askId);
           toast(Date.now() >= shown.expiresAt ? "That ask ran out of time." : "That ask has ended.");
           shown = undefined;
@@ -117,12 +133,12 @@ export function BrowserAccess({ on }: { on: boolean }) {
           const where = next.asker === "room" ? `${next.who ?? "Someone"} in Enclavis` : `${next.asker === "program" ? "A program" : "A browser tab"} on ${THIS_MAC}`;
           // A press meant for what was there before lands on Approve of a new ask, so Approve waits a moment first.
           const from = Date.now();
-          toast(asking(where, next.lines, (op) => { if (op === "decline" || Date.now() - from >= ARMED_MS) answer(next.askId, next.asker, op); }), { id: next.askId, duration: Infinity });
+          toast(asking(where, next.lines, (op) => { if (op === "decline" || Date.now() - from >= ARMED_MS) answer(next.askId, next.asker, op); }), { id: next.askId, duration: Infinity, dismissible: false });
         }
         await pause(2000);
       }
     })();
-    return () => { stopped = true; };
+    return () => { stopped = true; if (shown) toast.dismiss(shown.askId); };
   }, [inWindow, transport]);
   return null;
 }

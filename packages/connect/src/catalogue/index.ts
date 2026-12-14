@@ -30,7 +30,7 @@ export interface Catalogue {
   /** Saves a tool the caller built for itself; it waits for the owner and is not callable until made live. */
   propose?(request: BuiltToolProposalRequestV1): Promise<BuiltToolProposalV1>;
   /** One version of a built tool as its folder: main.js, modules, data and skills. */
-  sessions?(attachmentId: string, name: string, input: Record<string, unknown>): Promise<{ error?: string; data?: object }>;
+  sessions?(attachmentId: string, name: string, input: Record<string, unknown>, runId?: string, signal?: AbortSignal): Promise<{ error?: string; data?: object }>;
   toolFiles?(attachmentId: string, input: unknown): Promise<Readonly<Record<string, unknown>>>;
   /** The skills of the live built tools this harness may call; the text of the one named, or of all with `withText`. */
   toolSkills?(attachmentId: string, name?: string, withText?: boolean): Promise<readonly { readonly name: string; readonly tool: string; readonly version: number; readonly guidance?: string }[]>;
@@ -46,7 +46,8 @@ export interface Catalogue {
   proposeSchedule?(attachmentId: string, request: unknown): Promise<{ readonly status: "saved" | "refused"; readonly message: string }>;
   /** Finds a tool by its path from search, or an address without a revision, at the current catalogue revision. */
   locate?(target: string | ResourceAddressV1, attachmentId: string): Promise<LocatedToolV1>;
-  resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
+  /** Local only: stage options in the answer transaction; publish memory state on commit. */
+  resume(request: ResumeRequestV1, onAnswer?: () => () => void): Promise<InvocationOutcomeV1>;
   inspect(request: InvocationInspectRequestV1): Promise<InvocationInspectionV1>;
   /** Cancels only work that is still pending approval; dispatched work remains settled or reconcilable. */
   cancel(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;

@@ -1,0 +1,42 @@
+diff --git a/packages/app/src/session/requests/model.ts b/packages/app/src/session/requests/model.ts
+--- a/packages/app/src/session/requests/model.ts
++++ b/packages/app/src/session/requests/model.ts
+@@ -74,14 +74,27 @@
++  // The session stays mounted. Only expose decisions from the current connection's snapshot.
++  const [fresh, setFresh] = createSignal(false)
+   createEffect(() => {
++    let current = true
++    let timer: ReturnType<typeof setTimeout> | undefined
++    onCleanup(() => { current = false; clearTimeout(timer) })
++    setFresh(false)
+     if (serverSDK.connection.status() !== "connected") return
+-    void Promise.all(
+-      requestSessions().flatMap((sessionID) => [
++    const sessions = requestSessions()
++    const refresh = () => void Promise.allSettled(
++      sessions.flatMap((sessionID) => [
+         data.session.permission.sync(sessionID),
+         data.session.form.sync(sessionID),
+       ]),
+-    ).catch(() => undefined)
++    ).then((results) => {
++      if (!current) return
++      if (results.every((result) => result.status === "fulfilled")) setFresh(true)
++      else timer = setTimeout(refresh, 3000)
++    })
++    refresh()
+   })
+
+   const formRequest = createMemo((): FormInfo | undefined => {
++    if (!fresh()) return
+     return sessionFormRequest(data.session.list(), data.session.form.list, params.id)
+   })
+
+@@ -154,6 +167,7 @@
+   })
+
+   const permissionRequest = createMemo((shown: PermissionRequest | undefined): PermissionRequest | undefined => {
++    if (!fresh()) return
+     const id = params.id
+
+     const enabled = settings.permissions.autoApproves(

@@ -22,12 +22,12 @@ import { findAttachedById, findLiveAttachment } from "../internal/persistence/at
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
-import { heldCallOutcome, holdThenRun, runHeldAfterRestart, SEND_HOLD_MS } from "./held-calls.js";
+import { heldCallOutcome, holdThenRun, reenter, runHeldAfterRestart, SEND_HOLD_MS } from "./held-calls.js";
 import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } from "./trust-gates.js";
 import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { approvalRemembered, noteAllowedBySetting } from "../internal/persistence/approval-rule-store.js";
 import { HARNESS_DETACHED, toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
-import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, answeredApproval, waitingProgramOf } from "../internal/persistence/invocation-store.js";
+import { RUN_INPUT_BYTES, TOOL_INPUT_BYTES, approvalLifetimeMs, beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusePendingApprovals, refusedInvocationApproval, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, recordUpstreamWait, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, answeredApproval, waitingProgramOf } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isClientCredentialsAccountLabel, isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -40,13 +40,16 @@ import { isBrowseSource } from "../internal/upstream/browse-pin.js";
 import { bindingChanged, clearLogin, loginGate, settleLoginAnswer, withLoginVerdict, type LoginBindingV1 } from "../internal/logins/login-gate.js";
 import { isLoginCall, loginInputDigest } from "../internal/logins/login-input-digest.js";
 import { locateTool, toolPath } from "./tool-path.js";
-import { addressText, asRecord, compactSearchSummary, digest, failed, invocationName, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
+import { addressText, asRecord, compactSearchSummary, digest, failed, freshHarnessRefusals, invocationName, maximumInlineBytes, maximumRequestIdLength, notReady, nextAttempt, ordered, removedUnder, sourceOff, sourceRemoved, TOOLKIT_BLOCKS } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
 import { sessionHistory } from "../internal/agents/session-history.js";
 import { toolFiles, toolScreens, toolSkills } from "./built-tool-folder.js";
 import { liveLibrarySkills } from "../packages/skill-library.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
+import { admitScheduleRun, openScheduleRuns, resumedSchedule, scheduleMinuteMs, scheduleWithdrawn, scriptRunCurrent } from "../internal/persistence/schedule-store.js";
+import { connectPaused } from "../internal/persistence/connect-hold-store.js";
+import { STOPPED_TEXT } from "./built-tool-steps.js";
 import { harnessEvents } from "./event-subscriptions.js";
 import { isBuiltToolsConnection, ownsKey } from "../internal/persistence/built-tool-store.js";
 import { queryToolData } from "../internal/persistence/built-tool-data.js";
@@ -65,8 +68,8 @@ import { checkAlone, checkToolSource } from "../connections/tool-source-maintena
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import { cursorPayload, cursorSignature, parseCursor, parsedSchema, prepareInput } from "./catalogue-input.js";
 import { lineageKey, runProgram, type ProgramLineage } from "./code-mode-run.js";
-import { HARNESS_TOOL_SCHEMA, settledHarnessCall } from "../internal/agents/harness-tool-gate.js";
-import { frozenAttachmentBound, frozenLoginBinding, frozenPolicyAction, frozenPolicyDigest, frozenProject, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
+import { HARNESS_TOOL_SCHEMA, harnessApprovalRefusal, settledHarnessCall } from "../internal/agents/harness-tool-gate.js";
+import { frozenAttachmentBound, frozenInputReason, frozenLoginBinding, frozenPolicyAction, frozenPolicyDigest, frozenProject, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
 import { availableIn, projectLabel, projectRefusal, toolHere, type ProjectItemKind } from "../internal/persistence/project-store.js";
 import { personalRefusal } from "../internal/persistence/team-store.js";
 
@@ -79,6 +82,8 @@ import { personalRefusal } from "../internal/persistence/team-store.js";
  * here that reaches out, and it re-reads the catalogue first.
  */
 export interface LocalCatalogueOptions {
+  readonly closing?: AbortSignal;
+  readonly projectRuns?: import("../internal/agents/grants.js").GrantRegister["projectRuns"];
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   /** Transitional MCP caller while C2 adapters migrate to the protocol registry. */
@@ -101,12 +106,18 @@ export interface LocalCatalogueOptions {
 /** A small fixed page makes an attached agent's catalogue reads predictable. */
 const searchPageSize = 50;
 
-export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue, connectTool }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, closing, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue, connectTool, projectRuns }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
   // short-lived signer changes; the caller then has to read the new revision.
   const cursorKey = randomBytes(32);
+  const cartConfirmed = (connection: ToolConnectionRow, operation: string, attachment: string, input: Readonly<Record<string, unknown>>): boolean => {
+    if (connection.source !== "https://mcp.agentcard.sh/mcp" || operation !== "buy") return true;
+    const { confirm, conversation_id: conversation } = input;
+    const hashes = typeof confirm === "string" ? [confirm] : Array.isArray(confirm) ? confirm : [];
+    return hashes.length === 0 || (typeof conversation === "string" && hashes.every(hash => typeof hash === "string" && hasAgentCardCartReceipt(database, attachment, connection.connectionId, conversation, hash)));
+  };
 const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCatalogueTools(database)): readonly ResourceSummaryV1[] => [
     ...(kind === "tool" ? [] : listCatalogueModels(database).map(catalogueModelSummary)),
     ...(kind === "model" ? [] : availableTools.map(catalogueToolSummary)),
@@ -146,9 +157,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const requiredCapabilityFor = (address: ResourceAddressV1, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): ToolkitCapabilityV1 | undefined => capabilities?.get(toolIdentity(address));
   const visibleIn = (projectId: string | undefined, attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>, standing = false): boolean => address.resourceKind !== "tool" ? address.resourceKind !== "model" || availableIn(database, "model_connection", address.connectionId, projectId) : (policyIn(projectId, attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block" && toolScopeRefusal(database, attachmentId, address, sourcePolicyFor(address, policies) === "allow", undefined, standing) === undefined);
 
-  /** Private lineage cannot be forged by a request arriving through MCP. */
   /* Calls whose hold ended in an earlier run of Connect; they run now without a second hold. */
-  const afterHold = new Set<string>();
+  const afterHold = new WeakSet<InvocationRequestV1>();
+  const replaying = new WeakSet<InvocationRequestV1>();
   const conductorInvocationLineage: ProgramLineage = new Map();
 
   // A view per project: the same owner, with project scope applied to every list, search and call it answers.
@@ -317,6 +328,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
        * never in the request the agent sent, and never in what is returned.
        */
       invoke: async (given: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
+        const admitted = scheduledCalls.get(given);
+        const lineage = conductorInvocationLineage.get(lineageKey(given));
+        conductorInvocationLineage.delete(lineageKey(given));
         const input = given.input ?? {};
         const canonicalInput = canonicalJson(input);
         const named = given.address as Partial<ResourceAddressV1> | undefined;
@@ -330,12 +344,17 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (loginCall && /^[0-9a-f]{64}$/.test(given.clientRequestId)) asked = { ...given, clientRequestId: await loginInputDigest(credentials, given.clientRequestId) };
         } catch { return failed(invocationName(given, ""), "dispatch_failed", "Connect could not read its key for calls to Logins from the keychain"); }
         // A call that ended before it ran with no answer from the person answers nothing later: the same call asks again.
-        const { request, invocationId } = nextAttempt(database, asked, inputDigest);
+        const replay = replaying.delete(given);
+        const { request, invocationId } = admitted || replay || /^schedule-[0-9a-f-]{36}-\d+$/.test(asked.clientRequestId) ? { request: asked, invocationId: invocationName(asked, inputDigest) } : nextAttempt(database, asked, inputDigest);
+        const resumed = !admitted && /^(schedule-|code-)/.test(request.clientRequestId) ? resumedSchedule(database, invocationId) : undefined;
+        if (resumed && !replay) return failed(invocationId, "permission_denied", "Only Connect can resume this scheduled call.");
+        const scheduled = admitted ?? resumed;
+        const withdrawn = (): boolean => scheduled !== undefined && (closing?.aborted || !database.isOpen || connectPaused(database) || !scheduled.current());
         if (request.schema !== "InvocationRequestV1" || typeof request.clientRequestId !== "string" || request.clientRequestId.length === 0 || request.clientRequestId.length > maximumRequestIdLength || typeof request.attachmentId !== "string" || request.attachmentId.length === 0) {
           return failed(invocationId, "invalid_request", "the call did not name who is asking");
         }
         if (canonicalInput === undefined) return failed(invocationId, "invalid_request", "the call carried input this product cannot write as JSON");
-        if (Buffer.byteLength(canonicalInput) > (scheduledCalls.has(given.clientRequestId) ? RUN_INPUT_BYTES : TOOL_INPUT_BYTES)) return failed(invocationId, "invalid_request", "the call carried more than this build can hold for a safe resume");
+        if (Buffer.byteLength(canonicalInput) > (scheduled ? RUN_INPUT_BYTES : TOOL_INPUT_BYTES)) return failed(invocationId, "invalid_request", "the call carried more than this build can hold for a safe resume");
         const address = request.address;
         if (address?.schema !== "ResourceAddressV1" || typeof address.connectionId !== "string" || !Number.isSafeInteger(address.connectionGeneration)) return failed(invocationId, "invalid_request", "the call did not carry a resource address");
         if (address.authorityId !== "local") return failed(invocationId, "invalid_request", "this owner answers for local resources only");
@@ -351,18 +370,19 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const policies = policiesFor(availableTools);
         const capabilities = capabilitiesFor(availableTools);
         // A call Connect's own schedule runner started reads that schedule's trust choices too.
-        const scheduleId = scheduledCalls.get(given.clientRequestId);
-        scheduledCalls.delete(given.clientRequestId);
+        const scheduleId = scheduled?.scheduleId;
         const place = trustPlaceFor(database, request.attachmentId, scheduleId === undefined ? {} : { scheduleId });
         const recipe = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.deliveryRecipe;
         // A use of a saved login is judged on the login itself before anything waits: an input rule may add a block or an ask, never waive the login's.
         const login = await loginGate(database, source, address.operationKey, input);
+        if (scheduled) closing?.throwIfAborted();
+        // A recovered request already has a row. Its reentry owner settles it only
+        // if still accepted, and clears the saved steps along with that claim.
+        if (withdrawn()) return failed(invocationId, "cancelled", scheduleWithdrawn);
         const verdict = withLoginVerdict(judgeInput(inputRulesFor(database, address.connectionId, address.operationKey), input), login);
         const trusted = trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place, verdict?.effect === "allow");
         const policy = policyForAttachment(request.attachmentId, address, trusted, requiredCapabilityFor(address, capabilities), verdict, login?.binding);
-        const lineage = conductorInvocationLineage.get(lineageKey(request));
-        const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
-        conductorInvocationLineage.delete(lineageKey(request));
+        const started = admitScheduleRun(database, admitted?.runId, invocationId, () => beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString()));
         if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
         if (started.status === "replay") return started.outcome;
         if (trial !== undefined) markTrial(database, given.clientRequestId, invocationId);
@@ -380,7 +400,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         let connection = sourceOf();
         const notBuilt = trial === undefined ? builtToolUnavailable(database, address.connectionId, address.operationKey) : undefined;
         if (notBuilt !== undefined) return finish(failed(invocationId, "permission_denied", notBuilt));
-        if (connection?.enabled && connection.lifecycleState === "verification_required") { await checkOnce(connection); connection = sourceOf(); }
+        if (connection?.enabled && connection.lifecycleState === "verification_required") { await checkOnce(connection); closing?.throwIfAborted(); connection = sourceOf(); }
+        if (withdrawn()) return finish(failed(invocationId, "cancelled", scheduleWithdrawn));
         if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", notReady(connection, request.catalogueRevision)));
         if (!connection.enabled) return finish(failed(invocationId, "permission_denied", sourceOff(connection.label)));
         const removed = removedUnder(database, connection);
@@ -399,14 +420,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (outOfScope !== undefined) return finish(failed(invocationId, "permission_denied", outOfScope));
         const inputError = prepareInput(input, offered.inputSchema);
         if (inputError !== undefined) return finish(failed(invocationId, "invalid_request", inputError));
-        if (connection.source === "https://mcp.agentcard.sh/mcp" && offered.operationKey === "buy") {
-          const confirmation = input.confirm;
-          const conversation = input.conversation_id;
-          const hashes = typeof confirmation === "string" ? [confirmation] : Array.isArray(confirmation) ? confirmation.filter((value): value is string => typeof value === "string") : [];
-          if (hashes.length > 0 && (typeof conversation !== "string" || hashes.length !== (Array.isArray(confirmation) ? confirmation.length : 1) || !hashes.every((hash) => hasAgentCardCartReceipt(database, request.attachmentId, connection.connectionId, conversation, hash)))) {
-            return finish(failed(invocationId, "invalid_request", "AgentCard confirms only an exact cart hash returned by this attached harness's prior provider conversation."));
-          }
-        }
+        if (!cartConfirmed(connection, offered.operationKey, request.attachmentId, input)) return finish(failed(invocationId, "invalid_request", "AgentCard confirms only an exact cart hash returned by this attached harness's prior provider conversation."));
         // Always allow never covers a call the owner's input rules ask about: that rule says always ask.
         if (policy.action === "require_approval" && (verdict?.effect === "ask" || !approvalRemembered(database, request.attachmentId, address.connectionId, offered.operationKey, trustAmount(database, "always_allow_lifetime", place)))) {
           const approval = requestInvocationApproval(database, invocationId, {
@@ -419,14 +433,19 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (approval.status === "invalid") return finish(failed(invocationId, "dispatch_failed", "Connect could not record this approval"));
         }
         // A send to a connection that holds sends waits for its Undo. Reads never wait, and a tool that does not say it only reads is a send.
-        if (!afterHold.delete(invocationId) && (sendsHeld(database, connection, offered.deliveryRecipe) || trustOn(database, "hold_sends", { ...place, connectionId: connection.connectionId })) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, isBuiltToolsConnection(connection) ? offered.label : `${offered.label} on ${connection.label}`, trustAmount(database, "hold_time") ?? SEND_HOLD_MS)) return heldCallOutcome(database, invocationId);
+        if (!afterHold.delete(given) && (sendsHeld(database, connection, offered.deliveryRecipe) || trustOn(database, "hold_sends", { ...place, connectionId: connection.connectionId })) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, isBuiltToolsConnection(connection) ? offered.label : `${offered.label} on ${connection.label}`, trustAmount(database, "hold_time") ?? SEND_HOLD_MS, closing)) return heldCallOutcome(database, invocationId, closing);
+        if (withdrawn()) return finish(failed(invocationId, "cancelled", scheduleWithdrawn));
         if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
         const wantsKey = needsConnectionSecret(connection);
         if (isOAuthAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined) {
           const maintained = await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } });
+          if (scheduled) closing?.throwIfAborted();
+          if (withdrawn()) return finish(failed(invocationId, "cancelled", scheduleWithdrawn));
           if (maintained.status === "unavailable") return finish(failed(invocationId, "dispatch_failed", maintained.reason === "refresh_failed" || maintained.reason === "effect_unknown" || maintained.reason === "refresh_in_progress" ? "the provider did not renew the sign in just now; Connect kept it, so try again in a moment" : "the provider ended this sign in, so Connect did not call this tool; sign in again"));
         }
         const secret = await readConnectionSecret(credentials, connection);
+        if (scheduled) closing?.throwIfAborted();
+        if (withdrawn()) return finish(failed(invocationId, "cancelled", scheduleWithdrawn));
         // A source the owner connected with a key is not called without it. An
         // unauthenticated call to the same address can be answered by a public or
         // default identity, and this product would report that as the owner's own
@@ -448,9 +467,24 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (full !== undefined) return finish(failed(invocationId, "permission_denied", full));
         const sentAt = Date.now();
         if (login?.cleared !== undefined) clearLogin(invocationId, login.cleared);
-        const send = async (key: string | undefined) => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, invoke: (started) => owner.invoke(started), attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, server: connection.server, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs, readArtifact: place.agentId === enclavisChatAgentId ? undefined : (artifactId) => artifacts?.readDelivery(artifactId) });
+        const send = async (key: string | undefined) => isBuiltToolsConnection(connection)
+          ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, withdrawn, closing, invoke: (started) => owner.invoke(started), attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs })
+          : await protocols.invoke(connection.protocol, connection.source, key, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, ...(scheduled ? { withdrawn } : {}), connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, server: connection.server, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs, readArtifact: place.agentId === enclavisChatAgentId ? undefined : (artifactId) => artifacts?.readDelivery(artifactId) });
         // A machine to machine sign in the source refused fetches one fresh token and tries once more; a second refusal stands.
-        const delivered = await withCall(invocationId, () => counted(place, request.attachmentId, async () => { const first = await send(secret); return first.outcome === "refused" && first.unauthorized === true && isClientCredentialsAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined && (await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true })).status === "refreshed" ? await send(await readConnectionSecret(credentials, connection)) : first; }));
+        const delivered = await withCall(invocationId, () => counted(place, request.attachmentId, async () => {
+          const first = await send(secret);
+          if (first.outcome !== "refused" || !first.unauthorized || !isClientCredentialsAccountLabel(connection.accountLabel) || !oauth || !connection.credentialLocator || withdrawn()) return first;
+          const renewed = await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator }, force: true });
+          if (renewed.status !== "refreshed" || withdrawn()) return first;
+          const key = await readConnectionSecret(credentials, connection);
+          return key === undefined || withdrawn() ? first : send(key);
+        })).catch((error: unknown) => {
+          // A script can catch a rejected adapter promise. Its dispatched child still
+          // needs a terminal receipt, unless the restart sweep now owns it.
+          if (!scheduled || closing?.aborted || !database.isOpen) throw error;
+          return { outcome: "uncertain", message: "Connect lost the tool's answer." } as const;
+        });
+        if (!database.isOpen) throw new Error("Connect closed during dispatch.");
         recordUpstreamWait(database, invocationId, Date.now() - sentAt);
         const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
         const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
@@ -464,7 +498,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.outcome === "uncertain" && answer.message.includes("in time") ? "provider_timeout" : "connection_lost" }, new Date().toISOString(), providerEffect);
         }
         if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
-        if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
+        if (answer.outcome === "refused") return finish(failed(invocationId, isBuiltToolsConnection(connection) && (answer.message.startsWith(scheduleWithdrawn) || answer.message.startsWith(STOPPED_TEXT)) ? "cancelled" : "dispatch_failed", answer.message));
         if (answer.outcome === "uncertain") {
           // The request went out and the answer was lost. Saying it failed would
           // invite a second call, and the first one may have already changed
@@ -487,9 +521,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size },
         }, new Date().toISOString(), providerEffect);
       },
-      execute: async (request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => runProgram({ database, credentials, artifacts, egress, connectTool, catalogue: () => authorityCatalogue === undefined ? owner : inProject(authorityCatalogue(), projectId), local: owner, httpGate, checkOnce, reads: (address) => sourcePolicyFor(address, policiesFor(listCatalogueTools(database))) === "allow", lineage: conductorInvocationLineage, projectId }, request, budgetMs),
+      execute: async (request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => runProgram({ database, closing, credentials, artifacts, egress, connectTool, catalogue: () => authorityCatalogue === undefined ? owner : inProject(authorityCatalogue(), projectId), local: owner, httpGate, checkOnce, reads: (address) => sourcePolicyFor(address, policiesFor(listCatalogueTools(database))) === "allow", lineage: conductorInvocationLineage, projectId }, request, budgetMs),
       propose: async (request) => proposeBuiltTool(database, request, httpGate),
-      sessions: (attachmentId, name, input) => sessionHistory(database, projectId, attachmentId, name, input),
+      sessions: (attachmentId, name, input, runId, signal) => sessionHistory(database, projectId, attachmentId, name, input, deviceReadsOnly(database, trustPlaceFor(database, attachmentId).agentId), runId, projectRuns, signal),
       toolFiles: async (_attachmentId, input) => toolFiles(database, input),
       toolSkills: async (attachmentId, name, withText) => toolSkills(database, attachmentId, name, withText).filter((skill) => builtHere(skill.tool) && here("skill", skill.name)),
       librarySkills: async () => liveLibrarySkills(database).filter((skill) => here("skill", skill.skillId)),
@@ -529,10 +563,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       saveTool: async (attachmentId, input) => saveBuiltTool(database, attachmentId, input, httpGate),
       proposeSchedule: async (attachmentId, request) => proposeSchedule(database, attachmentId, request),
       events: async (attachmentId, ask) => harnessEvents(database, credentials, attachmentId, ask),
-      resume: async (request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
+      resume: async function resume(request: ResumeRequestV1, onAnswer, throughChild = false): Promise<InvocationOutcomeV1> {
         if (request.schema !== "ResumeRequestV1" || !/^[0-9a-f]{64}$/.test(request.invocationId) || !/^[0-9a-f]{64}$/.test(request.continuationId) || !validateApprovalResume(request.completion, request.invocationId, request.continuationId)) {
           return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");
         }
+        expireApprovals(database, new Date().toISOString());
         const refusedBefore = refusedInvocationApproval(database, request.invocationId, request.continuationId);
         if (refusedBefore !== undefined) return refusedBefore;
         const frozen = frozenInvocation(database, request.invocationId);
@@ -544,6 +579,13 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         try { address = frozen === undefined ? undefined : JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }
         const record = asRecord(address);
         const parentIsConductor = record?.schema === "ConductorAddressV1";
+        const program = waitingProgramOf(database, request.invocationId, request.continuationId);
+        if (onAnswer && (parentIsConductor !== throughChild || (!parentIsConductor && record?.schema !== HARNESS_TOOL_SCHEMA && record?.schema !== "ResourceAddressV1"))) {
+          return failed(request.invocationId, "invalid_request", "Answer the waiting call on its own card");
+        }
+        if (onAnswer && request.completion.decision === "approve" && record?.schema !== HARNESS_TOOL_SCHEMA && frozen?.request_inline == null) {
+          return failed(request.invocationId, "dispatch_failed", "Connect cannot resume this approval without its input");
+        }
         const currentTools = listCatalogueTools(database);
         const currentPolicies = policiesFor(currentTools);
         const currentCapabilities = capabilitiesFor(currentTools);
@@ -551,16 +593,70 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           const previous = frozenPolicyAction(frozen.policy_context);
           const frozenInput = (() => { try { return frozen.request_inline === null ? undefined : JSON.parse(frozen.request_inline) as unknown; } catch { return undefined; } })();
           const resumed = record as unknown as ResourceAddressV1;
-          const current = policyIn(frozenProject(frozen.policy_context), frozen.attachment_id, resumed, sourcePolicyFor(resumed, currentPolicies), requiredCapabilityFor(resumed, currentCapabilities), judgeInput(inputRulesFor(database, resumed.connectionId, resumed.operationKey), frozenInput)).action;
-          if (previous !== undefined && isMoreRestrictive(current, previous)) return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
+          const verdict = judgeInput(inputRulesFor(database, resumed.connectionId, resumed.operationKey), frozenInput);
+          let minimum = sourcePolicyFor(resumed, currentPolicies);
+          if (onAnswer) {
+            const source = listToolConnections(database).find(row => row.connectionId === resumed.connectionId && row.generation === resumed.connectionGeneration);
+            const offered = currentTools.find(row => toolIdentity(row) === toolIdentity(resumed));
+            const input = asRecord(frozenInput);
+            // Do not grant a rule for a child that asked before its program paused.
+            const parent = database.prepare("SELECT parent_invocation_id FROM invocations WHERE invocation_id = ?").get(request.invocationId);
+            const root = program ? frozenInvocation(database, program.invocationId) : frozen;
+            if (parent?.parent_invocation_id !== (program?.invocationId ?? null) || root?.attachment_id !== frozen.attachment_id) {
+              return failed(request.invocationId, "invalid_request", "This program is not waiting on that call");
+            }
+            // Schedule reentry checks accepted rows. Before saving a rule both halves still wait.
+            let scheduleId: string | undefined;
+            if (/^schedule-[0-9a-f-]{36}-\d+$/.test(root.client_request_id)) {
+              const id = program?.invocationId ?? request.invocationId;
+              const run = openScheduleRuns(database).find(item => item.invocationId === id);
+              const lifetime = approvalLifetimeMs(database);
+              if (closing?.aborted || connectPaused(database) || !run || run.script !== !!program ||
+                  root.client_request_id !== `schedule-${run.scheduleId}-${run.runId}` ||
+                  !scriptRunCurrent(database, run.runId, frozen.attachment_id) ||
+                  (lifetime !== undefined && !(Date.now() - Date.parse(run.startedAt) <= lifetime / 60_000 * scheduleMinuteMs())) ||
+                  (program && database.prepare("SELECT 1 FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'effect_unknown'").get(id))) {
+                return failed(request.invocationId, "cancelled", scheduleWithdrawn);
+              }
+              scheduleId = run.scheduleId;
+            }
+            const place = trustPlaceFor(database, frozen.attachment_id, scheduleId === undefined ? {} : { scheduleId });
+            const reads = policyForToolRecipe(offered?.deliveryRecipe) === "allow";
+            if (!source?.enabled || source.lifecycleState !== "connected" || source.revision > frozen.catalogue_revision || !offered ||
+                removedUnder(database, source) !== undefined || toolScopeRefusal(database, frozen.attachment_id, resumed, minimum === "allow") !== undefined ||
+                (!reads && deviceReadsOnly(database, place.agentId)) || (program && codeModeRefusal(database, place, reads) !== undefined) ||
+                isLoginCall(source.source, resumed.operationKey) || trialFor(database, frozen.client_request_id, frozen.attachment_id) !== undefined ||
+                (verdict?.effect === "ask" && verdict.reason !== frozenInputReason(frozen.policy_context)) ||
+                builtToolUnavailable(database, resumed.connectionId, resumed.operationKey) !== undefined ||
+                !input || prepareInput(input, offered.inputSchema) !== undefined || !cartConfirmed(source, resumed.operationKey, frozen.attachment_id, input)) {
+              return failed(request.invocationId, "permission_denied", "This approval no longer has access to the tool");
+            }
+            minimum = trustedSourcePolicy(database, minimum, offered.deliveryRecipe, place, verdict?.effect === "allow");
+          }
+          const current = policyIn(frozenProject(frozen.policy_context), frozen.attachment_id, resumed, minimum, requiredCapabilityFor(resumed, currentCapabilities), verdict).action;
+          if ((onAnswer && (previous === undefined || current === "block")) || (previous !== undefined && isMoreRestrictive(current, previous))) {
+            const at = new Date().toISOString();
+            const rejected = rejectInvocationForPolicyChange(database, request, at);
+            if (rejected && program) rejectInvocationForPolicyChange(database, program, at);
+            return rejected ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
+          }
         }
         // A program's own tool call is answered through the program, which runs it again with its lineage.
-        const program = waitingProgramOf(database, request.invocationId, request.continuationId);
         if (program !== undefined) {
-          const outcome = await owner.resume({ ...request, invocationId: program.invocationId, continuationId: program.continuationId, completion: createApprovalResume({ ...program, decision: request.completion.decision }) });
+          // Bind the parent's decision to the same waiting child inside the savepoint.
+          const answerChild = onAnswer && (() => {
+            const child = pendingConductorChildInvocation(database, program.invocationId);
+            const waiting = replayInvocation(database, request.invocationId);
+            if (child?.invocation_id !== request.invocationId || child.continuation_id !== request.continuationId ||
+                waiting?.status !== "continuation" || program.decisionDigest !== digest(canonicalJson({ schema: "ConductorApprovalDigestV1", invocationId: program.invocationId, childDecisionDigest: waiting.decisionDigest }) ?? program.invocationId) ||
+                program.continuationId !== digest(canonicalJson({ schema: "ConductorApprovalV1", invocationId: program.invocationId, childInvocationId: request.invocationId, childContinuationId: request.continuationId }) ?? program.invocationId)) throw new Error("approval_changed");
+            return onAnswer();
+          });
+          const outcome = await resume({ ...request, invocationId: program.invocationId, continuationId: program.continuationId, completion: createApprovalResume({ ...program, decision: request.completion.decision }) }, answerChild, true);
           return answeredApproval(database, request.invocationId) ?? outcome;
         }
-        if (request.completion.decision === "approve" && parentIsConductor) {
+        // Option answers already checked the child with its input rules and schedule trust.
+        if (!onAnswer && request.completion.decision === "approve" && parentIsConductor) {
           const child = pendingConductorChildInvocation(database, request.invocationId);
           let childAddress: unknown;
           try { childAddress = child === undefined ? undefined : JSON.parse(child.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume a program with an unreadable child address"); }
@@ -574,22 +670,66 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
             }
           }
         }
-        const resolved = resolveInvocationApproval(database, { invocationId: request.invocationId, continuationId: request.continuationId, decision: request.completion.decision }, new Date().toISOString());
+        // Keep the rule, notification attribution and both halves of a paused
+        // program together. Never hold a write transaction across dispatch.
+        const at = new Date().toISOString();
+        const decision = request.completion.decision;
+        let publish: (() => void) | undefined;
+        let resolved;
+        const harnessYes = decision === "approve" && record?.schema === HARNESS_TOOL_SCHEMA;
+        const atomic = onAnswer !== undefined || harnessYes;
+        if (atomic) database.exec("SAVEPOINT approval_options");
+        try {
+          if (harnessYes) {
+            const refusal = harnessApprovalRefusal(database, record.harness, frozen?.attachment_id);
+            if (refusal !== undefined) {
+              const waiting = replayInvocation(database, request.invocationId);
+              const matches = waiting?.status === "continuation" && waiting.continuationId === request.continuationId;
+              const changed = matches && refusePendingApprovals(database, refusal, at, request.invocationId) === 1;
+              database.exec("RELEASE approval_options");
+              if (!matches) return failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
+              const denied = failed(request.invocationId, "permission_denied", refusal);
+              if (changed && onAnswer && record.kind === "shell" && record.harness !== "droid") freshHarnessRefusals.add(denied);
+              return denied;
+            }
+          }
+          if (onAnswer) {
+            if (!listPendingInvocationApprovals(database).some(item => item.invocationId === request.invocationId && item.continuationId === request.continuationId)) throw new Error("approval_changed");
+            publish = onAnswer();
+          }
+          resolved = resolveInvocationApproval(database, { invocationId: request.invocationId, continuationId: request.continuationId, decision }, at);
+          if (onAnswer && resolved.status !== (decision === "approve" ? "approved" : "settled")) throw new Error("approval_changed");
+          if (onAnswer && parentIsConductor) {
+            const child = resolvePendingConductorChild(database, request.invocationId, decision, at);
+            if (child.status !== resolved.status) throw new Error("approval_changed");
+          }
+          if (atomic) database.exec("RELEASE approval_options");
+        } catch (error) {
+          if (!atomic) throw error;
+          database.exec("ROLLBACK TO approval_options; RELEASE approval_options");
+          return failed(request.invocationId, "invalid_request", "Connect could not save this answer");
+        }
+        publish?.();
         if (resolved.status === "settled") {
-          if (parentIsConductor) resolvePendingConductorChild(database, request.invocationId, "deny", new Date().toISOString());
+          if (!onAnswer && parentIsConductor) resolvePendingConductorChild(database, request.invocationId, "deny", at);
           return resolved.outcome;
         }
         if (resolved.status !== "approved") return failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
         // A harness's own call runs in the harness once allowed; the answer is what it did.
         if (record?.schema === HARNESS_TOOL_SCHEMA) return await settledHarnessCall(database, request.invocationId);
-        if (frozen?.request_inline === null || frozen === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation whose input was not frozen");
-        if (record?.schema === "ConductorAddressV1") {
-          if (resolvePendingConductorChild(database, request.invocationId, "approve", new Date().toISOString()).status !== "approved") return failed(request.invocationId, "dispatch_failed", "Connect could not resume this program's approved tool call");
-          return ownerFor(frozenProject(frozen.policy_context)).execute({ schema: "ConductorRunRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, code: frozen.request_inline });
-        }
-        const input = asRecord((() => { try { return JSON.parse(frozen.request_inline) as unknown; } catch { return undefined; } })());
-        if (record?.schema !== "ResourceAddressV1" || input === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with unreadable frozen input");
-        return ownerFor(frozenProject(frozen.policy_context)).invoke({ schema: "InvocationRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, address: record as unknown as ResourceAddressV1, catalogueRevision: frozen.catalogue_revision, input });
+        return reenter(database, request.invocationId, async () => {
+          if (frozen?.request_inline == null) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation whose input was not frozen");
+          const resumed = ownerFor(frozenProject(frozen.policy_context));
+          if (record?.schema === "ConductorAddressV1") {
+            if (!onAnswer && resolvePendingConductorChild(database, request.invocationId, "approve", new Date().toISOString()).status !== "approved") return failed(request.invocationId, "dispatch_failed", "Connect could not resume this program's approved tool call");
+            return resumed.execute({ schema: "ConductorRunRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, code: frozen.request_inline });
+          }
+          const input = asRecord(JSON.parse(frozen.request_inline) as unknown);
+          if (record?.schema !== "ResourceAddressV1" || input === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with unreadable frozen input");
+          const call: InvocationRequestV1 = { schema: "InvocationRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, address: record as unknown as ResourceAddressV1, catalogueRevision: frozen.catalogue_revision, input };
+          replaying.add(call);
+          return resumed.invoke(call);
+        }, closing);
       },
       inspect: async (request: InvocationInspectRequestV1): Promise<InvocationInspectionV1> => {
         const continuations = listPendingInvocationApprovals(database).filter((item) => (request.invocationId === undefined || item.invocationId === request.invocationId) && (request.continuationId === undefined || item.continuationId === request.continuationId));
@@ -634,6 +774,15 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     return owner;
   };
   const owner = ownerFor(undefined);
-  runHeldAfterRestart(database, (invocationId, request, pastHold) => { if (pastHold) afterHold.add(invocationId); const frozen = frozenInvocation(database, invocationId); return ownerFor(frozen === undefined ? undefined : frozenProject(frozen.policy_context)).invoke(request); });
+  runHeldAfterRestart(database, (invocationId, request, pastHold) => {
+    const frozen = frozenInvocation(database, invocationId);
+    // A Stop during the startup delay can have settled the call. Do not mint a new attempt.
+    const row = database.prepare("SELECT parent_invocation_id, child_ordinal FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'accepted'").get(invocationId);
+    if (!frozen || !row) return Promise.resolve(failed(invocationId, "dispatch_failed", "Connect could not resume this call."));
+    if (typeof row.parent_invocation_id === "string" && typeof row.child_ordinal === "number") conductorInvocationLineage.set(lineageKey(request), { parentInvocationId: row.parent_invocation_id, childOrdinal: row.child_ordinal });
+    replaying.add(request);
+    if (pastHold) afterHold.add(request);
+    return ownerFor(frozenProject(frozen.policy_context)).invoke(request);
+  }, closing);
   return owner;
 };

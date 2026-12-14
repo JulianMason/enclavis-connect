@@ -270,16 +270,25 @@ pub(crate) fn pick_folder(start: Option<&str>) -> Result<Option<PathBuf>, String
     dialog.blocking_pick_folder().map(|path| path.into_path().map_err(|_| "That folder could not be read.".to_string())).transpose()
 }
 
+// An update can move this running executable into a backup. Resolve the
+// installation name at startup, before the window can request an exchange.
+fn desktop_executable() -> Result<PathBuf, String> {
+    static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(path) = INSTALLED.get() { return Ok(path.clone()); }
+    let path = std::env::current_exe().map_err(|error| error.to_string())?;
+    Ok(INSTALLED.get_or_init(|| path).clone())
+}
+
 fn sidecar_path(app: &AppHandle) -> Result<PathBuf, String> {
     let _ = app;
-    std::env::current_exe().map_err(|error| error.to_string()).and_then(|path| path.parent().map(|parent| parent.join("connectd")).ok_or_else(|| "Desktop executable has no parent directory".to_string()))
+    desktop_executable().map(|path| path.with_file_name("connectd"))
 }
 
 fn conductor_runtime_directory(_app: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(target_os = "linux")]
     return _app.path().resource_dir().map(|resources| resources.join("resources")).map_err(|error| error.to_string());
     #[cfg(not(target_os = "linux"))]
-    std::env::current_exe().map_err(|error| error.to_string()).and_then(|path| path.parent().and_then(|parent| parent.parent()).map(|contents| contents.join("Resources").join("resources")).ok_or_else(|| "Desktop executable has no resource directory".to_string()))
+    desktop_executable().and_then(|path| path.parent().and_then(|parent| parent.parent()).map(|contents| contents.join("Resources").join("resources")).ok_or_else(|| "Desktop executable has no resource directory".to_string()))
 }
 
 fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
@@ -335,10 +344,13 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 async fn connect_control(app: AppHandle, envelope: serde_json::Value, at: Option<input_gate::At>) -> Result<serde_json::Value, String> {
     let yes = input_gate::says_yes(&envelope);
     let press = if yes { input_gate::take() } else { None };
-    tauri::async_runtime::spawn_blocking(move || if yes { input_gate::admit(&envelope, press, at) } else { Ok(()) }.and_then(|()| control(app, envelope))).await.map_err(|_| "Connect stopped before it answered.".to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let use_seat = !yes || input_gate::admit(&envelope, press, at)?;
+        control(app, envelope, use_seat)
+    }).await.map_err(|_| "Connect stopped before it answered.".to_string())?
 }
 
-fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {
+fn control(app: AppHandle, envelope: serde_json::Value, use_seat: bool) -> Result<serde_json::Value, String> {
     let object = envelope.as_object().ok_or_else(|| "invalid Product Control envelope".to_string())?;
     if object.get("schema").and_then(serde_json::Value::as_str) != Some("connect.control.v1") {
         return Err("invalid Product Control envelope".to_string());
@@ -358,11 +370,24 @@ fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Va
         return logins_import::import(&app);
     }
     if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
+        if envelope["operation"].as_str() != Some("commit") { return Err("invalid Connect lifecycle operation".to_string()); }
         let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;
-        return service_state::lifecycle_reply(&app, action);
+        let version = if action == "rollback" {
+            let value = envelope["input"]["version"].as_str().ok_or("missing rollback version")?;
+            if !value.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) || value.len() > 255
+                || !value.bytes().all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c)) {
+                return Err("invalid rollback version".to_string());
+            }
+            Some(value)
+        } else { None };
+        return service_state::lifecycle_reply(&app, action, version);
     }
     let body = serde_json::to_string(&envelope).map_err(|_| "invalid Product Control envelope".to_string())?;
-    control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
+    // A signed update can spend 30 minutes on download alone, then mount and verify it.
+    let timeout = if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.update") {
+        Duration::from_secs(3600)
+    } else { COMMAND_TIMEOUT };
+    control_request_within(&control_client::post_with_seat("/v1/control/action", &body, use_seat)?, timeout)
 }
 
 #[tauri::command]
@@ -476,6 +501,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     builder
         .setup(|app| {
+            desktop_executable().map_err(std::io::Error::other)?;
             C0_UI_BUILD_SHA256.set(UI_BUILD_SHA256.to_string()).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::other("Connect window is unavailable"))?;
             #[cfg(target_os = "linux")]

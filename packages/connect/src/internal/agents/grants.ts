@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
+import type { RoomWakeBindingV1 } from "@enclavis/connect-sdk/contracts";
+import { attachmentUsable } from "../persistence/attachment-repair-store.js";
+import { findLiveAttachment } from "../persistence/attachment-store.js";
 import type { MemorySessionMode } from "../persistence/memory-store.js";
+import { projectContaining } from "../persistence/project-store.js";
+import { resumeBinding, type ResumeBinding, type ResumeLaunch } from "./resume-binding.js";
 
 /**
  * The short lived credential an agent uses to reach this daemon.
@@ -43,6 +50,30 @@ export interface HeldGrant {
   release(): void;
 }
 
+type LaunchAttachment = { readonly database: DatabaseSync; readonly generation: number; readonly projectFolder: string };
+
+const currentResumeAttachment = (resume: ResumeBinding, { database, generation, projectFolder }: LaunchAttachment) => {
+  try {
+    if (realpathSync.native(resume.folder) !== resume.folder) return;
+    const project = projectContaining(database, resume.folder);
+    if (project?.projectId !== resume.projectId || project.folder !== projectFolder) return;
+    const row = findLiveAttachment(database, resume.agent);
+    if (!row || row.generation !== generation || row.modelCanary !== "pass" || !attachmentUsable(database, row)) return;
+    const { attachmentId, credentialModelKey: model } = row;
+    if (model && model.trim() === model) return { attachmentId, model };
+  } catch { return undefined; }
+};
+
+// A replacement attachment or a later model selection cannot inherit this run.
+const bindResumeModel = (resume: ResumeBinding, launch: LaunchAttachment) => {
+  const bound = currentResumeAttachment(resume, launch);
+  if (!bound) return;
+  return () => {
+    const current = currentResumeAttachment(resume, launch);
+    if (current?.attachmentId === bound.attachmentId && current.model === bound.model) return bound.model;
+  };
+};
+
 export interface GrantRegister {
   /**
    * A pass that ends after the pass lifetime, for one named agent.
@@ -61,7 +92,10 @@ export interface GrantRegister {
    * agent it started goes away. If the launcher is killed, the socket it held
    * closes, and the pass ends with it.
    */
-  issueHeld(agentId: string, memory?: MemorySessionMode, projectId?: string): HeldGrant;
+  issueHeld(agentId: string, memory?: MemorySessionMode, projectId?: string, scope?: "launch" | "request" | "mailbox", launch?: ResumeLaunch & { readonly attachment?: LaunchAttachment }): HeldGrant;
+  issueRoom(agentId: string, binding: RoomWakeBindingV1): HeldGrant | undefined;
+  roomOf(token: string | undefined): RoomWakeBindingV1 | undefined;
+  projectRuns(projectId: string): ReadonlyMap<string, string>;
   /**
    * The strictest Brain mode a live launcher pass gives this agent. Claude Code,
    * Codex and OpenCode call with their attachment credential, not the pass, so a
@@ -72,6 +106,12 @@ export interface GrantRegister {
   holds(token: string | undefined): boolean;
   /** The project a live launcher pass, or its seat, was issued in. */
   projectOf(token: string | undefined): string | undefined;
+  /** Noncredential identity shared only by a held project pass and its seat. */
+  runOf(token: string | undefined): string | undefined;
+  /** The native session explicitly requested by this live launch. Grants no access to history. */
+  resumeOf(runId: string): ResumeBinding | undefined;
+  /** The live launch attachment's verified model for an ordinary Claude resume. */
+  resumeModelOf(runId: string): string | undefined;
   /** The attached agent a live token was issued for, when it is still live. */
   ownerOf(token: string | undefined): string | undefined;
   /** How much longer this token may be used, in milliseconds. Zero when it may not. */
@@ -113,7 +153,7 @@ export interface GrantRegister {
  * page applies to the next pass. The wall clock is used for one thing only: printing the time a
  * person reads.
  */
-export const createGrantRegister = (elapsed: () => number = () => performance.now(), stamp: () => number = Date.now, lifetime: () => number = () => grantLifetimeMs): GrantRegister => {
+export const createGrantRegister = (elapsed: () => number = () => performance.now(), stamp: () => number = Date.now, lifetime: () => number = () => grantLifetimeMs, onRelease?: (runId: string) => void): GrantRegister => {
   // Insertion order is issue order, so the oldest one is the first one here.
   const grants = new Map<string, number>();
   // Kept apart from the timed ones because no clock applies to these.
@@ -131,10 +171,27 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
   // The Brain mode a launcher asked for, by held pass. Gone with the pass.
   const memoryModes = new Map<string, MemorySessionMode>();
   // The project a held pass was issued in, and the seat that speaks for that pass. Gone with the pass.
-  const projects = new Map<string, string>();
+  const projects = new Map<string, { projectId: string; runId?: string; resume?: ResumeBinding; resumeModel?: () => string | undefined }>();
+  const liveRun = (runId: string) => {
+    for (const [token, project] of projects) {
+      if (project.runId === runId && held.has(token)) return project;
+    }
+  };
   const seats = new Map<string, string>();
+  // Room credentials never enter the agent, model, project or seat registers.
+  const rooms = new Map<string, RoomWakeBindingV1>();
+  const releaseRoom = (token: string) => {
+    if (rooms.delete(token)) console.error(JSON.stringify({ event: "room_grant_revoked", active: rooms.size }));
+  };
   const passOf = (token: string): string => seats.get(token) ?? token;
-  const forget = (token: string): void => { projects.delete(token); for (const [seat, pass] of seats) if (pass === token) seats.delete(seat); };
+  const forget = (token: string): void => {
+    releaseRoom(token);
+    const run = projects.get(token)?.runId;
+    projects.delete(token);
+    memoryModes.delete(token);
+    for (const [seat, pass] of seats) if (pass === token) seats.delete(seat);
+    if (run) onRelease?.(run);
+  };
   const sweep = (): void => {
     const at = elapsed();
     for (const [token, endsAt] of grants) if (endsAt <= at) { grants.delete(token); owners.delete(token); }
@@ -171,15 +228,41 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       owners.set(token, agentId);
       return { token, expires_at: new Date(stamp() + lasts).toISOString() };
     },
-    issueHeld: (agentId, memory, projectId) => {
+    issueHeld: (agentId, memory, projectId, scope = "launch", launch) => {
       if (held.size >= maximumHeldGrants) throw new Error("connectd is holding as many launcher passes as it can");
       const token = randomBytes(32).toString("base64url");
       held.add(token);
       owners.set(token, agentId);
       if (memory !== undefined) memoryModes.set(token, memory);
       const seat = projectId === undefined ? undefined : randomBytes(32).toString("base64url");
-      if (seat !== undefined) { projects.set(token, projectId!); seats.set(seat, token); }
-      return { token, ...(seat === undefined ? {} : { seat }), release: () => { held.delete(token); owners.delete(token); memoryModes.delete(token); forget(token); } };
+      if (projectId !== undefined && seat !== undefined) {
+        const ordinary = scope === "launch" && memory !== "private";
+        const eligible = scope === "mailbox" || ordinary;
+        const resume = ordinary && launch ? resumeBinding(agentId, projectId, launch) : undefined;
+        const resumeModel = resume?.agent === "claude-code" && launch?.attachment ? bindResumeModel(resume, { ...launch.attachment }) : undefined;
+        projects.set(token, { projectId, ...(eligible ? { runId: randomBytes(16).toString("hex") } : {}), ...(resume ? { resume } : {}), ...(resumeModel ? { resumeModel } : {}) });
+        seats.set(seat, token);
+      }
+      return { token, ...(seat === undefined ? {} : { seat }), release: () => { held.delete(token); owners.delete(token); forget(token); } };
+    },
+    issueRoom(agentId, binding) {
+      if (!binding || binding.agentId !== agentId || [agentId, binding.bindingId, binding.conversationId, binding.participantId]
+        .some(value => typeof value !== "string" || !value || value.trim() !== value || value.includes("\0"))) return undefined;
+      if (!/^[a-f0-9]{32}$/.test(binding.bindingId) || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(binding.participantId)) return undefined;
+      if (rooms.size >= maximumHeldGrants || [...rooms.values()].some(active => active.bindingId === binding.bindingId)) return undefined;
+      const token = randomBytes(32).toString("base64url");
+      rooms.set(token, Object.freeze({ agentId, bindingId: binding.bindingId, conversationId: binding.conversationId, participantId: binding.participantId }));
+      console.error(JSON.stringify({ event: "room_grant_issued", active: rooms.size }));
+      return { token, release: () => releaseRoom(token) };
+    },
+    roomOf: token => token === undefined ? undefined : rooms.get(token),
+    projectRuns: (projectId) => {
+      const runs = new Map<string, string>();
+      for (const [token, project] of projects) {
+        const agent = owners.get(token);
+        if (project.projectId === projectId && project.runId && agent && held.has(token)) runs.set(project.runId, agent);
+      }
+      return runs;
     },
     launchedMemoryMode: (agentId) => {
       let strictest: MemorySessionMode | undefined;
@@ -195,13 +278,17 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       left(token);
       return owners.get(passOf(token));
     },
-    projectOf: (token) => token === undefined || left(token) === 0 ? undefined : projects.get(passOf(token)),
+    projectOf: (token) => token === undefined || left(token) === 0 ? undefined : projects.get(passOf(token))?.projectId,
+    runOf: (token) => token === undefined || left(token) === 0 ? undefined : projects.get(passOf(token))?.runId,
+    resumeOf: (runId) => liveRun(runId)?.resume,
+    resumeModelOf: (runId) => liveRun(runId)?.resumeModel?.(),
     revoke: (token) => { const pass = passOf(token); grants.delete(pass); held.delete(pass); owners.delete(pass); forget(pass); },
     revokeFor: (agentId) => {
+      for (const [token, room] of rooms) if (room.agentId === agentId) releaseRoom(token);
       revocations.set(agentId, (revocations.get(agentId) ?? 0n) + 1n);
       for (const [token, owner] of owners) if (owner === agentId) { grants.delete(token); held.delete(token); owners.delete(token); forget(token); }
     },
-    revokeAll: () => { sweeps += 1n; grants.clear(); held.clear(); owners.clear(); projects.clear(); seats.clear(); },
+    revokeAll: () => { sweeps += 1n; grants.clear(); held.clear(); for (const token of rooms.keys()) releaseRoom(token); owners.clear(); memoryModes.clear(); for (const token of projects.keys()) forget(token); },
     timesRevoked: (agentId) => sweeps + (revocations.get(agentId) ?? 0n),
     remainingMs: left,
     live: () => { sweep(); return grants.size + held.size; },

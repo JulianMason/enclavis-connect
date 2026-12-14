@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ResourceAddressV1 } from "../../contracts/types.js";
 import { isBuiltToolsConnection, toolNameOf } from "./built-tool-store.js";
@@ -28,11 +28,13 @@ const named = (db: DatabaseSync, name: string): ProjectV1 => {
 const realFolder = (folder: string): string | undefined => {
   try { return isAbsolute(folder) && statSync(folder).isDirectory() ? realpathSync(folder) : undefined; } catch { return undefined; }
 };
-const inside = (folder: string, root: string): boolean => folder === root || folder.startsWith(root.endsWith("/") ? root : `${root}/`);
+export const insideProject = (folder: string, root: string): boolean => folder === root || folder.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+export const registrationFor = (projects: readonly ProjectV1[], real: string): ProjectV1 | undefined =>
+  projects.filter(project => insideProject(real, project.folder)).sort((a, b) => b.folder.length - a.folder.length)[0];
 /** The registered project that holds this folder: the deepest one when projects nest. */
 export const projectContaining = (db: DatabaseSync, folder: string): ProjectV1 | undefined => {
   const real = realFolder(folder);
-  return real === undefined ? undefined : listProjects(db).filter((project) => inside(real, project.folder)).sort((a, b) => b.folder.length - a.folder.length)[0];
+  return real === undefined ? undefined : registrationFor(listProjects(db), real);
 };
 
 const cleanName = (name: string): string => {
@@ -59,10 +61,11 @@ export const renameProject = (db: DatabaseSync, name: string, to: string, at: st
   return { ...project, name: clean };
 };
 /** Its scope rows stay, so an item that was only in this project is available nowhere until the person changes it. */
-export const removeProject = (db: DatabaseSync, name: string): void => {
+export const removeProject = (db: DatabaseSync, name: string): ProjectV1 => {
   const project = named(db, name);
   db.prepare("DELETE FROM project_connection_choices WHERE project_id = ?").run(project.projectId);
   db.prepare("DELETE FROM projects WHERE project_id = ?").run(project.projectId);
+  return project;
 };
 
 /** Where one item is available: `null` is everywhere, a list is only those projects. */
@@ -134,7 +137,7 @@ export const readProjects = (db: DatabaseSync): object => {
     : undefined;
   const choices = db.prepare("SELECT project_id, connection_id FROM project_connection_choices").all() as { project_id: string; connection_id: string }[];
   return {
-    projects: projects.map((project) => ({ name: project.name, folder: project.folder, uses: choices.filter((choice) => choice.project_id === project.projectId).map((choice) => ({ connectionId: choice.connection_id, label: labels.get(choice.connection_id) ?? "a removed connection" })) })),
+    projects: projects.map((project) => ({ ...project, uses: choices.filter((choice) => choice.project_id === project.projectId).map((choice) => ({ connectionId: choice.connection_id, label: labels.get(choice.connection_id) ?? "a removed connection" })) })),
     onlyInProjects: [...items.values()].map((entry) => { const label = entry.kind === "connection" ? labels.get(entry.item) ?? "a removed connection" : modelLabel(entry.kind, entry.item); return { ...entry, ...(label === undefined ? {} : { label }) }; }),
   };
 };

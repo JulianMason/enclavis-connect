@@ -9,22 +9,22 @@ type Kind = "all" | "read" | "selected";
 export type ScopeDraft = Readonly<Record<string, { readonly kind: Kind; readonly names: readonly string[]; readonly always?: readonly string[] }>>;
 export const scopeKey = (agentId: string, connectionId: string): string => `${agentId}\u0000${connectionId}`;
 const KINDS: readonly (readonly [Kind, string])[] = [["all", "All tools"], ["read", "Read only"], ["selected", "Selected tools"]];
-type Rule = "always" | "ask" | "never";
-const RULES: Readonly<Record<Rule, string>> = { always: "Always allow", ask: "Ask", never: "Never" };
+type Rule = "always" | "ask" | "trust" | "never";
+const RULES: Readonly<Record<Rule, string>> = { always: "Always allow", ask: "Ask", trust: "Use defaults", never: "Never" };
 
 /* A tool reads when Connect knows it does. A tool it cannot tell about counts as one that makes changes. */
-const reads = (target: AccessTarget) => target.actions.filter((action) => action.sourceFloor === "allow");
+const reads = (target: AccessTarget) => target.actions.filter((action) => action.policy !== "block" && action.sourceFloor === "allow");
 
 const named = (labels: readonly string[]) => labels.length <= 3 ? labels.join(", ") : `${labels.length} tools`;
 
 /* What the pick allows, in a few words under the row's name. */
 const canNow = (kind: Kind, names: readonly string[], target: AccessTarget, always: readonly string[]): string => {
-  const chosen = target.actions.filter((action) => names.includes(action.operationKey));
-  const changes = target.limit === "read" ? ", no changes" : target.limit === "ask" ? ", asks before changes" : "";
-  if (kind === "all") return `Every tool${changes}`;
-  if (kind === "read") return reads(target).length === 0 ? "No tool here only reads" : `Reads only: ${named(reads(target).map((action) => action.label))}`;
-  if (chosen.length === 0) return "No tools";
-  return `Only ${named(chosen.map((action) => action.label))}${chosen.some((action) => action.sourceFloor !== "allow" && !always.includes(action.operationKey)) ? changes : ""}`;
+  const chosen = kind === "read" ? reads(target) : target.actions.filter(action => action.policy !== "block" && (kind === "all" || names.includes(action.operationKey)));
+  if (!chosen.length) return kind === "read" ? "No read-only tools available" : "No tools available";
+  const asks = chosen.filter(action => action.policy === "require_approval" && !always.includes(action.operationKey));
+  const trust = chosen.some(action => action.policy === "allow" && action.sourceFloor !== "allow" && !always.includes(action.operationKey));
+  const scope = chosen.every(action => action.sourceFloor === "allow") ? "Reads only" : "Included";
+  return `${scope}: ${named(chosen.map(action => action.label))}${asks.length ? `. Asks for ${named(asks.map(action => action.label))}` : ""}${trust ? ". For tools set to Use defaults, Permissions determines when Connect asks" : ""}`;
 };
 
 /** Opens a harness's page at one connection's row of its Tool access. A caller with no harness page, such as Enclavis chat, opens at its row in the connection's Harness access. */
@@ -63,7 +63,8 @@ export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { co
           if (draft !== undefined && onDraft !== undefined) onDraft({ ...draft, [key]: { kind: next, names: [...chosen], ...(allowed === undefined ? {} : { always: [...allowed] }) } });
           else void holds.setToolScope(agentId, target.connectionId, next, chosen, allowed);
         };
-        const pick = (next: string) => set(next as Kind, next === "selected" && kind !== "selected" ? (kind === "all" ? target.actions : reads(target)).map((action) => action.operationKey) : names);
+        const usable = target.actions.filter(action => action.policy !== "block").map(action => action.operationKey);
+        const pick = (next: string) => set(next as Kind, next !== "selected" ? [] : kind === "all" ? usable : kind === "read" ? reads(target).map(action => action.operationKey) : names);
         return <div key={`${agentId}-${target.connectionId}`} className="set wrap" data-find={`scope:${target.label}`}>
           <span>{target.label}<small>{scope?.ended ? `Ended after ${saved?.endsAfter ?? "a time"} without use` : `${canNow(kind, names, target, always)}${saved?.endsAfter ? `. Ends after ${saved.endsAfter} without use` : ""}`}</small></span>
           {scope?.ended
@@ -73,13 +74,14 @@ export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { co
               <SelectContent>{KINDS.map(([key, word]) => <SelectItem key={key} value={key}>{word}</SelectItem>)}</SelectContent>
             </Select>}
           {(kind === "selected" || kind === "all") && !scope?.ended ? <ul className="scope-tools">{target.actions.map((action) => {
-            // A tool that reads runs with no card anyway, and one the access level keeps to reads never runs, so neither offers Ask.
-            // Under All tools every tool is in; Never on one makes the rest Selected tools.
+            // A scope cannot override a blocked rule. Even a read may have a stricter Ask rule.
             const op = action.operationKey;
-            const looks = action.sourceFloor === "allow";
-            const inScope = kind === "all" ? target.actions.map((each) => each.operationKey) : names;
-            const rules: readonly Rule[] = looks ? ["always", "never"] : target.limit === "read" ? ["never"] : ["always", "ask", "never"];
-            const rule: Rule = !inScope.includes(op) || !rules.includes("always") ? "never" : looks || always.includes(op) ? "always" : "ask";
+            if (action.policy === "block") return <li key={op}><span>{action.label}</span><span className="thing-meta">Blocked by access rules</span></li>;
+            const looks = action.policy === "allow" && action.sourceFloor === "allow";
+            const fallback = action.policy === "require_approval" ? "ask" : "trust";
+            const inScope = kind === "all" ? usable : names;
+            const rules: readonly Rule[] = looks ? ["always", "never"] : ["always", fallback, "never"];
+            const rule: Rule = !inScope.includes(op) ? "never" : looks || always.includes(op) ? "always" : fallback;
             const others = always.filter((name) => name !== op);
             const choose = (next: string) => next === "never" ? set("selected", inScope.filter((name) => name !== op), others) : set(kind, kind === "all" || names.includes(op) ? names : [...names, op], next === "always" && !looks ? [...others, op] : others);
             // The same end a call checks, so the row and the rule never disagree. Saved rules only: a new one starts when it is saved.

@@ -46,10 +46,10 @@ const providerEffect = (body: Record<string, unknown>, input: ContractJsonObject
   const effectStatus = body.status === "order_placed" ? chargeStatus(body.charge_status) === "settled" ? "succeeded" : "confirmed" : body.status === "declined" ? "failed" : body.approval_url === null || body.approval_url === undefined ? "instruction" : "approval_pending";
   return { schema: "HostedProviderEffectV1", provider: "agentcard", providerContractDigest: AGENTCARD_CONTRACT_DIGEST, conversationId: body.conversation_id as string, cartHash: hash, amountMinor: Number(total), status: effectStatus, ...(typeof body.order_id === "string" ? { orderId: body.order_id } : {}), ...(chargeStatus(body.charge_status) === undefined ? {} : { chargeStatus: chargeStatus(body.charge_status) }) };
 };
-const postBuy = async (secret: string, input: ContractJsonObjectV1, budgetMs?: number): Promise<{ readonly outcome: "answered"; readonly result: Record<string, unknown> } | { readonly outcome: "refused"; readonly message: string } | { readonly outcome: "uncertain"; readonly message: string }> => {
+const postBuy = async (secret: string, input: ContractJsonObjectV1, budgetMs?: number, withdrawn?: () => boolean): Promise<{ readonly outcome: "answered"; readonly result: Record<string, unknown> } | { readonly outcome: "refused"; readonly message: string } | { readonly outcome: "uncertain"; readonly message: string }> => {
   if (!mayCarryCredential(`${AGENTCARD_API_ORIGIN}/buy`)) return { outcome: "refused", message: "AgentCard purchase endpoint cannot carry the personal token safely" };
   try {
-    const outbound = await sendOutbound({ url: `${AGENTCARD_API_ORIGIN}/buy`, method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(input), timeoutMs: budgetMs ?? 60_000, overallTimeoutMs: budgetMs ?? 60_000, maximumBytes: 1_048_576 });
+    const outbound = await sendOutbound({ withdrawn, url: `${AGENTCARD_API_ORIGIN}/buy`, method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(input), timeoutMs: budgetMs ?? 60_000, overallTimeoutMs: budgetMs ?? 60_000, maximumBytes: 1_048_576 });
     const parsed = (() => { try { return JSON.parse(outbound.body) as unknown; } catch { return undefined; } })();
     const body = response(parsed);
     if (body !== undefined && (outbound.status === 200 || outbound.status === 409)) return { outcome: "answered", result: body };
@@ -77,10 +77,10 @@ export const createAgentCardProtocolAdapter = (
     // proves the bearer is user-scoped before Connections settles the row.
     return discovered?.tools.some((tool) => tool.operationKey === "buy") === true ? normalizeUserTools(discovered) : undefined;
   },
-  callTool: async (source, secret, operationKey, _deliveryRecipe, input, budgetMs) => {
-    if (operationKey !== "buy") return calls.callTool(source, secret, operationKey, input, budgetMs);
+  callTool: async (source, secret, operationKey, _deliveryRecipe, input, budgetMs, _audience, context) => {
+    if (operationKey !== "buy") return calls.callTool(source, secret, operationKey, input, budgetMs, context?.withdrawn);
     if (!purchaseInput(input) || secret === undefined) return { outcome: "refused", message: "AgentCard buy requires an admitted personal-token request shape" };
-    const answer = await postBuy(secret, input, budgetMs);
+    const answer = await postBuy(secret, input, budgetMs, context?.withdrawn);
     if (answer.outcome !== "answered") return answer;
     const effect = providerEffect(answer.result, input);
     return effect === undefined ? answer : { outcome: "trusted_hosted" as const, answer, effect: effect as unknown as import("../agents/wire-value.js").WireValue };

@@ -1,4 +1,4 @@
-import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
 
 const maximumSchemaBytes = 4 * 1024 * 1024;
@@ -158,20 +158,23 @@ export const createGraphqlProtocolAdapter = (): ProtocolAdapter => ({
     if (found === undefined) return undefined;
     return { serverLabel: "GraphQL", protocolVersion: "introspection", tools: found.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
-  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, _audience, context) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This GraphQL catalogue entry has no valid durable delivery recipe; reconnect the source." };
     if (operation.endpoint !== source || (secret !== undefined && !mayCarryCredential(operation.endpoint))) return { outcome: "refused", message: "This GraphQL endpoint cannot carry the owner's credential safely." };
     if (Object.keys(input).some((key) => !operation.argumentNames.includes(key))) return { outcome: "refused", message: "The GraphQL operation received an undeclared argument." };
     if (operation.requiredArgumentNames.some((name) => input[name] === undefined)) return { outcome: "refused", message: "The GraphQL operation is missing a required argument." };
     try {
-      const answer = await sendOutbound({ url: operation.endpoint, method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) }, body: JSON.stringify({ query: operation.query, variables: Object.keys(input).length === 0 ? undefined : input }), timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 });
+      const answer = await sendOutbound({ withdrawn: context?.withdrawn, url: operation.endpoint, method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) }, body: JSON.stringify({ query: operation.query, variables: Object.keys(input).length === 0 ? undefined : input }), timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 });
       const response = parse(answer.body);
       if (answer.status >= 400 && answer.status < 500) return { outcome: "refused", message: `The GraphQL endpoint returned HTTP ${answer.status}.`, ...(answer.status === 401 ? { unauthorized: true as const } : {}) };
       if (answer.status < 200 || answer.status > 299 || response === undefined) return { outcome: "uncertain", message: "The GraphQL endpoint did not return a complete JSON response." };
       if (Array.isArray(response.errors) && response.errors.length > 0) return operation.kind === "query" ? { outcome: "refused", message: "The GraphQL endpoint refused this query." } : { outcome: "uncertain", message: "The GraphQL mutation returned errors after dispatch." };
       const data = record(response.data);
       return data === undefined ? { outcome: "refused", message: "The GraphQL endpoint did not return an object result." } : { outcome: "answered", result: data };
-    } catch { return { outcome: "unreachable", message: "The GraphQL endpoint did not answer." }; }
+    } catch (error) {
+      if (operation.kind !== "query" && error instanceof OutboundTransportError && error.dispatch === "possibly_sent") return { outcome: "uncertain", message: "The GraphQL mutation lost its answer." };
+      return { outcome: "unreachable", message: "The GraphQL endpoint did not answer." };
+    }
   },
 });

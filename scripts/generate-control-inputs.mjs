@@ -44,7 +44,32 @@ const schemaOf = (type, seen) => {
   return { type: "object", ...required.length > 0 ? { required } : {}, properties, ...Object.keys(rest).length > 0 ? { additionalProperties: rest } : {} };
 };
 
-const lines = checker.getPropertiesOfType(checker.getTypeAtLocation(map.name)).map((entry) => `  ${JSON.stringify(entry.name)}: ${JSON.stringify(schemaOf(checker.getTypeOfSymbol(entry), []))},`);
+const lines = checker.getPropertiesOfType(checker.getTypeAtLocation(map.name)).map((entry) => {
+  const schema = schemaOf(checker.getTypeOfSymbol(entry), []);
+  if (entry.name === "enclavis.room_wake commit") {
+    // parseRoomWakeChange requires exact keys on every variant.
+    for (const variant of schema.anyOf) {
+      variant.additionalProperties = false;
+      const fields = variant.properties;
+      if (fields.agentKey) fields.agentKey.pattern = "^[A-Za-z0-9._:-]{1,128}$";
+      if (fields.projectId) fields.projectId.pattern = "^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$";
+      if (fields.folder) Object.assign(fields.folder, { minLength: 1, maxLength: 4096 });
+      if (fields.audience) fields.audience.pattern = fields.remove ? "^account:[A-Za-z0-9._:@-]{1,128}$" : "^(teammates|own|account:[A-Za-z0-9._:@-]{1,128})$";
+      if (fields.proposalId) fields.proposalId.pattern = "^[a-f0-9-]{36}$";
+      if (fields.landingId) fields.landingId.pattern = "^[a-f0-9-]{36}$";
+      if (fields.publish) {
+        fields.publish.pattern = "^enclavis/wake/[a-f0-9]{10}$";
+        fields.review.pattern = "^[a-f0-9]{64}$";
+      }
+      const recovery = fields.abandonLanding ?? fields.abandonProposal;
+      if (recovery) {
+        recovery.pattern = "^[a-f0-9-]{36}$";
+        fields.resultCommit.pattern = "^[a-f0-9]{40}$";
+      }
+    }
+  }
+  return `  ${JSON.stringify(entry.name)}: ${JSON.stringify(schema)},`;
+});
 writeFileSync(join(folder, "control-input-schemas.ts"), [
   "/* Written by scripts/generate-control-inputs.mjs from the types in control-inputs.ts. Do not edit. */",
   "import type { Schema } from \"./control-openapi.js\";",

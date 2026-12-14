@@ -47,3 +47,4 @@ export {
   isSharedAgentManifest,
   negotiateProtocol,
 } from "./codec.js";
+export { roomWakeBindingCapabilityV1, type RoomWakeBindingV1 } from "./remote-authority.js";

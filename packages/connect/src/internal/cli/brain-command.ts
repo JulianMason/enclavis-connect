@@ -1,12 +1,14 @@
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryReadV1 } from "../../contracts/memory-types.js";
-import { projectKeyOf } from "../agents/memory-project.js";
+import { projectKeyOf, registeredMemoryFolder } from "../agents/memory-project.js";
 import { requestControl } from "../control/control-client.js";
+import { sessionProject } from "./sessions-command.js";
 
 const usage = `Usage: enclavis-connect brain sessions on|off --project <path> [--confirm]
+       enclavis-connect brain sessions off --key <saved-permission> [--confirm]
        enclavis-connect brain learn --project <path> --agents claude-code,codex,opencode --since YYYY-MM-DD [--confirm]
        enclavis-connect brain import --from claude-code|codex|opencode --session <id> --to claude-code|opencode|pi --project <path> [--confirm]`;
 
@@ -18,7 +20,7 @@ const backfill = async () => {
   return { ...read.backfill, learning: read.learning };
 };
 
-const learn = async (choices: MemoryBackfillChoicesV1, confirm: boolean): Promise<void> => {
+const learn = async (folder: string, choices: MemoryBackfillChoicesV1, confirm: boolean): Promise<void> => {
   // Recovery can restore a previous preview to ready without completing this scan.
   const previous = (await backfill()).scannedAt;
   await change({ op: "backfill_scan" }, false);
@@ -26,6 +28,15 @@ const learn = async (choices: MemoryBackfillChoicesV1, confirm: boolean): Promis
   let scan = await backfill();
   while (scan.state === "scanning") { await wait(1000); scan = await backfill(); }
   if (scan.state !== "ready" || scan.scannedAt === null || scan.scannedAt === previous) throw new Error("The scan did not finish. Check Past work in Connect.");
+  // Use the exact choice offered by the scan. A sibling clone may share the
+  // repository key, so never fall back to that key for a registered folder.
+  const { projects } = await requestControl("projects.read", "query", {}) as { projects: { folder: string }[] };
+  const root = projects.map(p => p.folder).filter(path => folder === path || folder.startsWith(`${path}/`)).sort((a, b) => b.length - a.length)[0];
+  if (root) {
+    const key = scan.groups.find(group => group.project && registeredMemoryFolder(group.project) === root)?.project;
+    if (!key) throw new Error("No past work was found in this registered project.");
+    choices = { ...choices, projects: [key] };
+  }
   await change({ op: "backfill_start", ...choices }, confirm);
   let startedAt: string | undefined;
   let last = "";
@@ -52,14 +63,22 @@ export const runBrainCommand = async (args: readonly string[]): Promise<number> 
   if (sessions ? mode !== "on" && mode !== "off" : verb !== "learn" && verb !== "import") { console.error(usage); return 2; }
   try {
     const { values } = parseArgs({ args: args.slice(sessions ? 2 : 1), options: {
-      project: { type: "string" }, agents: { type: "string" }, since: { type: "string" }, confirm: { type: "boolean" },
+      project: { type: "string" }, key: { type: "string" }, agents: { type: "string" }, since: { type: "string" }, confirm: { type: "boolean" },
       from: { type: "string" }, session: { type: "string" }, to: { type: "string" },
     } });
     const importing = verb === "import";
+    if (values.key !== undefined) {
+      if (!sessions || mode !== "off" || !values.key.trim() || Object.keys(values).some(k => k !== "key" && k !== "confirm")) { console.error(usage); return 2; }
+      await change({ op: "sessions", project: values.key, enabled: false }, values.confirm === true);
+      console.log("Session reading is off for the saved permission.");
+      return 0;
+    }
     if (!values.project?.trim() || (verb !== "learn" && (values.agents !== undefined || values.since !== undefined)) || (!importing && (values.from ?? values.session ?? values.to) !== undefined)) { console.error(usage); return 2; }
     const folder = resolve(values.project);
-    const project = statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? projectKeyOf(folder) : null;
-    if (project === null) { console.error("Choose a project folder other than your home folder or the root."); return 2; }
+    const repository = statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? projectKeyOf(folder) : null;
+    if (repository === null) { console.error("Choose a project folder other than your home folder or the root."); return 2; }
+    const root = realpathSync(folder);
+    const project = verb === "learn" ? repository : await sessionProject(root, true);
     if (importing) {
       const { from, session, to } = values;
       if ((from !== "claude-code" && from !== "codex" && from !== "opencode") || (to !== "claude-code" && to !== "opencode" && to !== "pi") || !session) { console.error(usage); return 2; }
@@ -68,13 +87,13 @@ export const runBrainCommand = async (args: readonly string[]): Promise<number> 
       console.log(`Imported into ${done.imported.harness} as ${done.imported.session}.\nFile: ${done.imported.path}\nResume: ${done.imported.resume}`);
     } else if (sessions) {
       await change({ op: "sessions", project, enabled: mode === "on" }, values.confirm === true);
-      console.log(`Session reading is ${mode} for ${project}.`);
+      console.log(`Session reading is ${mode} for ${root}.`);
     } else {
       const agents = [...new Set(values.agents?.split(","))];
       const since = values.since ?? "";
       const date = new Date(since);
       if (!agents.length || agents.some((agent) => !["claude-code", "codex", "opencode"].includes(agent)) || !/^\d{4}-\d{2}-\d{2}$/.test(since) || !Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== since) { console.error(usage); return 2; }
-      await learn({ projects: [project], agents, from: date.toISOString(), to: null }, values.confirm === true);
+      await learn(root, { projects: [project], agents, from: date.toISOString(), to: null }, values.confirm === true);
     }
     return 0;
   } catch (error) {

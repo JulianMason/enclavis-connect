@@ -78,17 +78,19 @@ export const createDeadboltAdapter = (probe: ToolSourceProbe, calls: ToolCallCha
       const login = readSavedLogin(input);
       if (typeof login === "string") return refused(login);
       return withLoginsOpen(async (): Promise<ToolCallResult> => {
+        if (context?.withdrawn?.()) return refused("The schedule stopped before saving the login.");
         const saved = await saveLogin(login);
         if (saved === undefined) return refused(`Logins did not save the login for ${login.title}`);
         return { outcome: "answered", result: { content: [{ type: "text", text: JSON.stringify({ login: login.title, origin: login.origin, status: saved }) }] } };
       }, refused);
     }
-    if (operationKey !== USE_LOGIN) return calls.callTool(source, JSON.stringify(deadboltEnvironment()), operationKey, input, budgetMs);
+    if (operationKey !== USE_LOGIN) return calls.callTool(source, JSON.stringify(deadboltEnvironment()), operationKey, input, budgetMs, context?.withdrawn);
     const cleared = takeClearedLogin(context?.invocationId);
     if (cleared === undefined) return refused("Connect did not check this use of a login, so it did not send it");
     const { request: asked, itemId, title } = cleared;
     return withLoginsOpen(async (): Promise<ToolCallResult> => {
       const site = await savedSite(itemId);
+      if (context?.withdrawn?.()) return refused("The schedule stopped before the call.");
       if (site === "locked") return refused(LOCKED);
       if (site === undefined || !sameSite(site, asked.target)) return refused(`the login ${title} is not for ${asked.target.origin}`);
       if (!/^[0-9a-f]{32}$/.test(itemId)) return refused("the login has no item Connect can name");

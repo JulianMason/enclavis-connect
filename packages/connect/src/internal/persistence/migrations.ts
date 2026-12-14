@@ -1,3 +1,4 @@
+import { mailboxTriggers } from "./migration-v138-mail.js";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { migrationsV01ToV26 } from "./migration-v01-v26-foundation.js";
@@ -137,6 +138,38 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   migrationV132,
   migrationV133,
   migrationV134,
+  { version: 135, statements: [
+    `CREATE TABLE project_claims (
+      project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+      grant_key TEXT NOT NULL REFERENCES session_projects(project) ON DELETE CASCADE,
+      attachment TEXT NOT NULL, run_id TEXT NOT NULL, task TEXT NOT NULL, files TEXT NOT NULL, expires_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, grant_key, attachment, run_id)
+    ) STRICT`,
+    `CREATE TABLE project_handoffs (
+      seq INTEGER PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+      grant_key TEXT NOT NULL REFERENCES session_projects(project) ON DELETE CASCADE,
+      recipient TEXT NOT NULL, sender TEXT NOT NULL, message TEXT NOT NULL, at TEXT NOT NULL
+    ) STRICT`,
+    "CREATE INDEX project_inbox ON project_handoffs (project_id, recipient, seq)",
+  ] },
+  { version: 136, statements: ["ALTER TABLE project_handoffs ADD COLUMN recipient_run TEXT"] },
+  { version: 137, statements: [
+    `CREATE TABLE shared_sources (conversation TEXT NOT NULL, project TEXT NOT NULL REFERENCES session_projects(project) ON DELETE CASCADE,
+      folder TEXT NOT NULL, agent TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY(conversation, agent), UNIQUE(project, agent, session)) STRICT`,
+    `CREATE TABLE shared_events (conversation TEXT NOT NULL, sequence INTEGER NOT NULL, agent TEXT NOT NULL, digest TEXT NOT NULL,
+      PRIMARY KEY(conversation, sequence), FOREIGN KEY(conversation,agent) REFERENCES shared_sources(conversation,agent) ON DELETE CASCADE) STRICT`,
+  ] },
+  { version: 138, statements: [
+    `CREATE TABLE private_boxes (address TEXT PRIMARY KEY, proof TEXT NOT NULL UNIQUE, installation TEXT NOT NULL,
+      project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE, folder TEXT NOT NULL,
+      grant_key TEXT NOT NULL REFERENCES session_projects(project) ON DELETE CASCADE, agent TEXT NOT NULL,
+      attachment TEXT NOT NULL REFERENCES attachments(attachment_id) ON DELETE CASCADE, generation INTEGER NOT NULL,
+      toolkit TEXT, expires INTEGER NOT NULL) STRICT`,
+    `CREATE TABLE private_messages (sender TEXT NOT NULL REFERENCES private_boxes(address) ON DELETE CASCADE,
+      request_id TEXT NOT NULL, recipient TEXT NOT NULL REFERENCES private_boxes(address) ON DELETE CASCADE,
+      digest TEXT NOT NULL, message TEXT NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY(sender,request_id)) STRICT`,
+    ...mailboxTriggers.map(trigger => trigger.statement),
+  ] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

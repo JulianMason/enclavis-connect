@@ -8,23 +8,26 @@ export interface ApprovalRuleRow { readonly ruleId: string; readonly agentId: st
 const live = "NOT EXISTS (SELECT 1 FROM held_removals h WHERE h.kind = 'approval_rule' AND h.item_id = r.rule_id)";
 
 /* "For this session" lives in memory for one attachment, so it ends when Connect restarts or the harness attaches again. */
-const sessionRules = new Set<string>();
+const sessionRules = new Map<string, { connectionId: string; operationKey: string }>();
 const sessionKey = (attachmentId: string, connectionId: string, operationKey: string): string => JSON.stringify([attachmentId, connectionId, operationKey]);
 
-/** Remembers the harness, tool and connection of one waiting call, from now, so one that had ended starts again. A program has no such key, so it is never remembered. */
-export const rememberApproval = (db: DatabaseSync, invocationId: string, at: string, session = false): void => {
+/** Stage a rule while the call waits. Publish in-memory rules only after the answer commits. */
+export const rememberApproval = (db: DatabaseSync, invocationId: string, at: string, session = false): (() => void) | undefined => {
   if (session) {
     const call = db.prepare("SELECT attachment_id AS attachmentId, json_extract(resource_address, '$.connectionId') AS connectionId, json_extract(resource_address, '$.operationKey') AS operationKey FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND json_extract(resource_address, '$.schema') = 'ResourceAddressV1'").get(invocationId) as { attachmentId: string; connectionId: string; operationKey: string } | undefined;
-    if (call !== undefined) sessionRules.add(sessionKey(call.attachmentId, call.connectionId, call.operationKey));
-    return;
+    if (!call) throw new Error("approval_changed");
+    return () => { sessionRules.set(sessionKey(call.attachmentId, call.connectionId, call.operationKey), call); };
   }
-  db.prepare(`INSERT INTO approval_rules (rule_id, agent_id, connection_id, operation_key, created_at)
+  const inserted = db.prepare(`INSERT INTO approval_rules (rule_id, agent_id, connection_id, operation_key, created_at)
     SELECT ?, a.agent_id, json_extract(i.resource_address, '$.connectionId'), json_extract(i.resource_address, '$.operationKey'), ?
     FROM invocations i JOIN attachments a ON a.attachment_id = i.attachment_id
     WHERE i.invocation_id = ? AND i.lifecycle_state = 'approval_pending' AND json_extract(i.resource_address, '$.schema') = 'ResourceAddressV1'
-    ON CONFLICT (agent_id, connection_id, operation_key) DO UPDATE SET created_at = excluded.created_at`).run(randomUUID(), at, invocationId);
+    ON CONFLICT (agent_id, connection_id, operation_key) DO UPDATE SET created_at = excluded.created_at
+    WHERE NOT EXISTS (SELECT 1 FROM held_removals h WHERE h.kind = 'approval_rule' AND h.item_id = approval_rules.rule_id)`).run(randomUUID(), at, invocationId);
+  if (inserted.changes !== 1) throw new Error("approval_changed");
   const given = db.prepare("SELECT a.agent_id AS agentId, json_extract(i.resource_address, '$.connectionId') AS connectionId, json_extract(i.resource_address, '$.operationKey') AS operationKey FROM invocations i JOIN attachments a ON a.attachment_id = i.attachment_id WHERE i.invocation_id = ?").get(invocationId) as { agentId: string; connectionId: string; operationKey: string } | undefined;
   if (given !== undefined) db.prepare("DELETE FROM approval_rules_ended WHERE agent_id = ? AND connection_id = ? AND operation_key = ?").run(given.agentId, given.connectionId, given.operationKey);
+  return undefined;
 };
 
 /** The tools of one connection this harness may always call with no card, as the owner set them on a tool row. Any other Always allow there ends. One that already ended starts again from now. */
@@ -45,8 +48,8 @@ export const alwaysAllowAdds = (db: DatabaseSync, agentId: string, connectionId:
 };
 
 /** Notes where this waiting call was answered outside the Connect window: a macOS notification, the harness's own prompt, its model, or the owner's press in Enclavis. A call that no longer waits keeps what it had. */
-export const noteAnsweredVia = (db: DatabaseSync, invocationId: string, at: string, via: "notification" | "harness" | "model" | "press" = "notification"): void => {
-  db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, ?, ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(via, at, invocationId);
+export const noteAnsweredVia = (db: DatabaseSync, invocationId: string, at: string, via: "notification" | "harness" | "model" | "press" = "notification"): boolean => {
+  return db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, ?, ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(via, at, invocationId).changes === 1;
 };
 
 /** Notes that the person said no to this call in the harness's own prompt, with no card in Connect, so Activity says they denied it there. */
@@ -78,6 +81,8 @@ export const forgetApprovalRule = (db: DatabaseSync, ruleId: string): void => { 
 
 /** Ends every "Always allow" for one tool, including any whose Forget waits for Undo. Answers the harnesses that had one in force. */
 export const endApprovalRules = (db: DatabaseSync, connectionId: string, operationKey: string): readonly string[] => {
+  // A changed tool also invalidates permissions that were granted only for this session.
+  for (const [key, call] of sessionRules) if (call.connectionId === connectionId && call.operationKey === operationKey) sessionRules.delete(key);
   const ended = (db.prepare(`SELECT agent_id FROM approval_rules r WHERE connection_id = ? AND operation_key = ? AND ${live} ORDER BY created_at, rule_id`).all(connectionId, operationKey) as Array<{ agent_id: string }>).map((row) => row.agent_id);
   db.prepare("DELETE FROM held_removals WHERE kind = 'approval_rule' AND item_id IN (SELECT rule_id FROM approval_rules WHERE connection_id = ? AND operation_key = ?)").run(connectionId, operationKey);
   db.prepare("DELETE FROM approval_rules WHERE connection_id = ? AND operation_key = ?").run(connectionId, operationKey);

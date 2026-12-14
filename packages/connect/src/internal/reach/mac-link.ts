@@ -44,7 +44,6 @@ const reachable = (method: string, path: string): boolean =>
 const teamBodyBytes = 2 * 1024 * 1024;
 const signInBodyBytes = 64 * 1024;
 const signInIdleMs = 30_000;
-const phoneBodyBytes = 128 * 1024;
 const refusedText = JSON.stringify({ error: { message: "This needs the Connect window on your Mac. A paired device reaches tools and models only.", code: "connect_window_required" } });
 
 export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined }
@@ -106,10 +105,33 @@ const answerOn = (link: SealedLink, stream: number, status: number, body: string
 export const createMacLink = (options: MacLinkOptions): MacLink => {
   const { database, credentials, grants } = options;
   const log = options.log ?? ((line) => console.error(JSON.stringify(line)));
+  // All phones on this route share the relay's 4 MiB/s, 8 MiB burst with uploads.
+  // Leave room for two paced screenshot uploads and control frames. Pace before sealing.
+  const waitingBodies = new Set<() => void>();
+  let buffered = 0;
+  let incoming = 0;
+  let credit = 1024 * 1024;
+  let last = performance.now();
+  let waking: NodeJS.Timeout | undefined;
+  const flush = (): void => {
+    if (waking) return;
+    const now = performance.now();
+    credit = Math.min(1024 * 1024, credit + (now - last) * 2100);
+    last = now;
+    while (waitingBodies.size) {
+      if (credit < CHUNK + 32) {
+        waking = setTimeout(() => { waking = undefined; flush(); }, 20);
+        return;
+      }
+      const next = waitingBodies.values().next().value!;
+      waitingBodies.delete(next);
+      next();
+    }
+  };
   const sessions = new Map<string, Set<SealedLink>>();
   let rootKey: Promise<Buffer> | undefined;
   let listener: { readonly stop: () => void; listening: boolean } | undefined;
-  let pairing: { readonly stop: () => void; readonly until: number } | undefined;
+  let pairing: { readonly stop: () => void; readonly until: number; readonly kind: DeviceKind } | undefined;
   // A phone that finished the pairing handshake, held until the owner types the code it shows.
   let waiting: { readonly name: string; readonly key: string; readonly passkey: PhonePasskeyV1 | undefined; readonly code: string; readonly route: string; readonly until: number; readonly told: SealedLink; readonly timer: NodeJS.Timeout; wrong: number } | undefined;
   let closed = false;
@@ -203,7 +225,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const key = keyed === undefined ? undefined : clientKeyOn(database, device.deviceId, keyed);
       if (keyed !== undefined && key === undefined) { answerWith(stream, 401, JSON.stringify({ error: { message: "This client key is not valid. It may have been revoked.", code: "invalid_grant" } })); return; }
       let pass: ReturnType<GrantRegister["issueHeld"]> | undefined;
-      try { pass = key === undefined ? undefined : grants.issueHeld(key.agentId, undefined, key.projectId); } catch { answerWith(stream, 503, JSON.stringify({ error: { message: "Connect is busy. Try again.", code: "connect_unavailable" } })); return; }
+      try { pass = key === undefined ? undefined : grants.issueHeld(key.agentId, undefined, key.projectId, "request"); } catch { answerWith(stream, 503, JSON.stringify({ error: { message: "Connect is busy. Try again.", code: "connect_unavailable" } })); return; }
       const done = (): void => pass?.release();
       const origin = new URL(options.origin());
       const headers: Record<string, string> = { host: origin.host, authorization: `Bearer ${(pass ?? held!).token}` };
@@ -237,19 +259,108 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     const phoneRequest = (stream: number, method: string, target: URL | undefined, presence: string | undefined): void => {
       const door = options.phone;
       if (door === undefined || target === undefined) { answerWith(stream, 403, refusedText); return; }
+      if (requests.has(stream) || requests.size >= 64) { link.end(); return; }
+      // Up to 3 MiB of images, base64 encoded, in addition to the ordinary request budget.
+      const phoneBodyBytes = 128 * 1024 + (method === "POST" && /^\/api\/session\/[^/]+\/prompt$/.test(target.pathname) ? 4 * 1024 * 1024 : 0);
       const parts: Buffer[] = [];
       let size = 0;
+      let busy = false;
+      let heldBytes = 0;
+      const releaseInput = (): void => {
+        incoming -= heldBytes;
+        heldBytes = 0;
+        parts.length = 0;
+      };
+      let ended = false;
       let stop: (() => void) | undefined;
+      const chunks: Buffer[] = [];
+      let offset = 0;
+      let finished = false;
+      let cancelled = false;
+      let retry: NodeJS.Timeout | undefined;
+      let blockedSince: number | undefined;
+      const cancel = (): void => {
+        if (cancelled) return;
+        cancelled = true;
+        clearTimeout(retry);
+        waitingBodies.delete(sendBody);
+        releaseInput();
+        for (const chunk of chunks) buffered -= chunk.length + 64;
+        chunks.length = 0;
+        stop?.();
+      };
+      const finish = (): void => { requests.delete(stream); link.send(Frame.ResponseEnd, stream); };
+      const sendBody = (): void => {
+        // A slow path to the relay must not move the entire queue into ws. Other
+        // links keep their turn. Break a stuck socket so Safari can reconnect.
+        if (socket.bufferedAmount > 512 * 1024) {
+          blockedSince ??= performance.now();
+          if (performance.now() - blockedSince > 10_000) { socket.terminate(); link.end(); return; }
+          retry = setTimeout(() => { retry = undefined; waitingBodies.add(sendBody); flush(); }, 50);
+          return;
+        }
+        blockedSince = undefined;
+        const chunk = chunks[0]!;
+        const part = chunk.subarray(offset, offset + CHUNK);
+        credit -= part.length + 32;
+        if (!link.send(Frame.ResponseBody, stream, part)) { link.end(); return; }
+        offset += part.length;
+        if (offset === chunk.length) {
+          chunks.shift();
+          buffered -= chunk.length + 64;
+          offset = 0;
+        }
+        if (chunks.length) waitingBodies.add(sendBody);
+        else if (finished) finish();
+      };
+      const reset = (): void => {
+        if (cancelled) return;
+        cancel();
+        requests.delete(stream);
+        link.send(Frame.Reset, stream);
+      };
       const reply = {
-        head: (status: number, contentType: string) => { link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers: { "content-type": contentType } }))); },
-        body: (chunk: Buffer) => { for (let at = 0; at < chunk.length; at += CHUNK) link.send(Frame.ResponseBody, stream, chunk.subarray(at, at + CHUNK)); },
-        end: () => { requests.delete(stream); link.send(Frame.ResponseEnd, stream); },
-        reset: () => { requests.delete(stream); link.send(Frame.Reset, stream); },
+        head: (status: number, contentType: string) => { if (!cancelled) link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers: { "content-type": contentType } }))); },
+        body: (chunk: Buffer) => {
+          if (cancelled || finished || !chunk.length) return;
+          // Bound retained plaintext across slow readers. Never publish a truncated success.
+          if (buffered + chunk.length + 64 > 32 * 1024 * 1024 || chunks.length >= 4096) { reset(); return; }
+          buffered += chunk.length + 64;
+          chunks.push(chunk);
+          if (retry) return;
+          waitingBodies.add(sendBody);
+          flush();
+        },
+        end: () => { releaseInput(); finished = true; if (!cancelled && !chunks.length) finish(); },
+        reset,
       };
       requests.set(stream, {
-        write: (chunk: Buffer) => { size += chunk.length; if (size <= phoneBodyBytes) parts.push(chunk); },
-        end: () => { if (size > phoneBodyBytes) { requests.delete(stream); answerWith(stream, 413, JSON.stringify({ error: { message: "That request is too large.", code: "too_large" } })); return; } stop = door.request(device.deviceId, method, target, Buffer.concat(parts), reply, presence); },
-        destroy: () => stop?.(),
+        write: (chunk: Buffer) => {
+          if (ended || busy || size > phoneBodyBytes || !chunk.length) return;
+          size += chunk.length;
+          if (size > phoneBodyBytes) { releaseInput(); return; }
+          // Count partial bodies, frame overhead and requests awaiting a reply across
+          // all links. Leave the last MiB for ordinary requests, including approvals.
+          const cost = chunk.length + 128;
+          if (incoming + cost > (phoneBodyBytes > 128 * 1024 ? 11 : 12) * 1024 * 1024 || parts.length >= 4096) {
+            busy = true;
+            releaseInput();
+            return;
+          }
+          incoming += cost;
+          heldBytes += cost;
+          parts.push(chunk);
+        },
+        end: () => {
+          if (ended) return;
+          ended = true;
+          if (size > phoneBodyBytes) { requests.delete(stream); answerWith(stream, 413, JSON.stringify({ error: { message: "That request is too large.", code: "too_large" } })); return; }
+          if (busy) { requests.delete(stream); answerWith(stream, 409, JSON.stringify({ error: { code: "phone_busy" }, message: "Your Mac is receiving other requests. Wait a moment and try again." })); return; }
+          stop = door.request(device.deviceId, method, target, Buffer.concat(parts), reply, presence);
+          if (cancelled) stop();
+          parts.length = 0;
+        },
+        destroy: cancel,
       });
     };
     const set = sessions.get(device.deviceId) ?? new Set<SealedLink>();
@@ -345,9 +456,15 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // A code is used once, tried at most once a second, and ends after three wrong tries.
       if (used || Date.now() - lastTry < oneTryEveryMs || Date.now() > until) return;
       lastTry = Date.now();
-      void answerPairing(url, channel, psk, name, role, rekeying, kind, until, () => { failures += 1; if (failures >= failuresEndCode) endPairing(); }, () => { used = true; endPairing(); });
+      void answerPairing(url, channel, psk, name, role, rekeying, kind, until, () => {
+        failures += 1;
+        if (pairing === mine && failures >= failuresEndCode) endPairing();
+      }, () => {
+        if (kind === "phone" && (pairing !== mine || Date.now() >= until || !options.phone?.on())) throw new Error("Phone invitation ended.");
+        used = true; if (pairing === mine) endPairing();
+      });
     });
-    const mine = { until, stop: () => { clearTimeout(expiry); held.stop(); } };
+    const mine = { kind, until, stop: () => { clearTimeout(expiry); held.stop(); } };
     pairing = mine;
     // The code shows only once the relay listens on its route, so a phone that scans at once finds this Mac.
     let late: NodeJS.Timeout | undefined;
@@ -357,6 +474,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (pairing === mine) endPairing(); else mine.stop();
       throw new Error("The relay did not answer. Check the relay address and try again.");
     }
+    if (kind === "phone" && (pairing !== mine || Date.now() >= until || !options.phone?.on())) throw new Error("Show a new phone pairing code.");
     return { code: showCode(code), expiresAt: new Date(until).toISOString() };
   };
 
@@ -411,6 +529,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       await root();
       database.prepare("UPDATE reach_identity SET relay_url = ? WHERE identity_id = 1").run(url ?? null);
       endPairing();
+      dropWaiting();
       await startListening();
     },
     pair: (name, role, kind) => openCode(name, role, undefined, kind),
@@ -418,6 +537,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (options.phone === undefined) throw new Error("This Connect has no phone remote.");
       options.phone.set(on);
       if (on) return;
+      if (pairing?.kind === "phone") endPairing();
       dropWaiting();
       for (const device of listPairedDevices(database)) if (device.kind === "phone") for (const link of sessions.get(device.deviceId) ?? []) link.end();
     },
@@ -427,6 +547,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     },
     confirmPhone: (code) => {
       const held = waiting;
+      if (held && (Date.now() >= held.until || !options.phone?.on())) { dropWaiting(); throw new Error("Show a new phone pairing code."); }
       if (held === undefined) throw new Error("No phone is waiting. Show a new pairing code.");
       if (code !== held.code) { held.wrong += 1; if (held.wrong >= failuresEndCode) dropWaiting(); throw new Error("That code is not the one the phone shows."); }
       waiting = undefined;

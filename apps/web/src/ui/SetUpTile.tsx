@@ -14,16 +14,27 @@ const faceOf = (line: SetUpLineV1): Parameters<typeof Face>[0]["item"] => {
   return { icon: line.kind === "server" ? "connections" : "skills" };
 };
 
+export const needsReconnect = (line: SetUpLineV1) => line.signIn?.expired || line.reason === "signed_out" || line.reason === "disconnected" ||
+  line.reason === "credential_rejected" || line.reason === "keychain_denied" || line.reason === "not_offered";
+
 const MODELS_ONLY = "Attached for models";
-/* What the tile says after the press, in the words the old card used. */
+/* A disabled tile describes the result. The enabled action comes from FirstRun. */
 const word = (line: SetUpLineV1): string | undefined => {
   if (line.state === "working") return "Working";
+  if (line.need === "allow") return line.state === "todo" ? "Check access after setup" : "Waiting for access";
+  if (line.state === "done" && line.said?.startsWith("Attached for tools only")) return "Attached for tools only";
   /* A harness the keychain kept to models only says so, and its whole line is the tile's title. */
   if (line.state === "done") return line.kind === "harness" ? line.said?.startsWith(MODELS_ONLY) ? MODELS_ONLY : "Attached" : "Added";
   if (line.state === "skipped") return line.said?.startsWith("Already") ? line.kind === "harness" ? "Attached" : "In Connect" : "Not supported";
-  if (line.state === "failed") return "Failed";
-  /* A found sign in that ran out says so in its own note. */
-  if (line.state === "needs_person") return line.signIn?.expired ? undefined : "Needs you";
+  if (line.state === "failed" || line.state === "needs_person") {
+    if (line.reason === "model_check_failed") return "Model check failed";
+    if (line.reason === "attachment_changed") return "Review access";
+    if (line.need === "window") return "Waiting for approval";
+    if (line.need === "model") return "Needs a model";
+    if (line.signIn?.expired) return "Sign-in expired";
+    if (needsReconnect(line)) return "Disconnected";
+    return line.state === "failed" ? "Setup failed" : "Setup paused";
+  }
   return undefined;
 };
 
@@ -31,7 +42,8 @@ const word = (line: SetUpLineV1): string | undefined => {
    for those; any other note says more than the kind, so it stays. */
 const KIND = { server: "Server", skill: "Skill", plugin: "Plugin" } as const;
 const about = (line: SetUpLineV1): string | undefined => {
-  if (line.kind === "model" || line.kind === "harness") return line.note;
+  if (line.kind === "harness") return line.note ?? "Installed";
+  if (line.kind === "model") return line.note ?? "Model provider";
   if (line.note && !line.note.startsWith("From ")) return line.note;
   return line.note ? `${KIND[line.kind]} from ${line.note.slice("From ".length)}` : KIND[line.kind];
 };
@@ -62,16 +74,18 @@ function Tile({ face, name, sub, detail, mark, pressed, disabled, onClick }: {
 /** One thing Connect found, as a toggle. A tick says it is in; after the press it turns, then settles. */
 export function FoundTile({ line, on, running, onFlip }: { line: SetUpLineV1; on: boolean; running: boolean; onFlip: (on: boolean) => void }) {
   const said = word(line);
-  const kept = line.state === "working" || line.state === "done" || line.state === "skipped" && line.said?.startsWith("Already") === true;
+  const kept = line.state === "working" || line.state === "done" || line.state === "skipped" && (line.need === "allow" || line.said?.startsWith("Already") === true);
   const mark = line.state === "working" ? <span className="spin" aria-hidden="true" />
-    : line.state === "failed" || line.state === "needs_person" ? ICONS.warn
+    : line.state === "failed" || line.state === "needs_person" || line.need === "allow" && kept ? ICONS.warn
       : line.state === "skipped" && !kept ? null
         : <span className="check" data-state={on || kept ? "checked" : "unchecked"} aria-hidden="true">{on || kept ? TICK : null}</span>;
-  const name = line.signIn ? `${line.signIn.harness} sign in` : line.label;
-  return <Tile face={faceOf(line)} name={name} sub={said ?? about(line)} detail={said === undefined ? line.detail : said === MODELS_ONLY ? line.said : undefined} mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
+  const name = line.signIn ? `${line.signIn.plan} from ${line.signIn.harness}` : line.label;
+  const detail = line.need === "allow" ? said : line.state === "todo" ? line.detail : line.said;
+  return <Tile face={faceOf(line)} name={name} sub={said ?? line.heldBack ?? (line.signIn?.warning || line.signIn?.keychain ? line.detail : about(line))} detail={detail ?? line.said}
+    mark={mark} pressed={line.state === "todo" ? on : kept} disabled={line.state !== "todo" || running} onClick={() => onFlip(!on)} />;
 }
 
 /** A popular choice on an empty Mac: it opens the add flow Connect already has for it. */
-export function ChoiceTile({ face, name, sub, onClick }: { face: Parameters<typeof Face>[0]["item"]; name: string; sub?: string; onClick: () => void }) {
+export function ChoiceTile({ face, name, sub, onClick }: { face: Parameters<typeof Face>[0]["item"]; name: string; sub: string; onClick: () => void }) {
   return <Tile face={face} name={name} sub={sub} mark={ICONS.plus} onClick={onClick} />;
 }

@@ -1,6 +1,26 @@
+import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { insideProject, projectContaining, type ProjectV1 } from "../persistence/project-store.js";
+
+/** A registration is narrower than a repository. Two folders can share a Git
+ * origin, and removing and re-registering a folder must not revive its grants. */
+export const registeredMemoryKey = ({ projectId, folder }: ProjectV1): string => `registered:${projectId}:${folder}`;
+export const registeredMemoryFolder = (key: string): string | undefined => {
+  const folder = /^registered:[^:]+:(.+)$/s.exec(key)?.[1];
+  return folder && isAbsolute(folder) ? folder : undefined;
+};
+
+/** Work can wait in the queue longer than a registration lives. Never rebind
+ * it to a replacement registration, even at the very same path. */
+export const currentMemoryProject = (db: DatabaseSync, key: string | null): boolean => {
+  if (!key?.startsWith("registered:")) return true;
+  const folder = registeredMemoryFolder(key);
+  const project = folder && projectContaining(db, folder);
+  return !!project && registeredMemoryKey(project) === key;
+};
 
 /**
  * The repository a git remote address names: host in lower case, then path, with no scheme,
@@ -63,7 +83,9 @@ const originOf = (commonDir: string): string | undefined => {
   return undefined;
 };
 
-const resolveKey = (folder: string): string | null => {
+/** One key per repository, otherwise the real folder. Recheck on each lookup: a symlink,
+ * worktree or origin may have changed since the previous call. */
+export const projectKeyOf = (folder: string): string | null => {
   let real: string;
   try { real = realpathSync(folder); } catch { return null; }
   // The home folder and the root hold every project, so work started there belongs to none.
@@ -77,18 +99,23 @@ const resolveKey = (folder: string): string | null => {
   return (remote === undefined ? undefined : remoteKey(remote)) ?? common;
 };
 
-const keys = new Map<string, string>();
-/**
- * One project however a harness reaches it: the origin remote's repository, else the git
- * folder all its worktrees share, else the real folder. Null for the home folder, the root
- * and a folder that does not exist, so only general notes apply there. Read from a few small
- * git files once per folder, then from memory. No command runs and nothing goes over the network.
- */
-export const projectKeyOf = (folder: string): string | null => {
-  let key: string | null | undefined = keys.get(folder);
-  if (key === undefined) { key = resolveKey(folder); if (key !== null) keys.set(folder, key); }
-  return key;
-};
-
 /** The name the owner knows a project by: the repository's or the folder's. */
 export const projectLabelOf = (key: string): string => basename(key.replace(/\/\.git$/i, "")).replace(/\.git$/i, "") || key;
+
+// Old rows can contain either repository names or inert Brain keys. Neither
+// proves consent to this registration. Keep the old repository boundary too.
+export const sessionScope = (key: string): string | undefined => /^sessions:2:[a-f0-9]{64}:(.+)$/s.exec(key)?.[1];
+export const sessionKeyOf = (folder: string, registration?: ProjectV1): string | undefined => {
+  try {
+    if (realpathSync(folder) !== folder || !statSync(folder).isDirectory()) return undefined;
+    const repository = projectKeyOf(folder);
+    if (!repository) return undefined;
+    if (registration && registration.folder !== folder) {
+      // Only a canonical descendant in the original repository can share the root grant.
+      if (!insideProject(folder, registration.folder) || realpathSync(registration.folder) !== registration.folder || projectKeyOf(registration.folder) !== repository) return undefined;
+    }
+    const scope = registration ? registeredMemoryKey(registration) : folder;
+    const key = `sessions:2:${createHash("sha256").update(repository).digest("hex")}:${scope}`;
+    return key.length <= 1024 ? key : undefined;
+  } catch { return undefined; }
+};

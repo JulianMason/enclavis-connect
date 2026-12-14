@@ -30,6 +30,10 @@ pub(crate) struct At { x: f64, y: f64, width: f64, height: f64 }
 pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
     let decision = envelope.get("input").and_then(|input| input.get("decision")).and_then(serde_json::Value::as_str);
     match envelope.get("actionId").and_then(serde_json::Value::as_str) {
+        Some("product.update") => decision == Some("approve"),
+        Some("browser_access.change") => envelope.pointer("/input/op").and_then(serde_json::Value::as_str) == Some("approve"),
+        Some("browser.setup" | "browser.open_store") => true,
+        Some("connections.hold_sends") => envelope.pointer("/input/on").and_then(serde_json::Value::as_bool) == Some(false),
         Some("invocations.resume") => decision != Some("deny"),
         Some("built_tools.decide") => decision != Some("decline") && decision != Some("retire"),
         Some("built_tools.trial" | "built_tools.run" | "built_tools.restore" | "built_tools.skill" | "built_tools.screen" | "trust.change") => true,
@@ -48,10 +52,11 @@ pub(crate) fn take() -> Option<Seen> {
 }
 
 /// Lets a yes through when the person's own click sent it, or when macOS confirms the owner.
-pub(crate) fn admit(envelope: &serde_json::Value, seen: Option<Seen>, at: Option<At>) -> Result<(), String> {
+/// Returns whether to send the window seat with this request.
+pub(crate) fn admit(envelope: &serde_json::Value, seen: Option<Seen>, at: Option<At>) -> Result<bool, String> {
     let needed = press_needed();
     let touch_id = crate::presence::on();
-    if !needed && !touch_id { return Ok(()); }
+    if !needed && !touch_id { return Ok(true); }
     let yes = crate::presence::yes_of(envelope);
     let refusal = if needed && yes.is_some() { refused(seen.as_ref(), at) } else { None };
     let ask = yes.as_ref().is_some_and(|(_, matters)| refusal.is_some() || (touch_id && *matters));
@@ -67,12 +72,14 @@ pub(crate) fn admit(envelope: &serde_json::Value, seen: Option<Seen>, at: Option
     let action = envelope.get("actionId").and_then(serde_json::Value::as_str).unwrap_or("unknown");
     crate::notify::log_to("press-gate.log", &format!("{action} \"{what}\": {press} rect={rect} gate={needed} touch_id={touch_id} why={why} -> {outcome}"));
     if ask && !confirmed { return Err("approval_needs_touch_id".to_string()); }
-    Ok(())
+    // With the protections on, a trust preview that found no loosening skipped
+    // confirmation. Let connectd check it again at write time without the seat.
+    Ok(gives)
 }
 
-/// Whether a yes needs the person's own press. Only when they turned it on in Permissions.
+/// On a Mac, only an explicit off lets an unchecked yes through.
 fn press_needed() -> bool {
-    crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) == Some(true)
+    cfg!(target_os = "macos") && crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) != Some(false)
 }
 
 /// Why this press does not show the person's own click on the control, or nothing when it does.

@@ -37,7 +37,7 @@ describe("the internal model compatibility contract", () => {
         { type: "function_call_output", call_id: "call-1", output: "ok" },
       ],
       stream: true,
-      tools: [{ type: "function", name: "probe", description: "Probe", parameters: { type: "object", properties: {} } }],
+      tools: [{ type: "function", name: "probe", description: "Probe", parameters: { type: "object", properties: {} }, strict: false }],
     });
   });
 

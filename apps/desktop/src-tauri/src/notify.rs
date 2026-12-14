@@ -71,6 +71,7 @@ fn plain(text: &str) -> String { text.chars().filter(|c| !c.is_control()).take(T
 
 /// Brings the window forward at the item.
 fn open<R: Runtime>(app: &AppHandle<R>, id: String) {
+    let id = if id.starts_with("approval-") { id.split('.').next().unwrap_or_default().to_owned() } else { id };
     log(&format!("opened {id}"));
     if let Ok(mut pending) = app.state::<PendingNotice>().0.lock() { *pending = Some(Taken { id }); }
     crate::deep_link::show(app);
@@ -94,16 +95,29 @@ fn pressed<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
 }
 
 /// The waiting approval this notice is for, None when connectd does not answer, and Some(None) when nothing waits under it.
-fn waiting_approval(invocation: &str) -> Option<Option<serde_json::Value>> {
+fn waiting_approval(id: &str) -> Option<Option<serde_json::Value>> {
+    use sha2::{Digest, Sha256};
     let status = crate::presence::ask_connect("product.status", serde_json::json!({}))?;
-    Some(status.get("pendingApprovals").and_then(serde_json::Value::as_array).and_then(|all| all.iter().find(|approval| approval.get("invocationId").and_then(serde_json::Value::as_str) == Some(invocation)).cloned()))
+    let mut found = None;
+    for approval in status.get("pendingApprovals")?.as_array()? {
+        let authority = approval.get("authorityId").and_then(serde_json::Value::as_str).unwrap_or("local");
+        let invocation = approval.get("invocationId")?.as_str()?;
+        let continuation = approval.get("continuationId")?.as_str()?;
+        let decision = approval.get("decisionDigest")?.as_str()?;
+        let binding = Sha256::digest(format!("{authority}:{invocation}:{continuation}:{decision}").as_bytes());
+        if id == format!("approval-{invocation}.{binding:x}") {
+            if found.is_some() { return None; }
+            found = Some(approval.clone());
+        }
+    }
+    Some(found)
 }
 
-/// The approval was answered before this press: its notice goes, and a short one says so.
+/// A missing approval can also have expired or become unreachable.
 fn answered_already(id: &str) {
-    log(&format!("not answered {id}: it was already answered, nothing changed"));
+    log(&format!("answer unconfirmed {id}: the approval is no longer shown"));
     mac::remove(id);
-    if mac::post(ANSWERED_ALREADY, "That approval was already answered", "Nothing changed.", &[]) {
+    if mac::post(ANSWERED_ALREADY, "That approval is no longer shown", "Open Connect to check Activity.", &[]) {
         if let Ok(mut at) = ANSWERED_AT.lock() { *at = Some(Instant::now()); }
     }
 }
@@ -116,8 +130,9 @@ fn again(id: &str, why: &str) {
 
 /// Answers an approval from its notice, with the window's seat, through the same checks as its card.
 fn answer<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
-    let Some(invocation) = id.strip_prefix("approval-") else { return open(app, id) };
-    let approval = match waiting_approval(invocation) {
+    // Older notifications carry only an invocation, so their buttons can only open the card.
+    let Some((invocation, _)) = id.strip_prefix("approval-").and_then(|s| s.split_once('.')) else { return open(app, id) };
+    let approval = match waiting_approval(&id) {
         None => return again(&id, "Connect did not answer"),
         Some(None) => return answered_already(&id),
         Some(Some(approval)) => approval,
@@ -125,34 +140,53 @@ fn answer<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
     let text = |key: &str| approval.get(key).and_then(serde_json::Value::as_str).map(str::to_string);
     let (Some(continuation), authority) = (text("continuationId"), text("authorityId")) else { return again(&id, "the approval has no continuation") };
     let yes = press != Pressed::Deny;
+    // A delivered notification can outlive the card or its option to remember.
+    if yes && (!approval.get("card").is_some_and(serde_json::Value::is_object) ||
+        (press == Pressed::Always && (authority.as_deref() == Some("enclavis") || approval.pointer("/card/rememberLabel").is_some() || approval.pointer("/card/remember").and_then(serde_json::Value::as_bool) != Some(true)))) {
+        return open(app, id);
+    }
     let mut input = serde_json::json!({ "invocationId": invocation, "continuationId": continuation, "decision": if yes { "approve" } else { "deny" }, "via": "notification" });
     if let Some(authority) = authority { input["authorityId"] = authority.into(); }
     if press == Pressed::Always { input["remember"] = true.into(); }
     let envelope = serde_json::json!({ "schema": "connect.control.v1", "actionId": "invocations.resume", "operation": "resume", "input": input });
+    if !crate::control_client::seated(Duration::from_secs(10)) { return again(&id, "Connect gave no seat"); }
     if yes {
-        if let Some(reason) = crate::presence::reason_for(&envelope) {
-            log(&format!("touch id for {id}: {reason}"));
-            if !crate::presence::confirm(&reason) { return again(&id, "Touch ID did not pass"); }
-        } else if !yes_from_notice() {
-            log(&format!("{id}: approve from the notification is off, so the card opens"));
+        if !yes_from_notice() {
+            log(&format!("{id}: notification approval unavailable, so the card opens"));
             return open(app, id);
         }
+        let reason = crate::presence::reason_for(&envelope);
+        if let Some(reason) = &reason {
+            log(&format!("touch id for {id}: {reason}"));
+            if !crate::presence::confirm(reason) { return again(&id, "Touch ID did not pass"); }
+        }
+        // The prompt can outlast the approval, its continuation or the option to remember it.
+        if !yes_from_notice() || (reason.is_none() && crate::presence::reason_for(&envelope).is_some()) ||
+            waiting_approval(&id).flatten().as_ref() != Some(&approval) { return open(app, id); }
     }
-    if !crate::control_client::seated(Duration::from_secs(10)) { return again(&id, "Connect gave no seat"); }
     let sent = crate::control_client::post_request("/v1/control/action", &envelope.to_string())
         .and_then(|request| crate::control_client::request_within(&request, ANSWER_TIMEOUT));
     match sent {
+        Ok(_) if approval.get("authorityId").and_then(serde_json::Value::as_str) == Some("enclavis") => {
+            log(&format!("account returned a terminal result for {id}: {press:?}")); mac::remove(&id); changed(app);
+        }
         Ok(_) => { log(&format!("answered {id} from the notification: {press:?}")); mac::remove(&id); changed(app); }
-        Err(error) => match waiting_approval(invocation) {
+        Err(error) if error == "approval_unconfirmed" => { log(&format!("account answer unconfirmed {id}")); open(app, id); }
+        Err(error) => match waiting_approval(&id) {
             Some(None) => answered_already(&id),
             _ => again(&id, &error),
         },
     }
 }
 
-/// Whether Allow answers from the notice. It is on unless the person turned it off in Permissions.
+/// A missing permission read falls back to the card, never to Allow.
 fn yes_from_notice() -> bool {
-    crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("approve_from_notification")?.as_bool()) != Some(false)
+    crate::presence::ask_connect("trust.read", serde_json::json!({})).is_some_and(|read| {
+        read.get("home").is_some_and(|home| {
+            home.get("approve_from_notification").and_then(serde_json::Value::as_bool) == Some(true) &&
+            home.get("notify_approvals").and_then(serde_json::Value::as_bool) == Some(true)
+        })
+    })
 }
 
 /// One line in notify.log, so a notice that never showed can be traced.
@@ -183,7 +217,14 @@ fn waiting() -> Option<Vec<Notice>> {
     let read = crate::presence::ask_connect("notices.read", serde_json::json!({}))?;
     let text = |item: &serde_json::Value, key: &str| item.get(key).and_then(serde_json::Value::as_str).map(plain);
     let actions = |item: &serde_json::Value| item.get("actions").and_then(serde_json::Value::as_array).map(|all| all.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-    Some(read.get("notices")?.as_array()?.iter().filter_map(|item| Some(Notice { id: text(item, "id")?, title: text(item, "title")?, body: text(item, "body")?, actions: actions(item) })).filter(|notice| fits(&notice.id)).collect())
+    Some(read.get("notices")?.as_array()?.iter().filter_map(|item| {
+        let mut id = item.get("id")?.as_str()?.to_owned();
+        if id.starts_with("approval-") {
+            if let Some(binding) = item.get("binding").and_then(serde_json::Value::as_str) { id.push('.'); id.push_str(binding); }
+            else { return Some(Notice { id, title: text(item, "title")?, body: text(item, "body")?, actions: vec!["open".into()] }); }
+        }
+        Some(Notice { id, title: text(item, "title")?, body: text(item, "body")?, actions: actions(item) })
+    }).filter(|notice| fits(&notice.id)).collect())
 }
 
 /// Posts each item once while it waits and takes its notice away once it stops. A connectd
@@ -198,10 +239,14 @@ fn watch<R: Runtime>(app: &AppHandle<R>) {
         let count = posted.len();
         if let Some(now) = waiting() {
             let said = |notice: &Notice| format!("{}\n{}\n{}", notice.title, notice.body, notice.actions.join(" "));
-            // A notice left from before this start: the one whose item still waits counts as posted, the rest go.
+            // Keep current informational notices, but replace all old approval buttons.
             if !std::mem::replace(&mut started, true) {
                 for id in mac::delivered() {
-                    match now.iter().find(|notice| notice.id == id) { Some(notice) => { posted.insert(id, said(notice)); } None => mac::remove(&id) }
+                    match now.iter().find(|notice| notice.id == id) {
+                        // An old notice could still carry Allow after the owner disabled it.
+                        Some(notice) if !id.starts_with("approval-") => { posted.insert(id, said(notice)); }
+                        _ => mac::remove(&id),
+                    }
                 }
             }
             posted.retain(|id, _| { let keep = now.iter().any(|notice| notice.id == *id); if !keep { log(&format!("removed {id}: it no longer waits")); mac::remove(id); } keep });
@@ -228,12 +273,14 @@ pub fn connect_take_notification(pending: tauri::State<'_, PendingNotice>) -> Op
 fn kind_of(actions: &[&str]) -> Option<&'static str> {
     if actions.contains(&"always") { Some("connect-approval-always") }
     else if actions.contains(&"allow") { Some("connect-approval") }
+    else if actions.contains(&"deny") { Some("connect-open-deny") }
     else if actions.contains(&"open") { Some("connect-open") }
     else { None }
 }
 
 /// Each kind of notice and its buttons, each as its action id and the words on the card.
-const KINDS: [(&str, &[(&str, &str)]); 3] = [
+const KINDS: [(&str, &[(&str, &str)]); 4] = [
+    ("connect-open-deny", &[("open", "Open"), ("deny", "Deny")]),
     ("connect-approval", &[("allow", "Allow once"), ("deny", "Deny")]),
     ("connect-approval-always", &[("allow", "Allow once"), ("always", "Always allow"), ("deny", "Deny")]),
     ("connect-open", &[("open", "Open")]),

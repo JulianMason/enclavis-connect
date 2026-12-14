@@ -213,6 +213,15 @@ export const createLocalAgentAccess = ({
 
   let attachmentLeaf: NonNullable<AgentAccess["attachmentLeaf"]>;
   return {
+    detectForImport: async (adapter) => {
+      // Preview already checks each binary. Refresh unattached apps in that
+      // same pass. A vendor install marker reserves a generation, not a live app.
+      const live = findLiveAttachment(database, adapter.agentId);
+      if (live && !(live.lifecycleState === "staging" && live.binaryPath.startsWith("vendor-acquisition:"))) return adapter.detect();
+      await discover(adapter);
+      const found = discoveries.get(adapter.agentId);
+      return found?.status === "ready" ? found.installation : undefined;
+    },
     // Recovery takes the first place in the change queue when called, so no change runs before it, and there it waits for the version checks of harnesses with a record alone.
     // A stop ends that wait. Undoing a change the last run left is finished once begun, because it changes a harness's file and its row together.
     recover: async (stopping) => {

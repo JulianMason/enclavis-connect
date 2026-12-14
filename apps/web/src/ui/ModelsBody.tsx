@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import type { ModelDelegationV1, ModelDelegationsV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
-import { foundSignInLine } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
+import { foundSignInLine, HARNESS_SIGN_IN_POLICY } from "../../../../packages/connect/src/contracts/harness-sign-in-policy";
 
 import { CUSTOM, MODEL_AISLES, PROVIDERS } from "../data/places";
 import { commas } from "../data/say";
@@ -19,34 +19,55 @@ import type { Deed } from "./Deeds";
 import { ConnectedShelf } from "./LinkList";
 import { ModelList, type ModelSwitch } from "./ModelList";
 import { ago, endsIn, plural } from "./RoomWakeRows";
+import { providerForSignIn } from "./SetUpChoices";
 
-/** Plan sign ins a harness here already holds, each one press from being a model source. */
-const FoundShelf = () => {
+/** Reusing a harness sign in and signing in directly are separate choices. */
+const FoundShelf = ({ onAdd }: { onAdd: (option: Option) => void }) => {
   const holds = useHolds();
   const [busy, setBusy] = useState<string>();
+  const [refused, setRefused] = useState<Record<string, string | undefined>>({});
   const list = holds?.foundSignIns ?? [];
   if (holds === null || list.length === 0) return null;
-  const use = async (item: FoundSignIn) => {
+  const borrow = async (item: FoundSignIn) => {
     setBusy(item.source);
-    const why = await holds.borrowSignIn(item);
-    setBusy(undefined);
-    if (why) toast(why);
+    try {
+      const why = await holds.borrowSignIn(item);
+      setRefused((previous) => ({ ...previous, [item.source]: why }));
+    } catch {
+      setRefused((previous) => ({ ...previous, [item.source]: "Connect could not confirm this sign-in. Check your providers before trying again." }));
+    } finally { setBusy(undefined); }
   };
   return (
     <section className="shelf">
       <div className="shelf-top"><h4>Found on {THIS_MAC}</h4></div>
       <ul className="rows links found">
-        {list.map((item) => (
-          <li key={item.source}>
+        {list.map((item) => {
+          const choice = providerForSignIn(item.provider);
+          const policy = HARNESS_SIGN_IN_POLICY[item.provider];
+          const using = busy === item.source;
+          const problem = !policy?.offered ? policy?.warning ?? "Connect can’t reuse this sign-in."
+            : item.expired ? `This sign-in expired. Sign in again in ${item.harness} to reuse it.` : refused[item.source];
+          const name = `${item.plan} from ${item.harness}`;
+          const direct = choice?.plan ? "Sign in directly" : "Use API key";
+          return <li key={item.source}>
             <div className="row-face">
-              <Face item={PROVIDERS.find((p) => p.signIn === item.profile || p.name === item.provider) ?? { icon: "models" }} />
-              <div className="row-say"><h4>Use the sign in from {item.harness}</h4><p>{foundSignInLine(item)}</p></div>
+              <Face item={choice?.place ?? { icon: "models" }} />
+              <div className="row-say">
+                <h4>{name}</h4>
+                {policy?.offered && !item.expired ? <p>{foundSignInLine(item)}</p> : null}
+                {problem ? <div className="row-trouble" role="status">{problem}</div> : null}
+              </div>
             </div>
             <div className="row-end">
-              <button type="button" className="get" aria-busy={busy === item.source} disabled={busy !== undefined} onClick={() => void use(item)}>{busy === item.source ? "Using…" : "Use"}</button>
+              {policy?.offered && !item.expired ? <button type="button" className={problem && choice ? "field-act" : "get"}
+                aria-label={`${problem ? "Try again with" : "Use"} ${name}`} aria-busy={using} disabled={busy !== undefined}
+                onClick={() => void borrow(item)}>{using ? "Using…" : problem ? "Try again" : "Use"}</button> : null}
+              {problem && choice ? <button type="button" className="get" disabled={busy !== undefined}
+                aria-label={`${direct} with ${choice.place.name}`}
+                onClick={() => onAdd(choice.place)}>{direct}</button> : null}
             </div>
-          </li>
-        ))}
+          </li>;
+        })}
       </ul>
     </section>
   );
@@ -123,7 +144,7 @@ export function ModelsBody({ world, adding, deedsOnPlace, onOpen, onAdd, onModel
   return (
     <>
       <ConnectedShelf title="Providers" list={places} onOpen={onOpen} />
-      <FoundShelf />
+      <FoundShelf onAdd={onAdd} />
       <section className="shelf">
         <div className="shelf-top"><h4>Models</h4></div>
         <ModelList key="models" world={world} onModel={onModel} onOffer={onOffer} onSwitch={onSwitch} />

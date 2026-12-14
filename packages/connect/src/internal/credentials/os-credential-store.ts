@@ -22,9 +22,17 @@ import { connectEnvironment, defaultDataDirectory } from "../lifecycle/connect-e
 const securityExecutable = "/usr/bin/security";
 // Only the owner's real data directory uses the installed app's service. Any other data directory
 // (a test or scratch daemon) gets its own service unless one is named, so it never writes there.
-const dataDirectory = resolve(connectEnvironment.dataDirectory() ?? defaultDataDirectory());
-const serviceName = process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim()
-  || (dataDirectory === resolve(userInfo().homedir, "Library", "Application Support", "Enclavis Connect") ? "com.enclavis.connect" : `com.enclavis.connect.data-${createHash("sha256").update(dataDirectory).digest("hex").slice(0, 16)}`);
+// The IPC-only credential helper must start even when macOS cannot resolve the user.
+// Cache only a successful lookup. Never guess the owner's namespace during an outage.
+let serviceName = process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim();
+export const credentialServiceName = (): string => {
+  if (serviceName) return serviceName;
+  const dataDirectory = resolve(connectEnvironment.dataDirectory() ?? defaultDataDirectory());
+  serviceName = dataDirectory === resolve(userInfo().homedir, "Library", "Application Support", "Enclavis Connect")
+    ? "com.enclavis.connect"
+    : `com.enclavis.connect.data-${createHash("sha256").update(dataDirectory).digest("hex").slice(0, 16)}`;
+  return serviceName;
+};
 const commandTimeoutMs = 10_000;
 // Material is kept in chunks of at most this many bytes. The format dates from
 // the `security -w` prompt, which kept only 128 bytes; items stored then still read.
@@ -63,7 +71,7 @@ export interface CredentialStore {
  */
 export const credentialLocator = (connectionId: string, kind: CredentialKind, generation: number): CredentialLocator => ({
   kind,
-  account: createHash("sha256").update([serviceName, kind, connectionId, String(generation)].join(" ")).digest("hex"),
+  account: createHash("sha256").update([credentialServiceName(), kind, connectionId, String(generation)].join(" ")).digest("hex"),
 });
 
 interface CommandOutcome { readonly code: number; readonly stdout: string; readonly stderr: string }
@@ -97,7 +105,7 @@ const interactiveWord = (value: string): string => {
 };
 
 const writeSecurityPassword = async (locator: CredentialLocator, secret: string, keychain?: string): Promise<CommandOutcome> => {
-  const words = ["add-generic-password", "-a", interactiveWord(locator.account), "-s", interactiveWord(serviceName), "-U", "-X", Buffer.from(secret, "utf8").toString("hex")];
+  const words = ["add-generic-password", "-a", interactiveWord(locator.account), "-s", interactiveWord(credentialServiceName()), "-U", "-X", Buffer.from(secret, "utf8").toString("hex")];
   if (keychain !== undefined) words.push(interactiveWord(keychain));
   await requireUsableKeychain(keychain);
   return spawnSecurity(["-i"], `${words.join(" ")}\n`);
@@ -175,16 +183,16 @@ export const createOsCredentialStore = (options: { readonly keychain?: string } 
   const writeOne = async (locator: CredentialLocator, secret: string): Promise<void> => {
     const written = await writeSecurityPassword(locator, secret, keychain);
     if (written.code !== 0) throw new Error("the macOS credential store refused to store the credential");
-    const stored = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"], keychain);
+    const stored = await runSecurity(["find-generic-password", "-a", locator.account, "-s", credentialServiceName(), "-w"], keychain);
     if (stored.code === 0 && storedValue(stored.stdout) === secret) return;
-    const removed = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName], keychain);
+    const removed = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", credentialServiceName()], keychain);
     if (removed.code !== 0 && removed.code !== 44) throw new Error("the macOS credential store did not retain the credential and refused to remove the unusable item");
     throw new Error("the macOS credential store did not retain the credential");
   };
   // A read the keychain cannot answer without a dialog reads as nothing stored,
   // exactly as a refused read always has; the store status says why.
   const readOne = async (locator: CredentialLocator): Promise<string | undefined> => {
-    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"], keychain).catch((error: unknown) => {
+    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", credentialServiceName(), "-w"], keychain).catch((error: unknown) => {
       if (error instanceof KeychainUnavailableError) return undefined;
       throw error;
     });
@@ -192,7 +200,7 @@ export const createOsCredentialStore = (options: { readonly keychain?: string } 
     return storedValue(outcome.stdout);
   };
   const removeOne = async (locator: CredentialLocator): Promise<void> => {
-    const outcome = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName], keychain);
+    const outcome = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", credentialServiceName()], keychain);
     if (outcome.code !== 0 && outcome.code !== 44) throw new Error("the macOS credential store refused to remove the credential");
   };
   const removeChunks = async (locator: CredentialLocator, manifest: ChunkManifest): Promise<void> => {
@@ -244,7 +252,7 @@ export const createOsCredentialStore = (options: { readonly keychain?: string } 
       return secret;
     }
   },
-  present: async (locator) => itemPresent(serviceName, locator.account, keychain),
+  present: async (locator) => itemPresent(credentialServiceName(), locator.account, keychain),
   remove: async (locator) => {
     const stored = await readOne(locator);
     const manifest = stored === undefined ? undefined : decodeManifest(stored);
@@ -254,7 +262,6 @@ export const createOsCredentialStore = (options: { readonly keychain?: string } 
   };
 };
 
-export const credentialServiceName = (): string => serviceName;
 
 const quotedAttribute = (record: string, name: string): string | undefined =>
   new RegExp(`^\\s+"${name}"<blob>="(.*)"$`, "m").exec(record)?.[1];
@@ -268,7 +275,7 @@ export const listCredentialAccounts = async (): Promise<readonly string[]> => {
   if (outcome.code !== 0) throw new Error("the macOS credential store could not list its items");
   const accounts: string[] = [];
   for (const record of outcome.stdout.split(/^keychain: /m)) {
-    if (!/^class: "genp"$/m.test(record) || quotedAttribute(record, "svce") !== serviceName) continue;
+    if (!/^class: "genp"$/m.test(record) || quotedAttribute(record, "svce") !== credentialServiceName()) continue;
     accounts.push(quotedAttribute(record, "acct") ?? "");
   }
   return accounts;
@@ -276,12 +283,12 @@ export const listCredentialAccounts = async (): Promise<readonly string[]> => {
 
 /** The chunk version a base item names, without returning anything it stores. */
 export const credentialChunkVersion = async (account: string): Promise<{ readonly version: string; readonly count: number } | undefined> => {
-  const outcome = await runSecurity(["find-generic-password", "-a", account, "-s", serviceName, "-w"]);
+  const outcome = await runSecurity(["find-generic-password", "-a", account, "-s", credentialServiceName(), "-w"]);
   const manifest = outcome.code === 0 ? decodeManifest(storedValue(outcome.stdout)) : undefined;
   return manifest === undefined ? undefined : { version: manifest.version, count: manifest.count };
 };
 
 export const removeCredentialAccount = async (account: string): Promise<void> => {
-  const outcome = await runSecurity(["delete-generic-password", "-a", account, "-s", serviceName]);
+  const outcome = await runSecurity(["delete-generic-password", "-a", account, "-s", credentialServiceName()]);
   if (outcome.code !== 0 && outcome.code !== 44) throw new Error("the macOS credential store refused to remove an item");
 };

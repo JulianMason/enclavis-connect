@@ -13,6 +13,9 @@ export const maximumInlineBytes = 256 * 1024;
 export const maximumRequestIdLength = 128;
 export const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
+// Object identity distinguishes this resume's committed refusal from a replay of the same failure.
+// Nothing is attached to the public result or kept alive by the marker.
+export const freshHarnessRefusals = new WeakSet<InvocationFailedV1>();
 
 /** The one text that names a resource, used wherever an address must be compared or hashed. */
 export const addressText = (address: ResourceAddressV1): string =>

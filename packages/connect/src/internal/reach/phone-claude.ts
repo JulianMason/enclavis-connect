@@ -14,7 +14,7 @@ import { delimiter, dirname, join } from "node:path";
 import { onPath, probeEnvironment } from "../agents/adapters/agent-binary.js";
 import { pastHomes } from "../agents/memory-backfill-read.js";
 import { end, seen } from "../agents/opencode-serve.js";
-import { sweepLeftOver } from "../agents/stdio-serve.js";
+import { readJsonLines, sweepLeftOver } from "../agents/stdio-serve.js";
 import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
 import { createTranscriptScan, readEnds } from "./transcript-scan.js";
 
@@ -49,7 +49,7 @@ const readSession = async (file: string): Promise<{ readonly known: Known } | un
   const asked = textOf(rows.find((row) => byPerson(row) && !stopped.test(textOf(row.message.content)))?.message?.content);
   // Claude Code writes its own notes as "<synthetic>" answers; the model is the last one that answered.
   const model = rows.filter((row) => row.type === "assistant" && typeof row.message?.model === "string" && row.message.model !== "<synthetic>").at(-1)?.message.model as string | undefined;
-  return { known: { id: String(first.sessionId), file, cwd: String(first.cwd), created: Date.parse(first.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title: String(named ?? (asked.slice(0, 200) || "Claude Code session")), model } };
+  return { known: { id: String(first.sessionId), file, cwd: String(first.cwd), created: Date.parse(first.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title: String(named ?? (asked || "Claude Code session")).slice(0, 200), model } };
 };
 
 /**
@@ -106,14 +106,15 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
   const swept = sweepLeftOver(dataDirectory, "phone-claude-");
   const emit = (type: string, data: WireItem, sessionId: string): void => { for (const listener of listeners) listener(type, data, known.get(sessionId)?.cwd ?? homedir()); };
 
-  const scan = async (): Promise<Known[]> => {
-    const found = await scanFolder(join(pastHomes().claude, "projects"));
+  const scan = async (signal: AbortSignal, fresh = false): Promise<Known[]> => {
+    const found = await scanFolder(join(pastHomes().claude, "projects"), signal, fresh);
     for (const each of found) known.set(each.id, each);
     return found;
   };
-  const native = async (wireId: string): Promise<Known> => {
+  const native = async (wireId: string, signal: AbortSignal): Promise<Known> => {
+    signal.throwIfAborted();
     const id = wireId.startsWith(prefix) ? wireId.slice(prefix.length) : undefined;
-    if (id !== undefined && !known.has(id)) await scan();
+    if (id !== undefined && !known.has(id)) await scan(signal);
     const found = id === undefined ? undefined : known.get(id);
     if (found === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
     return found;
@@ -150,11 +151,17 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
       const block = run.step?.blocks.get(Number(event.index));
       const delta = String(event.delta?.text ?? event.delta?.thinking ?? event.delta?.partial_json ?? "");
       if (block === undefined) return;
+      if (block.text.length + delta.length > 6 * 1024 * 1024) {
+        run.step?.blocks.delete(Number(event.index));
+        void end(run.child);
+        return;
+      }
       block.text += delta;
       if (block.kind !== "tool") step(sessionId, `session.${block.kind}.delta`, { ordinal: block.ordinal, delta });
     } else if (event?.type === "content_block_stop") {
       const block = run.step?.blocks.get(Number(event.index));
       if (block === undefined) return;
+      run.step?.blocks.delete(Number(event.index));
       if (block.kind !== "tool") { step(sessionId, `session.${block.kind}.ended`, { ordinal: block.ordinal, text: block.text }); return; }
       let input: unknown = {};
       try { input = JSON.parse(block.text || "{}"); } catch { /* the input stays empty */ }
@@ -181,29 +188,30 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
   return {
     harness: "claude",
     owns: (id) => id.startsWith(prefix),
-    projects: async () => {
+    projects: async (signal, purpose) => {
       const folders = new Map<string, number>();
-      for (const each of await scan()) if (each.cwd !== "/") folders.set(each.cwd, Math.max(folders.get(each.cwd) ?? 0, each.updated));
+      for (const each of await scan(signal, purpose !== "display")) if (each.cwd !== "/") folders.set(each.cwd, Math.max(folders.get(each.cwd) ?? 0, each.updated));
       return [...folders].map(([folder, updated]) => ({ id: `claude_${createHash("sha256").update(folder).digest("hex").slice(0, 16)}`, canonical: folder, time: { created: updated, updated, active: updated }, sandboxes: [] }));
     },
-    sessions: async () => (await scan()).map(sessionInfo),
+    sessions: async (signal) => (await scan(signal)).map(sessionInfo),
     active: async () => [...runs.keys()].map(wireOf),
-    session: async (wireId) => {
-      const found = await native(wireId);
-      const read = await readSession(found.file);
+    session: async (wireId, signal) => {
+      const found = await native(wireId, signal);
+      const read = structuredClone(await readSession(found.file));
       if (read !== undefined) known.set(found.id, read.known);
       return sessionInfo(read?.known ?? found);
     },
-    messages: async (wireId) => {
-      const found = await native(wireId);
+    messages: async (wireId, signal) => {
+      const found = await native(wireId, signal);
       const rows = await readEnds(found.file, 0, transcriptTail);
       if (rows === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
       return transcript(rows, runs.has(found.id)).reverse();
     },
     create: refused("Start a Claude Code session in Claude Code on your Mac."),
-    prompt: async (wireId, messageId, text, _choice, files) => {
+    prompt: async (wireId, messageId, text, _choice, files, signal) => {
       await swept;
-      const session = await native(wireId);
+      const session = await native(wireId, signal);
+      signal.throwIfAborted();
       if (runs.has(session.id)) throw new PhoneRefusal(409, "phone_busy", "Claude Code is still working. Wait for it to finish, or stop it.");
       const binary = onPath("claude", process.env.PATH ?? "");
       if (binary === undefined) throw new PhoneRefusal(503, "agent_unavailable", "Connect could not start Claude Code on this Mac. Check that Claude Code is installed.");
@@ -216,20 +224,19 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
       runs.set(session.id, run);
       const started = await new Promise<boolean>((resolve) => { child.once("spawn", () => resolve(true)); child.once("error", () => resolve(false)); });
       if (!started) { runs.delete(session.id); throw new PhoneRefusal(503, "agent_unavailable", "Connect could not start Claude Code on this Mac. Check that Claude Code is installed."); }
-      const identity = child.pid === undefined ? undefined : await seen(child.pid);
-      if (identity !== undefined) await writeFile(run.file, JSON.stringify({ pid: child.pid, ...identity }), { mode: 0o600 });
-      // Lines end at LF only: a JSON string may hold U+2028, which a line reader would split on.
-      let pending = "";
-      child.stdout!.on("data", (chunk: Buffer) => {
-        pending += chunk.toString("utf8");
-        for (let at = pending.indexOf("\n"); at !== -1; at = pending.indexOf("\n")) {
-          const line = pending.slice(0, at).replace(/\r$/, "");
-          pending = pending.slice(at + 1);
-          try { heard(session.id, run, JSON.parse(line) as V); } catch { /* not a record */ }
-        }
-      });
-      child.once("exit", () => finished(session.id, run));
+      // The result record can still be draining on stdout at process exit.
+      child.once("close", () => finished(session.id, run));
       child.stdin!.on("error", () => undefined);
+      readJsonLines(child, (record) => {
+        if (runs.get(session.id) !== run) return;
+        try { heard(session.id, run, record); } catch { /* not a Claude record */ }
+      });
+      try {
+        const identity = child.pid === undefined ? undefined : await seen(child.pid);
+        if (identity !== undefined && runs.get(session.id) === run) await writeFile(run.file, JSON.stringify({ pid: child.pid, ...identity }), { mode: 0o600 });
+        signal.throwIfAborted();
+      } catch (error) { await end(child); throw error; }
+      if (run.stopping || child.exitCode !== null || child.signalCode !== null || runs.get(session.id) !== run) throw new PhoneRefusal(502, "agent_unavailable", "Claude Code stopped before accepting the message.");
       // Claude Code reads a named file by its path, so a mentioned file goes in as its path.
       const message = [text, ...files.map((file) => `@${file.path}`)].join(" ");
       child.stdin!.end(message);
@@ -238,8 +245,8 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
       emit("session.inbox.enqueued", { sessionID, inboxID: messageId, item: { type: "user", payload: { text: message, files: [], agents: [], metadata: {} }, delivery: "steer" } }, session.id);
       emit("session.inbox.delivered", { sessionID, inboxID: messageId }, session.id);
     },
-    update: async (wireId, change) => {
-      const session = await native(wireId);
+    update: async (wireId, change, signal) => {
+      const session = await native(wireId, signal);
       if (change.archived !== undefined) throw new PhoneRefusal(403, "phone_not_allowed", "Claude Code does not archive sessions.");
       if (change.title === undefined) return;
       // Claude Code names a session with a custom-title row, as its own rename does.
@@ -247,13 +254,13 @@ export const createClaudeDriver = (dataDirectory: string): PhoneDriver & { close
       known.set(session.id, { ...session, title: change.title });
       emit("session.renamed", { sessionID: wireOf(session.id), title: change.title }, session.id);
     },
-    interrupt: async (wireId) => {
-      const run = runs.get((await native(wireId)).id);
+    interrupt: async (wireId, signal) => {
+      const run = runs.get((await native(wireId, signal)).id);
       if (run === undefined) return;
       run.stopping = true;
       run.child.kill("SIGINT");
     },
-    busy: async (wireId) => runs.has((await native(wireId)).id),
+    busy: async (wireId, signal) => runs.has((await native(wireId, signal)).id),
     revert: refused("Go back in a Claude Code session in Claude Code on your Mac."),
     diff: async () => [],
     permissions: async () => [],

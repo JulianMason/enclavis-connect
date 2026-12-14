@@ -49,13 +49,14 @@ namespace="connect-release@enclavis.io"
 host_of() { printf '%s' "$1" | sed -E 's#^https://([^/?#]+).*#\1#'; }
 
 # 1. Checks. Each one stops with one sentence and changes nothing.
-for tool in git gh node pnpm ssh-keygen shasum security codesign hdiutil curl; do
+for tool in git gh node pnpm ssh-keygen shasum security codesign hdiutil curl cmp; do
   command -v "$tool" >/dev/null 2>&1 || stop "This needs $tool. Install it, then run this again."
 done
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || stop "Run this on a Mac with Apple silicon. The signed build is for arm64."
 [ "$(node --version)" = v24.19.0 ] || stop "This needs Node 24.19.0, and node --version says $(node --version)."
 version="$(node -p 'require("./packages/connect/package.json").version')"
 dmg="Enclavis-Connect-$version-macos-arm64.dmg"
+tarballs=("enclavis-connect-$version.tgz" "enclavis-connect-sdk-$version.tgz")
 
 case "$manifest_url" in
   "") stop "Set ENCLAVIS_UPDATER_MANIFEST_URL to the https address where latest.json will live. docs/release/ci.md says why it cannot be a GitHub release address." ;;
@@ -103,16 +104,30 @@ gh release download "$tag" --repo "$repo" --dir "$files"
 (cd "$files" && shasum -a 256 -c --quiet SHA256SUMS) || stop "The draft's files do not match its SHA256SUMS. Run this again, and if it fails again, cut a new draft."
 [ -f "$files/$dmg" ] || stop "The draft has no $dmg."
 old_sha="$(shasum -a 256 "$files/$dmg" | cut -d ' ' -f 1)"
+require_checksum() {
+  local name="$1" sum
+  [ -f "$files/$name" ] && [ ! -L "$files/$name" ] || stop "The draft needs a regular $name."
+  sum="$(cd "$files" && shasum -a 256 "$name")"
+  [ "$(grep -Fxc "$sum" "$files/SHA256SUMS")" = 1 ] || stop "SHA256SUMS must cover $name exactly once."
+}
+for name in "${tarballs[@]}"; do require_checksum "$name"; done
+for file in "$files"/*.tgz; do
+  case "${file##*/}" in
+    "${tarballs[0]}"|"${tarballs[1]}"|enclavis-connect-headless-*.tgz) ;;
+    *) stop "Unexpected npm tarball in the draft: ${file##*/}" ;;
+  esac
+done
 
 # 3. Build and sign the Mac app and its update through the production path.
 say "Building the signed Mac app. This takes about 15 minutes."
 say "Near the end it stops twice to ask for a password: first the signing keychain, then the update key. Each prompt names its key first."
 pnpm install --frozen-lockfile
 pnpm run sources:fetch
+public_key="$(cat "$updater_key.pub")"
 ENCLAVIS_SIGNING_KEYCHAIN="$keychain" ENCLAVIS_UPDATER_PRIVATE_KEY="$updater_key" \
-  ENCLAVIS_UPDATER_PUBLIC_KEY="$(cat "$updater_key.pub")" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" \
+  ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" \
   ENCLAVIS_UPDATER_MANIFEST_URL="$manifest_url" pnpm run release:c5
-pnpm run validate:c5
+ENCLAVIS_UPDATER_PUBLIC_KEY="$public_key" ENCLAVIS_UPDATER_ENDPOINT="$endpoint" pnpm run validate:c5
 
 # 4. Put the signed DMG, its update signature and latest.json in the release.
 cp "artifacts/$dmg" "artifacts/$dmg.sig" artifacts/latest.json "$files/"
@@ -120,31 +135,17 @@ new_sha="$(shasum -a 256 "$files/$dmg" | cut -d ' ' -f 1)"
 cask=homebrew-cask-enclavis-connect.rb
 [ "$(grep -c "$old_sha" "$files/$cask")" = 1 ] || stop "$cask does not name the draft's arm64 DMG once."
 sed -i '' "s/$old_sha/$new_sha/" "$files/$cask"
-node --input-type=module -e '
-  import { createHash } from "node:crypto";
-  import { readFileSync } from "node:fs";
-  const [files, dmg, version, endpoint, publicKey, verifier] = process.argv.slice(1);
-  const { updateSignatureMatches } = await import(verifier);
-  const list = JSON.parse(readFileSync(`${files}/latest.json`, "utf8"));
-  const entry = list.platforms?.["darwin-aarch64"] ?? {};
-  const bytes = readFileSync(`${files}/${dmg}`);
-  const problems = [
-    list.version !== version && `latest.json names version ${list.version}.`,
-    entry.url !== endpoint && `latest.json points at ${entry.url}.`,
-    entry.artifact_sha256 !== createHash("sha256").update(bytes).digest("hex") && "latest.json names another DMG.",
-    list.public_key !== publicKey && "latest.json carries another update key.",
-    !updateSignatureMatches(publicKey, entry.signature ?? "", createHash("blake2b512").update(bytes).digest()) && "The update signature does not verify with the update key.",
-  ].filter(Boolean);
-  if (problems.length) { console.error(problems.join(" ")); process.exit(1); }
-' "$files" "$dmg" "$version" "$endpoint" "$(cat "$updater_key.pub")" "$root/packages/connect/src/internal/update/update-verify.ts" \
-  || stop "The update list does not match the signed DMG."
-say "The update signature verifies with Connect's own check."
 
 # 5. Recompute SHA256SUMS over the final files, sign it and check the signature with the key in scripts/install.sh.
 { sed 's/^[0-9a-f]* [ *]//' "$files/SHA256SUMS"; printf '%s\n' "$dmg.sig" latest.json; } | sort -u >"$work/names"
 (cd "$files" && while read -r name; do shasum -a 256 "$name"; done <"$work/names" >"$work/SHA256SUMS")
 mv "$work/SHA256SUMS" "$files/SHA256SUMS"
 (cd "$files" && shasum -a 256 -c --quiet SHA256SUMS) || stop "The new SHA256SUMS does not match the files."
+# The draft keeps its CLI and SDK. Never sign a preview tarball in place of the C5 build.
+for name in "${tarballs[@]}" "$dmg" "$dmg.sig" latest.json; do
+  require_checksum "$name"
+  cmp -s "artifacts/$name" "$files/$name" || stop "$name differs from the validated C5 release."
+done
 rm -f "$files/SHA256SUMS.sig"
 say "Type the passphrase of the release key $install_key at the prompt below."
 ssh-keygen -Y sign -q -f "$install_key" -n "$namespace" "$files/SHA256SUMS"
@@ -181,7 +182,7 @@ codesign --verify --deep --strict --test-requirement="=$requirement" "$check/App
   || stop "The installed app is not signed by the release identity."
 say "The installer accepted the release, and the installed app carries the release signature."
 
-# 7. Upload, then read the uploaded files back.
+# 7. Upload, then read the uploaded files and retained tarballs back.
 uploads=("$dmg" "$dmg.sig" latest.json "$cask" SHA256SUMS SHA256SUMS.sig)
 if [ "$dry_run" = 1 ]; then
   say "Dry run: nothing was uploaded."
@@ -190,7 +191,7 @@ else
   gh release edit "$tag" --repo "$repo" --title "Enclavis Connect $version" \
     --notes "Enclavis Connect $version from $commit. The Mac app for Apple silicon is signed by the release identity and updates itself. The Intel Mac app is the CI build: it installs the same way and cannot update itself. SHA256SUMS is signed with the release key in scripts/install.sh."
   mkdir "$work/uploaded"
-  for name in "${uploads[@]}"; do
+  for name in "${uploads[@]}" "${tarballs[@]}"; do
     gh release download "$tag" --repo "$repo" --dir "$work/uploaded" --pattern "$name"
     cmp -s "$files/$name" "$work/uploaded/$name" || stop "The uploaded $name differs from the local one. Run this again."
   done

@@ -2,6 +2,8 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import { readDebugLog, setDebugLog } from "../agents/model-debug-log.js";
 import { addToShell, commandLine, linkCommand, unlinkCommand } from "../cli/command-link.js";
 import type { Catalogue } from "../../catalogue/index.js";
+import { digest, freshHarnessRefusals } from "../../catalogue/local-owner-parts.js";
+import { createApprovalResume } from "../../contracts/validation.js";
 import type { Connections } from "../../connections/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { Toolkits } from "../../toolkits/index.js";
@@ -43,7 +45,9 @@ import { changeControlApi, controlApiStatus, type ControlApiChangeV1 } from "./c
 import { changeLanDashboard, lanDashboardStatus, type LanDashboardChangeV1 } from "./lan-dashboard.js";
 import { sendTelemetryTest, setTelemetrySetting, telemetryStatus, type TelemetrySettingV1 } from "../upstream/otlp-export.js";
 import { alwaysAllowAdds, noteAnsweredVia, rememberApproval, setAlwaysAllowed } from "../persistence/approval-rule-store.js";
-import { trustAmount } from "../trust/trust-settings.js";
+import { trustAmount, trustOn } from "../trust/trust-settings.js";
+import { expireApprovals, listPendingInvocationApprovals } from "../persistence/invocation-store.js";
+import { needsApprovalCard, withApprovalCards } from "./approval-cards.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
 import { readNotices } from "./notice-commands.js";
 import { readHostedApprovals } from "./control-status.js";
@@ -77,6 +81,8 @@ const networkStatus = (database: DatabaseSync | undefined) => {
 };
 
 type CommandSource = "desktop-window" | "desktop-browser";
+// Evidence only. Never a caller capability or an input to an approval decision.
+export type DesktopDelivery = { attempts: number; binding?: string; refusal?: "phone_off" | "unavailable" };
 /** Whose newer plan replaces an older one: each browser page, and the Connect window. A caller with no surface replaces none. */
 const supersedeSession = (caller: SurfaceCallerV1 | undefined): string | undefined =>
   caller?.kind === "browser-local-user" ? `browser:${caller.surfaceSessionId}` : caller?.surface === "desktop-window" ? "desktop-window" : undefined;
@@ -146,14 +152,54 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const delegationAsk = database === undefined ? undefined : createDelegationAsk(database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   /* Every account answer says what Enclavis adds to this Mac, as the status does, so no reader sees those counts drop. Read first, as the status reads it, and without waiting on Enclavis. */
-  const accountAnswer = async (adapter: EnclavisAuthorityAdapter): Promise<CommandResponse> => {
+  const accountAnswer = async (adapter: EnclavisAuthorityAdapter, reviewBranch?: string, review?: string): Promise<CommandResponse> => {
+    const account = adapter.accountSnapshot();
+    const roomWake = reviewBranch && account.roomWake ? { ...account.roomWake, publication: adapter.publication(reviewBranch, review) } : account.roomWake;
     const impact = hostedImpact(await withoutWaitingOnEnclavis(() => connections.snapshot({ authorityId: "enclavis" })));
-    return { status: 200, body: JSON.stringify({ ...adapter.accountSnapshot(), hostedImpact: impact }) };
+    return { status: 200, body: JSON.stringify({ ...account, roomWake, hostedImpact: impact }) };
   };
-  const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
+  const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined, delivery?: DesktopDelivery): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/api/apply", "/lan/query", "/lan/apply", "/telemetry/apply", "/telemetry/test", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/debug-log", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
-    if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredVia(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
-    if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; if (!rememberHarnessAsk(database, asked.invocationId, new Date().toISOString())) rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
+    if (internal && path === "/approvals/options") {
+      if (database === undefined || catalogue === undefined) return unavailable("approvals_unavailable");
+      const asked = JSON.parse(raw) as { invocationId: string; continuationId: string; authorityId?: "local" | "enclavis"; decision: "approve" | "deny"; remember?: true | "session"; via?: "notification" };
+      const hosted = asked.authorityId === "enclavis";
+      const remote = hosted ? await readHostedApprovals(catalogue) : [];
+      const at = new Date().toISOString();
+      if (!hosted && expireApprovals(database, at)) projectionChanged(database);
+      // A late answer must never install a rule for a different or expired continuation.
+      const matching = (hosted ? remote : listPendingInvocationApprovals(database, true)).filter(item => item.invocationId === asked.invocationId && item.continuationId === asked.continuationId);
+      const card = (hosted ? matching : withApprovalCards(database, matching))[0]?.card;
+      if (!card || matching.length !== 1) return { status: 409, body: JSON.stringify({ error: "approval_changed" }) };
+      if (asked.via && asked.decision === "approve" && (!trustOn(database, "notify_approvals") || !trustOn(database, "approve_from_notification") || (!hosted && needsApprovalCard(database, asked.invocationId)))) return { status: 403, body: JSON.stringify({ error: "connect_window_required" }) };
+      if (asked.remember) {
+        // A harness-wide rule needs the full wording on its card, never a generic notification button.
+        if (hosted || !card.remember || (card.rememberLabel && (asked.via || asked.remember === "session"))) return { status: 403, body: JSON.stringify({ error: "connect_window_required" }) };
+      }
+      // No await between the local card check and the catalogue's synchronous decision.
+      let answered = false;
+      const result = await catalogue.resume({ schema: "ResumeRequestV1", authorityId: hosted ? "enclavis" : "local", invocationId: asked.invocationId, continuationId: asked.continuationId, completion: createApprovalResume(asked) }, hosted ? undefined : () => {
+        const publish = asked.remember && !rememberHarnessAsk(database, asked.invocationId, at) ? rememberApproval(database, asked.invocationId, at, asked.remember === "session") : undefined;
+        if (asked.via && !noteAnsweredVia(database, asked.invocationId, at)) throw new Error("approval_changed");
+        return () => { publish?.(); answered = true; };
+      });
+      // A remote transport can return a failed invocation over HTTP 200. It has
+      // no local commit hook, so accept only an unambiguous terminal reply.
+      if (hosted) answered = result.invocationId === asked.invocationId && (asked.decision === "approve"
+        ? result.status === "completed"
+        : result.status === "failed" && result.reason === "permission_denied" && result.message === "the owner denied this invocation");
+      if (delivery?.attempts === 1 && !hosted && !answered && asked.decision === "approve" && asked.remember === true && asked.via === undefined &&
+          result.invocationId === asked.invocationId && result.status === "failed" && result.reason === "permission_denied" && freshHarnessRefusals.has(result)) {
+        const refusal = result.message === "The phone remote went off." ? "phone_off" : result.message === "This harness is no longer available for this approval." ? "unavailable" : undefined;
+        if (refusal) try {
+          // Same private card binding as notices. Never copy the prompt, IDs or failure text.
+          delivery.binding = digest(`local:${asked.invocationId}:${asked.continuationId}:${matching[0].decisionDigest}`);
+          delivery.refusal = refusal;
+        } catch { /* Missing evidence must not change the answer. */ }
+      }
+      if (!answered) return { status: 409, body: JSON.stringify({ error: hosted ? "approval_unconfirmed" : "approval_changed" }) };
+      return { status: 200, body: JSON.stringify(result) };
+    }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
     if (path === "/pause") return held === undefined ? unavailable("pause_unavailable") : held.pause((JSON.parse(raw) as { paused: boolean }).paused);
     if (path === "/removals/hold") return held === undefined ? unavailable("removals_unavailable") : held.hold(JSON.parse(raw) as HeldRemovalRequestV1);
@@ -215,7 +261,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/agent-imports/preview") return imports === undefined ? unavailable("imports_unavailable") : { status: 200, body: JSON.stringify(await imports.preview()) };
     if (path.startsWith("/browser/")) {
       const browser = imports?.browser; if (browser === undefined) return unavailable("browser_unavailable");
-      const result = path === "/browser/status" ? await browser.status() : path === "/browser/setup" ? await browser.setup((JSON.parse(raw) as { browser: string }).browser, source) : path === "/browser/store" ? await browser.openStore() : path === "/browser/remove" ? await browser.remove(source) : undefined;
+      const result = path === "/browser/status" ? await browser.status() : path === "/browser/setup" ? await browser.setup((JSON.parse(raw) as { browser: string }).browser, source) : path === "/browser/store" ? await browser.openStore() : path === "/browser/remove" ? await browser.remove(source, (JSON.parse(raw) as { connectionId?: string | null }).connectionId) : undefined;
       if (result === undefined) return undefined;
       if (path === "/browser/setup" || path === "/browser/remove") await registrationsChanged?.();
       return { status: 200, body: JSON.stringify(result) };
@@ -235,6 +281,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       const change = parseRoomWakeChange(asked.change);
       const refused = change === undefined ? "That change is not one Connect understands." : await enclavis.changeRoomWake(change, asked.window === true);
       if (refused === "connect_window_required") return { status: 403, body: JSON.stringify({ error: refused }) };
+      if (refused === undefined && change && "publish" in change) return accountAnswer(enclavis, change.publish, change.review);
       return refused === undefined ? accountAnswer(enclavis) : { status: 422, body: JSON.stringify({ error: "room_wake_refused", message: refused }) };
     }
     if (path === "/enclavis/retry") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.retryRefused(); return accountAnswer(enclavis); }
@@ -294,13 +341,16 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);
     return undefined;
   };
-  const executeEnvelope = async (raw: string, source: CommandSource, caller?: SurfaceCallerV1): Promise<CommandResponse> => {
+  const executeEnvelope = async (raw: string, source: CommandSource, caller?: SurfaceCallerV1, seat?: DesktopDelivery): Promise<CommandResponse> => {
     let input: unknown;
     try { input = JSON.parse(raw); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }; }
     const wire = parseWireObject(input);
+    // Count even a second answer that finds no card. Two means two or more; never suppress a request.
+    const delivery = wire?.actionId === "invocations.resume" && wire.operation === "resume" ? seat : undefined;
+    if (delivery) delivery.attempts = Math.min(2, delivery.attempts + 1);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true, supersedeSession(caller)), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || (owner === "BuiltTools" || owner === "Trust") && database !== undefined || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined || (owner === "Reach" || owner === "SharedSets") && reach !== undefined, async (owner, action) => {
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true, supersedeSession(caller), delivery), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || (owner === "BuiltTools" || owner === "Trust") && database !== undefined || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined || (owner === "Reach" || owner === "SharedSets") && reach !== undefined, async (owner, action) => {
         if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
         if (owner === "Connections") {
           const snapshot = await connections.snapshot({});

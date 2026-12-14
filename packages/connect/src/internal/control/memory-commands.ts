@@ -4,7 +4,10 @@ import type { MemoryBackfillChoicesV1, MemoryChangeV1, MemoryItemV1, MemoryModeV
 import { cancelBackfill, pauseBackfill, resumeBackfill, startBackfill, startBackfillScan } from "../agents/memory-backfill-run.js";
 import { readBackfill } from "../agents/memory-backfill-view.js";
 import { projectLabelOf } from "../agents/memory-project.js";
+import { redactSecrets } from "../agents/memory-redact.js";
+import { fingerprints, forgottenEvidence, identifierKeys, locationKeys, markErased, scrubQueuedEvidence, type FingerprintRow } from "../agents/memory-quality.js";
 import { importSession } from "../agents/session-import.js";
+import { sharedSession, type SharedStage } from "../agents/shared-session.js";
 import { sessionSettings, setSessionReading } from "../agents/session-settings.js";
 import { memorySpentToday, observeTokens, reflectTokens } from "../agents/memory-runner.js";
 import { memoryAgentId } from "../persistence/memory-store.js";
@@ -45,6 +48,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   const words = fold(search?.trim() ?? "");
   // SAFETY: the named columns of memory_items.
   const rows = (database.prepare("SELECT id, text, topic, priority, project, happened_at, learned_at, agent_ids_json, origin FROM memory_items WHERE state = 'active' ORDER BY happened_at DESC, id DESC").all() as Row[])
+    .map(row => ({ ...row, text: redactSecrets(row.text), topic: redactSecrets(row.topic) }))
     .filter((row) => words === "" || fold(row.text).includes(words) || fold(row.topic).includes(words));
   const items = rows.map((row): MemoryItemV1 => ({
     id: row.id, text: row.text, topic: row.topic, priority: row.priority, project: row.project, projectLabel: row.project === null ? null : projectLabelOf(row.project), happenedAt: row.happened_at, learnedAt: row.learned_at, day: localDay(row.happened_at),
@@ -74,16 +78,37 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
   };
 };
 
-/* Forgetting keeps only the hash, so the same fact is not learned again, and unpins every session's notes so the next call already goes without it. */
+/* Erase matching copies too, including notes learned before fingerprints existed. */
 const forget = (database: DatabaseSync, itemId: number | undefined): number => {
   database.exec("BEGIN IMMEDIATE");
   try {
-    const changed = itemId === undefined
-      ? database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten' WHERE state = 'active'").run().changes
-      : database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten' WHERE state = 'active' AND id = ?").run(itemId).changes;
-    if (itemId === undefined) database.prepare("DELETE FROM memory_turns").run();
-    database.prepare("UPDATE memory_sessions SET snapshot_text = NULL").run();
+    // SAFETY: named active item columns.
+    const rows = database.prepare("SELECT id, project, topic, text, text_hash, sources_json FROM memory_items WHERE state = 'active'").all() as (FingerprintRow & { id: number; project: string | null; topic: string })[];
+    const target = rows.find(row => row.id === itemId);
+    const match = target && fingerprints(target);
+    const erase = database.prepare("UPDATE memory_items SET text = '', topic = '', state = 'forgotten', sources_json = ? WHERE id = ?");
+    let changed = 0;
+    for (const row of rows) {
+      if (itemId !== undefined && (!target || target.project !== null && row.project !== target.project)) continue;
+      const lengths = new Set<number>();
+      const keys = fingerprints(row, lengths);
+      if (match && row.id !== itemId && ![...keys].some(key => match.has(key))) continue;
+      for (const key of identifierKeys(`${row.topic} ${row.text}`)) keys.add(key);
+      for (const key of locationKeys(row.text)) keys.add(key);
+      erase.run(JSON.stringify([{ keys: [...keys], lengths: [...lengths] }]), row.id);
+      changed++;
+    }
+    if (itemId === undefined) {
+      database.prepare("DELETE FROM memory_turns").run();
+      // An existing selection must not refill Brain after an explicit reset.
+      database.prepare("UPDATE memory_backfill SET state = 'ready', finished_at = ? WHERE state IN ('running', 'paused')").run(new Date().toISOString());
+    } else if (target) {
+      const matches = forgottenEvidence(database, target.project);
+      scrubQueuedEvidence(database, target.project, text => matches(text, true));
+    }
+    database.prepare("UPDATE memory_sessions SET snapshot_text = NULL, last_human_digest = NULL WHERE project IS NULL OR project = ? OR ? IS NULL").run(target?.project ?? null, target?.project ?? null);
     database.exec("COMMIT");
+    if (itemId === undefined) markErased(database);
     return Number(changed);
   } catch (error) { database.exec("ROLLBACK"); throw error; }
 };
@@ -95,6 +120,16 @@ export const handleMemory = async (path: string, raw: string, database: Database
   if (path === "/memory/read") { const query = JSON.parse(raw) as MemoryReadQueryV1; return { status: 200, body: JSON.stringify(await readMemory(database, agents, query.search, query.backfill)) }; }
   // The spend limit arrives as a Trust change, so raising it takes the Connect window as any looser Trust choice does.
   const change = JSON.parse(raw) as Exclude<MemoryChangeV1, { readonly op: "spend" }>;
+  if (change.op === "shared_link" || change.op === "shared_read" || change.op === "shared_unlink") {
+    // Opt-in local diagnosis: request-local stage only, fixed category, never history, IDs or errors.
+    const diag = change.op === "shared_read" && process.env.ENCLAVIS_RESUME_DIAG === "1";
+    let stage: SharedStage | undefined;
+    try { return { status: 200, body: JSON.stringify(await sharedSession(database, change, undefined, diag ? (next) => { stage = next; } : undefined)) }; }
+    catch {
+      if (diag && stage) try { process.stderr.write(`enclavis-resume-diag shared_read 409 ${stage}\n`); } catch { /* never affect the response */ }
+      return { status: 409, body: JSON.stringify({ error: "shared_session_unavailable" }) };
+    }
+  }
   // A backfill step asked for in the wrong state, such as pause when nothing runs, changes nothing.
   const moved = change.op === "backfill_scan" ? startBackfillScan(database, observeTokens) : change.op === "backfill_start" ? startBackfill(database, { projects: change.projects, agents: change.agents, from: change.from, to: change.to })
     : change.op === "backfill_pause" ? pauseBackfill(database) : change.op === "backfill_resume" ? resumeBackfill(database) : change.op === "backfill_cancel" ? cancelBackfill(database) : undefined;
@@ -104,7 +139,7 @@ export const handleMemory = async (path: string, raw: string, database: Database
     return imported.data ? { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1", imported: imported.data }) } : { status: 409, body: JSON.stringify({ error: "import_refused", message: imported.error }) };
   }
   if (change.op === "sessions") {
-    setSessionReading(database, change.project, change.enabled);
+    if (!setSessionReading(database, change.project, change.enabled)) return { status: 409, body: JSON.stringify({ error: "session_project_changed" }) };
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
   }
@@ -112,9 +147,12 @@ export const handleMemory = async (path: string, raw: string, database: Database
     const at = new Date().toISOString();
     setTrust(database, `harness:${change.agentId}`, "memory_learn", change.mode !== "private", at);
     setTrust(database, `harness:${change.agentId}`, "memory_use", change.mode === "on", at);
+    if (change.mode !== "on") database.prepare("UPDATE memory_sessions SET snapshot_text = NULL WHERE agent_id = ?").run(change.agentId);
+    if (change.mode === "private") database.prepare("DELETE FROM memory_turns WHERE agent_id = ?").run(change.agentId);
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
   }
+  if (change.op !== "forget_all" && (change.op !== "forget" || !Number.isSafeInteger(change.itemId))) return { status: 400, body: JSON.stringify({ error: "invalid_change" }) };
   const forgotten = forget(database, change.op === "forget" ? change.itemId : undefined);
   if (change.op === "forget" && forgotten === 0) return { status: 404, body: JSON.stringify({ error: "not_found" }) };
   return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1", forgotten }) };

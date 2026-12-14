@@ -26,7 +26,9 @@ export const declaredHosts = (database: DatabaseSync, connection: ToolConnection
  * egress owner bound to this run. `gate` is the caller's harness, Toolkit and
  * removal check for the connection, asked again at send time.
  */
-export const codeModeEgress = ({ database, credentials, egress, runId, deadlineAtMs, gate, limit, recheck }: {
+export const codeModeEgress = ({ database, credentials, egress, runId, deadlineAtMs, gate, limit, recheck, signal, withdrawn }: {
+  readonly withdrawn?: () => boolean;
+  readonly signal?: AbortSignal;
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly egress: CredentialEgress;
@@ -43,7 +45,7 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
     const live = () => listToolConnections(database).find((row) => row.connectionId === connectionId && row.lifecycleState === "connected");
     let connection = live();
     const quiet = connection === undefined ? listToolConnections(database).find((row) => row.connectionId === connectionId && row.enabled && row.lifecycleState === "verification_required") : undefined;
-    if (quiet !== undefined && recheck !== undefined) { await recheck(quiet); connection = live(); }
+    if (quiet !== undefined && recheck !== undefined) { await recheck(quiet); signal?.throwIfAborted(); connection = live(); }
     if (connection === undefined) throw refusal(quiet === undefined ? "This connection is not connected." : notReady(quiet, quiet.revision));
     const refused = gate(connection);
     if (refused !== undefined) throw refusal(refused);
@@ -52,6 +54,7 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
   return {
     credentials: async (input: unknown): Promise<unknown> => {
       const connection = await current(asRecord(input)?.connectionId);
+      signal?.throwIfAborted();
       if (!needsConnectionSecret(connection)) return { connectionId: connection.connectionId, fields: [] };
       const name = connectionSecretField(connection);
       const read = async (): Promise<string | undefined> => {
@@ -61,15 +64,24 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
       const value = egress.mint({ runId, connectionId: connection.connectionId, generation: connection.generation, field: name }, read);
       return { connectionId: connection.connectionId, fields: [{ name, exposure: "sealed", value }] };
     },
-    fetch: async (input: unknown): Promise<unknown> => {
+    fetch: async (input: unknown, beforeSend?: () => void): Promise<unknown> => {
       const record = asRecord(input);
       const connection = await current(record?.connectionId);
+      signal?.throwIfAborted();
       const headers = asRecord(record?.headers) ?? {};
       if (typeof record?.url !== "string" || (record.method !== undefined && typeof record.method !== "string") || (record.body !== undefined && typeof record.body !== "string") || !Object.values(headers).every((value) => typeof value === "string")) {
         throw new Error("fetch needs { connectionId, url, method?, headers?: { name: text }, body?: text }");
       }
+      const currentSource = (): boolean => {
+        if (signal?.aborted || withdrawn?.() || !database.isOpen) return false;
+        const still = listToolConnections(database).find(row => row.connectionId === connection.connectionId && row.generation === connection.generation && row.lifecycleState === "connected");
+        return still !== undefined && gate(still) === undefined;
+      };
       const answer = await egress.send(
-        { runId, connectionId: connection.connectionId, generation: connection.generation, ...(limit?.(connection, declaredHosts(database, connection)) ?? { hosts: declaredHosts(database, connection), readOnly: true }), budgetMs: deadlineAtMs - Date.now() },
+        { runId, signal, withdrawn: () => !currentSource(), beforeSend: () => {
+          if (!currentSource()) throw refusal("This call can no longer use that connection.");
+          beforeSend?.();
+        }, connectionId: connection.connectionId, generation: connection.generation, ...(limit?.(connection, declaredHosts(database, connection)) ?? { hosts: declaredHosts(database, connection), readOnly: true }), budgetMs: deadlineAtMs - Date.now() },
         { method: typeof record.method === "string" ? record.method : "GET", url: record.url, headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), String(value)])), ...(typeof record.body === "string" ? { body: record.body } : {}) },
       );
       if (!answer.ok) throw refusal(answer.message);

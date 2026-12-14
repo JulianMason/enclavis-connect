@@ -1,4 +1,4 @@
-import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
 import { addressRefusal, listedServerRoute, type Route, serverRefused, serverRoute } from "./server-route.js";
 
@@ -84,7 +84,7 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
     if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(operations[0]!.endpoint, route.refusal) };
     return { serverLabel, protocolVersion, tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
-  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This Google Discovery catalogue entry has no valid durable delivery recipe; reconnect the source." };
     let route: Route;
@@ -104,9 +104,13 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
     const body = operation.body && input.body !== undefined ? JSON.stringify(input.body) : undefined;
     if (operation.bodyRequired && body === undefined) return { outcome: "refused", message: "The Google operation requires a JSON body." };
     try {
-      const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) }, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024, ...route });
+      const answer = await sendOutbound({ withdrawn: context?.withdrawn, url: target.toString(), method: operation.method, headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) }, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024, ...route });
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The Google API returned HTTP ${answer.status}.` };
       const result = parse(answer.body); return result === undefined ? { outcome: "refused", message: "The Google API did not return a JSON object." } : { outcome: "answered", result };
-    } catch (error) { const refused = addressRefusal(error); return refused === undefined ? { outcome: "unreachable", message: "The Google API did not answer." } : { outcome: "refused", message: serverRefused(operation.endpoint, refused) }; }
+    } catch (error) {
+      if (operation.method !== "GET" && error instanceof OutboundTransportError && error.dispatch === "possibly_sent") return { outcome: "uncertain", message: "The Google API change lost its answer." };
+      const refused = addressRefusal(error);
+      return refused === undefined ? { outcome: "unreachable", message: "The Google API did not answer." } : { outcome: "refused", message: serverRefused(operation.endpoint, refused) };
+    }
   },
 });

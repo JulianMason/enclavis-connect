@@ -33,7 +33,7 @@ fn tell(app: &AppHandle, action: &str, phase: Phase) {
 /// Runs one lifecycle change to its end on the calling thread. Never call it on the main thread.
 pub(crate) fn run_lifecycle(app: &AppHandle, action: &str) -> Result<(), String> {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    change(app, action)
+    change(app, action, None)
 }
 
 /// Restarts a service that runs but does not answer, through the same restart as the window's. A start, stop or
@@ -41,13 +41,15 @@ pub(crate) fn run_lifecycle(app: &AppHandle, action: &str) -> Result<(), String>
 pub(crate) fn restart_silent_service(app: &AppHandle) {
     let _turn = match TURN.try_lock() { Ok(turn) => turn, Err(TryLockError::Poisoned(turn)) => turn.into_inner(), Err(TryLockError::WouldBlock) => return };
     eprintln!("Connect did not answer for {} seconds while it ran; restarting it.", super::health_watch::SILENT_LIMIT.as_secs());
-    if let Err(error) = change(app, "restart") { eprintln!("Connect restart after silence failed: {error}"); }
+    if let Err(error) = change(app, "restart", None) { eprintln!("Connect restart after silence failed: {error}"); }
 }
 
-fn change(app: &AppHandle, action: &str) -> Result<(), String> {
-    let args = super::lifecycle_args(action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?;
+fn change(app: &AppHandle, action: &str, version: Option<&str>) -> Result<(), String> {
+    if action == "rollback" && version.is_none() { return Err("Review the saved version in Settings before switching.".to_string()); }
+    let mut args = super::lifecycle_args(action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?.to_vec();
+    if let Some(expected) = version { args.push(expected); }
     tell(app, action, Phase::Begun);
-    let result = super::invoke_sidecar(app, args);
+    let result = super::invoke_sidecar(app, &args);
     tell(app, action, Phase::Settled);
     result
 }
@@ -59,9 +61,13 @@ pub async fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), Str
 }
 
 /// The product.lifecycle answer: where the change left the service, and why when it failed.
-pub(crate) fn lifecycle_reply(app: &AppHandle, action: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn lifecycle_reply(app: &AppHandle, action: &str, version: Option<&str>) -> Result<serde_json::Value, String> {
     if super::lifecycle_args(action).is_none() { return Err("unsupported Connect lifecycle action".to_string()); }
-    if run_lifecycle(app, action).is_ok() {
+    let changed = {
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        change(app, action, version)
+    };
+    if changed.is_ok() {
         let terminal = match action { "stop" => Terminal::Stopped, "start" | "restart" | "rollback" => Terminal::Ready, _ => Terminal::Settling };
         return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal }));
     }
@@ -101,7 +107,8 @@ fn run_sidecar(app: &AppHandle, args: &[&str], limit: Duration, what: &str) -> R
         }
     };
     let mut said = String::new();
-    child.stdout.take().ok_or_else(|| format!("{what} gave no answer"))?.take(ANSWER_BYTES).read_to_string(&mut said).map_err(|error| error.to_string())?;
+    child.stdout.take().ok_or_else(|| format!("{what} gave no answer"))?.take(ANSWER_BYTES + 1).read_to_string(&mut said).map_err(|error| error.to_string())?;
+    if said.len() as u64 > ANSWER_BYTES { return Err(format!("{what} answer was too long")); }
     Ok((status.success(), said))
 }
 

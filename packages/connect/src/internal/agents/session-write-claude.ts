@@ -25,6 +25,7 @@ export const writeClaudeSession = async (record: ImportedSession): Promise<Writt
   rows.push({ type: "custom-title", customTitle: `Imported: ${record.title}`, sessionId: session });
   await mkdir(folder, { recursive: true });
   const path = join(folder, `${session}.jsonl`);
+  record.checkAccess();
   await writeFile(path, `${rows.map((item) => JSON.stringify(item)).join("\n")}\n`, { flag: "wx" });
   return { session, path, resume: `claude --resume ${session}` };
 };

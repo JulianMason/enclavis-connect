@@ -3,6 +3,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { InvocationArtifactOutputV1 } from "../../contracts/types.js";
+import { toolResult } from "../persistence/tool-result.js";
 
 /** The only owner of artifact metadata and content-addressed bytes. */
 export interface ArtifactStore {
@@ -104,6 +105,14 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
     };
   };
   const byId = (artifactId: string): Row | undefined => database.prepare("SELECT artifact_id, lineage_id, version, lifecycle_state, label, sha256, media_type, size FROM artifacts WHERE artifact_id = ?").get(artifactId) as Row | undefined;
+  // The internal model reader uses byId. Generic delivery, previews and edits
+  // must not expose any version of a model answer through its lineage.
+  const publicArtifact = (artifactId: string): Row | undefined => {
+    const row = byId(artifactId);
+    if (!row || database.prepare(`SELECT 1 FROM artifacts a JOIN invocations i ON i.result_artifact_id = a.artifact_id
+      WHERE a.lineage_id = ? AND NOT (${toolResult}) LIMIT 1`).get(row.lineage_id)) return;
+    return row;
+  };
   // SAFETY: SQLite returns the declared artifact columns; schema migration
   // checks validate this table before the owner is constructed.
   const latest = (lineageId: string): Row | undefined => database.prepare("SELECT artifact_id, lineage_id, version, lifecycle_state, label, sha256, media_type, size FROM artifacts WHERE lineage_id = ? ORDER BY version DESC LIMIT 1").get(lineageId) as Row | undefined;
@@ -170,7 +179,7 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
       return row === undefined ? undefined : bytesFor(row, artifactId);
     },
     readCurrent: (artifactId) => {
-      const requested = byId(artifactId);
+      const requested = publicArtifact(artifactId);
       if (requested === undefined) return undefined;
       const row = latest(requested.lineage_id);
       if (row === undefined) return undefined;
@@ -178,17 +187,17 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
       return stored === undefined ? undefined : { artifactId: row.artifact_id, ...stored };
     },
     readDelivery: (artifactId) => {
-      const requested = byId(artifactId);
+      const requested = publicArtifact(artifactId);
       if (requested === undefined || latest(requested.lineage_id)?.lifecycle_state === "tombstoned") return undefined;
       return bytesFor(requested, artifactId);
     },
     update: (artifactId, bytes, mediaType, label, at) => {
-      const requested = byId(artifactId);
+      const requested = publicArtifact(artifactId);
       const current = requested === undefined ? undefined : latest(requested.lineage_id);
       return current?.artifact_id === artifactId && current.lifecycle_state === "available" ? put(bytes, mediaType, label, at, current.lineage_id, current.version + 1, current.artifact_id) : undefined;
     },
     remove: (artifactId, at) => {
-      const requested = byId(artifactId);
+      const requested = publicArtifact(artifactId);
       const current = requested === undefined ? undefined : latest(requested.lineage_id);
       if (!current || current.artifact_id !== artifactId || current.lifecycle_state !== "available") return false;
       // Deletion is a new immutable lineage version. The prior content row is

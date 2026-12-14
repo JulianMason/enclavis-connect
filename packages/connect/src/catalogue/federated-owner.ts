@@ -110,7 +110,11 @@ export const createFederatedCatalogue = (root: Catalogue, enclavis: Catalogue): 
       ...(local.requests === undefined ? {} : { requests: local.requests }),
       ...(local.reach === undefined ? {} : { reach: local.reach }),
       ...(local.events === undefined ? {} : { events: local.events }),
-      resume: async (request: ResumeRequestV1) => useRemote(request) ? track(await enclavis.resume(request)) : local.resume(request),
+      resume: async (request: ResumeRequestV1, onAnswer) => {
+        if (!useRemote(request)) return local.resume(request, onAnswer);
+        if (onAnswer) return { schema: "InvocationResultV1", status: "failed", invocationId: request.invocationId, reason: "invalid_request", message: "The local approval changed" };
+        return track(await enclavis.resume(request));
+      },
       inspect: (request: InvocationInspectRequestV1) => useRemote(request) ? enclavis.inspect(request) : local.inspect(request),
       cancel: async (request) => { const outcome = useRemote(request) ? await enclavis.cancel(request) : await local.cancel(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },
       retry: async (request) => { const outcome = useRemote(request) ? await enclavis.retry(request) : await local.retry(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },

@@ -1,0 +1,51 @@
+--- a/packages/app/src/runtime/persistence/drafts.ts
++++ b/packages/app/src/runtime/persistence/drafts.ts
+@@ -191,2 +191,7 @@
++// Newly selected images already have their bytes here. A restored draft may still be loading.
++export function retainedImageBytes(id: string) {
++  return selectRetainedBlob(retention, id)?.blob.size
++}
++
+ // A pasted or dropped File can be backed by a file on disk that the browser reads lazily. Clipboard
+ // tools delete such temp files once something else is copied, and the preview and the send would
+--- a/packages/app/src/composer/attachments/attachments.ts
++++ b/packages/app/src/composer/attachments/attachments.ts
+@@ -2,3 +2,3 @@
+ import { makeEventListener } from "@solid-primitives/event-listener"
+-import { createBlobReference } from "@/runtime/persistence/drafts"
++import { createBlobReference, retainedImageBytes } from "@/runtime/persistence/drafts"
+ import { dragOutText, draggingOut } from "@/runtime/platform/drag-out"
+@@ -91,3 +91,10 @@
+     // Phone screenshots always travel in the sealed prompt, even while the model catalogue loads.
+-    if (imageMimes.has(mime) && mime !== "image/gif" && file.size <= 3 * 1024 * 1024) return addInline(file, mime, target, options)
++    // A Photos or Files selection can also arrive with no MIME type at all.
++    if (!input.getPathForFile || mime.startsWith("image/")) {
++      if (!imageMimes.has(mime) || mime === "image/gif" || !file.size || file.size > 3 * 1024 * 1024) {
++        input.onError(new Error("Choose a PNG, JPEG or WebP screenshot up to 3 MiB."))
++        return false
++      }
++      return addInline(file, mime, target, options)
++    }
+     const sourcePath = input.getPathForFile?.(file) || undefined
+@@ -160,3 +167,14 @@
+
++    const pictures = target.prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image")
++    const total = pictures.reduce((sum, part) => sum + (retainedImageBytes(part.blob.id) ?? NaN), file.size)
++    if (!Number.isFinite(total)) {
++      input.onError(new Error("Wait for the other screenshots to load, or remove them and try again."))
++      return false
++    }
++    if (pictures.length >= 4 || total > 3 * 1024 * 1024) {
++      input.onError(new Error("This screenshot won’t fit. Choose up to four images totalling 3 MiB."))
++      return false
++    }
++
+     const attachment: ImageAttachmentPart = { type: "image", id: uuid(), filename: file.name, sourcePath, mime, blob }
+     commitAttachment(target, attachment, options)
+--- a/packages/app/src/composer/editor/editor.tsx
++++ b/packages/app/src/composer/editor/editor.tsx
+@@ -292,3 +292,4 @@
+         type="file"
++        accept="image/png,image/jpeg,image/webp"
+         multiple
+         class="hidden"

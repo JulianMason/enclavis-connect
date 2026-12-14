@@ -23,7 +23,7 @@
  * window shows who asked and Connect's own words for the change, and only Approve runs it.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { isSea } from "node:sea";
 import type { DatabaseSync } from "node:sqlite";
@@ -36,6 +36,8 @@ import type { DelegationAskV1 } from "./delegation-ask.js";
 
 /** The setup changes a proved tab may make, each in the words the window and Activity show. */
 export const BROWSER_SETUP: Readonly<Record<string, string>> = {
+  "browser.setup": "Set up Browser in Google Chrome",
+  "browser.open_store": "Open the Browse extension in the Chrome Web Store",
   "connections.add": "Add a model or connection",
   "connections.reauthorize": "Sign in to a connection again",
   "connections.edit": "Change a connection",
@@ -56,7 +58,11 @@ const linkMs = (): number => {
   return asked > 0 ? Math.min(asked, fullMs) : fullMs;
 };
 /** Where no window can run, the link is the owner's own step, as --confirm is. Touch ID left on keeps the window. */
-const linkProves = (): boolean => connectEnvironment.headless() && !existsSync(join(dataDirectory(), "touch-id-on"));
+export const headlessConfirmable = (): boolean => {
+  if (!connectEnvironment.headless()) return false;
+  try { return lstatSync(join(dataDirectory(), "touch-id-on"), { throwIfNoEntry: false }) === undefined; }
+  catch { return false; }
+};
 
 type Setup = { readonly actionId: string; readonly digest: string; readonly lines: readonly string[] };
 type Ask = Setup & { readonly askId: string; readonly asker: "tab" | "program" | "room"; readonly who?: string; at: number; state: "waiting" | "approved" | "declined" };
@@ -106,6 +112,10 @@ const setupCommit = (raw: string, session = ""): Setup | undefined => {
   try {
     const { actionId, operation, input } = JSON.parse(raw) as { actionId?: unknown; operation?: unknown; input?: { decision?: unknown; planId?: unknown; planDigest?: unknown; itemIds?: unknown } };
     if (operation !== "commit" || typeof actionId !== "string" || !Object.hasOwn(BROWSER_SETUP, actionId)) return undefined;
+    if (actionId === "browser.setup" || actionId === "browser.open_store") {
+      if (actionId === "browser.setup" && (!input || !("browser" in input) || input.browser !== "Google Chrome")) return undefined;
+      return { actionId, digest: createHash("sha256").update(raw).digest("hex"), lines: [BROWSER_SETUP[actionId]!] };
+    }
     if (actionId !== "agents.import" && input?.decision !== "approve") return undefined;
     const plan = plans.get(session)?.get(String(input?.planId));
     const itemIds = input?.itemIds;
@@ -134,7 +144,7 @@ export const notePlan = (database: DatabaseSync, surfaceSessionId: string, raw: 
 };
 
 /** A session opened from a one time link. It gets the right only where the link proves the owner. */
-export const linkRedeemed = (surfaceSessionId: string): void => { if (linkProves()) linked.set(surfaceSessionId, Date.now() + linkMs()); };
+export const linkRedeemed = (surfaceSessionId: string): void => { if (headlessConfirmable()) linked.set(surfaceSessionId, Date.now() + linkMs()); };
 export const sessionEnded = (surfaceSessionId: string): void => { for (const held of [linked, plans, imports, refused, asks]) held.delete(surfaceSessionId); };
 
 /** Pairing a phone from a tab, in Activity's words. Only the link proves it: where a window runs, the window pairs. Showing a code changes nothing, so it has no words. */
@@ -148,7 +158,7 @@ const phonePairing = (raw: string): boolean => {
 
 /** How this tab's setup commit is proved, if it is. An Approve answers its one change once. */
 export const browserProof = (surfaceSessionId: string, raw: string): "link" | "app" | undefined => {
-  const linkHolds = (linked.get(surfaceSessionId) ?? 0) > Date.now() && linkProves();
+  const linkHolds = (linked.get(surfaceSessionId) ?? 0) > Date.now() && headlessConfirmable();
   if (phonePairing(raw)) return linkHolds ? "link" : undefined;
   const setup = setupCommit(raw);
   if (setup === undefined) return undefined;
@@ -170,7 +180,11 @@ export const refusedSetup = (surfaceSessionId: string, raw: string, answer: Comm
 /** Writes a change a tab made to Activity, with how it was proved. A refused or rolled back change changed nothing, so it is not written. */
 export const recordBrowserChange = (database: DatabaseSync, raw: string, proof: "link" | "app", answer: CommandResponse): void => {
   let status: unknown;
-  try { status = (JSON.parse(answer.body) as { status?: unknown }).status; } catch { return; }
+  try {
+    const result = JSON.parse(answer.body) as { status?: unknown; schema?: string; setUp?: boolean; state?: string };
+    if (result.schema === "BrowserSetupStatusV1" && (!result.setUp || result.state === "unavailable")) return;
+    status = result.status;
+  } catch { return; }
   if (answer.status >= 300 || status === "rejected" || status === "rolled_back") return;
   const { actionId, input } = JSON.parse(raw) as { actionId: string; input?: { op?: unknown } };
   const label = actionId === "devices.phone" ? PHONE_PAIRING[String(input?.op)] : BROWSER_SETUP[actionId] ?? actionId;
@@ -266,18 +280,19 @@ export const handleBrowserAccess = async (path: string, raw: string, session: st
   if (path === "/governance/browser-access") {
     if (window === true) return json(200, { schema: "BrowserAccessV1", asks: waitingAsks(now).map((ask) => ({ askId: ask.askId, asker: ask.asker, ...ask.who === undefined ? {} : { who: ask.who }, lines: ask.lines, at: new Date(ask.at).toISOString(), expiresAt: new Date(ask.at + askMs).toISOString() })), ...changedAsk === undefined ? {} : { changed: changedAsk } });
     if (tab === undefined) return input.askId === undefined ? json(403, { error: "connect_window_required" }) : programAnswer(input.askId, now);
-    const until = linkProves() ? linked.get(tab) ?? 0 : 0;
+    const until = headlessConfirmable() ? linked.get(tab) ?? 0 : 0;
     const ask = asks.get(tab);
-    return json(200, { schema: "BrowserAccessV1", proof: connectEnvironment.headless() ? "link" : "ask", app: windowOpen(), ...until > now ? { leftMs: until - now } : {}, ...ask === undefined ? {} : { asked: ask.at + askMs > now ? ask.state : "declined" } });
+    return json(200, { schema: "BrowserAccessV1", proof: connectEnvironment.headless() ? "link" : "ask", app: windowOpen(), ...until > now ? { leftMs: until - now } : {}, ...ask === undefined ? {} : { askId: ask.askId, asked: ask.at + askMs > now ? ask.state : "expired" } });
   }
   if (input.op === "ask") {
     if (tab === undefined && window !== true) return input.delegation === undefined ? programAsk(setup, input.useEnvKeys === true, now, "Setup") : programAsk(delegate, input.delegation, now, "Delegation");
     const change = tab === undefined ? undefined : refused.get(tab);
     if (tab === undefined || change === undefined || change.lines.length === 0 || connectEnvironment.headless()) return json(409, { error: "nothing_to_ask" });
     refused.delete(tab);
-    asks.set(tab, { ...change, askId: randomBytes(12).toString("base64url"), asker: "tab", at: now, state: "waiting" });
+    const askId = randomBytes(12).toString("base64url");
+    asks.set(tab, { ...change, askId, asker: "tab", at: now, state: "waiting" });
     // ponytail: one ask per tab; a tab that floods asks only replaces its own.
-    return json(200, { schema: "BrowserAccessV1", asked: "waiting" });
+    return json(200, { schema: "BrowserAccessV1", asked: "waiting", askId });
   }
   if (window !== true) return json(403, { error: "connect_window_required" });
   const ask = waitingAsks(now).find((item) => item.askId === input.askId);

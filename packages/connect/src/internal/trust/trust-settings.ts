@@ -142,8 +142,8 @@ export const closedSignIn = (db: DatabaseSync, plan: { readonly product: string;
   plan?.ownerSwitch === undefined || trustOn(db, plan.ownerSwitch) ? undefined
     : { cause: `${plan.product} sign in is off. ${TRUST[plan.ownerSwitch].help}`, fix: `Turn on "${TRUST[plan.ownerSwitch].label}" in Trust in the Connect window if you accept that.` };
 
-/** Calls Connect's own schedule runner started, by request id, so a harness cannot pass its call off as a scheduled run. */
-export const scheduledCalls = new Map<string, string>();
+/** Only the runner's actual request object carries authority. A matching client request id cannot claim it. */
+export const scheduledCalls = new WeakMap<object, { readonly scheduleId: string; readonly runId?: number; readonly current: () => boolean }>();
 
 /** The harness behind one attachment, so a call reads its harness's choices. */
 export const trustPlaceFor = (db: DatabaseSync, attachmentId: string | undefined, more: Omit<TrustPlace, "agentId"> = {}): TrustPlace => {

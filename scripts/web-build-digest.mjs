@@ -5,13 +5,21 @@ import { extname, join } from "node:path";
 export const webUiFiles = (root, directory = root, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
   const name = prefix ? `${prefix}/${entry.name}` : entry.name;
   const path = join(directory, entry.name);
-  return entry.isDirectory() ? webUiFiles(root, path, name) : entry.isFile() && !name.endsWith(".map") ? [{ name, path }] : [];
+  if (!entry.isDirectory() && !entry.isFile()) throw new Error(`Unexpected shared UI entry: ${name}`);
+  return entry.isDirectory() ? webUiFiles(root, path, name) : !name.endsWith(".map") ? [{ name, path }] : [];
 });
 
-export const digestWebUiFiles = (files) => files
-  .slice().sort((left, right) => left.name.localeCompare(right.name))
-  .reduce((hash, { name, path, content }) => hash.update(name).update("\0").update(content ?? readFileSync(path)).update("\0"), createHash("sha256"))
-  .digest("hex");
+// Match apps/desktop/src-tauri/build.rs: UTF-8 byte order, NUL between fields.
+export const digestWebUiFiles = (files) => {
+  if (!files.length) throw new Error("Shared UI asset tree is empty");
+  const hash = createHash("sha256");
+  const sorted = files.slice().sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
+  for (const [index, { name, path, content }] of sorted.entries()) {
+    if (index) hash.update("\0");
+    hash.update(name).update("\0").update(content ?? readFileSync(path));
+  }
+  return hash.digest("hex");
+};
 
 export const webUiSize = (files) => files.reduce((total, file) => total + (file.content?.byteLength ?? readFileSync(file.path).byteLength), 0);
 

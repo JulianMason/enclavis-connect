@@ -1,5 +1,6 @@
 import { groupLinks, oddOf, titleOf, toneOf, underOf, wordOf } from "../data/links";
 import type { Thing } from "../data/types";
+import { linkDeed } from "../flows/link-manage";
 import { Face } from "./Cluster";
 import { ICONS } from "./icons";
 import { Authority } from "./Authority";
@@ -20,18 +21,37 @@ import { Deeds, type Deed } from "./Deeds";
  * permissions and its own state, and there is no switch anywhere that makes one
  * of them the current one. */
 
+/* A service can answer before anyone has given a harness access. Only suggest a
+   grant when the existing picker has a choice the person can actually change. */
+export const needsHarnessPick = (row: Thing) => {
+  const access = row.accessControl;
+  return row.state === "Ready" && !row.link?.off && access?.kind === "connection" &&
+    !access.targets.some((target) => target.selected) && access.targets.some((target) => target.disabledReason === undefined && target.actions.length > 0);
+};
+
+const recoveryHint = (row: Thing) => {
+  if (needsHarnessPick(row)) return "No harness has access";
+  if (row.link) return linkDeed(row)?.word;
+  if (row.control?.borrowed?.problem) return `Sign in directly instead of using ${row.control.borrowed.harness}.`;
+  if (row.signIns?.some(({ control }) => control.borrowed?.problem)) return "Review the sign-ins for this provider.";
+  if (row.state === "Sign in again" && row.control?.signsInAgain) return "Reconnect this account.";
+  if (row.state === "Needs attention" && row.control?.edits?.keyed) return row.control.edits.environment ? "Review the environment settings." : "Check the key and address.";
+};
+
 /** One row: the service, the account under it, where it stands on the right. */
 export const ThingRow = ({ row, on }: { row: Thing; on: () => void }) => {
   const link = !!row.link;
   const under = link ? underOf(row) : row.typed ? row.name : row.kind ?? row.fix ?? null;
+  const hint = recoveryHint(row);
   return (
     <li className="go">
-      <button type="button" className="go-btn" onClick={on} onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}>
+      <button type="button" className="go-btn" onClick={on}>
         <div className="row-face">
           <Face item={row} />
           <div className="row-said">
             <h4>{link ? titleOf(row) : row.typed ?? row.name}<Authority of={row.authority} /></h4>
             {under ? <span className="row-under">{under}</span> : null}
+            {hint ? <span className="row-under">{hint}</span> : null}
           </div>
         </div>
         <span className="row-end">

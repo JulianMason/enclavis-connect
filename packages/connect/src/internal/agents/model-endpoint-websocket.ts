@@ -52,6 +52,9 @@ export const answerResponsesSocket = (request: IncomingMessage, socket: Duplex, 
 
   const carried: Record<string, string> = {};
   for (const [name, value] of Object.entries(request.headers)) if (typeof value === "string" && !carriedOver.has(name)) carried[name] = value;
+  // Normalization below can erase previous_response_id and generate. This
+  // internal POST must never authorize a new linked prompt.
+  carried["x-enclavis-responses-socket"] = "1";
   const turnPath = asked.pathname + asked.search;
   const lanes = new Map<string, Promise<void>>();
   const kept = new Map<string, { readonly input: unknown[]; readonly bytes: number }>();

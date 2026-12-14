@@ -23,6 +23,12 @@ const DAYS: readonly ScheduleDayV1[] = ["mon", "tue", "wed", "thu", "fri", "sat"
 export const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
 const RESULT: Record<ScheduleRunV1["result"], string> = { running: "Running", waiting: "Waits for your answer", succeeded: "Done", failed: "Failed", denied: "Did not run", expired: "Did not run", skipped: "Skipped", stopped: "Stopped" };
 const OUTCOME: Record<NonNullable<ScheduleRunV1["outcome"]>, string> = { quiet: "Quiet", waking: "Waking", woke: "Woke" };
+// Unknown effects use the existing failed result. Older histories predate the explicit wording.
+const runLabel = (run: ScheduleRunV1): string => {
+  if (run.result === "failed" && /^(Outcome unknown\.|The run stopped after it may have sent|Connect stopped while the harness was waking|Connect could not find the saved invocation)/.test(run.reason ?? "")) return "Outcome unknown";
+  if (run.result === "running" && run.reason?.startsWith("Stop requested")) return "Stopping";
+  return run.outcome ? OUTCOME[run.outcome] : RESULT[run.result];
+};
 const DONE: Record<ScheduleChangeV1["op"], string> = { create: "is on", make_live: "is on", resume: "is on", edit: "is saved", pause: "is paused", decline: "is declined", remove: "is removed", run_now: "runs now", stop: "is stopping", new_secret: "has a new secret", public: "is saved" };
 /* A trigger that waits for the owner cannot be public yet. */
 const WAITING: NonNullable<PublicUnavailable> = { said: "Turn the trigger on first.", signIn: false };
@@ -94,10 +100,10 @@ export function RunLine({ run, tool, as }: { run: ScheduleRunV1; tool?: string; 
   const took = run.finishedAt && ran ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : undefined;
   const before = [tool ? toolWords(tool) : "", moment(run.startedAt)].filter(Boolean).join(" · ");
   const after = [run.version ? `version ${run.version}` : "", took === undefined ? "" : `took ${span(took)}`, late >= 2_000 ? `ran ${span(late)} late` : ""].filter(Boolean).map((fact) => ` · ${fact}`).join("");
-  const why = [as ? `A schedule, as ${as}.` : "", run.reason ?? ""].filter(Boolean).join(" ");
+  const why = [as ? `A schedule, as ${as}.` : "", run.reason?.replace(/^Outcome unknown\. /, "")].filter(Boolean).join(" ");
   return (
     <li className="sched-run">
-      <span className="sched-said">{before} · <span className={run.result === "failed" ? "bad" : undefined}>{run.outcome ? OUTCOME[run.outcome] : RESULT[run.result]}</span>{after}</span>
+      <span className="sched-said">{before} · <span className={run.result === "failed" ? "bad" : undefined}>{runLabel(run)}</span>{after}</span>
       {why ? <span className="k-said">{why}</span> : null}
     </li>
   );
@@ -266,11 +272,12 @@ export function Row({ schedule, schema, actions, events, unavailable, setup, onC
   const [past, setPast] = useState(false);
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState<ScheduleChangedV1 | null>(null);
-  const going = schedule.runs[0]?.result === "running" || schedule.runs[0]?.result === "waiting";
+  const going = schedule.runs.find((run) => run.result === "running" || run.result === "waiting");
+  const stopping = going?.reason?.startsWith("Stop requested");
   const act = async (op: ScheduleChangeV1["op"]) => {
     setBusy(true);
     setRefused(null);
-    try { const changed = await onChange({ op, scheduleId: schedule.scheduleId, tool: schedule.tool }); if (changed.secret) setKey(changed); toast(`The ${trigger(schedule.when) ? "trigger" : "schedule"} ${DONE[op]}`); }
+    try { const changed = await onChange({ op, scheduleId: schedule.scheduleId, tool: schedule.tool }); if (changed.secret) setKey(changed); toast(op === "stop" ? "Stop requested for this run" : `The ${trigger(schedule.when) ? "trigger" : "schedule"} ${DONE[op]}`); }
     catch (error) { setRefused(said(error)); }
     finally { setBusy(false); }
   };
@@ -278,7 +285,7 @@ export function Row({ schedule, schema, actions, events, unavailable, setup, onC
   const confirm = schedule.pauseReason?.startsWith("Version") === true;
   return (
     <li className="sched">
-      <div className="k"><span className="k-name">{whenWords(schedule)}</span><span className={`state${schedule.status === "proposed" || schedule.pauseReason ? " warn" : schedule.status === "live" ? "" : " idle"}`}>{going ? RESULT[schedule.runs[0]!.result] : STATUS[schedule.status]}</span></div>
+      <div className="k"><span className="k-name">{whenWords(schedule)}</span><span className={`state${schedule.status === "proposed" || schedule.pauseReason ? " warn" : schedule.status === "live" ? "" : " idle"}`}>{going ? runLabel(going) : STATUS[schedule.status]}</span></div>
       <p className="k-said">{schedule.action ? `Runs ${actionWords(schedule.tool, schedule.action)} as ` : "Runs as "}{schedule.agentLabel}{schedule.proposerLabel ? `, proposed by ${schedule.proposerLabel}` : ""}.{schedule.status === "live" && schedule.nextAt ? ` Next run ${moment(schedule.nextAt)}.` : ""}{Object.keys(schedule.input).length > 0 ? ` ${inputWords(schedule.input, actions?.find((each) => each.name === schedule.action)?.inputSchema ?? schema)}` : ""}</p>
       {onTrust && schedule.status !== "declined" ? (
         <div className="sched-line">
@@ -289,13 +296,14 @@ export function Row({ schedule, schema, actions, events, unavailable, setup, onC
       ) : null}
       {schedule.when.kind === "webhook" && schedule.status !== "declined" && !editing ? <PublicWebhook schedule={schedule} {...(schedule.status === "proposed" ? { unavailable: WAITING } : unavailable ? { unavailable } : {})} {...(setup ? { setup } : {})} onChange={onChange} /> : null}
       {schedule.pauseReason ? <WarnNote role="status">{schedule.pauseReason}</WarnNote> : null}
+      {stopping ? <p className="k-said" role="status">{going?.reason}</p> : going?.outcome === "waking" ? <p className="k-said" role="status">Stopping {schedule.agentLabel} won’t undo changes it already made.</p> : null}
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
       {editing ? <Timetable initial={schedule} schema={schema} actions={actions} {...(trigger(schedule.when) ? { only: "webhook" as const, events: events ?? [] } : {})} onSave={async (when, input, action) => { await onChange({ op: "edit", scheduleId: schedule.scheduleId, tool: schedule.tool, when, input, ...(action ? { action } : {}) }); toast(`The schedule ${DONE.edit}`); setEditing(false); }} onCancel={() => setEditing(false)} /> : (
         <div className="note-acts">
           {schedule.status === "proposed" ? <button type="button" className="cta" disabled={busy} onClick={() => void act("make_live")}>{busy ? "Working" : "Turn on"}</button> : null}
           {schedule.status === "paused" ? <button type="button" className="cta" disabled={busy} onClick={() => void act("resume")}>{busy ? "Working" : confirm ? "Confirm and turn on" : "Turn on"}</button> : null}
           {schedule.status === "live" && !going ? pill("Run now", "run_now") : null}
-          {going ? pill("Stop", "stop") : null}
+          {going && !stopping ? pill("Stop", "stop") : null}
           {schedule.status === "live" ? pill("Pause", "pause") : null}
           {schedule.status === "proposed" ? pill("Decline", "decline") : null}
           {schedule.status !== "declined" && !schedule.script ? <button type="button" className="pill" disabled={busy} onClick={() => setEditing(true)}>Edit</button> : null}

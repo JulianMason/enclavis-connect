@@ -1,7 +1,7 @@
 import { load } from "js-yaml";
 import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { loopbackHost } from "../agents/adapters/local-address.js";
-import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
 import { bodyMediaOf, encodeBody, multipartFiles, type BodyMedia } from "./openapi-body.js";
 import { fromSwagger2 } from "./openapi-swagger.js";
 import type { ProtocolAdapter } from "./registry.js";
@@ -378,7 +378,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       // without it.
       let address = target;
       let answer: Awaited<ReturnType<typeof sendOutbound>>;
-      try { answer = await sendOutbound({ url: address.toString(), method: operation.method, headers, body, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...first }); }
+      try { answer = await sendOutbound({ withdrawn: context?.withdrawn, url: address.toString(), method: operation.method, headers, body, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...first }); }
       catch (error) { const refused = addressRefusal(error); if (refused !== undefined) return { outcome: "refused", message: serverRefused(operation.server, refused) }; throw error; }
       for (let hop = 0; (operation.method === "GET" || operation.method === "HEAD") && answer.status >= 300 && answer.status <= 399 && answer.headers.location !== undefined; hop += 1) {
         let next: URL;
@@ -387,7 +387,8 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
         const unfollowed = (because: string) => ({ outcome: "refused" as const, message: `The OpenAPI server sent this call on to ${next.host}, and Connect did not follow because ${because}. Ask the API's owner for its current https address, then add the source again with it.` });
         if ("refusal" in route) return unfollowed(route.refusal);
         address = next;
-        try { answer = await sendOutbound({ url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...route }); }
+        if (context?.withdrawn?.()) return { outcome: "refused", message: "The schedule stopped before the redirect." };
+        try { answer = await sendOutbound({ withdrawn: context?.withdrawn, url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...route }); }
         catch (error) { const refused = addressRefusal(error); if (refused !== undefined) return unfollowed(refused); throw error; }
       }
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.`, ...(answer.status === 401 ? { unauthorized: true as const } : {}) };
@@ -395,6 +396,9 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       if (answer.media !== undefined) { const mimeType = answer.headers["content-type"]!.split(";")[0]!.trim().toLowerCase(); return { outcome: "answered", result: { content: [{ type: mimeType.split("/")[0], data: answer.media.toString("base64"), mimeType }] } }; }
       const result = parse(answer.body);
       return { outcome: "answered", result: result ?? { contentType: answer.headers["content-type"] ?? "", body: answer.body } };
-    } catch { return { outcome: "unreachable", message: "The OpenAPI server did not answer." }; }
+    } catch (error) {
+      if (operation.method !== "GET" && operation.method !== "HEAD" && error instanceof OutboundTransportError && error.dispatch === "possibly_sent") return { outcome: "uncertain", message: "The OpenAPI change lost its answer." };
+      return { outcome: "unreachable", message: "The OpenAPI server did not answer." };
+    }
   },
 });

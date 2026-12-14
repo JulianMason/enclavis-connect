@@ -39,7 +39,7 @@ export const createGovernedWebsiteProtocolAdapter = (): ProtocolAdapter => ({
     if (site === undefined || secret !== undefined) return undefined;
     return { serverLabel: new URL(site).host, protocolVersion: "GovernedWebsiteV1", tools: [{ operationKey: "website.read", label: "Read page", description: "Read a public page at this configured website origin. The page must be an absolute same-origin path.", inputSchema: JSON.stringify({ type: "object", properties: { page: { type: "string", description: "An absolute same-origin path, for example /docs/getting-started" } }, additionalProperties: false }), deliveryRecipe: recipeFor(site) }] };
   },
-  callTool: async (_source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
+  callTool: async (_source, secret, operationKey, deliveryRecipe, input, budgetMs, _audience, context) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This website catalogue entry has no valid durable delivery recipe; reconnect the source." };
     if (secret !== undefined) return { outcome: "refused", message: "Governed websites are public read-only connections and cannot carry an owner credential." };
@@ -47,7 +47,7 @@ export const createGovernedWebsiteProtocolAdapter = (): ProtocolAdapter => ({
     const target = pageAt(operation.origin, input.page);
     if (target === undefined) return { outcome: "refused", message: "The website page must be an absolute path at the configured origin." };
     try {
-      const answer = await sendOutbound({ url: target.toString(), method: "GET", headers: { accept: "text/html, text/plain, application/json;q=0.9" }, timeoutMs: Math.max(1, Math.min(30_000, budgetMs ?? 30_000)), overallTimeoutMs: Math.max(1, Math.min(30_000, budgetMs ?? 30_000)), maximumBytes: maximumPageBytes });
+      const answer = await sendOutbound({ withdrawn: context?.withdrawn, url: target.toString(), method: "GET", headers: { accept: "text/html, text/plain, application/json;q=0.9" }, timeoutMs: Math.max(1, Math.min(30_000, budgetMs ?? 30_000)), overallTimeoutMs: Math.max(1, Math.min(30_000, budgetMs ?? 30_000)), maximumBytes: maximumPageBytes });
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The website returned HTTP ${answer.status}.` };
       return { outcome: "answered", result: { url: target.toString(), contentType: answer.headers["content-type"] ?? "", body: answer.body } };
     } catch { return { outcome: "unreachable", message: "The website did not answer." }; }

@@ -30,7 +30,7 @@ export const dataChanges = new EventEmitter();
 dataChanges.setMaxListeners(0);
 
 type Mode = "tool" | "reader" | "connect";
-type Store = { readonly database: DatabaseSync; mode: Mode; readonly name: string };
+type Store = { readonly database: DatabaseSync; mode: Mode; readonly name: string; writing?: boolean };
 const WRITES = new Set([constants.SQLITE_INSERT, constants.SQLITE_UPDATE, constants.SQLITE_DELETE]);
 const READS = new Set([constants.SQLITE_SELECT, constants.SQLITE_READ, constants.SQLITE_FUNCTION, constants.SQLITE_RECURSIVE]);
 const NEVER = new Set([constants.SQLITE_ATTACH, constants.SQLITE_DETACH, constants.SQLITE_CREATE_VTABLE, constants.SQLITE_DROP_VTABLE]);
@@ -57,6 +57,7 @@ const open = (name: string, limitBytes: number, readOnly = false): Store | undef
     if (store.mode === "reader") return READS.has(action) ? constants.SQLITE_OK : constants.SQLITE_DENY;
     if (NEVER.has(action)) return constants.SQLITE_DENY;
     if ((first === "connect_migrations" || second === "connect_migrations") && !READS.has(action)) return constants.SQLITE_DENY;
+    if (WRITES.has(action)) store.writing = true;
     return constants.SQLITE_OK;
   });
   return store;
@@ -102,7 +103,7 @@ const migrate = (store: Store, files: Readonly<Record<string, string>>): void =>
  * The data host one run of a built tool gets. Its store opens on the first
  * call, runs any new migrations, and closes when the run ends.
  */
-export const toolData = (name: string, files: Readonly<Record<string, string>>, limitBytes: number) => {
+export const toolData = (name: string, files: Readonly<Record<string, string>>, limitBytes: number, beforeWrite?: () => void) => {
   let store: Store | undefined;
   const ready = (): Store => { if (store === undefined) { store = open(name, limitBytes)!; migrate(store, files); } return store; };
   const changed = () => dataChanges.emit("changed", name);
@@ -115,8 +116,10 @@ export const toolData = (name: string, files: Readonly<Record<string, string>>, 
         const params = request.params === undefined ? [] : request.params;
         if (!Array.isArray(params) || params.length > MAX_BINDS) throw refusal("Pass at most 100 values, as an array: catalogue.sql(query, [a, b]).");
         own.mode = "tool";
+        own.writing = false;
         const statement = own.database.prepare(request.query);
         const values = params.map(bindable);
+        if (own.writing) beforeWrite?.(); // Includes INSERT ... RETURNING, which has columns.
         if (statement.columns().length > 0) {
           const rows: unknown[] = [];
           for (const row of statement.iterate(...values)) { if (rows.length === MAX_ROWS) throw refusal("A query may return 10,000 rows. Use LIMIT and ask again."); rows.push(row); }
@@ -135,10 +138,11 @@ export const toolData = (name: string, files: Readonly<Record<string, string>>, 
       }
       if (typeof key !== "string" || key.length === 0 || key.length > 512) throw refusal("A key is text of 1 to 512 characters.");
       if (request.op === "get") { const row = own.database.prepare("SELECT value FROM connect_kv WHERE key = ?").get(key) as { value: string } | undefined; return { value: row === undefined ? null : JSON.parse(row.value) as unknown }; }
-      if (request.op === "delete") { const gone = own.database.prepare("DELETE FROM connect_kv WHERE key = ?").run(key).changes; if (Number(gone) > 0) changed(); return { deleted: Number(gone) > 0 }; }
+      if (request.op === "delete") { beforeWrite?.(); const gone = own.database.prepare("DELETE FROM connect_kv WHERE key = ?").run(key).changes; if (Number(gone) > 0) changed(); return { deleted: Number(gone) > 0 }; }
       if (request.op === "set") {
         const text = JSON.stringify(request.value ?? null);
         if (Buffer.byteLength(text) > MAX_VALUE) throw refusal("A value may hold 1 MiB as JSON.");
+        beforeWrite?.();
         own.database.prepare("INSERT INTO connect_kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(key, text, new Date().toISOString());
         changed();
         return { saved: true };

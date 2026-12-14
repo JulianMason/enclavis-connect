@@ -53,7 +53,7 @@ export interface AgentAccess {
   roomWakeConnect?(agentId: string): Promise<import("./channel-wake.js").RoomWakeConnectV1 | undefined>;
   /** Runs the checks an attachment to an Enclavis model waits for, once, now that Enclavis acknowledged it. */
   checkAllowedModel?(attachmentId: string): Promise<void>;
-  channelWake?(request: { readonly agentId: string; readonly attachmentGeneration: number; readonly toolkitId: string; readonly message: string; readonly idempotencyKey: string; /** Where it starts. Without one it starts in the home folder. */ readonly cwd?: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }>;
+  channelWake?(request: { readonly agentId: string; readonly attachmentGeneration: number; readonly toolkitId: string; readonly message: string; readonly idempotencyKey: string; /** Where it starts. Without one it starts in the home folder. */ readonly cwd?: string; readonly turn?: import("../internal/agents/scheduled-turn.js").ScheduledTurn }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }>;
 }
 
 export interface AgentAttachmentLeafV1 {

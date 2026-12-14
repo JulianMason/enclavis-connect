@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import type { MemoryBackfillChoicesV1, MemoryChangeV1 } from "../../contracts/memory-types.js";
 import { isWireArray, isWireObject, isWireText, type WireObject, type WireValue } from "../agents/wire-value.js";
 
@@ -17,6 +18,28 @@ export const parseBackfillChoices = (item: WireObject): MemoryBackfillChoicesV1 
   if (!isWireArray(agents) || !agents.every((agentId) => isWireText(agentId) && agentId.length > 0 && agentId.length <= 256)) return undefined;
   if (from === undefined || to === undefined || from !== null && to !== null && from > to) return undefined;
   return { projects: projects as readonly (string | null)[], agents: agents as readonly string[], from, to };
+};
+
+export const parseSessionChange = (item: WireObject): Extract<MemoryChangeV1, { op: "sessions" | "import" | `shared_${string}` }> | undefined => {
+  const { op, project, folder, conversationId, agent, session, after, enabled, from, to } = item;
+  if (!isWireText(project) || !project.trim() || project.length > 1024 || project.includes("\0")) return undefined;
+  const exact = (...keys: string[]) => Object.keys(item).every((key) => key === "op" || key === "project" || keys.includes(key));
+  if (op === "sessions" && exact("enabled") && typeof enabled === "boolean") return { op, project, enabled };
+  const validSession = isWireText(session) && /^[\w.:-]{1,128}$/.test(session);
+  if (op === "import" && exact("from", "session", "to") && validSession && (from === "claude-code" || from === "codex" || from === "opencode") && (to === "claude-code" || to === "opencode" || to === "pi")) return { op, from, session, to, project };
+  if (!isWireText(folder) || !isAbsolute(folder) || folder.length > 4096 || folder.includes("\0")) return undefined;
+  if (conversationId !== undefined && (!isWireText(conversationId) || !/^[a-f0-9]{32}$/.test(conversationId))) return undefined;
+  if (op === "shared_link" && exact("folder", "conversationId", "agent", "session") && validSession && isWireText(agent) && ["claude-code", "codex", "opencode"].includes(agent)) return { op, project, folder, agent, session, ...(conversationId ? { conversationId } : {}) };
+  if (!conversationId) return undefined;
+  if (op === "shared_read" && exact("folder", "conversationId", "after", "member") && typeof after === "number" && Number.isSafeInteger(after) && after >= 0) {
+    const { member } = item;
+    const read = { op, project, folder, conversationId, after } as const;
+    if (member === undefined) return read;
+    if (!isWireObject(member) || Object.keys(member).length !== 2 || !isWireText(member.agent) || !isWireText(member.session) || !/^[\w.:-]{1,128}$/.test(member.session)) return undefined;
+    return { ...read, member: { agent: member.agent, session: member.session } };
+  }
+  if (op === "shared_unlink" && exact("folder", "conversationId")) return { op, project, folder, conversationId };
+  return undefined;
 };
 
 /** One backfill step from the wire, or undefined when the input is not one. */

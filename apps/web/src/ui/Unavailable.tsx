@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { ControlTransport } from "../product-control/types";
+import { ControlTransportFailure } from "../product-control/transport";
 import { Confirm } from "./AccountSheets";
 import { ICONS } from "./icons";
 import { MAC, THIS_MAC } from "../data/platform";
@@ -55,6 +56,7 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
   const [busy, setBusy] = useState<Act | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [resetFailure, setResetFailure] = useState<Said | null>(null);
 
   /* Each failed read gives a new failure, so the cause is read again on the same beat. */
   useEffect(() => {
@@ -65,13 +67,13 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
   }, [failure, service]);
 
   const late = Date.now() - since >= WAIT_LIMIT_MS;
-  const said = !service ? browserSaid(failure)
+  const said = resetFailure ?? (!service ? browserSaid(failure)
     : cause === null ? CHECKING
     : WAITING[cause] ? (late ? LATE[cause]! : WAITING[cause]!)
-    : ACTION[cause] ?? UNKNOWN;
+    : ACTION[cause] ?? UNKNOWN);
 
-  /* The window can always quit, whatever else it offers. When it is not waiting, it can also start over with empty data. */
-  const acts: readonly Act[] = [...said.acts ?? [], ...(service && !said.wait ? ["reset" as const] : []), ...(service ? ["quit" as const] : [])];
+  /* Never offer a second reset while the first result still needs review. */
+  const acts: readonly Act[] = [...said.acts ?? [], ...(service && !said.wait && !resetFailure ? ["reset" as const] : []), ...(service ? ["quit" as const] : [])];
 
   const act = async (which: Act) => {
     setBusy(which); setNote(null);
@@ -85,13 +87,20 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
       else if (which === "reset") { setPreview((await service!.resetPreview()).trimEnd().split("\n").slice(0, -1).join("\n")); return; }
       if (which !== "log") await onRetry();
     } catch {
-      setNote(which === "log" ? MAC ? "Console could not open the log. Open Console from Applications, then search for Enclavis Connect." : "The log could not be opened. It is connectd.error.log in ~/.local/state/enclavis-connect." : which === "reset" ? "Connect could not read what a reset moves. Try again." : "The service did not start. Open the log to see why.");
+      setNote(which === "log" ? MAC ? "Console could not open the log. Open Console from Applications, then search for Enclavis Connect." : "The log could not be opened. It is connectd.error.log in ~/.local/state/enclavis-connect." : which === "reset" ? "Connect could not prepare a reset. Check the data folder and any unfinished update or backup." : "The service did not start. Open the log to see why.");
     } finally { setBusy(null); }
   };
 
   const reset = async () => {
-    try { await service!.reset(); setPreview(null); await onRetry(); }
-    catch { setPreview(null); setNote("The reset did not finish. Try again."); }
+    setBusy("reset");
+    try {
+      await service!.reset();
+      setResetFailure({ what: "Connect moved your data to a backup.", todo: "Wait for the service to answer or open the log.", acts: ["retry", "log"] });
+      await onRetry().catch(() => undefined);
+    } catch (error) {
+      const known = error instanceof ControlTransportFailure && error.code.startsWith("reset_");
+      setResetFailure({ what: known ? error.message : "Check the data and backup folders before continuing.", todo: "", acts: known && error.code === "reset_start_failed" ? ["log", "start"] : ["log"] });
+    } finally { setPreview(null); setBusy(null); }
   };
 
   return (
@@ -99,7 +108,7 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
       <p className="lifting alone unavailable" role="status" aria-live="polite">
         {said.wait ? <span className="well starting"><i></i></span> : <span className="unavailable-mark">{ICONS["warn"]}</span>}
         <span className="unavailable-what">{said.what}</span>
-        <span className="lifting-why">{said.todo}</span>
+        {said.todo && <span className="lifting-why">{said.todo}</span>}
         {acts.length > 0 ? (
           <span className="unavailable-acts">
             {acts.map((which, index) => (

@@ -78,6 +78,9 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
   const holds = useHolds();
   const opener = useRef<HTMLElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
+  const [publishError, setPublishError] = useState("");
+  const [abandon, setAbandon] = useState<string>();
+  const [reviewing, setReviewing] = useState<NonNullable<EnclavisAccountSnapshotV1["roomWake"]>["publication"]>();
   const desktop = onDesktop();
 
   const inn = mood === "in" || mood === "reauth" || mood === "hosted-down";
@@ -245,6 +248,72 @@ export function Account({ mood, who, account: given, note, world, linkedRun, onS
               />
             </> : null}
             {roomWake ? <Landings landings={roomWake.landings} linked={linkedRun} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
+            {live && roomWake?.interruptedProposals?.map(({ proposalId, projectId, branch, resultCommit }) => {
+              const link = roomWake.links.find(item => item.projectId === projectId);
+              if (!link || hiddenId(projectId, link.name)) return null;
+              return <section key={proposalId}>
+                <h3>{link.name}: proposal outcome unknown</h3>
+                <p>Check the room for {branch} at {resultCommit}. Discard removes the private copy on this Mac only.</p>
+                {abandon === proposalId ? <>
+                  <button type="button" disabled={!!busy} onClick={async () => {
+                    setAbandon(undefined);
+                    const result = await run(proposalId, { abandonProposal: proposalId, resultCommit });
+                    setPublishError(typeof result === "string" ? result : "");
+                  }}>Discard private copy</button>
+                  <button type="button" onClick={() => setAbandon(undefined)}>Cancel</button>
+                </> : <button type="button" onClick={() => setAbandon(proposalId)}>Review interrupted proposal</button>}
+              </section>;
+            })}
+            {live && roomWake?.interruptedLandings?.map(({ landingId, projectId, branch, resultCommit, localProof }) => {
+              const link = roomWake.links.find(item => item.projectId === projectId);
+              if (!link || hiddenId(projectId, link.name)) return null;
+              return <section key={landingId}>
+                <h3>{link.name}: outcome unknown</h3>
+                <p>Check the room and the local branch {branch} at {resultCommit}. {localProof ? `Last local observation: ${localProof}.` : "Connect could not confirm the local change."}</p>
+                {abandon === landingId ? <>
+                  <p>This clears the room continuation. It does not undo, accept or repeat the change.</p>
+                  <button type="button" disabled={!!busy} onClick={async () => {
+                    setAbandon(undefined);
+                    const result = await run(landingId, { abandonLanding: landingId, resultCommit });
+                    setPublishError(typeof result === "string" ? result : "");
+                  }}>I checked the room and branch. Clear continuation</button>
+                  <button type="button" onClick={() => setAbandon(undefined)}>Cancel</button>
+                </> : <button type="button" onClick={() => setAbandon(landingId)}>Review interrupted change</button>}
+              </section>;
+            })}
+            {live && roomWake?.deliveries?.map(({ projectId, branch, resultCommit, destination, verifiedAt }) => {
+              const link = roomWake.links.find(item => item.projectId === projectId);
+              if (!link || hiddenId(projectId, link.name)) return null;
+              const view = reviewing?.projectId === projectId && reviewing.branch === branch && reviewing.resultCommit === resultCommit ? reviewing : undefined;
+              const submit = async (review?: string) => {
+                setPublishError(""); setReviewing(undefined);
+                const result = await run(branch, review ? { publish: branch, review } : { publish: branch });
+                if (typeof result === "string") setPublishError(result);
+                else if (review) {
+                  const receipt = result.roomWake?.publication;
+                  if (!view || receipt?.review !== review || !receipt.verifiedAt || receipt.projectId !== projectId || receipt.branch !== branch || receipt.resultCommit !== resultCommit || receipt.destination !== view.destination) setPublishError("Publication could not be verified. Review the branch again.");
+                } else {
+                  const next = result.roomWake?.publication;
+                  if (next?.projectId === projectId && next.branch === branch && next.resultCommit === resultCommit) setReviewing(next);
+                  else setPublishError("This review changed. Review the branch again.");
+                }
+              };
+              return <section key={`${projectId}:${branch}`}>
+                <h3>{link.name} · {branch}</h3>
+                <p className="acct-say">{resultCommit}</p>
+                {verifiedAt && <p role="status">Verified at {verifiedAt} in {destination}. Undo only affects your local copy.</p>}
+                {destination && !verifiedAt && <p role="status">Publication outcome unknown. Only verification is available.</p>}
+                {view ? <>
+                  <p>Origin: <bdi>{view.destination}</bdi> · {view.ref}</p>
+                  <p>From {view.base} to {view.resultCommit}</p>
+                  <pre dir="ltr">{view.history}</pre>
+                  {view.review ? <button type="button" disabled={!!busy} onClick={() => void submit(view.review)}>{view.present ? "Verify existing branch" : "Confirm and publish this branch"}</button>
+                    : <p>GitHub is review only. No network access.</p>}
+                  <button type="button" onClick={() => setReviewing(undefined)}>Close review</button>
+                </> : <button type="button" disabled={!!busy} onClick={() => void submit()}>Review publication</button>}
+              </section>;
+            })}
+            {publishError && <p role="alert">{publishError}</p>}
 
             <h4 className="a-head">Room harnesses</h4>
             {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach {THIS_MAC} right now. Your harnesses answer again once Connect reconnects.</span></p> : null}

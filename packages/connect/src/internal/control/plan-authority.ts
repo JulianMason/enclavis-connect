@@ -43,7 +43,7 @@ export const notePreparedPlan = (actionId: string, command: Command, answer: Com
 
 /** Whether this commit approves a plan that gives power. A no always goes through. */
 export const commitGivesPower = (actionId: string, confirmation: { readonly planId: string; readonly decision: string }): boolean =>
-  families.some((family) => actionId.startsWith(family)) && confirmation.decision === "approve" && !openPlans.has(confirmation.planId);
+  confirmation.decision === "approve" && (actionId === "product.update" || families.some((family) => actionId.startsWith(family)) && !openPlans.has(confirmation.planId));
 
 /*
  * The reach changes that give power: a device that reaches more than reads, who may join by single sign

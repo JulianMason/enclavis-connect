@@ -1,0 +1,104 @@
+--- a/packages/app/src/enclavis/harness.tsx
++++ b/packages/app/src/enclavis/harness.tsx
+@@ -6,3 +6,2 @@
+ import type { SessionInfo } from "@opencode/client/promise"
+-import { SegmentedControl, SegmentedControlItem } from "@opencode/ui/segmented-control"
+ import { createSignal, For, Match, Show, Switch } from "solid-js"
+@@ -136,8 +135,15 @@
+   return (
+-    <Show when={present().length > 0}>
+-      <SegmentedControl data-slot="enclavis-harness-filter" aria-label="Agent" value={shown() ?? "all"} onChange={pick} class="mb-3">
+-        <SegmentedControlItem value="all">All</SegmentedControlItem>
+-        <For each={present()}>{(harness) => <SegmentedControlItem value={harness}>{harnesses[harness]!.label}</SegmentedControlItem>}</For>
+-      </SegmentedControl>
++    <Show when={present().length > 0 || shown()}>
++      <select
++        data-slot="enclavis-harness-filter"
++        aria-label="Agent"
++        class="mb-3 block w-full min-w-0 min-h-11 rounded-lg border border-v2-border-border-strong bg-v2-background-bg-layer-02 px-3 text-v2-text-text-base"
++        onChange={(event) => pick(event.currentTarget.value)}
++      >
++        <option value="all" selected={!shown()}>All agents</option>
++        <For each={Object.keys(harnesses).filter((key) => present().includes(key) || shown() === key)}>
++          {(key) => <option value={key} selected={shown() === key}>{harnesses[key]!.label}</option>}
++        </For>
++      </select>
+     </Show>
+   )
+--- a/packages/app/src/home/sessions/index.ts
++++ b/packages/app/src/home/sessions/index.ts
+@@ -23,3 +23,2 @@
+       order: "desc"
+-      parentID: null
+       cursor?: string
+@@ -30,3 +29,3 @@
+ ) {
+-  const response = await list({ limit: HOME_SESSION_PAGE_LIMIT, order: "desc", parentID: null }, { signal })
++  const response = await list({ limit: HOME_SESSION_PAGE_LIMIT, order: "desc" }, { signal })
+
+@@ -37,7 +36,10 @@
+ export function parseHomeSessionIndex(sessions: SessionInfo[]) {
+-  return sessions.filter((session) => !session.parentID && session.time.archived === undefined)
++  return sessions.filter((session) => session.time.archived === undefined)
+ }
+
+ export function mergeHomeSessionIndex(fetched: readonly SessionInfo[], known: readonly SessionInfo[]) {
+-  return mergeRootSessionIndex(fetched, known).filter((session) => session.time.archived === undefined)
++  // Preserve upstream root recency; live child metadata supersedes the fetched snapshot.
++  const children = new Map<string, SessionInfo>()
++  for (const info of [...fetched, ...known]) if (info.parentID) children.set(info.id, info)
++  return parseHomeSessionIndex([...mergeRootSessionIndex(fetched, known), ...children.values()])
+ }
+--- a/packages/app/src/home/sessions/queries.ts
++++ b/packages/app/src/home/sessions/queries.ts
+@@ -38,3 +38,3 @@
+         list(
+-          { ...scope, parentID: null, search: input.search, archived, limit: HOME_SESSION_SEARCH_LIMIT },
++          { ...scope, search: input.search, archived, limit: HOME_SESSION_SEARCH_LIMIT },
+           { signal },
+@@ -136,3 +136,2 @@
+                     directory,
+-                    parentID: null,
+                     limit: HOME_SESSION_INDEX_LIMIT,
+--- a/packages/app/src/home/sessions/view.tsx
++++ b/packages/app/src/home/sessions/view.tsx
+@@ -288,4 +288,4 @@
+         </Show>
+-        <div class="pt-1 md:pt-3">
++        <div class="pt-1 pr-3 md:pt-3">
+           <HarnessFilter />
+         </div>
+@@ -728,3 +728,5 @@
+   const location = createMemo(() => props.location(props.record))
+-  const showProjectName = () => harnessLabel(props.record.session) ?? (props.showProjectName && props.record.projectName)
++  const showProjectName = () => props.record.session.parentID
++    ? "Subagent"
++    : harnessLabel(props.record.session) ?? (props.showProjectName && props.record.projectName)
+   const sessionID = () => props.record.session.id
+--- a/packages/app/src/session/screen.tsx
++++ b/packages/app/src/session/screen.tsx
+@@ -345,3 +345,3 @@
+             onContentResize={timeline.view.contentResized}
+-            bottomInset={timeline.inset()}
++            bottomInset={isDesktop() ? timeline.inset() : 0}
+             setVisibleRef={timeline.view.setVisibleRef}
+@@ -432,2 +432,2 @@
+-      <div class="relative isolate flex-1 min-h-0 overflow-hidden">
++      <div data-slot="enclavis-session-viewport" class="relative isolate flex-1 min-h-0 overflow-hidden">
+         <Show when={!isDesktop() && session.identity.params.id}>
+@@ -477,6 +477,11 @@
+
+-      {/* The composer region overflows this zero-height row upward, over a timeline that scrolls on underneath it. It
+-          stays shallower than the timeline's observed elements, so their resizes from its inset arrive in the same
+-          ResizeObserver pass. */}
+-      <div class="relative z-[70] flex h-0 shrink-0 flex-col justify-end">
++      {/* Only desktop overlays the timeline. Tall phone requests scroll within their own row. */}
++      <div
++        class="relative z-[70] shrink-0"
++        classList={{
++          "flex h-0 flex-col justify-end": isDesktop(),
++          "max-h-[65%] overflow-y-auto overscroll-contain has-[[data-component=composer-editor]]:overflow-visible": !isDesktop(),
++          hidden: !conversationVisible(),
++        }}
++      >
+         <Show when={composer.active()} keyed>

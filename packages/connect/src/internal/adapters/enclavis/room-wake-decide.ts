@@ -40,7 +40,7 @@ export const readDecide = (value: JsonV1): RoomWakeDecideV1 | undefined => {
 };
 
 export const createRoomWakeDecide = (options: {
-  readonly send: (answer: RoomWakeDecidedV1) => void;
+  readonly send: (answer: RoomWakeDecidedV1) => Promise<boolean>;
   readonly ask: RoomWakeAskV1;
   readonly target: (wakeId: string, decision: Decision) => RoomWakeDecideTargetV1;
   readonly apply: (change: RoomWakeChangeV1) => Promise<string | undefined>;
@@ -51,7 +51,7 @@ export const createRoomWakeDecide = (options: {
   // What waited when Connect stopped ends expired, and a repeat of it gets that answer.
   let restarted: Entry[] = options.stored.map((item) => ({ requestIds: [...item.requestIds], wakeId: item.wakeId, decision: item.decision, status: "expired" }));
   for (const entry of restarted) for (const requestId of entry.requestIds) entries.set(requestId, entry);
-  const tell = (entry: Entry, requestId: string): void => options.send({ schema: "RoomWakeDecidedV1", requestId, wakeId: entry.wakeId, decision: entry.decision, status: entry.status, ...entry.result });
+  const tell = (entry: Entry, requestId: string) => options.send({ schema: "RoomWakeDecidedV1", requestId, wakeId: entry.wakeId, decision: entry.decision, status: entry.status, ...entry.result });
   // Kept on disk: what waits now, and what waited before a restart until Enclavis has heard it expired.
   const store = (): void => options.store([...[...new Set(entries.values())].filter((entry) => entry.status === "waiting"), ...restarted].map(({ requestIds, wakeId, decision }) => ({ requestIds: [...requestIds], wakeId, decision })));
   const finish = (entry: Entry, status: Exclude<Status, "waiting">, result?: Entry["result"]): void => {
@@ -95,8 +95,13 @@ export const createRoomWakeDecide = (options: {
     /** Once Enclavis is back after a restart, what waited before is answered expired. */
     ready: (): void => {
       if (restarted.length === 0) return;
-      for (const entry of restarted) for (const requestId of entry.requestIds) tell(entry, requestId);
-      restarted = []; store();
+      for (const entry of restarted) {
+        void Promise.all(entry.requestIds.map(id => tell(entry, id))).then(acks => {
+          if (!acks.every(Boolean) || !restarted.includes(entry)) return;
+          restarted = restarted.filter(item => item !== entry);
+          store();
+        });
+      }
     },
   };
 };

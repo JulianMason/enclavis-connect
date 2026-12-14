@@ -97,6 +97,7 @@ const answerFor = (response: OutboundResponse, id: number): Record<string, unkno
 };
 
 interface Conversation {
+  readonly withdrawn?: (() => boolean) | undefined;
   readonly source: string;
   readonly secret: string | undefined;
   sessionId?: string;
@@ -122,6 +123,7 @@ const post = async (talk: Conversation, payload: Record<string, unknown>, id?: n
   }
   const response = await sendOutbound({
     url: talk.source,
+    withdrawn: talk.withdrawn,
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -319,7 +321,7 @@ export type ToolCallResult =
 
 export interface ToolCallChannel {
   /** `budgetMs` is what is left of the caller's pass. The whole call fits inside it. */
-  callTool(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>, budgetMs?: number): Promise<ToolCallResult>;
+  callTool(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>, budgetMs?: number, withdrawn?: () => boolean): Promise<ToolCallResult>;
 }
 
 const toolCallTimeoutMs = 60_000;
@@ -336,13 +338,13 @@ const failureOf = (error: unknown): ToolCallResult => {
 };
 
 export const createHttpToolCallChannel = (): ToolCallChannel => ({
-  callTool: async (source, secret, operationKey, input, budgetMs) => {
+  callTool: async (source, secret, operationKey, input, budgetMs, withdrawn) => {
     if (secret !== undefined && !mayCarry(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
     const outside = browsePathRefusal(source, secret, operationKey, input);
     if (outside !== undefined) return { outcome: "refused", message: outside };
     const endsAt = budgetMs === undefined ? undefined : performance.now() + budgetMs;
     if (timeLeft(endsAt, toolCallTimeoutMs) <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
-    const talk: Conversation = { source, secret, negotiatedVersion: clientProtocolVersion, endsAt };
+    const talk: Conversation = { source, secret, negotiatedVersion: clientProtocolVersion, endsAt, withdrawn };
     try {
       // A conversation is opened for every operation rather than pooled. No
       // tool has run while this handshake happens, so its failure is an honest
@@ -355,6 +357,7 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       }
       const remaining = timeLeft(endsAt, toolCallTimeoutMs);
       if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
+      if (withdrawn?.()) return { outcome: "refused", message: "The schedule stopped before the tool call." };
       const received = await ask(talk, 2, "tools/call", { name: operationKey, arguments: input });
       if (received === undefined) return { outcome: "uncertain", message: "the tool source answered without a result" };
       if (received.isError === true) return { outcome: "refused", message: "the tool source refused this call" };

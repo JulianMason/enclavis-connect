@@ -6,7 +6,9 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 92 covered, 58 missing.
+Totals: 92 covered, 65 missing, 6 pending live evidence.
+
+Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
 ## Owner terminal (enclavis-connect)
 
@@ -48,7 +50,9 @@ Totals: 92 covered, 58 missing.
 | Docs | `docs` | none | missing |
 | Credentials | `credentials` | none | missing |
 | Doctor | `doctor` | none | missing |
-| Run a harness with memory | `run` | none | missing |
+| Run a harness with memory, correct and forget decisions, then restart and learn selected history | `run`, `brain learn` | brain-live | pending live evidence |
+| Share public Codex turns and refuse a private multipart turn | `sessions link`, `sessions read` | shared-codex-multipart | pending live evidence |
+| Claim work, exchange private group handoffs and revoke project access | `run`, `brain sessions` | live-handoffs | pending live evidence |
 | Room wake: projects, levels, proposals, undo | `room-wake` | none | missing |
 | Harness access token | `token` | none | missing |
 | Delegate this Connect's models: issue, list, revoke, let it end; it reaches models only | `control tokens.change`, `control tokens.read` | model-delegation | covered |
@@ -61,8 +65,9 @@ Totals: 92 covered, 58 missing.
 | Devices and sets | `devices`, `sets` | none | missing |
 | Team: invite, uninvite, roles | `team` | none | missing |
 | Rotate the device key | `rotate-key` | none | missing |
-| Reset | `reset` | none | missing |
-| Install, start, stop, upgrade, uninstall the service | `install`, `start`, `stop`, `upgrade`, `uninstall`, `service` | none | missing (never run in a scratch; needs its own isolated plan) |
+| Reset | `reset` | `production-live.mjs` (unsafe database and backup path refusals, opt-in CLI reset after preserving removal) | pending live evidence |
+| Install, start, stop, upgrade, roll back, uninstall the service | `install`, `start`, `stop`, `upgrade`, `uninstall`, `service` | `production-live.mjs` (standalone, disposable VM only) | pending live evidence |
+| Signed desktop install and upgrade, Mac app recovery | `scripts/install.sh`, `product.update` | `production-live.mjs` (standalone, disposable VM only) | pending live evidence |
 
 ## Harnesses
 
@@ -136,6 +141,12 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | Feature | Page | Journey | Status |
 | --- | --- | --- | --- |
 | Setup guide: skip | Home | repair-progress | covered |
+| Discovery, same-process install return, keyboard, window sizes, provider cancellation, Skip and Resume | Home | m8-live.mjs discovery | missing (same-process discovery awaits packaged run) |
+| Waiting, partial grants, failed check and recovery | Home, Account | m8-live.mjs hosted, failed | missing (needs isolated live account) |
+| Guided single-app setup, first prompt, real reply and matching successful usage | Home, Usage | m8-live.mjs first | missing (needs isolated live provider and operator) |
+| Connection without harness access, keyboard picker, cancellation and saved read-only access | Connections | m8-live.mjs pick | missing (needs isolated connection and operator) |
+| Unticked plan, expired sign-in, model without apps, rescan, pause and disabled models | Home, Models | m8-live.mjs plan, expired, provider, models | missing (needs isolated live provider) |
+| Rejected provider key, cleared form and successful retry | Home, Add OpenAI | m8-live.mjs retry | missing (needs disposable provider and operator) |
 | See each model delegation, when it ends and its calls, and revoke it | Models | delegation-ask | covered |
 | A waiting call shows on Home, and the browser tab says to answer in the app | Home, review sheet | harness-asks-connect | covered |
 | Repair a harness, watch each step and the changed file | Harnesses | repair-progress | covered |

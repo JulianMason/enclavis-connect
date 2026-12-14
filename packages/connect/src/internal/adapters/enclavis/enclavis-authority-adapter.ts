@@ -77,7 +77,9 @@ export interface EnclavisAuthorityAdapter {
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal, heard?: () => void): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
   startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady" | "principal">): void;
+  requestRoom(bindingId: string, operation: "room_status" | "room_send" | "room_inbox", payload: JsonV1): Promise<JsonV1>;
   changeRoomWake(change: RoomWakeChangeV1, window: boolean): Promise<string | undefined>;
+  publication: RoomWakeOwner["publication"];
   /** Asks Enclavis to revoke each grant it holds for an agent this Mac no longer has. Never waits on Enclavis. */
   stopDetached(): void;
   /** Runs each time Enclavis acknowledges one attachment's registration, which it does only once the owner has allowed it. */
@@ -326,7 +328,18 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
       const bytes = Buffer.concat(chunks); if (bytes.length !== reference.size || createHash("sha256").update(bytes).digest("hex") !== reference.sha256) throw new Error("Enclavis artifact digest did not match its reference"); return bytes;
     },
     startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready", principal: () => account.snapshot().principal }); },
+    requestRoom: async (bindingId, operation, payload) => {
+      const principal = account.snapshot().principal;
+      const generation = channel.snapshot().socketGeneration;
+      const current = () => !shut && !!principal && account.snapshot().state === "ready" && account.snapshot().principal === principal &&
+        channel.snapshot().socketGeneration === generation && ["room-wake.binding.v1", "room-wake.project.v1", "room-wake.cancel.v1"].every(cap => channel.negotiated(cap));
+      if (!current()) throw new Error("Room is unavailable.");
+      const result = await channel.request("wake.room", { schema: "RoomWakeRoomV1", bindingId, operation, payload }, 15_000, false, generation);
+      if (!current()) throw new Error("Room is unavailable.");
+      return result;
+    },
     changeRoomWake: async (change, window) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change, window),
+    publication: (branch, review) => roomWake?.publication(branch, review),
     startCatalogueServe: (options) => { catalogueServe ??= startCatalogueServe({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
     startWebhooks: (options) => { webhooks ??= startWebhookRoutes({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); webhooksStarted(); },
     stopDetached,

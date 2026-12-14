@@ -22,11 +22,13 @@ export const durableLifecycle = <State extends string | null, Cause extends stri
     for (const moved of keys) for (const wake of waiting.get(moved) ?? []) wake();
     return keys;
   };
-  /** Resolves when the row next moves, or after `ms`, whichever comes first. */
-  const moved = (rowKey: string, ms: number): Promise<void> => new Promise((resolve) => {
+  /** Resolve on a move, timeout or shutdown, releasing the waiter in all three cases. */
+  const moved = (rowKey: string, ms: number, closing?: AbortSignal): Promise<void> => new Promise((resolve) => {
+    if (closing?.aborted) return resolve();
     const waiters = waiting.get(rowKey) ?? new Set<() => void>();
-    const done = (): void => { clearTimeout(timer); waiters.delete(done); if (waiters.size === 0) waiting.delete(rowKey); resolve(); };
+    const done = (): void => { clearTimeout(timer); closing?.removeEventListener("abort", done); waiters.delete(done); if (waiters.size === 0) waiting.delete(rowKey); resolve(); };
     const timer = setTimeout(done, Math.max(0, ms));
+    closing?.addEventListener("abort", done, { once: true });
     waiters.add(done); waiting.set(rowKey, waiters);
   });
   return { move, moved };
