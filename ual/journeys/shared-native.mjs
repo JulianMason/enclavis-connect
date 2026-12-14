@@ -11,7 +11,7 @@ import { delegationProvider, journeyModel, verifiedCodex } from "../lib/delegati
 import { fail, privateOpenCode } from "../lib/scratch.mjs";
 
 const claude = Boolean(process.env.UAL_CLAUDE);
-const modelId = claude ? "gpt-6.3-astra" : "gpt-6-luna";
+const modelId = "gpt-6-luna";
 const model = `${delegationProvider}/${modelId}`;
 const agent = claude ? "claude-code" : "codex";
 export const title = `Follow linked ${agent} replies in OpenCode across restarts and revocation`;
@@ -296,7 +296,7 @@ export const steps = [
       }
       mkdirSync(join(ctx.work, "ledger"));
       mkdirSync(join(ctx.work, "side"));
-      const router = claude ? await prepareClaude(ctx) : undefined;
+      const router = claude ? await prepareClaude(ctx, modelId) : undefined;
       state.native = { agent, ask: router?.ask };
       let consented = false;
       ctx.onStop(async () => {
@@ -341,7 +341,7 @@ export const steps = [
     },
   },
   {
-    user: `Ask ${claude ? "Astra" : "Luna"} in OpenCode and link its session to the same conversation.`,
+    user: `Ask Luna in OpenCode and link its session to the same conversation.`,
     see: "OpenCode has no access until linked. The first reader catches up with just OpenCode's turn.",
     run: async (ctx, state) => {
       const { id, native, history } = state;

@@ -35,7 +35,7 @@ export function sharedRead(runtime: Runtime) {
         const auto = link.auto !== undefined;
         const read = auto ? link.auto : link.read;
         if (!read || (read.agent !== "codex" && read.agent !== "claude-code") || !Number.isSafeInteger(read.after) || read.after < 0
-          || (read.model !== `${provider}/${astra}` && (read.agent !== "codex" || read.model !== `${provider}/${luna}`)) || typeof read.baseURL !== "string"
+          || (read.model !== `${provider}/${astra}` && read.model !== `${provider}/${luna}`) || typeof read.baseURL !== "string"
           || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(read.baseURL)) return;
         if (auto && (Object.keys(read).length !== 4 || Object.keys(link).length !== 4)) return;
         const model = read.model === `${provider}/${luna}` ? luna : astra;

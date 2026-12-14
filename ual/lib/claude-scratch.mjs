@@ -69,14 +69,14 @@ function control(socketPath, actionId, operation, input) {
   });
 }
 
-async function attach(router, endpoint, file) {
+async function attach(router, endpoint, file, modelId) {
   const socket = join(router.data, "connectd.sock");
   async function apply(action, input) {
     const plan = await control(socket, action, "prepare", input);
     const { planId, planDigest, command } = plan;
     if (plan.status !== "ready" || !planId || !planDigest || command?.kind !== input.kind
       || (input.kind === "add_model" ? command.endpoint !== endpoint || command.provider !== input.provider
-        || command.modelKey !== astra || command.credential?.kind !== "api_key"
+        || command.modelKey !== modelId || command.credential?.kind !== "api_key"
         : command.agentId !== "claude-code" || plan.attachmentMode !== "model_only" || plan.skillsToAdd?.length)) {
       fail(`Unexpected scratch ${action} plan.`);
     }
@@ -85,7 +85,7 @@ async function attach(router, endpoint, file) {
     return result;
   }
   await apply("connections.add", { kind: "add_model", authorityId: "local", provider: "openai-compatible", endpoint,
-    modelKey: astra, label: "Subscription", credential: { kind: "api_key", value: readDelegation(file) } });
+    modelKey: modelId, label: "Subscription", credential: { kind: "api_key", value: readDelegation(file) } });
   const { verification, currentGeneration } = await apply("agents.attach", { kind: "attach_model", agentId: "claude-code" });
   if (verification?.attachmentMode !== "model_only" || verification.modelCanary !== "pass" || verification.mcpToolCanary !== "not_configured") {
     fail("Claude Code did not verify its model-only attachment.");
@@ -99,17 +99,18 @@ async function attach(router, endpoint, file) {
     || env.ANTHROPIC_MODEL !== "claude-sonnet-4-6" || env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) {
     fail("Claude settings do not belong to this model router.");
   }
-  // This adapter alias resolves to the attachment's pinned Astra model only on this router.
+  // This adapter alias resolves to the attachment's pinned delegated model only on this router.
   return { settings, bytes, alias: env.ANTHROPIC_MODEL };
 }
 
-export async function prepareClaude(ctx) {
+export async function prepareClaude(ctx, modelId = astra) {
+  if (modelId !== astra && modelId !== "gpt-6-luna") fail("Unsupported Claude router model.");
   const { UAL_CLAUDE: binary, UAL_SIDECAR_SHA256: digest, UAL_DELEGATION_FILE: file, UAL_DELEGATION_URL: endpoint } = process.env;
   if (process.platform !== "darwin" || !isAbsolute(binary ?? "") || !/^[a-f0-9]{64}$/.test(digest ?? "")) {
     fail("Claude requires macOS, an absolute UAL_CLAUDE executable and the approved UAL_SIDECAR_SHA256.");
   }
   if (!file || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(endpoint ?? "") || !URL.canParse(endpoint)
-    || !ctx.delegatedModels?.includes(`connect-delegation/${astra}`)) fail("Astra delegation unavailable.");
+    || !ctx.delegatedModels?.includes(`connect-delegation/${modelId}`)) fail(`${modelId} delegation unavailable.`);
   const owner = userInfo().homedir;
   const root = join(owner, ".cache", "enclavis-work");
   if (realpathSync(root) !== root || ctx.home === owner || ctx.env.HOME !== ctx.home || ctx.env.CLAUDE_CONFIG_DIR
@@ -137,7 +138,7 @@ export async function prepareClaude(ctx) {
     router.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE = `claudeual.${randomUUID()}`;
     lock = prepareKeychain(router, dir);
     await router.start();
-    const { settings, bytes, alias } = await attach(router, endpoint, file);
+    const { settings, bytes, alias } = await attach(router, endpoint, file, modelId);
     // Only the real turns use the reader's default transcript root. The canary and
     // managed settings stay in the router HOME, even when the reader restarts.
     const transcripts = join(ctx.home, ".claude");
