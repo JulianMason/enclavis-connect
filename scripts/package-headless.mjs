@@ -90,7 +90,7 @@ if (target !== "darwin-arm64" && !windows) copyFileSync(daemon, join(artifacts, 
 if (!host && !darwin) fail(`build ${target} on ${target}: its code runner guard is built with that system's rustc`);
 const helper = join(stage, windows ? "connectd-runner.exe" : "connectd-runner");
 const flags = darwin ? ["--target", target === "darwin-x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin"] : windows ? [] : ["-C", "target-feature=+crt-static", "-C", "relocation-model=static"];
-execFileSync("rustc", ["--edition", "2021", "-O", ...flags, join(root, "apps/daemon/runner/connectd-runner.rs"), "-o", helper], { stdio: "inherit" });
+execFileSync("rustc", ["--edition", "2021", "-O", ...flags, "apps/daemon/runner/connectd-runner.rs", "-o", helper], { cwd: root, stdio: "inherit" });
 if (windows) rmSync(join(stage, "connectd-runner.pdb"), { force: true });
 if (!windows) copyFileSync(helper, join(artifacts, `connectd-runner-${target.replace("darwin", "macos")}`));
 copyFileSync(join(artifacts, "conductor-runtime.cjs"), join(stage, "conductor-runtime.cjs"));
