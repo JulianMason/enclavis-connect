@@ -66,6 +66,16 @@ export async function privateOpenCode(ctx) {
       if (darwin) {
         stage = "opencode-listener";
         const procs = listeners();
+        if (procs.length === 0) {
+          stage = "opencode-database";
+          const db = join(ctx.home, ".local/share/opencode/opencode.db");
+          if (realpathSync(db) !== db || !lstatSync(db).isFile()) bad();
+          const held = lsof(["-nP", "-Fp", "--", db]);
+          if (held.status !== 1 || held.stdout !== "") bad();
+          stage = "opencode-listener";
+          if (listeners().length !== 0) bad();
+          return;
+        }
         if (procs.length !== 1 || !(procs[0].pid > 1) || procs[0].command !== "opencode") bad();
         pid = procs[0].pid;
         stage = "opencode-database";
