@@ -138,39 +138,39 @@
     {
       "name": "OpenCode Browse",
       "repository": "https://github.com/anomalyco/browse",
-      "commit": "49b22bc9ea306cd4329c084b7917c89e3b5f6e4b",
+      "commit": "ddd0d05d5d31c0d7fb382b7f4599c63d70078fbc",
       "license": "MIT",
-      "release": "0.1.1",
+      "release": "0.5.1",
       "release_artifacts": {
         "darwin-arm64": {
-          "url": "https://anoma.ly/release/browse/files/1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484/opencode-browse-darwin-arm64-0.1.1.tgz",
-          "sha256": "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484",
+          "url": "https://anoma.ly/release/browse/files/510e1d7d482449b806d17fb4340ce02db1c8964fc1bdb9dca70f57598096345e/opencode-browse-darwin-arm64-0.5.1.tgz",
+          "sha256": "510e1d7d482449b806d17fb4340ce02db1c8964fc1bdb9dca70f57598096345e",
           "binary": "package/bin/browse",
-          "binary_sha256": "dea35f814bdec319860efdfe02e6ca687a069fbdbb212c3ccef1a129c95db8a0"
+          "binary_sha256": "f85bbe958c72d9e94b080a3de17f6fc4b6e0ca4a6866eecc7d12744787668786"
         },
         "darwin-x64": {
-          "url": "https://anoma.ly/release/browse/files/d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0/opencode-browse-darwin-x64-0.1.1.tgz",
-          "sha256": "d32293557124c49c349c2b87f3c76e1650ab424a9177a6d8c5f1bc2f69c098f0",
+          "url": "https://anoma.ly/release/browse/files/3f71c7bbe2547a0305d479a003f82c6fd7f353ae58e87911457260a9d4d26176/opencode-browse-darwin-x64-0.5.1.tgz",
+          "sha256": "3f71c7bbe2547a0305d479a003f82c6fd7f353ae58e87911457260a9d4d26176",
           "binary": "package/bin/browse",
-          "binary_sha256": "a0ac691e91dd145ff5dbd1021a5bdf3800f4071d154efd569e9b9072a88c2d10"
+          "binary_sha256": "aeab793061bffe54399a8db90266eb4c39c56a1813d859985836175b23cba381"
         },
         "linux-x64": {
-          "url": "https://anoma.ly/release/browse/files/883b5af5bbf7f7412de1eb11543d2da576c626629edcad97a58eb561feaa9de7/opencode-browse-linux-x64-0.1.1.tgz",
-          "sha256": "883b5af5bbf7f7412de1eb11543d2da576c626629edcad97a58eb561feaa9de7",
+          "url": "https://anoma.ly/release/browse/files/d76643b59d07174939417155d450b0f3c74e140c6fdd7dc8f1172e33eb8bfda8/opencode-browse-linux-x64-0.5.1.tgz",
+          "sha256": "d76643b59d07174939417155d450b0f3c74e140c6fdd7dc8f1172e33eb8bfda8",
           "binary": "package/bin/browse",
-          "binary_sha256": "1b0e53d9a000a50b100eb8e64637ef961975a39bf09c13ee38279747fab64e05"
+          "binary_sha256": "6d0b8e4b738ab503fa1ba7600c111bc2421dd9916c39c34b00406b72c8b1cdf9"
         },
         "linux-arm64": {
-          "url": "https://anoma.ly/release/browse/files/2797ef0f80ba707ce96608252a3a11c409c2d1d239bf3e21beb3861a1d2d0b5f/opencode-browse-linux-arm64-0.1.1.tgz",
-          "sha256": "2797ef0f80ba707ce96608252a3a11c409c2d1d239bf3e21beb3861a1d2d0b5f",
+          "url": "https://anoma.ly/release/browse/files/88bb50c73d80fe380b2730d3aa42b1707e8c7f85e27a7d165c5fde2cf98f5ea3/opencode-browse-linux-arm64-0.5.1.tgz",
+          "sha256": "88bb50c73d80fe380b2730d3aa42b1707e8c7f85e27a7d165c5fde2cf98f5ea3",
           "binary": "package/bin/browse",
-          "binary_sha256": "5c65df325e77def21e6a803202196973d385b97708f84155cd0c2d338e0c0882"
+          "binary_sha256": "7b76fe774d8798b5aad465d01f2b43e48d8c21d6bba4cd7d56bef55070a6b442"
         },
         "win32-x64": {
-          "url": "https://anoma.ly/release/browse/files/d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a/opencode-browse-windows-x64-0.1.1.tgz",
-          "sha256": "d6f83f659fde9a8195268372fdf91d2448190a3f86097f8a8369a1bd4ff0e97a",
+          "url": "https://anoma.ly/release/browse/files/17ebbe9c7127dae208d20a015cd2e9cb651a42c827805a94d9831cffb66707e9/opencode-browse-windows-x64-0.5.1.tgz",
+          "sha256": "17ebbe9c7127dae208d20a015cd2e9cb651a42c827805a94d9831cffb66707e9",
           "binary": "package/bin/browse.exe",
-          "binary_sha256": "d0013e4364f4f289fb1c1c8eed533d3d3f55d220c055f1504ddf4e1474898e5c",
+          "binary_sha256": "a2de4a7907aebebf76be9f831823ee6d014e0ac8b36058e933e4c1649ed3d7fa",
           "note": "Pinned for Windows; Browser setup refuses on Windows until it registers the extension the Windows way (docs/platforms/windows.md)."
         }
       },
