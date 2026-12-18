@@ -20,7 +20,7 @@ import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 import type { PhoneDoor } from "./phone-door.js";
 import { coseP256 } from "./phone-presence.js";
 import type { RunnerBridge } from "./runner-bridge.js";
-import { savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
+import { recordPhoneAction, savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
 
 const oneTryEveryMs = 1_000;
 const failuresEndCode = 3;
@@ -69,7 +69,7 @@ export interface MacLink {
   rename(deviceId: string, name: string): boolean;
   /** Keeps the device to read tools, or lets it reach what any harness on its Toolkit may. Its next call follows. */
   setReach(deviceId: string, reach: DeviceReach): boolean;
-  /** Removes the device, ends its pass and closes every link it holds, at once. */
+  /** Removes the device, ends its pass, closes every link it holds and revokes Connect's runner session, at once. */
   remove(deviceId: string): boolean;
   /**
    * Ends the device's key, pass and links at once, and opens a one time code that pairs it
@@ -287,6 +287,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const method = typeof head.method === "string" ? head.method.toUpperCase() : "";
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
+      if (method === "POST" && target?.pathname === "/device/forget") { forget(stream); return; }
       if (method === "GET" && target !== undefined && runnerFor(target.pathname, options.runner?.gets)) { void options.runner!.get(target.pathname).then((answer) => answerWith(stream, answer.status, answer.body)); return; }
       if (device.kind === "phone") { phoneRequest(stream, method, target, typeof asked["x-enclavis-presence"] === "string" ? asked["x-enclavis-presence"] : undefined); return; }
       const keyed = typeof asked["x-connect-client-key"] === "string" ? asked["x-connect-client-key"] : undefined;
@@ -346,6 +347,25 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         requests.delete(stream);
         answerWith(stream, 502, JSON.stringify({ error: { message: "Enclavis is not running on this Mac.", code: "runner_unavailable" } }));
       }, () => { if (!dropped) { requests.delete(stream); answerWith(stream, 400, badSubprotocol); } });
+    };
+    /**
+     * The device removes itself, as the owner's removal does, with no yes on the Mac: it only lowers access.
+     * The link's own key names the device, so a body that names any other is refused. The answer goes before the link ends.
+     */
+    const forget = (stream: number): void => {
+      const parts: Buffer[] = [];
+      let size = 0;
+      requests.set(stream, { write: (chunk: Buffer) => { size += chunk.length; if (size > signInBodyBytes) link.end(); else parts.push(chunk); }, end: () => {
+        requests.delete(stream);
+        const action = { deviceId: device.deviceId, operation: "forget", target: "itself", body: Buffer.concat(parts) };
+        recordPhoneAction(database, action, "asked");
+        const status = size === 0 ? 200 : 400;
+        recordPhoneAction(database, action, "answered", status);
+        if (status === 400) { answerWith(stream, 400, JSON.stringify({ error: { message: "A device can remove only itself, so this request takes no body.", code: "forget_self_only" } })); return; }
+        answerWith(stream, 200, JSON.stringify({ schema: "DeviceForgottenV1", deviceId: device.deviceId }));
+        removeDevice(device.deviceId, "itself");
+        log({ event: "reach_device_removed_itself" });
+      }, destroy: () => undefined });
     };
     /** The body of a team action arrives in frames like any request; the team owner answers it here, never the harness endpoint. */
     const teamAction = (stream: number): void => {
@@ -539,6 +559,13 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     sessions.delete(deviceId);
   };
 
+  const removeDevice = (deviceId: string, by: "owner" | "itself"): boolean => {
+    const removed = removePairedDevice(database, deviceId, new Date().toISOString(), by);
+    cut(deviceId);
+    if (removed) options.runner?.end();
+    return removed;
+  };
+
   const dropWaiting = (): void => { const held = waiting; waiting = undefined; if (held !== undefined) { clearTimeout(held.timer); held.told.end(); } };
   /** One pairing path: a new device, with a team role when given, a phone that then waits for the owner, or the device being rekeyed, which keeps its role. */
   const openCode = async (name: string | undefined, role: TeamRole | undefined, rekeying: string | undefined, kind: DeviceKind = "device"): Promise<{ readonly code: string; readonly expiresAt: string }> => {
@@ -666,11 +693,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     cancelPhone: dropWaiting,
     rename: (deviceId, name) => renamePairedDevice(database, deviceId, name),
     setReach: (deviceId, reach) => setPairedDeviceReach(database, deviceId, reach),
-    remove: (deviceId) => {
-      const removed = removePairedDevice(database, deviceId, new Date().toISOString());
-      cut(deviceId);
-      return removed;
-    },
+    remove: (deviceId) => removeDevice(deviceId, "owner"),
     rotate: async (deviceId) => {
       if (listPairedDevices(database).some((device) => device.deviceId === deviceId && device.kind === "phone")) throw new Error("Remove the phone and pair it again.");
       // A key nobody holds stands in until the device pairs again, so the old key is refused from now on.

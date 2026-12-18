@@ -39,11 +39,11 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
       if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !from.toLowerCase().includes(wanted)) return [];
       return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "browser_change", label }, account: { connectionId: change.scope === "program" ? "program" : "browser", label: from }, outcome: "succeeded", trust: { said: `${change.note ?? "From the browser"}.` } }];
     }
-    // A phone paired for the phone remote, or removed (paired-device-store.ts). The note is the phone's name.
+    // A phone paired for the phone remote, removed, or that removed itself (paired-device-store.ts). The note is the phone's name.
     if (change.key === "phone_change") {
       const label = JSON.parse(change.value) as string;
       if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !(change.note ?? "").toLowerCase().includes(wanted)) return [];
-      return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "phone_change", label }, account: { connectionId: "phone", label: "Phone" }, outcome: "succeeded", trust: { said: `${change.note ?? "A phone"}.` } }];
+      return [{ invocationId: `trust-${change.seq}`, occurredAt: change.at, agent: label === "Removed itself" ? { attachmentId: "phone", label: change.note ?? "A phone" } : { attachmentId: "person", label: "You" }, tool: { kind: "tool", operationKey: "phone_change", label }, account: { connectionId: "phone", label: "Phone" }, outcome: "succeeded", trust: { said: `${change.note ?? "A phone"}.` } }];
     }
     const key = change.key as TrustKey;
     const label = TRUST[key].label;

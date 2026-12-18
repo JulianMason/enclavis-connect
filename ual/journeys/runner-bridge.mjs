@@ -56,7 +56,7 @@ const recorder = (state) => {
 
 // The page the web app runs: it pairs as a phone does, links, then talks to the runner over the link.
 const pageScript = `
-import { createLink, createSealedWebSocket, Frame, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
+import { createLink, createSealedWebSocket, forgetDevice, Frame, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
 
 const invite = readInvite(location.hash);
 const own = newKeyPair();
@@ -66,6 +66,8 @@ const bytes = new TextEncoder();
 let link;
 window.paired = pairDevice(relay, invite, own, "Runner bridge check", (code) => { window.code = code; }).then(() => "paired", (error) => "not paired: " + error.message);
 window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }); return link.connect().then(() => "linked"); };
+window.forget = () => forgetDevice(link).then(() => "forgotten", (error) => "refused: " + error.message);
+window.linkState = () => link.state;
 
 // The same link, but each Upgrade frame also carries a pass and a cookie of the web app's own.
 const pushy = () => ({ ...link, open: (type, payload, answer) => link.open(type, type === Frame.Upgrade ? bytes.encode(JSON.stringify({ ...JSON.parse(text.decode(payload)), headers: { authorization: "Bearer link-side-pass", cookie: "session=link-side" } })) : payload, answer) });
@@ -429,6 +431,34 @@ export const steps = [
       const said = JSON.parse(readFileSync(evidence, "utf8"));
       if (said.closed === "still open" || said.sessionsLeft !== 0 || said.oldPassTicket !== 401) fail("Removing the web app did not end its runner WebSocket and session.", evidence);
       return [removed.path, evidence];
+    },
+  },
+  {
+    user: "Pairs the web app again with a fresh key (enclavis-connect devices phone pair --confirm, then the six digits). With a runner WebSocket open, the web app removes itself with forgetDevice.",
+    see: "The WebSocket ends at once, the runner no longer lists the session and its old pass gets 401, the link ends as removed, and Connect lists the web app as removed.",
+    run: async (ctx, state) => {
+      const pair = await ctx.check("again-pair", "enclavis-connect devices phone pair --confirm", `https://${relay}/pair#p=`);
+      await state.browser.go(`${page}?again${new URL(pair.out.match(/https:\/\/\S+/)[0]).hash}`);
+      let code;
+      for (let tries = 0; tries < 100 && !code; tries += 1) { await pause(300); code = await state.browser.evaluate("window.code"); }
+      if (!/^\d{6}$/.test(code ?? "")) fail("The web app did not show six digits again.", pair.path);
+      const confirmed = await ctx.check("again-confirm", `enclavis-connect devices phone confirm ${code} --confirm`, "The phone is paired");
+      const deviceId = confirmed.out.match(/device-[0-9a-f-]+/)?.[0];
+      if (await state.browser.evaluate("window.paired") !== "paired" || await state.browser.evaluate("window.connect()") !== "linked") fail("The web app did not pair and link again.", confirmed.path);
+      const kept = await probe(ctx, state, "forget-kept", "/ws?orchestrationProtocol=2", { keep: true });
+      if (!succeeded(kept.result)) fail("The WebSocket to keep open did not open.", kept.path);
+      const pass = state.record.passes.at(-1);
+      if (await ticketStatus(state, pass) !== 200 || connectSessions(state).length !== 1) fail("No working Connect session before the removal, so the 401 below would prove nothing.");
+      const forgot = await state.browser.evaluate("forget()");
+      const closed = await state.browser.evaluate("keptClosed(10000)");
+      for (let tries = 0; tries < 30 && connectSessions(state).length > 0; tries += 1) await pause(500);
+      const listed = await ctx.check("forget-list", "enclavis-connect devices list");
+      const device = JSON.parse(listed.out).devices.find((each) => each.deviceId === deviceId);
+      const evidence = ctx.save("forget.json", JSON.stringify({ forgot, linkState: await state.browser.evaluate("linkState()"), closed, sessionsLeft: connectSessions(state).length, oldPassTicket: await ticketStatus(state, pass), removedAt: device?.removedAt ?? null }, null, 2));
+      const said = JSON.parse(readFileSync(evidence, "utf8"));
+      if (said.forgot !== "forgotten" || said.linkState !== "removed" || said.removedAt === null) fail("The web app did not remove itself.", evidence, listed.path);
+      if (said.closed === "still open" || said.sessionsLeft !== 0 || said.oldPassTicket !== 401) fail("The web app's own removal did not end its runner WebSocket and session.", evidence);
+      return [confirmed.path, evidence, listed.path];
     },
   },
   {

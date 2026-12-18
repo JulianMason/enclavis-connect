@@ -15,11 +15,12 @@ The Connect phone app uses this package, and other web apps can use it the same 
 - `Handshake`, `CipherState`, `Finished` and `NoiseFailure`: the Noise IK and XXpsk3 handshakes.
 - `Frame`, `CHUNK` and `LINK_PROLOGUE`: the frames Connect reads.
 - `Json`, `JsonRecord`, `isRecord`, `isText`, `parseJson`, `toBase64url` and `fromBase64url`: small helpers.
-- `readInvite(hash)`, `Invite` and `pairDevice(relay, invite, own, name, showCode, passkey?)`: pairing from the QR code link. `pairDevice` shows the six digits to type on the Mac through `showCode`, and gives `{ deviceId }` once the owner confirms them. The passkey is optional. Without one, Connect lists the device as a phone and keeps no passkey, so it refuses a yes that needs the passkey re-check from that device.
+- `readInvite(hash)`, `Invite` and `pairDevice(relay, invite, own, name, showCode, passkey?)`: pairing from the QR code link. `pairDevice` shows the six digits to type on the Mac through `showCode`, and gives `{ deviceId }` once the owner confirms them. The passkey is optional. Without one, Connect lists the device as a phone and keeps no passkey, so it refuses a yes that needs the passkey re-check from that device. Connect lists the device under `name` unless the owner typed another name when they made the code.
+- `forgetDevice(link)`: this device removes itself from the Mac, and only itself, since the link's own key names it. The Mac does what the owner's removal does: it drops the device from its list, ends its links and revokes Connect's runner session. No one on the Mac has to say yes, because removing itself only lowers access. It works while the phone remote is off too. Afterwards the link's state is `removed`. Use it when the person signs out of this device or replaces it, so no old entry stays on the Mac.
 - `pairingKeys`, `PairingKeys`, `matchingCode`, `PairingDeclined`, `PairingPasskey`, `PAIR_PROLOGUE`, `derive`, `fingerprint` and `routeOf`: the parts pairing is made of.
 
 ```ts
-import { createLink, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
+import { createLink, forgetDevice, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
 
 // The QR code link's part after #. Keep own, invite.route and invite.macKey to link again later.
 const invite = readInvite(location.hash);
@@ -28,6 +29,9 @@ const relay = relayOf(location.host);
 await pairDevice(relay, invite, own, "Web app", (code) => showDigits(code));
 const link = createLink({ relay, route: invite.route, macKey: invite.macKey, own });
 await link.connect();
+
+// Later, when this device should no longer reach the Mac:
+await forgetDevice(link);
 ```
 
 ## Use it from another repository

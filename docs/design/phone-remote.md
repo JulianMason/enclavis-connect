@@ -35,6 +35,12 @@ The switch is off by default. It lives in table `phone_remote`, one row, migrati
 - `devices phone off` turns it off. Any local caller may do it. It ends every phone link and stops
   Connect's OpenCode server.
 - `devices remove <device>` removes a phone like any paired device.
+- A paired device removes itself with `POST /device/forget` on its own link, no body
+  (`forgetDevice` in `@enclavis/sealed-link-web`). The Mac does what `devices remove` does, with no
+  yes, also while the remote is off. The answer is `200` `{"schema": "DeviceForgottenV1",
+  "deviceId"}`, then a `Removed` frame and the link ends. A body gets `400` `forget_self_only`, so a
+  device cannot name another. Activity shows the phone's own name with "Removed itself", and
+  `phone_actions` gets the two rows, operation `forget`, target `itself`.
 - `devices phone awake on|off` sets keep awake. Any local caller may do it.
 
 Keep awake is on by default, in column `awake_flag` of the same row. While the remote is on, keep
@@ -44,7 +50,8 @@ usual, and the hold ends with Connect. Connect checks this when a switch changes
 seconds, so removing the last phone lets it go within 10 seconds.
 
 The control action is `devices.phone`, operation `commit`, input `{ "op": "on" | "off" | "pair" |
-"confirm" | "cancel" | "awake-on" | "awake-off", "code"?: "123456", "name"?: "..." }`.
+"confirm" | "cancel" | "awake-on" | "awake-off", "code"?: "123456", "name"?: "..." }`. With no
+`name` on `pair`, the phone's list name is the name it offers when it pairs, else "Phone".
 `devices.read` shows the switch as `phone`, keep awake as `phoneAwake`, a waiting phone as
 `phonePending` and each device with its `kind`, `device` or `phone`.
 

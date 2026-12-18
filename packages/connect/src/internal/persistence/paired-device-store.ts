@@ -77,8 +77,8 @@ const inTransaction = <T>(db: DatabaseSync, work: () => T): T => {
 };
 
 /** A new device reaches reads whatever its team role: the role governs team actions, the owner widens reach. */
-/** A phone paired or removed is a row in Activity, named by the phone (trust-activity.ts). */
-const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone", name: string, at: string): void => {
+/** A phone paired, removed, or that removed itself is a row in Activity, named by the phone (trust-activity.ts). */
+const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone" | "Removed itself", name: string, at: string): void => {
   db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('device', 'phone_change', ?, 'person', ?, ?)").run(JSON.stringify(label), name.slice(0, 300), at);
 };
 
@@ -128,10 +128,11 @@ export const rekeyPairedDevice = (db: DatabaseSync, deviceId: string, publicKey:
   return changed;
 };
 
-export const removePairedDevice = (db: DatabaseSync, deviceId: string, at: string): boolean => {
+/** The owner removes a device, or the device removes itself over its own link. */
+export const removePairedDevice = (db: DatabaseSync, deviceId: string, at: string, by: "owner" | "itself" = "owner"): boolean => {
   const phone = db.prepare("SELECT name FROM paired_devices WHERE device_id = ? AND removed_at IS NULL AND kind = 'phone'").get(deviceId) as { name: string } | undefined;
   if (db.prepare("UPDATE paired_devices SET removed_at = ? WHERE device_id = ? AND removed_at IS NULL").run(at, deviceId).changes !== 1) return false;
-  if (phone !== undefined) notePhone(db, "Removed a phone", phone.name, at);
+  if (phone !== undefined) notePhone(db, by === "itself" ? "Removed itself" : "Removed a phone", phone.name, at);
   const live = findLiveAttachment(db, deviceId);
   if (live !== undefined) releaseLiveAttachment(db, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at);
   endClientKeys(db, deviceId, at);

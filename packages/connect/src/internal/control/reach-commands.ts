@@ -46,13 +46,13 @@ const answer = (value: unknown): CommandResponse => ({ status: 200, body: JSON.s
 const refused = (message: string): CommandResponse => ({ status: 422, body: JSON.stringify({ error: "reach_refused", message }) });
 const gone = (): CommandResponse => ({ status: 404, body: JSON.stringify({ error: "not_found", message: "That device is not paired." }) });
 
-/** The phone remote switch, and pairing a phone: the QR link it scans, then the code it shows, typed here. */
+/** The phone remote switch, and pairing a phone: the QR link it scans, then the code it shows, typed here. With no name given, the phone's own name stands. */
 const phone = async (link: MacLink, input: WireObject): Promise<unknown> => {
   if (input.op === "on" || input.op === "off") { link.setPhone(input.op === "on"); return { schema: "PairedDevicesV1", ...link.status() }; }
   if (input.op === "awake-on" || input.op === "awake-off") { link.setPhoneAwake(input.op === "awake-on"); return { schema: "PairedDevicesV1", ...link.status() }; }
   if (input.op === "confirm") return { schema: "PhonePairedV1", deviceId: link.confirmPhone(String(input.code)) };
   if (input.op === "cancel") { link.cancelPhone(); return { schema: "PairedDevicesV1", ...link.status() }; }
-  const { code, expiresAt } = await link.pair(input.name === undefined ? "Phone" : String(input.name).trim(), undefined, "phone");
+  const { code, expiresAt } = await link.pair(input.name === undefined ? undefined : String(input.name).trim(), undefined, "phone");
   const address = await link.address();
   if (address === undefined) throw new Error("Set a relay first.");
   const { relay, route, key } = JSON.parse(Buffer.from(address, "base64url").toString("utf8")) as { relay: string; route: string; key: string };
@@ -68,11 +68,7 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
     if (path === "/devices/read") return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
     if (path === "/devices/pair") return answer({ schema: "PairingCodeV1", ...await reach.link.pair(input.name as string | undefined) });
     if (path === "/devices/rename") return reach.link.rename(String(input.deviceId), String(input.name).trim()) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
-    if (path === "/devices/remove") {
-      if (!reach.link.remove(String(input.deviceId))) return gone();
-      reach.runner?.end();
-      return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
-    }
+    if (path === "/devices/remove") return reach.link.remove(String(input.deviceId)) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/reach") return reach.link.setReach(String(input.deviceId), input.reach === "full" ? "full" : "reads") ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/rotate") { const code = await reach.link.rotate(String(input.deviceId)); return code === undefined ? gone() : answer({ schema: "PairingCodeV1", ...code }); }
     if (path === "/devices/phone") return answer(await phone(reach.link, input));

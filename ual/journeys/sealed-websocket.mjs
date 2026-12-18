@@ -34,16 +34,30 @@ const service = (port, answer) => {
 };
 
 // The page the web app runs: it pairs with the invite after #, links, and opens WebSockets on that link.
+// A second web app, paired later in the same page with a key of its own, is the device the first must not touch.
 const pageScript = `
-import { createLink, createSealedWebSocket, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
+import { createLink, createSealedWebSocket, forgetDevice, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
 
 const invite = readInvite(location.hash);
 const own = newKeyPair();
 const relay = relayOf(location.host);
 let link;
 // No passkey: the web app pairs as the phone does, but sends no passkey data.
-window.paired = pairDevice(relay, invite, own, "Sealed WebSocket check", (code) => { window.code = code; }).then(({ deviceId }) => { window.deviceId = deviceId; return "paired"; }, (error) => "not paired: " + error.message);
+window.paired = pairDevice(relay, invite, own, "Enclavis web", (code) => { window.code = code; }).then(({ deviceId }) => { window.deviceId = deviceId; return "paired"; }, (error) => "not paired: " + error.message);
 window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }); return link.connect().then(() => "linked"); };
+const second = {};
+window.pairSecond = (hash) => {
+  second.invite = readInvite(hash); second.own = newKeyPair();
+  second.paired = pairDevice(relay, second.invite, second.own, "Enclavis web", (code) => { second.code = code; }).then(({ deviceId }) => { second.deviceId = deviceId; return "paired"; }, (error) => "not paired: " + error.message);
+  return true;
+};
+window.second = second;
+window.connectSecond = () => { second.link = createLink({ relay, route: second.invite.route, macKey: second.invite.macKey, own: second.own }); return second.link.connect().then(() => "linked"); };
+const which = (name) => name === "second" ? second.link : link;
+window.stateOf = (name) => which(name).state;
+window.forget = (name) => forgetDevice(which(name)).then(() => "forgotten", (error) => "refused: " + error.message);
+/** One request on a link, answered as status and body text. */
+window.ask = (name, method, path, body) => which(name).request(method, path, body).then((answer) => ({ status: answer.status, body: new TextDecoder().decode(answer.body) }), (error) => ({ status: -1, body: error.message }));
 
 const bytesOf = (data) => typeof data === "string" ? new TextEncoder().encode(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
 const describe = (data) => ({ kind: typeof data === "string" ? "text" : data instanceof ArrayBuffer ? "ArrayBuffer" : data.constructor.name, bytes: bytesOf(data).length });
@@ -129,12 +143,13 @@ export const steps = [
   },
   {
     user: "Lists the paired devices: enclavis-connect devices list.",
-    see: "The web app is listed as a phone by the device id pairDevice gave it. Connect keeps no passkey for it, since it sent none.",
+    see: "The web app is listed as a phone by the device id pairDevice gave it, under the name it offered, Enclavis web, since the owner typed none. Connect keeps no passkey for it, since it sent none.",
     run: async (ctx, state) => {
-      const deviceId = await state.browser.evaluate("window.deviceId");
+      const deviceId = state.deviceId = await state.browser.evaluate("window.deviceId");
       const listed = await ctx.check("devices-list", "enclavis-connect devices list");
       const device = JSON.parse(listed.out).devices.find((each) => each.deviceId === deviceId);
       if (device?.kind !== "phone" || device.removedAt) fail(`Connect does not list ${deviceId} as the paired web app.`, listed.path);
+      if (device.name !== "Enclavis web") fail(`Connect lists the web app as ${device.name}, not the name it offered.`, listed.path);
       // Read only. The control: the same read finds the device's own row, so no passkey row is not a wrong file.
       const database = new DatabaseSync(join(ctx.data, "connect.sqlite"), { readOnly: true });
       const rows = (table) => database.prepare(`SELECT count(*) AS n FROM ${table} WHERE device_id = ?`).get(deviceId).n;
@@ -231,6 +246,92 @@ export const steps = [
       if (!refused(result)) fail("/echo was not refused with 403 once the scratch setting was gone.", path);
       if (state.echo.seen.length !== before) fail("The echo service saw a connection with no setting.", path);
       return [started, path];
+    },
+  },
+  {
+    user: "Asks for a second pairing link and types a name for the device: enclavis-connect devices phone pair --name 'Kitchen iPad' --confirm. A second web app, which offers the name Enclavis web, pairs with it and links.",
+    see: "The owner's name wins: the second web app is listed as Kitchen iPad, and the first is still Enclavis web.",
+    run: async (ctx, state) => {
+      const pair = await ctx.check("second-pair", "enclavis-connect devices phone pair --name 'Kitchen iPad' --confirm", `https://${relay}/pair#p=`);
+      await state.browser.evaluate(`pairSecond(${JSON.stringify(new URL(pair.out.match(/https:\/\/\S+/)[0]).hash)})`);
+      let code;
+      for (let tries = 0; tries < 100 && !code; tries += 1) { await pause(300); code = await state.browser.evaluate("window.second.code"); }
+      if (!/^\d{6}$/.test(code ?? "")) fail("The second web app did not show six digits.", pair.path);
+      const confirmed = await ctx.check("second-confirm", `enclavis-connect devices phone confirm ${code} --confirm`, "The phone is paired");
+      if (await state.browser.evaluate("window.second.paired") !== "paired" || await state.browser.evaluate("connectSecond()") !== "linked") fail("The second web app did not pair and link.", confirmed.path);
+      state.secondId = await state.browser.evaluate("window.second.deviceId");
+      const listed = await ctx.check("second-list", "enclavis-connect devices list");
+      const devices = JSON.parse(listed.out).devices;
+      const named = (id) => devices.find((each) => each.deviceId === id)?.name;
+      if (named(state.secondId) !== "Kitchen iPad") fail(`The owner named the second web app Kitchen iPad, but Connect lists ${named(state.secondId)}.`, listed.path);
+      if (named(state.deviceId) !== "Enclavis web") fail("The first web app lost its name.", listed.path);
+      return [pair.path, confirmed.path, listed.path];
+    },
+  },
+  {
+    user: "The first web app tries to remove the second: its own removal request names the second's device id, and it asks Connect for devices.remove of the second through /phone/control.",
+    see: "Both are refused: the removal request with 400 forget_self_only, the control action with 403. Both web apps stay listed and linked.",
+    run: async (ctx, state) => {
+      const named = await state.browser.evaluate(`ask("first", "POST", "/device/forget", { deviceId: ${JSON.stringify(state.secondId)} })`);
+      const control = await state.browser.evaluate(`ask("first", "POST", "/phone/control", { schema: "connect.control.v1", operation: "commit", actionId: "devices.remove", input: { deviceId: ${JSON.stringify(state.secondId)} } })`);
+      const listed = await ctx.check("other-list", "enclavis-connect devices list");
+      const devices = JSON.parse(listed.out).devices;
+      const states = { first: await state.browser.evaluate(`stateOf("first")`), second: await state.browser.evaluate(`stateOf("second")`) };
+      const evidence = ctx.save("remove-other.json", JSON.stringify({ named, control, states, devices: devices.map(({ deviceId, name, removedAt }) => ({ deviceId, name, removedAt })) }, null, 2));
+      if (named.status !== 400 || !named.body.includes("forget_self_only")) fail("A removal request that names another device was not refused with 400.", evidence);
+      if (control.status !== 403 || !control.body.includes("connect_local_only")) fail("A web app could ask Connect to remove another device.", evidence);
+      if (devices.some((each) => [state.deviceId, state.secondId].includes(each.deviceId) && each.removedAt) || states.first !== "linked" || states.second !== "linked") fail("A refused removal touched a device.", evidence, listed.path);
+      return [evidence, listed.path];
+    },
+  },
+  {
+    user: "The first web app removes itself with forgetDevice, then tries to link again. The owner lists the devices and reads Activity: enclavis-connect control invocations.tool_calls query '{\"tool\":\"Removed itself\"}'.",
+    see: "The removal succeeds and the web app's link ends as removed, and a new link with its key ends as removed too. Connect lists the first web app as removed and the second as paired and still linked. Activity shows Enclavis web with Removed itself, and the phone record holds both the removal and the earlier refusal.",
+    run: async (ctx, state) => {
+      const forgot = await state.browser.evaluate(`forget("first")`);
+      for (let tries = 0; tries < 20 && await state.browser.evaluate(`stateOf("first")`) !== "removed"; tries += 1) await pause(250);
+      const after = await state.browser.evaluate(`stateOf("first")`);
+      // A removed key may finish the handshake before the Mac's Removed frame lands, so the link state is what counts.
+      await state.browser.evaluate("window.connect().catch((error) => error.message)");
+      for (let tries = 0; tries < 20 && await state.browser.evaluate(`stateOf("first")`) !== "removed"; tries += 1) await pause(250);
+      const again = await state.browser.evaluate(`stateOf("first")`);
+      const listed = await ctx.check("forget-list", "enclavis-connect devices list");
+      const devices = JSON.parse(listed.out).devices;
+      const first = devices.find((each) => each.deviceId === state.deviceId);
+      const second = devices.find((each) => each.deviceId === state.secondId);
+      const secondState = await state.browser.evaluate(`stateOf("second")`);
+      const activity = await ctx.check("forget-activity", `enclavis-connect control invocations.tool_calls query '{"tool":"Removed itself"}'`, "Removed itself");
+      const rows = JSON.parse(activity.out).entries?.filter((each) => each.tool?.label === "Removed itself") ?? [];
+      const database = new DatabaseSync(join(ctx.data, "connect.sqlite"), { readOnly: true });
+      const record = database.prepare("SELECT device_id, stage, operation, target, body_bytes, status FROM phone_actions WHERE operation = 'forget' ORDER BY seq").all();
+      database.close();
+      const evidence = ctx.save("forget-first.json", JSON.stringify({ forgot, after, again, first, second, secondState, activity: rows.map((each) => ({ agent: each.agent, tool: each.tool?.label })), record }, null, 2));
+      if (forgot !== "forgotten" || after !== "removed" || again !== "removed") fail("The web app did not remove itself, or its link did not end as removed.", evidence);
+      if (!first?.removedAt) fail("Connect still lists the web app that removed itself.", evidence, listed.path);
+      if (second === undefined || second.removedAt || secondState !== "linked") fail("Removing the first web app touched the second.", evidence, listed.path);
+      if (!rows.some((each) => each.agent?.label === "Enclavis web")) fail("Activity does not show Enclavis web with Removed itself.", evidence, activity.path);
+      const mine = record.filter((each) => each.device_id === state.deviceId);
+      if (!mine.some((each) => each.stage === "answered" && each.status === 200 && each.body_bytes === 0) || !mine.some((each) => each.stage === "answered" && each.status === 400)) fail("The phone record lacks the removal or the refusal.", evidence);
+      return [evidence, listed.path, activity.path];
+    },
+  },
+  {
+    user: "Turns the phone remote off: enclavis-connect devices phone off --confirm. The second web app links again, asks for its projects, then removes itself with forgetDevice.",
+    see: "The link opens with the remote off, and the projects ask gets 409 phone_remote_off, so the remote is truly off. The removal still succeeds, and Connect lists Kitchen iPad as removed.",
+    run: async (ctx, state) => {
+      const off = await ctx.check("phone-off", "enclavis-connect devices phone off --confirm");
+      let linked;
+      for (let tries = 0; tries < 10 && linked !== "linked"; tries += 1) { linked = await state.browser.evaluate("connectSecond().catch((error) => error.message)"); if (linked !== "linked") await pause(1_000); }
+      const projects = await state.browser.evaluate(`ask("second", "GET", "/api/project")`);
+      const forgot = await state.browser.evaluate(`forget("second")`);
+      for (let tries = 0; tries < 20 && await state.browser.evaluate(`stateOf("second")`) !== "removed"; tries += 1) await pause(250);
+      const after = await state.browser.evaluate(`stateOf("second")`);
+      const listed = await ctx.check("off-list", "enclavis-connect devices list");
+      const second = JSON.parse(listed.out).devices.find((each) => each.deviceId === state.secondId);
+      const evidence = ctx.save("forget-off.json", JSON.stringify({ linked, projects, forgot, after, second }, null, 2));
+      if (linked !== "linked" || projects.status !== 409 || !projects.body.includes("phone_remote_off")) fail("The remote was not off for a linked web app, so this would prove nothing.", evidence, off.path);
+      if (forgot !== "forgotten" || after !== "removed" || !second?.removedAt) fail("The web app could not remove itself while the phone remote is off.", evidence, listed.path);
+      return [off.path, evidence, listed.path];
     },
   },
 ];

@@ -10197,7 +10197,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80,
-                    "description": "What the phone is called here. Phone when left out."
+                    "description": "What the phone is called here. When left out, the name the phone offers, else Phone."
                   }
                 }
               },

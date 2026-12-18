@@ -7,7 +7,7 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { dial, Frame, fromBase64url, isRecord, isText, parseJson, RelayRefused, sealed, toBase64url, type Pipe } from "./link.js";
+import { dial, Frame, fromBase64url, isRecord, isText, parseJson, RelayRefused, sealed, toBase64url, type Pipe, type SealedLink } from "./link.js";
 import { Handshake, type KeyPair } from "./noise.js";
 
 type Bytes = Uint8Array;
@@ -87,4 +87,16 @@ export const pairDevice = async (relay: string, invite: Invite, own: KeyPair, na
     if (error instanceof PairingDeclined) throw error;
     throw new Error("Pairing failed. The code was wrong or used, or something between this device and your Mac changed the messages. Ask for a new code.");
   } finally { pipe.close(); }
+};
+
+/**
+ * Removes this device from the Mac, as the owner's removal does: its links end, Connect's runner session
+ * is revoked and the Mac's devices list drops it. The link's own key names the device, so it can never
+ * remove another. The Mac asks no one: removing itself only lowers access. It works while the phone
+ * remote is off too. Afterwards the link's state is "removed"; a device that was removed already resolves.
+ */
+export const forgetDevice = async (link: SealedLink): Promise<void> => {
+  try { await link.connect(); } catch (error) { if (link.state === "removed") return; throw error; }
+  const answer = await link.request("POST", "/device/forget");
+  if (answer.status !== 200) throw new Error("Your Mac did not remove this device. Remove it in Connect on your Mac.");
 };
