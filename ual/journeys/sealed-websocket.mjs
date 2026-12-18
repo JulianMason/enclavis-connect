@@ -1,5 +1,5 @@
 // Sealed WebSocket: a web app paired with Connect opens WebSockets to a service on the Mac over the
-// real relay, through createSealedWebSocket (apps/phone/src/sealed-websocket.ts). The services are
+// real relay, through createSealedWebSocket (@enclavis/sealed-link-web). The services are
 // loopback stand ins this journey starts. Connect learns of them only from the scratch setting
 // ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS, which a Connect on its default data folder ignores.
 import { createRequire } from "node:module";
@@ -34,9 +34,8 @@ const service = (port, answer) => {
 
 // The page the web app runs: it pairs with the invite after #, links, and opens WebSockets on that link.
 const pageScript = `
-import { createLink, pairPhone, readInvite, relayOf } from "${repo}/apps/phone/src/link-web.ts";
-import { newKeyPair } from "${repo}/apps/phone/src/noise-web.ts";
-import { createSealedWebSocket } from "${repo}/apps/phone/src/sealed-websocket.ts";
+import { createLink, createSealedWebSocket, newKeyPair, relayOf } from "@enclavis/sealed-link-web";
+import { pairPhone, readInvite } from "${repo}/apps/phone/src/pairing.ts";
 
 const invite = readInvite(location.hash);
 const own = newKeyPair();
@@ -97,8 +96,8 @@ export const steps = [
       ctx.env[setting] = JSON.stringify({ echo: { port: echoPort, paths: ["/echo"] }, alter: { port: alterPort, paths: ["/alter"] } });
       await ctx.stopConnect();
       const started = await ctx.start();
-      // The web app's page: link-web.ts, noise-web.ts and sealed-websocket.ts as a browser bundles them.
-      const bundled = await build({ stdin: { contents: pageScript, resolveDir: repo, loader: "js" }, bundle: true, format: "esm", write: false, target: "es2022" });
+      // The web app's page: @enclavis/sealed-link-web as a browser bundles it.
+      const bundled = await build({ stdin: { contents: pageScript, resolveDir: join(repo, "apps/phone"), loader: "js" }, bundle: true, format: "esm", write: false, target: "es2022" });
       state.script = bundled.outputFiles[0].text;
       return [started, ctx.save("scratch-setting.txt", `${setting}=${ctx.env[setting]}\nservice Connect is not told of: 127.0.0.1:${hiddenPort}\n`), ctx.save("page-bundle.txt", `${state.script.length} bytes\n`)];
     },

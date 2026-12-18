@@ -1,13 +1,10 @@
 /*
- * The phone end of reach: the pairing link from the QR code, then one sealed Noise IK link to the
- * Mac through the relay. Frames are the ones packages/connect/src/internal/reach/link.ts defines,
- * so the Mac cannot tell this page from a paired device, apart from its key.
+ * The browser end of reach: one sealed Noise IK link to the Mac through the relay. Frames are the
+ * ones packages/connect/src/internal/reach/link.ts defines, so the Mac cannot tell this page from
+ * a paired device, apart from its key.
  */
-import { ed25519 } from "@noble/curves/ed25519.js";
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
-import { Handshake, type Finished, type KeyPair } from "./noise-web.js";
+import { concatBytes } from "@noble/hashes/utils.js";
+import { Handshake, type Finished, type KeyPair } from "./noise.js";
 
 type Bytes = Uint8Array;
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
@@ -18,7 +15,6 @@ const isNumber = (value: Json | undefined): value is number => typeof value === 
 export const parseJson = (text: string): Json | undefined => { try { return JSON.parse(text); } catch { return undefined; } };
 
 export const LINK_PROLOGUE = "enclavis-connect-link-v1";
-export const PAIR_PROLOGUE = "enclavis-connect-pair-v1";
 export const Frame = { RequestHead: 1, RequestBody: 2, RequestEnd: 3, ResponseHead: 4, ResponseBody: 5, ResponseEnd: 6, Reset: 7, Ping: 8, Pong: 9, Hello: 10, Removed: 11, Upgrade: 12, Accepted: 13, Message: 14, Close: 15 } as const;
 export type Frame = (typeof Frame)[keyof typeof Frame];
 export const CHUNK = 60_000;
@@ -28,28 +24,6 @@ const fromUtf8 = (bytes: Bytes): string => new TextDecoder().decode(bytes);
 export const toBase64url = (bytes: Bytes): string => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 export const fromBase64url = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text.replace(/[-_]/g, (letter) => (letter === "-" ? "+" : "/"))), (letter) => letter.charCodeAt(0));
 
-export const derive = (secret: Bytes, info: string): Bytes => hkdf(sha256, secret, new Uint8Array(0), utf8(info), 32);
-/** A relay route: the fingerprint of the Ed25519 key text that claims it (relay.ts routeOf). */
-export const routeOf = (publicKeyText: string): string => toBase64url(sha256(utf8(publicKeyText)));
-/** The route the pairing code meets at and the secret the handshake mixes in, as link.ts pairingKeys. */
-export interface PairingKeys { readonly meet: string; readonly psk: Bytes }
-export const pairingKeys = (code: string): PairingKeys => ({
-  meet: routeOf(toBase64url(ed25519.getPublicKey(derive(utf8(code), "enclavis pairing rendezvous")))),
-  psk: derive(utf8(code), "enclavis pairing psk"),
-});
-
-/** What the Connect window's QR code carries after the #, so no server ever sees it. */
-export interface Invite { readonly code: string; readonly route: string; readonly macKey: Bytes }
-const codeLetters = /^[0-9A-HJKMNP-TV-Z]{20}$/;
-const keyText = /^[A-Za-z0-9_-]{43}$/;
-export const readInvite = (hash: string): Invite | undefined => {
-  const found = /^#?p=([^.]+)\.([^.]+)\.([^.&]+)$/.exec(hash);
-  if (found === null) return undefined;
-  const [, code = "", route = "", macKey = ""] = found;
-  if (!codeLetters.test(code) || !keyText.test(route) || !keyText.test(macKey)) return undefined;
-  return { code, route, macKey: fromBase64url(macKey) };
-};
-
 /** The relay on the page's own host. Plain ws only to a loopback relay, for tests on this machine. */
 export const relayOf = (host: string): string => `wss://${host}/relay`;
 const relayAllowed = (url: string): boolean => url.startsWith("wss://") || /^ws:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\//.test(url);
@@ -57,14 +31,14 @@ const relayAllowed = (url: string): boolean => url.startsWith("wss://") || /^ws:
 export class RelayRefused extends Error { constructor(readonly code: number) { super(`The relay closed the link (${code}).`); } }
 
 /** One relay socket that dialled a route and was joined to the Mac. Binary messages queue until something takes them. */
-interface Pipe {
+export interface Pipe {
   send(message: Bytes): void;
   next(waitMs?: number): Promise<Bytes>;
   hand(take: (message: Bytes) => void, ended: () => void): void;
   close(): void;
 }
 
-const dial = (url: string, route: string, waitMs = 15_000): Promise<Pipe> => new Promise((resolve, reject) => {
+export const dial = (url: string, route: string, waitMs = 15_000): Promise<Pipe> => new Promise((resolve, reject) => {
   if (!relayAllowed(url)) { reject(new Error("The relay address must start with wss://.")); return; }
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
@@ -105,7 +79,7 @@ const dial = (url: string, route: string, waitMs = 15_000): Promise<Pipe> => new
 });
 
 /** A finished handshake on a pipe. Any frame that does not open ends the link at once. */
-const sealed = (pipe: Pipe, keys: Finished, onFrame: (type: number, stream: number, payload: Bytes) => void, onEnd: () => void) => {
+export const sealed = (pipe: Pipe, keys: Finished, onFrame: (type: number, stream: number, payload: Bytes) => void, onEnd: () => void) => {
   let over = false;
   const end = (): void => { if (over) return; over = true; pipe.close(); onEnd(); };
   pipe.hand((message) => {
@@ -129,54 +103,7 @@ const sealed = (pipe: Pipe, keys: Finished, onFrame: (type: number, stream: numb
   };
 };
 type Sealed = ReturnType<typeof sealed>;
-
-/**
- * Six digits both ends derive from the finished pairing handshake hash (docs/design/phone-remote.md,
- * Pairing step 4), so a relay that ran two handshakes in the middle shows different digits on each side.
- */
-export const matchingCode = (handshakeHash: Bytes): string =>
-  String(new DataView(derive(handshakeHash, "enclavis phone pair v1").buffer).getUint32(0) % 1_000_000).padStart(6, "0");
-const confirmWithinMs = 5 * 60_000;
 const pingEveryMs = 20_000;
-export class PairingDeclined extends Error { constructor() { super("The pairing was not accepted on your Mac, or its code ran out. Ask for a new code."); } }
-/** The passkey the Mac keeps at pairing, for the re-check of a yes: the credential id and its ES256 COSE_Key, each base64url. */
-export type PhonePasskey = { readonly id: string; readonly publicKey: string };
-
-/**
- * Pairs this phone with the Mac that showed the QR code: Noise XXpsk3 on the code's meeting route.
- * The Mac must prove the code and must hold the very key the QR code named before the phone says anything.
- * The phone then shows the matching code and waits: the owner types it on the Mac, which sends Hello,
- * or ends the link with no Hello when it drops the phone.
- */
-export const pairPhone = async (relay: string, invite: Invite, own: KeyPair, passkey: PhonePasskey, name: string, showCode: (code: string) => void): Promise<{ readonly deviceId: string }> => {
-  const { meet, psk } = pairingKeys(invite.code);
-  let pipe: Pipe;
-  try { pipe = await dial(relay, meet); }
-  catch (error) { throw new Error(error instanceof RelayRefused ? "No Mac is waiting with that code. Ask for a new one in Connect on your Mac." : "The relay could not be reached."); }
-  try {
-    const handshake = new Handshake("XXpsk3", true, own, utf8(PAIR_PROLOGUE), { psk });
-    pipe.send(handshake.write());
-    handshake.read(await pipe.next());
-    if (handshake.remoteStatic === undefined || bytesToHex(handshake.remoteStatic) !== bytesToHex(invite.macKey)) throw new Error("mac key");
-    pipe.send(handshake.write(utf8(JSON.stringify({ name: name.slice(0, 80), passkey: { id: passkey.id, publicKey: passkey.publicKey } }))));
-    const finished = handshake.finish();
-    showCode(matchingCode(finished.handshakeHash));
-    return await new Promise<{ readonly deviceId: string }>((done, fail) => {
-      const ping = setInterval(() => link.send(Frame.Ping, 0), pingEveryMs);
-      const limit = setTimeout(() => link.end(), confirmWithinMs);
-      const link = sealed(pipe, finished, (type, _stream, payload) => {
-        if (type !== Frame.Hello) return;
-        const told = parseJson(fromUtf8(payload));
-        if (isRecord(told) && isText(told.deviceId) && told.route === invite.route) done({ deviceId: told.deviceId });
-        else fail(new Error("hello"));
-        link.end();
-      }, () => { clearInterval(ping); clearTimeout(limit); fail(new PairingDeclined()); });
-    });
-  } catch (error) {
-    if (error instanceof PairingDeclined) throw error;
-    throw new Error("Pairing failed. The code was wrong or used, or something between this phone and your Mac changed the messages. Ask for a new code.");
-  } finally { pipe.close(); }
-};
 
 export interface LinkTarget { readonly relay: string; readonly route: string; readonly macKey: Bytes; readonly own: KeyPair }
 export type LinkState = "linking" | "linked" | "offline" | "removed";
@@ -376,4 +303,4 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     close: (): void => { stopped = true; clearTimeout(retry); clearInterval(ping); globalThis.document?.removeEventListener("visibilitychange", onVisible); link?.end(); },
   };
 };
-export type PhoneLink = ReturnType<typeof createLink>;
+export type SealedLink = ReturnType<typeof createLink>;

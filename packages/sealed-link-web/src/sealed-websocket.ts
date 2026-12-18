@@ -1,11 +1,11 @@
 /*
- * A WebSocket to a service on the Mac, carried as one stream on the sealed link (link-web.ts). It
+ * A WebSocket to a service on the Mac, carried as one stream on the sealed link (link.ts). It
  * acts as the browser's own WebSocket, so a web app can take it in place of one. The Mac opens only
  * the services and paths it was told to; any other path is refused, and this socket then closes
  * with 1006 after an error event that says the status, as a browser's own WebSocket does.
  */
 import { concatBytes } from "@noble/hashes/utils.js";
-import { CHUNK, Frame, isRecord, isText, parseJson, type PhoneLink, type Stream } from "./link-web.js";
+import { CHUNK, Frame, isRecord, isText, parseJson, type SealedLink, type Stream } from "./link.js";
 
 type Bytes = Uint8Array;
 const lastPart = 0x80;
@@ -34,7 +34,7 @@ export class SealedWebSocket extends EventTarget {
   #stream: Stream | undefined;
   #parts: Bytes[] = [];
 
-  constructor(link: PhoneLink, readonly url: string, protocols: string | readonly string[] = []) {
+  constructor(link: SealedLink, readonly url: string, protocols: string | readonly string[] = []) {
     super();
     let status = 0;
     const refusal: Bytes[] = [];
@@ -106,4 +106,4 @@ export class SealedWebSocket extends EventTarget {
 }
 
 /** A WebSocket to path on the Mac over this sealed link, asking for these subprotocols. */
-export const createSealedWebSocket = (link: PhoneLink, path: string, protocols?: string | readonly string[]): SealedWebSocket => new SealedWebSocket(link, path, protocols);
+export const createSealedWebSocket = (link: SealedLink, path: string, protocols?: string | readonly string[]): SealedWebSocket => new SealedWebSocket(link, path, protocols);

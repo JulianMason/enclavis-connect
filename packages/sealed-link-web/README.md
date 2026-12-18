@@ -1,0 +1,52 @@
+# @enclavis/sealed-link-web
+
+The browser end of the Enclavis Connect sealed link. A web page uses it to reach Connect on a Mac
+through the relay. Every message is sealed with Noise, so the relay sees only bytes it cannot read.
+The Connect phone app uses this package, and other web apps can use it the same way.
+
+## What it gives you
+
+- `createLink(target, onState)`: one sealed link to the Mac. It comes back by itself while the page is in view. The link gives `connect`, `open`, `request`, `events`, `fetch`, `state` and `close`.
+- `SealedLink`: the type of what `createLink` returns.
+- `createSealedWebSocket(link, path, protocols)` and `SealedWebSocket`: a WebSocket to a service on the Mac, carried over the link. It acts as the browser's own WebSocket.
+- `KeyPair`, `newKeyPair()` and `keyPairFrom(privateKey)`: X25519 static keys.
+- `LinkTarget`, `LinkState`, `Answer`, `Open` and `Stream`: the types around a link.
+- `relayOf(host)`, `RelayRefused`, `dial`, `sealed` and `Pipe`: the relay socket under a link.
+- `Handshake`, `CipherState`, `Finished` and `NoiseFailure`: the Noise IK and XXpsk3 handshakes.
+- `Frame`, `CHUNK` and `LINK_PROLOGUE`: the frames Connect reads.
+- `Json`, `JsonRecord`, `isRecord`, `isText`, `parseJson`, `toBase64url` and `fromBase64url`: small helpers.
+
+```ts
+import { createLink, newKeyPair, relayOf } from "@enclavis/sealed-link-web";
+
+// route and macKey are what pairing told this page about the Mac.
+const own = newKeyPair();
+const link = createLink({ relay: relayOf(location.host), route, macKey, own });
+await link.connect();
+```
+
+## Use it from another repository
+
+Pin one commit of this repository with pnpm:
+
+```json
+{
+  "dependencies": {
+    "@enclavis/sealed-link-web": "github:<owner>/<repo>#<commit>&path:packages/sealed-link-web"
+  },
+  "pnpm": { "onlyBuiltDependencies": ["@enclavis/sealed-link-web"] }
+}
+```
+
+pnpm builds the JavaScript and type files with the package's `prepare` script when it installs
+from git. pnpm 10 runs that script only for a package you allow, so list it in
+`onlyBuiltDependencies` as above, or in your `pnpm-workspace.yaml`. To build, pnpm installs this
+whole repository's workspace in a temporary folder once per commit, so the first install is slow.
+Change the commit to take a newer version.
+
+## The key rule
+
+The web app makes its own static key in the browser with `newKeyPair()`, or with `keyPairFrom()`
+from a seed it keeps itself. The private key stays in that browser. Only the public key goes to
+anyone else: the Mac learns it at pairing, and the relay never sees it in the clear.
+Give the key pair to `createLink` as `own`.

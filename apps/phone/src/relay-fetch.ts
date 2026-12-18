@@ -3,7 +3,7 @@
  * nothing else does. When the Mac wants Face ID before a yes (428 phone_presence_required), the
  * passkey signs its challenge and the same request goes once more with the answer.
  */
-import { isRecord, isText, toBase64url, type Json, type PhoneLink } from "./link-web"
+import { isRecord, isText, toBase64url, type Json, type SealedLink } from "@enclavis/sealed-link-web"
 import { confirmPresence, type PresenceAsk } from "./passkey"
 
 /** The challenge in a 428 phone_presence_required answer, or undefined for any other answer. */
@@ -15,7 +15,7 @@ export const presenceAsk = (answer: Json | undefined): PresenceAsk | undefined =
   return isText(challenge) && isText(rpId) && isText(credentialId) ? { challenge, rpId, credentialId } : undefined
 }
 
-export const relayFetch = (link: PhoneLink): typeof fetch => {
+export const relayFetch = (link: SealedLink): typeof fetch => {
   const plain = globalThis.fetch.bind(globalThis)
   const over = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const asked = new Request(input, init)

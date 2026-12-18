@@ -8,7 +8,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@noble/ciphers": "2.5.0",
+    "@enclavis/sealed-link-web": "workspace:*",
     "@noble/curves": "2.5.0",
     "@noble/hashes": "2.5.0"
   },

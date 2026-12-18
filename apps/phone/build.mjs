@@ -28,6 +28,9 @@ for (const name of patches) {
 }
 
 run("bun", ["install", "--frozen-lockfile", "--ignore-scripts"], tree);
+// The sealed link package as pnpm built it, where the app's imports find it.
+const sealedLink = resolve(here, "../../packages/sealed-link-web");
+for (const entry of ["package.json", "dist"]) cpSync(join(sealedLink, entry), join(tree, "packages/app/node_modules/@enclavis/sealed-link-web", entry), { recursive: true });
 run("bun", ["run", "build"], join(tree, "packages/app"), { ENCLAVIS_PHONE_ICONS: join(here, "public/icons") });
 
 rmSync(dist, { recursive: true, force: true });

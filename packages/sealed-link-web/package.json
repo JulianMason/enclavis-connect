@@ -1,0 +1,24 @@
+{
+  "name": "@enclavis/sealed-link-web",
+  "version": "0.1.0",
+  "description": "The browser end of the Enclavis Connect sealed link",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "files": ["dist", "README.md"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "scripts": {
+    "prepare": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

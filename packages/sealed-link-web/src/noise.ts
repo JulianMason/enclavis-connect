@@ -1,5 +1,5 @@
 /*
- * The phone's half of the Noise Protocol Framework (revision 34): the same two handshakes as
+ * The browser's half of the Noise Protocol Framework (revision 34): the same two handshakes as
  * packages/connect/src/internal/reach/noise.ts, byte for byte, on pinned @noble libraries because
  * WebCrypto has no ChaCha20-Poly1305. Noise_XXpsk3_25519_ChaChaPoly_SHA256 to pair,
  * Noise_IK_25519_ChaChaPoly_SHA256 for each link.

@@ -4,8 +4,8 @@
  * key, made again on every visit behind Face ID. PRF needs iOS 18 or later.
  */
 import { concatBytes } from "@noble/hashes/utils.js";
-import { derive, fromBase64url, toBase64url, type Invite, type PhonePasskey } from "./link-web.js";
-import { keyPairFrom, type KeyPair } from "./noise-web.js";
+import { fromBase64url, keyPairFrom, toBase64url, type KeyPair } from "@enclavis/sealed-link-web";
+import { derive, type Invite, type PhonePasskey } from "./pairing.js";
 
 type Bytes = Uint8Array;
 export interface PhoneKeys { readonly route: string; readonly macKey: Bytes; readonly own: KeyPair }

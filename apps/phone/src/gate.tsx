@@ -6,7 +6,8 @@
 import { Button } from "@opencode/ui/button"
 import { createSignal, Match, type ParentProps, Show, Switch } from "solid-js"
 import "@/servers/connect/screen.css"
-import { createLink, pairPhone, readInvite, relayOf, type LinkState } from "./link-web"
+import { createLink, relayOf, type LinkState } from "@enclavis/sealed-link-web"
+import { pairPhone, readInvite } from "./pairing"
 import { createPasskey, recoverPasskey, type PhoneKeys } from "./passkey"
 import { relayFetch } from "./relay-fetch"
 

@@ -117,7 +117,7 @@ for (const [key, value] of Object.entries(sdkPackageJson.exports ?? {})) {
 }
 const packagesDirectory = join(root, "packages");
 const packages = readdirSync(packagesDirectory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).toSorted();
-if (packages.length !== 2 || packages[0] !== "connect" || packages[1] !== "connect-sdk") failures.push(`packages must contain exactly connect and connect-sdk, found ${packages.join(", ")}`);
+if (packages.join() !== "connect,connect-sdk,sealed-link-web") failures.push(`packages must contain exactly connect, connect-sdk and sealed-link-web, found ${packages.join(", ")}`);
 if (sourceFiles.some(({ rel: path, content }) => path !== "scripts/architecture-guard.mjs" && /connect_metadata/.test(content))) failures.push("connect_metadata is forbidden; C0 metadata must be SQLite pragmas");
 if (failures.length) { console.error(failures.join("\n")); process.exit(1); }
 console.log(`architecture guard clean: ${sourceFiles.length} source files; generated outputs excluded`);

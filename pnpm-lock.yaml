@@ -76,9 +76,9 @@ importers:
 
   apps/phone:
     dependencies:
-      '@noble/ciphers':
-        specifier: 2.5.0
-        version: 2.5.0
+      '@enclavis/sealed-link-web':
+        specifier: workspace:*
+        version: link:../../packages/sealed-link-web
       '@noble/curves':
         specifier: 2.5.0
         version: 2.5.0
@@ -181,6 +181,22 @@ importers:
       effect:
         specifier: 4.0.0-beta.101
         version: 4.0.0-beta.101
+
+  packages/sealed-link-web:
+    dependencies:
+      '@noble/ciphers':
+        specifier: 2.5.0
+        version: 2.5.0
+      '@noble/curves':
+        specifier: 2.5.0
+        version: 2.5.0
+      '@noble/hashes':
+        specifier: 2.5.0
+        version: 2.5.0
+    devDependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
 packages:
 
