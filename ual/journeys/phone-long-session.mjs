@@ -5,10 +5,10 @@ import { steps as remote } from "./phone-remote.mjs";
 import { unlockRepeatedly } from "./phone-login.mjs";
 import { pause, phoneSteps, stopShown, tap, write } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
-import { delegationProvider } from "../lib/delegation.mjs";
+import { delegatedModel, delegationProvider } from "../lib/delegation.mjs";
 export { beforeStart } from "./phone-live-reconnect.mjs";
 
-const route = `${delegationProvider}/gpt-6.3-astra`;
+const route = `${delegationProvider}/${delegatedModel}`;
 
 export const title = "Phone: short follow-up on a large OpenCode session, once";
 export const needs = ["opencode"];
@@ -32,7 +32,7 @@ export const steps = [
       const bytes = Buffer.byteLength(users.at(-1)?.text ?? "");
       if (info.id !== sessions[0].id || users.length !== 2 || bytes <= 128 * 1024 || !users[1].text.includes(state.marker)
         || replies.length !== 2 || replies.some(row => row.error || !row.time?.completed || `${row.model?.providerID}/${row.model?.id}` !== route)) {
-        fail("Expected two completed Astra turns with over 128 KiB persisted in the second prompt.");
+        fail(`Expected two completed ${delegatedModel} turns with over 128 KiB persisted in the second prompt.`);
       }
       return [history.path, ctx.save("history-size.json", JSON.stringify({ bytes, route, turns: users.length }))];
     },

@@ -23,20 +23,18 @@ const optIn = new Set(["phone-admission-restart", "shared-resume"]);
 const packaged = new Set(["brain-live", "shared-codex-multipart", "live-handoffs", "shared-native", ...optIn]);
 const chosen = args.length ? args : all.filter(name => name !== physical && name !== guarded && !packaged.has(name));
 const isolated = chosen.some(name => packaged.has(name));
-const multipartLuna = process.env.UAL_MULTIPART_LUNA;
-const delegatedModel = optIn.has(chosen[0]) || (chosen[0] === "shared-codex-multipart" && multipartLuna === "1") || chosen[0] === "shared-native" ? "gpt-6-luna" : "gpt-6.3-astra";
+const pinnedModels = optIn.has(chosen[0]) || chosen[0] === "shared-native" ? ["gpt-6-luna"] : ["gpt-6-luna", "gpt-6.3-astra"];
 if (isolated && (chosen.length !== 1 || at < 0 || !root || process.env.UAL_ZEN_MODEL || !process.env.UAL_DELEGATION_FILE?.startsWith("/") ||
-    (multipartLuna !== undefined && (multipartLuna !== "1" || chosen[0] !== "shared-codex-multipart")) ||
     (chosen[0] === "live-handoffs" && (process.env.UAL_M2_OPENCODE ?? "2.5.1") !== "2.5.1") ||
-    process.env.UAL_DELEGATION_MODEL !== delegatedModel || !/^phoneual\.[a-f0-9]{32}$/.test(process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "") ||
+    !pinnedModels.includes(process.env.UAL_DELEGATION_MODEL) || !/^phoneual\.[a-f0-9]{32}$/.test(process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "") ||
     !/^[a-f0-9]{64}$/.test(process.env.UAL_SIDECAR_SHA256 ?? ""))) {
-  console.error("Run this journey alone with --dir, its pinned delegated model (gpt-6-luna for shared-resume, phone-admission-restart and shared-native, or shared-codex-multipart only with UAL_MULTIPART_LUNA=1; otherwise gpt-6.3-astra), an isolated namespace and the approved packaged daemon digest.");
+  console.error("Run this journey alone with --dir, its delegated model in UAL_DELEGATION_MODEL (gpt-6-luna for shared-resume, phone-admission-restart and shared-native; otherwise gpt-6-luna or gpt-6.3-astra), an isolated namespace and the approved packaged daemon digest.");
   process.exit(2);
 }
 if (chosen.includes(physical) && (chosen.length !== 1 || process.env.UAL_PHYSICAL_IPHONE !== "1" || at < 0 || !root ||
     process.platform !== "darwin" || process.env.UAL_COMBINED !== "1" || process.env.UAL_PHONE_RSS !== "1" || process.env.UAL_ZEN_MODEL ||
     !/^phoneual\.[a-f0-9]{32}$/.test(process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "") || !/^[a-f0-9]{64}$/.test(process.env.UAL_SIDECAR_SHA256 ?? "") ||
-    process.env.UAL_MULTIPART_LUNA !== undefined || !process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY || !(process.stdout.columns >= 80 && process.stdout.rows >= 36) ||
+    !process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY || !(process.stdout.columns >= 80 && process.stdout.rows >= 36) ||
     !process.env.UAL_PHONE_ASSETS || !process.env.UAL_DELEGATION_FILE || process.env.UAL_DELEGATION_MODEL !== "gpt-6.3-astra" ||
     !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(process.env.UAL_DELEGATION_URL ?? "") || !URL.canParse(process.env.UAL_DELEGATION_URL) ||
     ![process.env.UAL_CODEX, process.env.UAL_OPENCODE].every(path => path && existsSync(path)) ||

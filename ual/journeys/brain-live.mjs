@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { delegationProvider, journeyModel, readDelegation, verifiedCodex } from "../lib/delegation.mjs";
+import { delegatedModel, delegationProvider, journeyModel, readDelegation, verifiedCodex } from "../lib/delegation.mjs";
 import { fail } from "../lib/scratch.mjs";
 import { connectPrivateSource } from "../lib/private-source.mjs";
 import { projection } from "../lib/opencode-projection.mjs";
@@ -15,14 +15,14 @@ export const needs = ["opencode", "codex"];
 export function beforeStart(ctx) {
   ctx.checkIsolation();
   if (process.env.UAL_ZEN_MODEL || !/^phoneual\.[a-f0-9]{32}$/.test(ctx.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "") ||
-      !ctx.delegatedModels?.includes("connect-delegation/gpt-6.3-astra") || !process.env.UAL_OPENCODE?.startsWith("/") || !process.env.UAL_CODEX?.startsWith("/") || !verifiedCodex(ctx))
-    fail("Use the isolated, pinned OpenCode and delegated Astra launcher.");
+      !ctx.delegatedModels?.includes(`${delegationProvider}/${delegatedModel}`) || !process.env.UAL_OPENCODE?.startsWith("/") || !process.env.UAL_CODEX?.startsWith("/") || !verifiedCodex(ctx))
+    fail(`Use the isolated, pinned OpenCode and delegated ${delegatedModel} launcher.`);
   ctx.env.OPENCODE_DISABLE_MODELS_FETCH = "1";
 }
 
 // Direct connect-delegation calls skip the scratch Brain. Prepare its upstream through
 // the scratch socket so the delegation stays out of argv and command transcripts.
-export const connectModel = async (ctx, model = "gpt-6.3-astra") => {
+export const connectModel = async (ctx, model = delegatedModel) => {
   if (journeyModel.provider !== "connect-delegation" || journeyModel.id !== model ||
       !ctx.delegatedModels?.includes(`connect-delegation/${model}`))
     fail(`Requires the owner's Connect delegation with UAL_DELEGATION_MODEL=${model}.`);
@@ -111,7 +111,7 @@ const brain = async (ctx, name, matches, learn = false) => {
     if (result.code !== 0) fail("Could not read Brain.", path);
     const view = JSON.parse(result.out);
     if (view.schema !== "MemoryReadV1") fail("Unexpected Brain response.", path);
-    if (view.backfill.priceModel !== journeyModel.id) fail("Brain needs a priced Astra route for observation. Check delegation pricing before spending on the journey.", path);
+    if (view.backfill.priceModel !== journeyModel.id) fail(`Brain needs a priced ${journeyModel.id} route for observation. Check delegation pricing before spending on the journey.`, path);
     if (view.learning.problem) fail(`${name}: ${view.learning.problem}`, path);
     if (matches(view.items, view.backfill)) return path;
     if (Date.now() >= deadline)
@@ -229,7 +229,7 @@ async function waitForInbox(ctx, state, dbPath, tool, prompt) {
     const active = native.prepare(`SELECT s.id FROM session_v2 s JOIN session_message m ON m.session_id = s.id
       JOIN session_part p ON p.session_id = s.id JOIN session_message a ON a.session_id = s.id AND a.id = p.message_id
       WHERE s.parent_id IS NULL AND s.directory = ? AND m.type = 'user' AND a.type = 'assistant' AND a.seq > m.seq
-      AND json_extract(a.data,'$.model.providerID') = 'enclavis-connect' AND json_extract(a.data,'$.model.id') = 'gpt-6.3-astra'
+      AND json_extract(a.data,'$.model.providerID') = 'enclavis-connect' AND json_extract(a.data,'$.model.id') = '${journeyModel.id}'
       AND s.time_busy IS NOT NULL AND s.time_busy > coalesce(s.time_idle, -1)
       AND json_extract(m.data,'$.text') = ? AND p.type = 'tool' AND json_extract(p.data,'$.name') = ?
       AND json_extract(p.data,'$.state.status') = 'running' AND json_extract(p.data,'$.state.input.wait_ms') = 20000`);

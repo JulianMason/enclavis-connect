@@ -4,18 +4,16 @@
 import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { beforeStart as prepareAstra } from "./phone-live-reconnect.mjs";
+export { beforeStart } from "./phone-live-reconnect.mjs";
 import { seedSession } from "./phone-remote.mjs";
-import { delegationProvider } from "../lib/delegation.mjs";
+import { delegatedModel as model, delegationProvider } from "../lib/delegation.mjs";
 import { both, home, pause, phoneSteps, rowFor, stopShown, tap } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 
 export const title = "Phone files and titles";
 export const needs = ["opencode"];
 
-const model = "gpt-6.3-astra";
 const route = `${delegationProvider}/${model}`;
-export { prepareAstra as beforeStart };
 
 const past = "Say hello in one short sentence.";
 const question = "What do these hold? Read the imported file in the mentioned folder and reply with 'Output: ' followed by the exact string main.ts logs, without quotes.";

@@ -1,16 +1,15 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { beforeStart as prepareAstra } from "./phone-files.mjs";
+import { beforeStart as prepareDelegated } from "./phone-files.mjs";
 import { seedSession } from "./phone-remote.mjs";
-import { delegationProvider, journeyModel } from "../lib/delegation.mjs";
+import { delegatedModel as model, delegationProvider, journeyModel } from "../lib/delegation.mjs";
 import { both, home, pause, phoneSteps, rows, tap } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 
 export const title = "Phone: find the right agent on a narrow screen";
 export const needs = ["opencode", "codex"];
 
-const model = "gpt-6.3-astra";
 const route = `${delegationProvider}/${model}`;
 const query = "Marigold";
 const past = `${query} garden notes for the first week of spring. Reply with only the uppercase spelling of ${query}. Do not use tools.`;
@@ -36,10 +35,10 @@ export const beforeStart = async ctx => {
   if (!lstatSync(join(bin, "codex"), { throwIfNoEntry: false })?.isFile()) {
     fail("Expected the scratch Codex delegation wrapper.");
   }
-  await prepareAstra(ctx);
+  await prepareDelegated(ctx);
 };
 
-// The same link the phone uses must return a completed Astra reply for each visible session.
+// The same link the phone uses must return a completed delegated reply for each visible session.
 const repliesFor = (browser, id) => browser.evaluate(`(async () => {
   const response = await fetch('/api/session/' + encodeURIComponent(${JSON.stringify(id)}) + '/message');
   if (!response.ok) return null;
@@ -122,7 +121,7 @@ export const steps = [
       const answer = events.findLast(row => row.type === "item.completed" && row.item?.type === "agent_message")?.item.text;
       if (starts.length !== 1 || typeof thread !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(thread) ||
           events.some(row => row.type === "error" || row.type === "turn.failed") || !events.some(row => row.type === "turn.completed") ||
-          answer?.trim() !== query.toUpperCase()) fail("Expected the exact Astra reply in one native Codex thread.", codex.path);
+          answer?.trim() !== query.toUpperCase()) fail("Expected the exact delegated reply in one native Codex thread.", codex.path);
       state.ids = { opencode: `ses.opencode.${open}`, codex: `ses.codex.${thread}` };
       return [first, listed.path, codex.path];
     },
@@ -130,7 +129,7 @@ export const steps = [
   ...phoneSteps,
   {
     user: "Confirm the phone on the Mac and open All projects.",
-    see: "OpenCode and Codex each have their own session, name and logo. Both replies came from delegated Astra.",
+    see: "OpenCode and Codex each have their own session, name and logo. Both replies came from the delegated model.",
     run: async (ctx, state) => {
       const { browser } = state;
       const confirmed = await ctx.check("phone-confirm", `enclavis-connect devices phone confirm ${state.code} --confirm`, "The phone is paired");
@@ -205,7 +204,7 @@ export const steps = [
       await browser.see(model);
       const thread = await browser.shot("codex-thread");
       if (!await browser.evaluate(`document.querySelector('[data-slot=enclavis-harness-model]')?.innerText.trim() === '${model}'`)) {
-        fail("The Codex composer did not show Astra.", thread);
+        fail(`The Codex composer did not show ${model}.`, thread);
       }
       await home(browser);
       const kept = await checkList(ctx, state, "codex", 320, "codex-return");

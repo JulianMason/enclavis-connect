@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { fail, privateOpenCode } from "../lib/scratch.mjs";
+import { delegatedModel, delegationProvider } from "../lib/delegation.mjs";
 
 export const title = "Follow a live OpenCode session in its project";
 export const needs = ["opencode"];
@@ -15,8 +16,8 @@ const first = "Reply with only the uppercase spelling of cedar731.";
 const next = "Now reply with only the uppercase spelling of maple942.";
 
 async function ask(ctx, prompt, answer, session) {
-  const model = "connect-delegation/gpt-6.3-astra";
-  if (!ctx.delegatedModels?.includes(model)) fail("This journey requires delegated Astra.");
+  const model = `${delegationProvider}/${delegatedModel}`;
+  if (!ctx.delegatedModels?.includes(model)) fail(`This journey requires delegated ${delegatedModel}.`);
   const result = await ctx.check(session ? "resume" : "ask", `cd ${project} && opencode run --format json -m ${model} ${session ? `--session ${session} ` : ""}'${prompt}'`);
   const rows = result.out.trim().split("\n").map(line => JSON.parse(line));
   const reply = rows.find(row => row.type === "text" && (row.part?.text ?? row.text)?.trim() === answer);
@@ -58,7 +59,7 @@ export const steps = [
     },
   },
   {
-    user: "Ask Astra a question and try to link the session before granting consent.",
+    user: "Ask the delegated model a question and try to link the session before granting consent.",
     see: "OpenCode answers CEDAR731. Connect refuses the link.",
     run: async (ctx, state) => {
       const native = await ask(ctx, first, "CEDAR731");

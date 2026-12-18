@@ -5,14 +5,11 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { isDeepStrictEqual as equal } from "node:util";
-import { delegationProvider, journeyModel, verifiedCodex } from "../lib/delegation.mjs";
+import { delegatedModel as model, delegationProvider, journeyModel, verifiedCodex } from "../lib/delegation.mjs";
 import { fail } from "../lib/scratch.mjs";
 
 export const title = "Share a native multipart Codex turn unless a cleaned part starts with [private]";
 export const needs = ["codex"];
-// Astra by default. Luna only when explicitly selected for this isolated journey; never a fallback.
-const lunaFlag = process.env.UAL_MULTIPART_LUNA;
-const model = lunaFlag === "1" ? "gpt-6-luna" : "gpt-6.3-astra";
 const parent = '"$HOME/work"';
 const project = '"$HOME/work/ledger"';
 const folder = ctx => join(ctx.work, "ledger");
@@ -33,7 +30,7 @@ const diagCount = ctx => readFileSync(join(ctx.dir, "daemon.log"), "utf8").split
 
 export function beforeStart(ctx) {
   ctx.checkIsolation();
-  if (process.env.UAL_ZEN_MODEL || (lunaFlag !== undefined && lunaFlag !== "1") || process.env.UAL_DELEGATION_MODEL !== model || !/^phoneual\.[a-f0-9]{32}$/.test(ctx.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "")
+  if (process.env.UAL_ZEN_MODEL || process.env.UAL_DELEGATION_MODEL !== model || !/^phoneual\.[a-f0-9]{32}$/.test(ctx.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE ?? "")
     || !process.env.UAL_CODEX?.startsWith("/") || journeyModel.provider !== delegationProvider || journeyModel.id !== model || !ctx.delegatedModels?.includes(`${delegationProvider}/${model}`)
     || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(process.env.UAL_DELEGATION_URL ?? "")
     || ctx.home !== join(ctx.dir, "home") || ctx.work !== join(ctx.home, "work") || ctx.env.HOME !== ctx.home

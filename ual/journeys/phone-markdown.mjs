@@ -1,14 +1,14 @@
 import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { seedSession, steps as remote } from "./phone-remote.mjs";
-import { delegationProvider } from "../lib/delegation.mjs";
+import { delegatedModel, delegationProvider } from "../lib/delegation.mjs";
 import { pause, phoneSteps, stopShown, tap, write } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 export { beforeStart } from "./phone-files.mjs";
 
 export const title = "Read a long formatted OpenCode reply on a narrow phone";
 export const needs = ["opencode"];
-const route = `${delegationProvider}/gpt-6.3-astra`;
+const route = `${delegationProvider}/${delegatedModel}`;
 const identifier = "NorthQuayHarbourWeatherObservationStationAnnualMaintenanceInspectionRecord";
 const question = `**Watch** \`${identifier}\` Read WATCH.md with the read tool. Reply with its complete Markdown verbatim, from the heading to the last period. No wrapper or explanation.`;
 const report = [
@@ -100,8 +100,8 @@ export const steps = [
     setup: `Seed one scratch thread on ${route} and a watch log.`,
     run: async (ctx, state) => {
       const path = await seedSession(ctx, route, held => {
-        const provider = held.provider?.[delegationProvider], id = "gpt-6.3-astra";
-        if (!provider?.models?.[id]) fail("No delegated Astra model.");
+        const provider = held.provider?.[delegationProvider], id = delegatedModel;
+        if (!provider?.models?.[id]) fail(`No delegated ${delegatedModel} model.`);
         return { ...held, enabled_providers: [delegationProvider], provider: { [delegationProvider]: { ...provider, models: { [id]: provider.models[id] } } } };
       });
       writeFileSync(join(ctx.work, "WATCH.md"), report, { flag: "wx" });

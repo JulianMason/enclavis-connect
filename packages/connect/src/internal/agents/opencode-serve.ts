@@ -75,6 +75,9 @@ const start = async (file: string): Promise<{ readonly server: OpenCodeServer; r
   const major = parsed[0];
   const password = randomBytes(32).toString("base64url");
   const environment = probeEnvironment();
+  // The owner's own OpenCode switches, such as OPENCODE_DISABLE_CLAUDE_CODE, apply here too. Without them a
+  // session continued from the phone sees other skills than it started with, and OpenCode adds a notice turn.
+  for (const [name, value] of Object.entries(process.env)) if (name.startsWith("OPENCODE_DISABLE_") && value !== undefined) environment[name] = value;
   // OpenCode 2.5.1 can re-encode even in-bounds PNGs above 384 KiB base64 as JPEG.
   // Keep originals on the phone server only. Leave the owner's config and other launches alone.
   if (major === 2 && atLeast(parsed, [2, 5, 1])) {

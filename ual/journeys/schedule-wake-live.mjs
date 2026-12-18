@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { fail } from "../lib/scratch.mjs";
+import { delegatedModel } from "../lib/delegation.mjs";
 import { connectModel } from "./brain-live.mjs";
 import { install, query, rows, trust, until } from "./schedule-recovery-live.mjs";
 
@@ -161,12 +162,12 @@ const childRun = stopped => ({
 
 export const steps = [
   {
-    setup: "Attach real OpenCode through the delegated Astra and Microsoft Learn canaries in a private packaged scratch project.",
+    setup: "Attach real OpenCode through the delegated model and Microsoft Learn canaries in a private packaged scratch project.",
     run: async (ctx, state) => {
       state.runs = [];
       state.children = [];
       const paths = await connectModel(ctx);
-      const model = "enclavis-connect/gpt-6.3-astra";
+      const model = `enclavis-connect/${delegatedModel}`;
       writeFileSync(join(ctx.work, "opencode.json"), JSON.stringify({ model, enabled_providers: ["enclavis-connect"], share: "disabled", snapshots: false, automations: false, autoupdate: false }), { flag: "wx", mode: 0o600 });
       return paths;
     },

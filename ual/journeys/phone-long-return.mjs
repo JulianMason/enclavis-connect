@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { steps as large } from "./phone-long-session.mjs";
-import { delegationProvider } from "../lib/delegation.mjs";
+import { delegatedModel, delegationProvider } from "../lib/delegation.mjs";
 import { both, home, pause, rows, signs, tap } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 export { beforeStart } from "./phone-files.mjs";
 
 export const title = "Phone: resume a large thread, read a new completion once and keep it read";
 export const needs = ["opencode"];
-const route = `${delegationProvider}/gpt-6.3-astra`;
+const route = `${delegationProvider}/${delegatedModel}`;
 const phrase = "港口 café 🌊";
 const question = `Reply with exactly ${phrase} followed by a space and my original history marker. No tools.`;
 
@@ -73,7 +73,7 @@ export const steps = [
       // OpenCode's CLI can use a different event source. Submit through the same phone door without focusing the thread.
       const sent = await browser.evaluate(`fetch('/api/session/${wire}/prompt', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: ${JSON.stringify(question)}, metadata: { model: { providerID: '${delegationProvider}', modelID: 'gpt-6.3-astra' } } })
+        body: JSON.stringify({ text: ${JSON.stringify(question)}, metadata: { model: { providerID: '${delegationProvider}', modelID: '${delegatedModel}' } } })
       }).then(async r => r.ok && (await r.json()).data.id)`);
       if (!sent) fail('The sealed follow-up was not admitted.');
       for (const until = Date.now() + 240_000; Date.now() < until; await pause(300)) {

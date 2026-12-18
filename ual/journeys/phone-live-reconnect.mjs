@@ -1,5 +1,5 @@
 import { steps as remote } from './phone-remote.mjs';
-import { delegationProvider, journeyModel } from '../lib/delegation.mjs';
+import { delegatedModel, delegationProvider, journeyModel } from '../lib/delegation.mjs';
 import { pause, signs, stopShown, write } from '../lib/phone.mjs';
 import { fail, privateOpenCode } from '../lib/scratch.mjs';
 import { realpathSync } from 'node:fs';
@@ -16,8 +16,8 @@ export const prepareDelegatedOpenCode = async (ctx, expected) => {
   await privateOpenCode(ctx);
 };
 
-// Always pinned to Astra; any extra arguments (such as state) are ignored.
-export const beforeStart = ctx => prepareDelegatedOpenCode(ctx, 'gpt-6.3-astra');
+// Pinned to the delegated model; any extra arguments (such as state) are ignored.
+export const beforeStart = ctx => prepareDelegatedOpenCode(ctx, delegatedModel);
 
 export const steps = [
   ...remote.slice(0, 6),

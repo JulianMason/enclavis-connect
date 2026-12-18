@@ -2,14 +2,14 @@ import { createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { steps as images } from "./phone-images.mjs";
-import { delegationProvider } from "../lib/delegation.mjs";
+import { delegatedModel, delegationProvider } from "../lib/delegation.mjs";
 import { both, pause, signs, stopShown, tap } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 export { beforeStart } from "./phone-files.mjs";
 
 export const title = "Choose real phone screenshots and verify captioned and image-only OpenCode turns";
 export const needs = ["opencode"];
-const route = `${delegationProvider}/gpt-6.3-astra`;
+const route = `${delegationProvider}/${delegatedModel}`;
 const editor = '[data-component=composer-editor][contenteditable=true]';
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const question = "Read the six digits after Pier in each screenshot's draft. Reply only with the numbers in image order separated by a space. Do the same for my next screenshot with no caption. No tools.";
@@ -41,7 +41,7 @@ export const steps = [
     see: "The fifth screenshot and unsupported file are refused. The caption and first two previews remain.",
     run: async (ctx, state) => {
       const { browser } = state;
-      const ready = () => browser.evaluate(`document.querySelector('[data-action=composer-model][data-control-type=drawer] bdi:last-of-type')?.textContent === 'gpt-6.3-astra'`);
+      const ready = () => browser.evaluate(`document.querySelector('[data-action=composer-model][data-control-type=drawer] bdi:last-of-type')?.textContent === ${JSON.stringify(delegatedModel)}`);
       for (let i = 0; i < 100 && !await ready(); i++) await pause(300);
       if (!await ready()) fail("Vision model did not load.", await browser.shot("model"));
       const drafts = [1, 2, 3, 4, 5].map(i => randomInt(i * 100000, (i + 1) * 100000));

@@ -2,14 +2,13 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { seedSession, steps as remote } from "./phone-remote.mjs";
-import { delegationProvider } from "../lib/delegation.mjs";
+import { delegatedModel as model, delegationProvider } from "../lib/delegation.mjs";
 import { pause, phoneSteps, stopShown, tap } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
 export { beforeStart } from "./phone-live-reconnect.mjs";
 
 export const title = "Phone: paste two PNGs and text, lose admission, deliver once";
 export const needs = ["opencode"];
-const model = "gpt-6.3-astra";
 const route = `${delegationProvider}/${model}`;
 const question = "Compare these two harbour pictures. Reply only with the boat count as a digit and sail colour for each picture, in image order, separated by a semicolon. No tools.";
 const compares = text => /\b1\s+red\s*;\s*2\s+blue\b/i.test(text);

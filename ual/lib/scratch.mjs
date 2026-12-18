@@ -70,8 +70,12 @@ export async function privateOpenCode(ctx) {
           stage = "opencode-database";
           const db = join(ctx.home, ".local/share/opencode/opencode.db");
           if (realpathSync(db) !== db || !lstatSync(db).isFile()) bad();
-          const held = lsof(["-nP", "-Fp", "--", db]);
-          if (held.status !== 1 || held.stdout !== "") bad();
+          const held = lsof(["-nP", "-Fpc", "--", db]);
+          // Connect's own OpenCode server shares this database until Connect stops after these endings. It records its pid.
+          const served = join(ctx.data, "opencode-serve.json");
+          const own = existsSync(served) ? `p${JSON.parse(readFileSync(served, "utf8")).pid}` : undefined;
+          const holders = held.stdout.split("\n").filter(line => line[0] === "p" || line[0] === "c");
+          if ((held.status !== 1 || held.stdout !== "") && (held.status !== 0 || !isDeepStrictEqual(holders, [own, "copencode"]))) bad();
           stage = "opencode-listener";
           if (listeners().length !== 0) bad();
           return;

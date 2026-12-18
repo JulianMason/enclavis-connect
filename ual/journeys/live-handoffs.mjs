@@ -14,7 +14,7 @@ import { delegationProvider, readDelegation } from "../lib/delegation.mjs";
 export const title = "Private group handoffs between live OpenCode launches";
 export const needs = ["opencode"];
 
-const modelKey = "gpt-6.3-astra";
+const { delegatedModel: modelKey } = await import("../lib/delegation.mjs");
 const model = `enclavis-connect/${modelKey}`;
 const v2 = (process.env.UAL_M2_OPENCODE ?? "2.5.1") === "2.5.1";
 if (process.env.UAL_M2_OPENCODE !== undefined && !v2 && process.env.UAL_M2_OPENCODE !== "1.18.30") fail("Unsupported M2 OpenCode version.");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { delegatedModel } from "./delegation.mjs";
 import { fail } from "./scratch.mjs";
 
 function parse(text, label) {
@@ -7,7 +8,7 @@ function parse(text, label) {
 
 // 2.5.1 only: inspect the scratch projection independently of Connect's reader.
 // A session can contain old inline assistants and newer session_part assistants.
-export function projection(db, directory, role, session, provider = "enclavis-connect", modelKey = "gpt-6.3-astra") {
+export function projection(db, directory, role, session, provider = "enclavis-connect", modelKey = delegatedModel) {
   try {
     db.exec("BEGIN");
     const root = db.prepare(`SELECT id, time_busy, time_idle, idle_outcome, time_suspended,

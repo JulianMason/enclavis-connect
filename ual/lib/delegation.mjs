@@ -8,12 +8,11 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, join } from "node:path";
 
 export const delegationProvider = "connect-delegation";
-/**
- * The model a phone journey's harness talks to: with a delegation, the owner's model named by
- * UAL_DELEGATION_MODEL (default gpt-6.2-sol); without one, the loopback echo the journey serves as `ual`.
- */
+/** The owner's model every delegated journey uses, named by UAL_DELEGATION_MODEL (default gpt-6.2-sol). */
+export const delegatedModel = process.env.UAL_DELEGATION_MODEL ?? "gpt-6.2-sol";
+/** The model a phone journey's harness talks to: the delegated model, or without a delegation the loopback echo served as `ual`. */
 export const journeyModel = process.env.UAL_DELEGATION_FILE
-  ? { provider: delegationProvider, id: process.env.UAL_DELEGATION_MODEL ?? "gpt-6.2-sol" }
+  ? { provider: delegationProvider, id: delegatedModel }
   : { provider: "ual", id: "echo" };
 const shape = /^ecd_[A-Za-z0-9_-]{43}$/;
 const loopback = /^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/;
