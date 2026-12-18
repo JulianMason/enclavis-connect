@@ -19,7 +19,7 @@ export const parseJson = (text: string): Json | undefined => { try { return JSON
 
 export const LINK_PROLOGUE = "enclavis-connect-link-v1";
 export const PAIR_PROLOGUE = "enclavis-connect-pair-v1";
-export const Frame = { RequestHead: 1, RequestBody: 2, RequestEnd: 3, ResponseHead: 4, ResponseBody: 5, ResponseEnd: 6, Reset: 7, Ping: 8, Pong: 9, Hello: 10, Removed: 11 } as const;
+export const Frame = { RequestHead: 1, RequestBody: 2, RequestEnd: 3, ResponseHead: 4, ResponseBody: 5, ResponseEnd: 6, Reset: 7, Ping: 8, Pong: 9, Hello: 10, Removed: 11, Upgrade: 12, Accepted: 13, Message: 14, Close: 15 } as const;
 export type Frame = (typeof Frame)[keyof typeof Frame];
 export const CHUNK = 60_000;
 
@@ -181,7 +181,10 @@ export const pairPhone = async (relay: string, invite: Invite, own: KeyPair, pas
 export interface LinkTarget { readonly relay: string; readonly route: string; readonly macKey: Bytes; readonly own: KeyPair }
 export type LinkState = "linking" | "linked" | "offline" | "removed";
 export interface Answer { readonly status: number; readonly headers: JsonRecord; readonly body: Bytes }
-interface Open { head(status: number, headers: JsonRecord): void; body(chunk: Bytes): void; end(): void; fail(error: Error): void }
+/** What hears one stream: an answer to a request, or a WebSocket, which also takes the frames an answer never has. */
+export interface Open { head(status: number, headers: JsonRecord): void; body(chunk: Bytes): void; end(): void; fail(error: Error): void; frame?(type: number, payload: Bytes): void }
+/** One open stream: its frames go to the Mac until it is forgotten or reset. */
+export interface Stream { send(type: Frame, payload?: Bytes): boolean; forget(): void; reset(): void }
 
 const pongWithinMs = 10_000;
 const firstBackoffMs = 250;
@@ -226,6 +229,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     } else if (type === Frame.ResponseBody) open.body(payload);
     else if (type === Frame.ResponseEnd) { streams.delete(stream); open.end(); }
     else if (type === Frame.Reset) { streams.delete(stream); open.fail(new Error(unreachable)); }
+    else open.frame?.(type, payload);
   };
 
   const handshake = async (): Promise<Sealed> => {
@@ -260,16 +264,26 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   const onVisible = (): void => { if (visible() && !stopped && link === undefined) { waitMs = firstBackoffMs; void connect().catch(() => undefined); } };
   globalThis.document?.addEventListener("visibilitychange", onVisible);
 
-  /** Sends one request on its own stream; the answer arrives through open as the Mac streams it. */
-  const send = async (method: string, path: string, body: Bytes | undefined, open: Open, headers: JsonRecord = body === undefined ? {} : { "content-type": "application/json" }): Promise<() => void> => {
+  /** Opens a stream with its first frame; what the Mac sends on it arrives through open. */
+  const open = async (first: Frame, payload: Bytes, opened: Open): Promise<Stream> => {
     const current = await connect();
     const stream = nextStream;
     nextStream = nextStream >= 0x7fffffff ? 1 : nextStream + 1;
-    streams.set(stream, open);
-    current.send(Frame.RequestHead, stream, utf8(JSON.stringify({ method, path, headers })));
-    for (let at = 0; body !== undefined && at < body.length; at += CHUNK) current.send(Frame.RequestBody, stream, body.subarray(at, at + CHUNK));
-    current.send(Frame.RequestEnd, stream);
-    return () => { if (streams.delete(stream)) current.send(Frame.Reset, stream); };
+    streams.set(stream, opened);
+    current.send(first, stream, payload);
+    return {
+      send: (type, body) => streams.get(stream) === opened && current.send(type, stream, body),
+      forget: () => { if (streams.get(stream) === opened) streams.delete(stream); },
+      reset: () => { if (streams.get(stream) === opened && streams.delete(stream)) current.send(Frame.Reset, stream); },
+    };
+  };
+
+  /** Sends one request on its own stream; the answer arrives through open as the Mac streams it. */
+  const send = async (method: string, path: string, body: Bytes | undefined, answer: Open, headers: JsonRecord = body === undefined ? {} : { "content-type": "application/json" }): Promise<() => void> => {
+    const stream = await open(Frame.RequestHead, utf8(JSON.stringify({ method, path, headers })), answer);
+    for (let at = 0; body !== undefined && at < body.length; at += CHUNK) stream.send(Frame.RequestBody, body.subarray(at, at + CHUNK));
+    stream.send(Frame.RequestEnd);
+    return stream.reset;
   };
 
   const request = (method: string, path: string, body?: Json): Promise<Answer> => new Promise((resolve, reject) => {
@@ -354,6 +368,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
 
   return {
     connect,
+    open,
     request,
     events,
     fetch: fetchOver,

@@ -105,7 +105,14 @@ export const inbox = (socket: WebSocket) => {
   };
 };
 
-export const Frame = { RequestHead: 1, RequestBody: 2, RequestEnd: 3, ResponseHead: 4, ResponseBody: 5, ResponseEnd: 6, Reset: 7, Ping: 8, Pong: 9, Hello: 10, Removed: 11 } as const;
+/**
+ * One stream id carries one request or one WebSocket. A WebSocket opens with Upgrade ({ path,
+ * protocols }) and is Accepted ({ protocol }) or refused with ResponseHead, ResponseBody and
+ * ResponseEnd. Each Message frame is one byte, 0x80 on the last part of a message plus 1 for
+ * text or 2 for binary, then at most CHUNK bytes of the message. Close is a two byte code and the
+ * reason, or nothing for no code.
+ */
+export const Frame = { RequestHead: 1, RequestBody: 2, RequestEnd: 3, ResponseHead: 4, ResponseBody: 5, ResponseEnd: 6, Reset: 7, Ping: 8, Pong: 9, Hello: 10, Removed: 11, Upgrade: 12, Accepted: 13, Message: 14, Close: 15 } as const;
 export type Frame = (typeof Frame)[keyof typeof Frame];
 /** Body bytes per frame, so a frame and its seal fit one Noise message. */
 export const CHUNK = 60_000;

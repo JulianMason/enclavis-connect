@@ -2,13 +2,13 @@
  * The Mac end of reach. The Mac dials out to the relay and listens there on a route only it can
  * claim; it opens no port. A device pairs once with a one time code, then every link is a Noise IK
  * handshake against the device key the owner paired. Each link forwards plain HTTP to this
- * daemon's own harness endpoint on loopback, as the device and under the device's own Toolkit and trust.
+ * daemon's own harness endpoint on loopback, as the device and under the device's own Toolkit and trust,
+ * and WebSockets to the loopback services the caller names, and to no other.
  */
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
-import type WebSocket from "ws";
-import type { RawData } from "ws";
+import WebSocket, { type RawData } from "ws";
 import type { GrantRegister } from "../agents/grants.js";
 import { relayedPaths } from "../agents/model-endpoint-primitives.js";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
@@ -45,6 +45,9 @@ const teamBodyBytes = 2 * 1024 * 1024;
 const signInBodyBytes = 64 * 1024;
 const signInIdleMs = 30_000;
 const phoneBodyBytes = 128 * 1024;
+const messageBytes = 100 * 1024 * 1024;
+const lastPart = 0x80;
+const binaryMessage = 2;
 const refusedText = JSON.stringify({ error: { message: "This needs the Connect window on your Mac. A paired device reaches tools and models only.", code: "connect_window_required" } });
 
 export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined }
@@ -93,7 +96,15 @@ export interface MacLinkOptions {
   readonly signIn?: (linkKey: string, body: Buffer) => Promise<{ readonly status: number; readonly body: string }>;
   /** What a paired phone reaches instead of tools and models. */
   readonly phone?: PhoneDoor;
+  /** Loopback WebSocket services a device may open, by name. None by default, so every Upgrade is refused. */
+  readonly webSockets?: Readonly<Record<string, WebSocketTarget>>;
 }
+
+/** A WebSocket service on this Mac's loopback: its port, and the only paths a device may open on it. */
+export interface WebSocketTarget { readonly port: number; readonly paths: readonly string[] }
+
+/** What one stream id holds: a request whose body is still coming, or an open WebSocket. */
+interface Stream { write?(chunk: Buffer): unknown; end?(): unknown; destroy(): unknown; frame?(type: Frame, payload: Buffer): void }
 
 const locator = credentialLocator("reach", "reach_key", 0);
 
@@ -101,6 +112,58 @@ const answerOn = (link: SealedLink, stream: number, status: number, body: string
   link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers: { "content-type": "application/json" } })));
   link.send(Frame.ResponseBody, stream, Buffer.from(body));
   link.send(Frame.ResponseEnd, stream);
+};
+
+const bytesOf = (data: RawData): Buffer => Buffer.isBuffer(data) ? data : Buffer.concat(Array.isArray(data) ? data : [Buffer.from(data)]);
+
+/**
+ * One WebSocket from a device to a loopback target. The target's refusal goes back as a response,
+ * each message whole in Message frames, and its close as Close. A Close from the device closes the
+ * target; a Reset or the end of the link drops it at once. A message is passed on only once all its parts are in.
+ */
+const forwardWebSocket = (link: SealedLink, stream: number, url: string, protocols: readonly string[], done: () => void): Stream => {
+  const target = new WebSocket(url, [...protocols], { perMessageDeflate: false, maxPayload: messageBytes });
+  let opened = false;
+  let over = false;
+  const finish = (): boolean => { if (over) return false; over = true; done(); return true; };
+  target.on("open", () => { opened = true; link.send(Frame.Accepted, stream, Buffer.from(JSON.stringify({ protocol: target.protocol }))); });
+  target.on("message", (data: RawData, binary: boolean) => {
+    const message = bytesOf(data);
+    for (let at = 0; at === 0 || at < message.length; at += CHUNK) link.send(Frame.Message, stream, Buffer.concat([Buffer.of((at + CHUNK >= message.length ? lastPart : 0) | (binary ? binaryMessage : 1)), message.subarray(at, at + CHUNK)]));
+  });
+  target.on("unexpected-response", (_request, response) => {
+    if (!finish()) return;
+    const headers: Record<string, string | string[]> = {};
+    for (const [name, value] of Object.entries(response.headers)) if (!hopHeaders.has(name) && value !== undefined) headers[name] = value;
+    link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status: response.statusCode ?? 502, headers })));
+    response.on("data", (chunk: Buffer) => { for (let at = 0; at < chunk.length; at += CHUNK) link.send(Frame.ResponseBody, stream, chunk.subarray(at, at + CHUNK)); });
+    response.on("end", () => { link.send(Frame.ResponseEnd, stream); target.terminate(); });
+    response.on("error", () => { link.send(Frame.Reset, stream); target.terminate(); });
+  });
+  target.on("error", () => undefined);
+  target.on("close", (code: number, reason: Buffer) => {
+    if (!finish()) return;
+    if (!opened) answerOn(link, stream, 502, JSON.stringify({ error: { message: "That service on your Mac did not answer.", code: "connect_unavailable" } }));
+    else link.send(Frame.Close, stream, code === 1005 ? Buffer.alloc(0) : Buffer.concat([Buffer.from([code >> 8, code & 0xff]), reason]));
+  });
+  const parts: Buffer[] = [];
+  let size = 0;
+  return {
+    frame: (type, payload) => {
+      if (type === Frame.Close) {
+        try { target.close(payload.length >= 2 ? payload.readUInt16BE(0) : undefined, payload.subarray(2)); } catch { target.close(); }
+        return;
+      }
+      if (type !== Frame.Message || payload.length === 0 || target.readyState !== WebSocket.OPEN) return;
+      size += payload.length - 1;
+      if (size > messageBytes) { if (finish()) { target.terminate(); link.send(Frame.Reset, stream); } return; }
+      parts.push(payload.subarray(1));
+      if ((payload[0]! & lastPart) === 0) return;
+      target.send(Buffer.concat(parts.splice(0)), { binary: (payload[0]! & 0x0f) === binaryMessage });
+      size = 0;
+    },
+    destroy: () => { if (finish()) target.terminate(); },
+  };
 };
 
 export const createMacLink = (options: MacLinkOptions): MacLink => {
@@ -170,17 +233,19 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     // A phone is no harness caller: it holds no pass and reaches only the phone door.
     let held: ReturnType<GrantRegister["issueHeld"]> | undefined;
     try { held = device.kind === "phone" ? undefined : grants.issueHeld(device.deviceId); } catch { socket.close(1013, "busy"); return; }
-    const requests = new Map<number, { write(chunk: Buffer): unknown; end(): unknown; destroy(): unknown }>();
+    const requests = new Map<number, Stream>();
     let idle: NodeJS.Timeout | undefined;
     const link: SealedLink = sealedLink(socket, finished, early, (type, stream, payload) => {
       clearTimeout(idle);
       idle = setTimeout(() => link.end(), idleMs);
       if (type === Frame.Ping) { link.send(Frame.Pong, 0); return; }
       if (type === Frame.RequestHead) { start(stream, payload); return; }
+      if (type === Frame.Upgrade) { upgrade(stream, payload); return; }
       const open = requests.get(stream);
-      if (type === Frame.RequestBody) open?.write(payload);
-      else if (type === Frame.RequestEnd) open?.end();
+      if (type === Frame.RequestBody) open?.write?.(payload);
+      else if (type === Frame.RequestEnd) open?.end?.();
       else if (type === Frame.Reset) { open?.destroy(); requests.delete(stream); }
+      else open?.frame?.(type, payload);
     }, () => {
       clearTimeout(idle);
       held?.release();
@@ -221,6 +286,25 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       forwarded.on("close", done);
       forwarded.on("error", () => { if (!requests.has(stream)) return; requests.delete(stream); if (answered) link.send(Frame.Reset, stream); else answerWith(stream, 502, JSON.stringify({ error: { message: "Connect on your Mac could not answer that.", code: "connect_unavailable" } })); });
       requests.set(stream, forwarded);
+    };
+    /**
+     * A WebSocket goes only to a target the caller named, on a path that target allows. The port
+     * comes from that target and never from the device; a phone needs the phone remote on.
+     */
+    const upgrade = (stream: number, payload: Buffer): void => {
+      let head: { path?: unknown; protocols?: unknown };
+      let asked: URL | undefined;
+      try {
+        head = JSON.parse(payload.toString("utf8")) as typeof head;
+        asked = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
+      } catch { link.end(); return; }
+      const path = device.kind !== "phone" || options.phone?.on() === true ? asked?.pathname : undefined;
+      const target = path === undefined ? undefined : Object.values(options.webSockets ?? {}).find((each) => each.paths.includes(path));
+      if (target === undefined || asked === undefined) { answerWith(stream, 403, refusedText); return; }
+      const protocols = Array.isArray(head.protocols) ? head.protocols.filter((each): each is string => typeof each === "string") : [];
+      // ws refuses, before it dials, a subprotocol that is not a token or one asked twice.
+      try { requests.set(stream, forwardWebSocket(link, stream, `ws://127.0.0.1:${target.port}${asked.pathname}${asked.search}`, protocols, () => requests.delete(stream))); }
+      catch { answerWith(stream, 400, JSON.stringify({ error: { message: "That WebSocket asked for a subprotocol it cannot have.", code: "bad_subprotocol" } })); }
     };
     /** The body of a team action arrives in frames like any request; the team owner answers it here, never the harness endpoint. */
     const teamAction = (stream: number): void => {

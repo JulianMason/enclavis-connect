@@ -371,7 +371,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let browser: BrowserServer | undefined;
     const phone = createPhoneDoor({ database: database.database, serve: createOpenCodeServe(dataDirectory()), dataDirectory: dataDirectory(), presence: createPhonePresence(database.database, dataDirectory()), control: async (raw) => await browser?.phoneAction(raw) ?? { status: 503, body: JSON.stringify({ error: "connect_starting" }) } });
     lifetime.own("phone door", () => phone.close());
-    const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body) });
+    const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body), webSockets: connectEnvironment.scratchWebSockets() });
     lifetime.own("reach", () => macLink.close());
     team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
     sso = createTeamSso({ database: database.database, credentials, link: macLink });

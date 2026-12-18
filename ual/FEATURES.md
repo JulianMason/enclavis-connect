@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 96 covered, 58 missing.
+Totals: 97 covered, 58 missing.
 
 ## Owner terminal (enclavis-connect)
 
@@ -191,6 +191,7 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | Phone remote, Codex: a past Codex thread shows under the Codex logo, opens, takes a message, asks to run a command outside its sandbox and runs it after Allow once with the passkey, and a long answer stops with Stop | phone web app | phone-codex | covered |
 | Phone remote, Pi: a past Pi session shows under the Pi logo, opens, takes a message that runs a shell command, and a long answer stops with Stop | phone web app | phone-pi | covered |
 | Phone remote, Claude Code: a past Claude Code session shows under the Claude logo, opens, takes a message run as a headless turn, and a long answer stops with Stop | phone web app, stand in claude | phone-claude | covered |
+| Sealed WebSocket: a web app paired over the relay opens a WebSocket with createSealedWebSocket to a loopback service Connect was told of, text and binary over 60,000 bytes come back whole, it closes cleanly both ways with code and reason, a path or service Connect was not told of is refused with 403 and never reached, a dropped link ends the service's connection, and with no setting every WebSocket is refused | web app, `devices phone confirm` | sealed-websocket | covered |
 | Problem report to fix loop | hosted service | none | missing |
 | Local HTTP API | HTTP | none | missing |
 | A Send press in Enclavis approves one call | Enclavis socket | today-press | covered |

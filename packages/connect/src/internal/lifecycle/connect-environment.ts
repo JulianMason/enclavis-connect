@@ -23,6 +23,7 @@ const NAMES = {
   credentialKeyFile: "ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE",
   scratchKeychain: "ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN",
   scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
+  scratchWebSockets: "ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS",
 } as const;
 type Setting = keyof typeof NAMES;
 const read = (setting: Setting): string | undefined => process.env[NAMES[setting]];
@@ -60,6 +61,22 @@ export const connectEnvironment = {
   pairingMs: (): number => {
     const asked = read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory() ? Number(read("scratchPairing")) : 0;
     return Number.isInteger(asked) && asked > 0 ? Math.min(asked, 5 * 60_000) : 5 * 60_000;
+  },
+  /**
+   * Loopback WebSocket services a paired device may open, for a scratch Connect only, as JSON:
+   * {"name":{"port":4000,"paths":["/ws"]}}. A Connect on its default data folder opens none.
+   */
+  scratchWebSockets: (): Record<string, { readonly port: number; readonly paths: readonly string[] }> => {
+    const scratch = read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory();
+    let asked: unknown;
+    try { asked = scratch ? JSON.parse(read("scratchWebSockets") ?? "{}") : {}; } catch { return {}; }
+    const targets: Record<string, { readonly port: number; readonly paths: readonly string[] }> = {};
+    for (const [name, target] of Object.entries(typeof asked === "object" && asked !== null ? asked : {}) as [string, { port?: unknown; paths?: unknown }][]) {
+      const at = port(String(target?.port));
+      const paths = Array.isArray(target?.paths) ? target.paths.filter((path): path is string => typeof path === "string" && path.startsWith("/")) : [];
+      if (at !== undefined && paths.length > 0) targets[name] = { port: at, paths };
+    }
+    return targets;
   },
 };
 
