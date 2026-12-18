@@ -22,7 +22,7 @@ export const sessionProject = async (folder: string, exact = false): Promise<str
 const usage = () => {
   console.error(`Usage: enclavis-connect sessions link --project <path> --agent <agent> --session <id> [--conversation <id>] --confirm
        enclavis-connect sessions read --project <path> --conversation <id> [--after <sequence>] [--agent <agent> --session <id>]
-       enclavis-connect sessions preview-auto --project <path> --conversation <id> --agent <codex|claude-code> --session <OpenCode id> [--after 0] [--model <gpt-6.3-astra|gpt-6-luna (codex only)>]
+       enclavis-connect sessions preview-auto --project <path> --conversation <id> --agent <codex|claude-code> --session <OpenCode id> [--after 0] [--model <gpt-6.3-astra|gpt-6-luna>]
        enclavis-connect sessions preview-resume --project <path> --conversation <id> --agent <codex|claude-code> --session <destination UUID> [--after 0] [--model <gpt-6.3-astra|gpt-6-luna (codex only)>]
        enclavis-connect sessions unlink --project <path> --conversation <id> --confirm`);
   return 2;
@@ -57,7 +57,7 @@ export const runSessionsCommand = async (args: readonly string[]): Promise<numbe
   if (!values.project?.trim() || (conversationId !== undefined && !conversationId.trim())) return usage();
   if (values.model !== undefined && !preview) return usage();
   const model = values.model ?? "gpt-6.3-astra";
-  if (preview && !resumeModelAllowed(agent, model)) return usage();
+  if (preview && !(resume ? resumeModelAllowed(agent, model) : model === "gpt-6.3-astra" || model === "gpt-6-luna")) return usage();
   if (preview) {
     if (confirm || (agent !== "codex" && agent !== "claude-code") || !session
       || (resume ? !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(session) : !/^ses_[\w-]+$/.test(session))
