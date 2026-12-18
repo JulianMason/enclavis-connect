@@ -34,6 +34,7 @@ const regularFiles = (directory, prefix = "") => readdirSync(directory, { withFi
 const countMatches = (value, pattern) => [...value.matchAll(pattern)].length;
 const assertPrivatePathsAbsent = () => {
   const homeBytes = Buffer.from(homedir());
+  const checkoutBytes = Buffer.from(decodeURIComponent(root.endsWith("/") ? root : `${root}/`));
   const homeRule = "exact os.homedir() bytes";
   const shapedRule = "private cargo or rustup path";
   const findings = [];
@@ -44,6 +45,7 @@ const assertPrivatePathsAbsent = () => {
     if (homeCount) findings.push(`${relativePath}: ${homeRule} (matches=${homeCount})`);
     const shapedCount = countMatches(latin1, /(?:Users|home)\/[^/]+\/\.(?:cargo|rustup)\//g);
     if (shapedCount) findings.push(`${relativePath}: ${shapedRule} (matches=${shapedCount})`);
+    if (bytes.includes(checkoutBytes)) findings.push(`${relativePath}: absolute checkout path bytes`);
   }
   if (findings.length) throw new Error(`preview app contains private build paths:\n${findings.join("\n")}`);
 };
