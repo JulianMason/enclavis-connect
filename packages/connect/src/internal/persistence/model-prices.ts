@@ -123,10 +123,40 @@ const estimate = (provider: string, price: ModelPrice, usage: ModelUsageV1): { r
   };
 };
 
+/** The first-party models.dev provider that makes each model family, by the start of its name. */
+const makers: readonly (readonly [RegExp, string])[] = [
+  [/^(gpt-|o\d|chatgpt-|codex-)/, "openai"], [/^claude-/, "anthropic"], [/^(gemini-|gemma-)/, "google"], [/^(mistral|magistral|codestral|devstral|ministral|pixtral)/, "mistral"],
+  [/^grok-/, "xai"], [/^deepseek-/, "deepseek"], [/^kimi-/, "moonshotai"], [/^glm-/, "zai"], [/^minimax-/i, "minimax"], [/^(qwen|qwq)/, "alibaba"], [/^command-/, "cohere"], [/^sonar/, "perplexity"],
+];
+/** Of the providers listing one model name, its maker's price, else the one price all agree on; nothing when they differ. */
+const agreedPrice = (listed: readonly (readonly [string, ModelPrice])[], model: string): readonly [string, ModelPrice] | undefined => {
+  const maker = makers.find(([names]) => names.test(model))?.[1];
+  const first = listed.find(([provider]) => provider === maker) ?? listed[0];
+  return first !== undefined && (first[0] === maker || listed.every(([, price]) => JSON.stringify(price) === JSON.stringify(first[1]))) ? first : undefined;
+};
+/**
+ * An address that names no provider (another Connect's delegation, a company gateway, a local
+ * proxy) is priced by the model's name: from the last fetched prices when they list it, else the
+ * copy built in.
+ */
+const priceByName = (db: DatabaseSync, model: string) => {
+  // SAFETY: provider_key values of model_prices rows for one model_id.
+  const stored = (db.prepare("SELECT provider_key FROM model_prices WHERE model_id = ?").all(model) as { provider_key: string }[])
+    .flatMap(({ provider_key: provider }) => { const row = storedPrice(db, provider, model); return row === undefined ? [] : [[provider, row] as const]; });
+  if (stored.length > 0) {
+    const found = agreedPrice(stored.map(([provider, row]) => [provider, row.price] as const), model);
+    return found === undefined ? undefined : { provider: found[0], source: "feed" as const, revision: stored[0]![1].revision, price: found[1] };
+  }
+  const kept = [...builtInPrices()].flatMap(([key, price]) => key.endsWith(`\u0000${model}`) ? [[key.slice(0, -model.length - 1), price] as const] : []);
+  const found = agreedPrice(kept, model);
+  return found === undefined ? undefined : { provider: found[0], source: "built_in" as const, revision: snapshot.revision, price: found[1] };
+};
+
 const priceFound = (db: DatabaseSync, connectionId: string, model: string) => {
   const endpoint = (db.prepare("SELECT endpoint FROM model_connections WHERE connection_id = ?").get(connectionId) as { endpoint: string } | undefined)?.endpoint;
-  const where = endpoint === undefined ? undefined : priceSourceOf(endpoint);
-  if (where === undefined) return undefined;
+  if (endpoint === undefined) return undefined;
+  const where = priceSourceOf(endpoint);
+  if (where === undefined) return priceByName(db, model);
   const { provider, factor } = where;
   const billsAs = where.claudeOnVertex ? "anthropic" : provider;
   let names: readonly string[] = [model];
@@ -149,7 +179,7 @@ const priceFound = (db: DatabaseSync, connectionId: string, model: string) => {
   }
   return undefined;
 };
-/** The price this connection's provider lists for the model, or nothing when none is known. */
+/** The price this connection's provider lists for the model, or its price by name when the address names no provider; nothing when none is known. */
 export const modelPriceOf = (db: DatabaseSync, connectionId: string, model: string): ModelPrice | undefined => priceFound(db, connectionId, model)?.price;
 
 /**
@@ -175,9 +205,9 @@ const speechPrice = (db: DatabaseSync, connectionId: string, model: string, usag
 };
 
 /**
- * Prices one settled attempt from its connection's own provider: the last fetched prices first,
- * then the copy built in. A cost the provider reported is kept as reported and not estimated.
- * Nothing when the provider or model has no known price.
+ * Prices one settled attempt from its connection's own provider, or by the model's name when the
+ * address names none: the last fetched prices first, then the copy built in. A cost the provider
+ * reported is kept as reported and not estimated. Nothing when the provider or model has no known price.
  */
 export const priceAttempt = (db: DatabaseSync, connectionId: string, model: string, usage: ModelUsageV1 | undefined): AttemptPriceV1 | undefined => {
   if (usage === undefined) return undefined;
