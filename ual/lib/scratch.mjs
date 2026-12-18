@@ -227,7 +227,7 @@ export const scratch = async (dir, { delegate = true, browserOnly = false, onboa
       stage = "exit-wait";
       await Promise.race([ended, new Promise((_, reject) => { limit = setTimeout(() => reject(new Error("Scratch child did not exit.")), 13_000); })]);
       stage = forced ? "forced-kill" : "exit-status";
-      if (forced || (child.exitCode !== 0 && child.signalCode !== "SIGTERM")) fail("Scratch child did not stop cleanly.");
+      if (forced || (child.exitCode !== 0 && child.exitCode !== 143 && child.signalCode !== "SIGTERM")) fail("Scratch child did not stop cleanly.");
       if (child === daemon) {
         stage = "daemon-exit-code";
         if (child.exitCode !== 0) fail("No clean stop from scratch Connect.");
