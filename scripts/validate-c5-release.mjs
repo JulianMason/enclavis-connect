@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isVersion, updateSignatureMatches } from "../packages/connect/dist/release-verification.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.mjs";
+import { assertUpdateAddresses } from "./update-addresses.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fail = (message) => { throw new Error(message); };
@@ -29,6 +30,10 @@ const signer = /^identifier "com\.enclavis\.connect" and certificate leaf = H"([
 if (signer === undefined) fail("C5 inventory does not record the stable signer requirement of the app");
 if (!digest(inventory.artifact_set_sha256) || !digest(inventory.sbom_sha256) || !digest(inventory.provenance_sha256) || !digest(inventory.license_inventory_sha256)) fail("C5 inventory is missing content-bound publication digests");
 if (inventory.updater?.status !== "signed" || !digest(inventory.updater?.artifact_sha256) || !digest(inventory.updater?.updater_sha256) || !digest(inventory.updater?.public_key_sha256) || typeof inventory.updater?.endpoint !== "string" || inventory.updater.endpoint.length < 1) fail("C5 inventory does not contain a signed updater artifact, public key binding and endpoint");
+if (!process.env.ENCLAVIS_UPDATER_MANIFEST_URL || !process.env.ENCLAVIS_UPDATER_ENDPOINT) fail("C5 requires the build's ENCLAVIS_UPDATER_MANIFEST_URL and ENCLAVIS_UPDATER_ENDPOINT");
+if (process.env.ENCLAVIS_UPDATER_MANIFEST_URL !== inventory.updater.manifest_url) fail("C5 manifest URL differs from ENCLAVIS_UPDATER_MANIFEST_URL");
+if (process.env.ENCLAVIS_UPDATER_ENDPOINT !== inventory.updater.endpoint) fail("C5 updater endpoint differs from ENCLAVIS_UPDATER_ENDPOINT");
+assertUpdateAddresses(inventory.updater.manifest_url, inventory.updater.endpoint);
 if (inventory.update_policy?.path !== "docs/release/update-policy.json" || !digest(inventory.update_policy?.sha256) || sha256(readFile(join(root, inventory.update_policy.path))) !== inventory.update_policy.sha256) fail("C5 inventory does not bind the updater/install/rollback policy");
 for (const [label, binding, path] of [["compatibility matrix", inventory.compatibility_matrix, "docs/release/compatibility-matrix.json"], ["telemetry defaults", inventory.telemetry_defaults, "docs/release/telemetry-defaults.json"]]) {
   if (binding?.path !== path || !digest(binding.sha256) || sha256(readFile(join(root, path))) !== binding.sha256) fail(`C5 inventory does not bind the ${label}`);
@@ -58,14 +63,14 @@ checked("docs/source/tauri-rust-license-inventory.json", inventory.license_inven
 const provenance = parseJsonWithoutDuplicateKeys(checked("artifacts/release-provenance.json", inventory.provenance_sha256).toString("utf8"), "C5 provenance");
 const inputs = provenance.artifact_inputs;
 if (provenance.schema !== "ConnectReleaseProvenanceV1" || provenance.source_commit !== inventory.source_commit || !digest(inputs?.app_sha256)
-    || inputs.dmg_sha256 !== dmg.sha256 || inputs.npm_sha256 !== npm.sha256 || inputs.updater_sha256 !== inventory.updater.updater_sha256) fail("C5 provenance names a different release");
+    || inputs.dmg_sha256 !== dmg.sha256 || inputs.npm_sha256 !== npm.sha256 || inputs.updater_sha256 !== inventory.updater.updater_sha256
+    || provenance.updater?.endpoint !== inventory.updater.endpoint || provenance.updater?.manifest_url !== inventory.updater.manifest_url) fail("C5 provenance names a different release");
 
 const latest = readJson(join(root, "artifacts/latest.json"));
 const latestPlatform = latest.platforms?.["darwin-aarch64"];
 const publicKey = process.env.ENCLAVIS_UPDATER_PUBLIC_KEY;
 if (!publicKey || sha256(publicKey) !== inventory.updater.public_key_sha256 || latest.public_key !== publicKey) fail("C5 requires the build's ENCLAVIS_UPDATER_PUBLIC_KEY");
 if (latest.schema !== "ConnectUpdaterManifestV1" || latest.version !== version || latestPlatform?.url !== inventory.updater.endpoint
-    || (process.env.ENCLAVIS_UPDATER_ENDPOINT !== undefined && latestPlatform.url !== process.env.ENCLAVIS_UPDATER_ENDPOINT)
     || latestPlatform.artifact_sha256 !== dmg.sha256 || inventory.updater.artifact_sha256 !== dmg.sha256
     || inventory.updater.relative_path !== `${dmgPath}.sig`) fail("published updater manifest is not bound to the C5 DMG");
 const signature = checked(`${dmgPath}.sig`, inventory.updater.updater_sha256).toString("utf8").trim();
