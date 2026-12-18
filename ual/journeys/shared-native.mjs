@@ -11,7 +11,8 @@ import { delegationProvider, journeyModel, verifiedCodex } from "../lib/delegati
 import { fail, privateOpenCode } from "../lib/scratch.mjs";
 
 const claude = Boolean(process.env.UAL_CLAUDE);
-const model = `${delegationProvider}/gpt-6.3-astra`;
+const modelId = claude ? "gpt-6.3-astra" : "gpt-6-luna";
+const model = `${delegationProvider}/${modelId}`;
 const agent = claude ? "claude-code" : "codex";
 export const title = `Follow linked ${agent} replies in OpenCode across restarts and revocation`;
 export const needs = claude ? ["opencode"] : ["codex", "opencode"];
@@ -76,7 +77,7 @@ async function delegatedTurn(ctx, who, resume, prompt) {
     : events.findLast(row => row.type === "item.completed" && row.item?.type === "agent_message")?.item.text;
   if (open) {
     if (!session) fail("Missing isolated native session.");
-    const { prompts, tools, progress } = projection(nativeDB(ctx), join(ctx.work, "ledger"), "Linked", session, delegationProvider);
+    const { prompts, tools, progress } = projection(nativeDB(ctx), join(ctx.work, "ledger"), "Linked", session, delegationProvider, modelId);
     const last = prompts.at(-1);
     if (!progress.settled || progress.other || !last || last.prompt !== prompt || last.reply !== answer?.trim() || tools.some(tool => tool.parent === last.id))
       fail("The native turn did not match the tool-free delegated reply.", result.path);
@@ -289,9 +290,9 @@ export const steps = [
         || ctx.env.ENCLAVIS_CONNECT_DATA_DIR !== ctx.data || ctx.env.ENCLAVIS_CONNECT_SOCKET
         || ctx.home !== join(ctx.dir, "home") || ctx.work !== join(ctx.home, "work") || ctx.data !== join(ctx.dir, "data")
         || [ctx.home, ctx.work, ctx.data].some(path => realpathSync(path) !== path)) fail("Expected an isolated scratch Connect.");
-      if (journeyModel.provider !== delegationProvider || journeyModel.id !== "gpt-6.3-astra" || !ctx.delegatedModels?.includes(model)
+      if (journeyModel.provider !== delegationProvider || journeyModel.id !== modelId || !ctx.delegatedModels?.includes(model)
         || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(process.env.UAL_DELEGATION_URL ?? "") || !URL.canParse(process.env.UAL_DELEGATION_URL)) {
-        fail(`Requires verified Connect delegation to gpt-6.3-astra for ${agent} and OpenCode.`);
+        fail(`Requires verified Connect delegation to ${modelId} for ${agent} and OpenCode.`);
       }
       mkdirSync(join(ctx.work, "ledger"));
       mkdirSync(join(ctx.work, "side"));
@@ -340,7 +341,7 @@ export const steps = [
     },
   },
   {
-    user: "Ask Astra in OpenCode and link its session to the same conversation.",
+    user: `Ask ${claude ? "Astra" : "Luna"} in OpenCode and link its session to the same conversation.`,
     see: "OpenCode has no access until linked. The first reader catches up with just OpenCode's turn.",
     run: async (ctx, state) => {
       const { id, native, history } = state;
@@ -359,11 +360,11 @@ export const steps = [
       native.cursor = delta.cursor;
       state.open.cursor = full.cursor;
       const stopped = await ctx.check("before-install", "opencode service stop");
-      const preview = await ctx.check("preview-auto", `enclavis-connect sessions preview-auto --project ${project} --conversation ${id} --agent ${agent} --session ${state.open.session}`);
+      const preview = await ctx.check("preview-auto", `enclavis-connect sessions preview-auto --project ${project} --conversation ${id} --agent ${agent} --session ${state.open.session} --model ${modelId}`);
       const mapping = JSON.parse(preview.out);
       if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(mapping.auto?.baseURL) || !isDeepStrictEqual(mapping, {
         project: join(ctx.work, "ledger"), sessionID: state.open.session, conversationId: id,
-        auto: { agent, after: full.cursor, model: "enclavis-connect/gpt-6.3-astra", baseURL: mapping.auto.baseURL },
+        auto: { agent, after: full.cursor, model: `enclavis-connect/${modelId}`, baseURL: mapping.auto.baseURL },
       }) || lstatSync(join(ctx.home, ".enclavis-opencode.json"), { throwIfNoEntry: false })) fail("Unexpected continuation preview or grant.", preview.path);
       installRead(ctx, id, state.open);
       return [second.path, denied, linked.path, delta.path, full.path, outside, stopped.path, preview.path];
