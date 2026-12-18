@@ -76,6 +76,7 @@ export async function privateOpenCode(ctx) {
           const own = existsSync(served) ? `p${JSON.parse(readFileSync(served, "utf8")).pid}` : undefined;
           const holders = held.stdout.split("\n").filter(line => line[0] === "p" || line[0] === "c");
           if ((held.status !== 1 || held.stdout !== "") && (held.status !== 0 || !isDeepStrictEqual(holders, [own, "copencode"]))) bad();
+          ctx.save("opencode-database-holder.txt", held.status === 0 ? `accepted Connect's own OpenCode server pid ${own.slice(1)} as the one holder\n` : "no holder\n");
           stage = "opencode-listener";
           if (listeners().length !== 0) bad();
           return;

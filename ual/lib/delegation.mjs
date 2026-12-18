@@ -72,12 +72,16 @@ export const useDelegation = async (ctx, { file = process.env.UAL_DELEGATION_FIL
   const codex = join(ctx.bin, "codex");
   // The scratch PATH links codex to the program; the link becomes a wrapper once.
   if (existsSync(codex) && lstatSync(codex).isSymbolicLink()) {
+    // Codex syncs its curated plugins with a git fetch that outlives Codex, so the scratch would not stop clean.
     merged(join(ctx.home, ".codex/config.toml"), (text) => text, (held = "") => `${held}${held && !held.endsWith("\n") ? "\n" : ""}
 [model_providers.${delegationProvider}]
 name = "Connect delegation"
 base_url = "${url}"
 env_key = "UAL_DELEGATION_KEY"
 wire_api = "responses"
+
+[features]
+plugins = false
 `, (text) => text);
     const program = realpathSync(codex);
     rmSync(codex);
