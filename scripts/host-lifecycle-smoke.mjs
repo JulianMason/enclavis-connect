@@ -72,7 +72,8 @@ try {
   const conductorRuntime = join(packageRuntime, "conductor-runtime.cjs");
   const conductorManifest = join(packageRuntime, "conductor-runtime-manifest.json");
   if (!existsSync(sidecar) || sha256(readFileSync(sidecar)) !== inventory.daemon_sidecar_sha256 || !existsSync(conductorRuntime) || sha256(readFileSync(conductorRuntime)) !== inventory.conductor_runtime_sha256 || !existsSync(conductorManifest) || sha256(readFileSync(conductorManifest)) !== inventory.conductor_manifest_sha256) throw new Error("extracted npm daemon or Conductor runtime differs from inventory");
-  env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
+  // Exercise the normal npm default sidecar path: no override, so the CLI may repair the npm-normalized mode itself.
+  delete env.ENCLAVIS_CONNECT_SIDECAR;
   env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR = packageRuntime;
   const concurrentInstallRounds = 5;
   const concurrentInstallers = 8;
@@ -128,6 +129,8 @@ try {
   if (launchdPid() || launchdLoaded() || existsSync(join(data, "connectd.sock")) || ownerLeaseHeld()) throw new Error("clean lifecycle stop did not unload the LaunchAgent and settle socket/owner lease");
   run(["start"]);
   rmSync(alternateSidecar);
+  // The removed alternate was an explicit override; later CLI calls return to the packaged default path.
+  delete env.ENCLAVIS_CONNECT_SIDECAR;
   const sourceRemovedStatus = JSON.parse(run(["status"]));
   if (sourceRemovedStatus.database?.owner !== "connectd") throw new Error("removing npm source sidecar stranded the stable installed daemon");
   copyFileSync(stableSidecar, alternateSidecar);
