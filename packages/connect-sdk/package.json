@@ -15,5 +15,5 @@
   },
   "scripts": { "build": "tsc -b tsconfig.json --force", "typecheck": "tsc -p tsconfig.json --noEmit", "pack:check": "node ../../scripts/check-sdk-pack.mjs" },
   "engines": { "node": ">=20" },
-  "dependencies": { "@opencode-ai/codemode": "1.18.4", "effect": "4.0.0-beta.101" }
+  "dependencies": { "@opencode-ai/codemode": "1.18.4", "effect": "4.2.1" }
 }
