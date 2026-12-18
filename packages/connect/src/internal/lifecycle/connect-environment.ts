@@ -7,7 +7,7 @@
  * confirm or a tab opened from its one time link (browser-access.ts). Only the OTLP headers carry a secret. Documented in docs/release/install.md.
  */
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 
 const NAMES = {
@@ -83,9 +83,11 @@ export const connectEnvironment = {
    * The Enclavis runner a scratch Connect reaches, as JSON: {"command":"/path/enclavis","baseDir":"/path/home"}.
    * Undefined on the default data folder, which finds the installed runner. Null for a scratch
    * Connect with none named, so a scratch Connect never reaches the runner installed on this Mac.
+   * "discover" finds it as the installed Connect does, only under a HOME that is not the account's own.
    */
   scratchRunner: (): { readonly command: string; readonly baseDir: string } | null | undefined => {
     if (read("dataDirectory") === undefined || read("dataDirectory") === defaultDataDirectory()) return undefined;
+    if (read("scratchRunner") === "discover") return homedir() !== userInfo().homedir ? undefined : null;
     let asked: { command?: unknown; baseDir?: unknown } | undefined;
     try { asked = JSON.parse(read("scratchRunner") ?? "null") as typeof asked; } catch { return null; }
     return typeof asked?.command === "string" && typeof asked.baseDir === "string" ? { command: asked.command, baseDir: asked.baseDir } : null;

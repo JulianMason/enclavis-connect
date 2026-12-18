@@ -496,6 +496,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // would leave it, which the next start finishes: Package copies by their recorded intents, Skills owed by their
     // follow up records, registrations by sending them again. The Package host's own stop joins its rehydrate.
     lifetime.own("start recovery", () => { stopping.abort(); return agentsRecovered; });
+    // Owned last so it stops first: no slower part uses up the time the runner revoke has.
+    lifetime.own("runner session", () => runner.close());
     lifetime.started();
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
     void herdr.settleOpenCode().catch(() => undefined);

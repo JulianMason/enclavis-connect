@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { build } from "esbuild";
 import { openBrowser } from "../lib/browser.mjs";
 import { csp, pause, phoneSteps, relay } from "../lib/phone.mjs";
@@ -307,6 +307,111 @@ export const steps = [
       const back = await probe(ctx, state, "runner-back", "/ws?orchestrationProtocol=2");
       if (!succeeded(back.result)) fail("/ws did not answer once the runner started again.", back.path);
       return [path, evidence, status.path, back.path];
+    },
+  },
+  {
+    user: "With a runner WebSocket open on the web app, pairs a second device by its code, then changes that device's key: enclavis-connect rotate-key device <device> --confirm.",
+    see: "Pairing the device leaves the WebSocket open. The key change ends it at once, the runner no longer lists the session and its old pass gets 401. The web app, which nobody touched, still links, and its next /ws answers on a new session.",
+    run: async (ctx, state) => {
+      const kept = await probe(ctx, state, "rotate-kept", "/ws?orchestrationProtocol=2", { keep: true });
+      if (!succeeded(kept.result)) fail("The WebSocket to keep open did not open.", kept.path);
+      const pass = state.record.passes.at(-1);
+      if (await ticketStatus(state, pass) !== 200) fail("The pass the recorder kept does not work, so the 401 below would prove nothing.");
+      const before = connectSessions(state).map((each) => each.sessionId);
+      const offered = await ctx.check("device-pair", "enclavis-connect devices pair --name 'Rotate check' --confirm", "Type this code on the other device");
+      const code = offered.out.match(/other device: ([0-9A-Z ]+)/)?.[1].trim();
+      const other = join(ctx.dir, "dv");
+      mkdirSync(other, { recursive: true, mode: 0o700 });
+      const paired = await ctx.check("device-remote-pair", `enclavis-connect remote pair --relay wss://${relay}/relay --code '${code}' --name 'Rotate check'`, "This device is paired", { env: { ENCLAVIS_CONNECT_DATA_DIR: other } });
+      const listed = JSON.parse((await ctx.check("device-list", "enclavis-connect devices list")).out).devices;
+      const device = listed.find((each) => each.name === "Rotate check" && each.kind === "device");
+      if (device === undefined) fail("The second device is not paired.", paired.path);
+      // The control: pairing a device leaves the runner WebSocket and session as they were.
+      const openAfterPair = await state.browser.evaluate("keptClosed(1000)");
+      const rotated = await ctx.check("rotate", `enclavis-connect rotate-key device ${device.deviceId} --confirm`, "old key and pass stopped working");
+      const closed = await state.browser.evaluate("keptClosed(10000)");
+      for (let tries = 0; tries < 30 && connectSessions(state).length > 0; tries += 1) await pause(500);
+      const left = connectSessions(state).length;
+      const oldPass = await ticketStatus(state, pass);
+      const after = JSON.parse((await ctx.check("device-list-after", "enclavis-connect devices list")).out).devices;
+      const described = await state.browser.evaluate(`raw("GET", "/.well-known/t3/environment")`);
+      const again = await probe(ctx, state, "rotate-untouched", "/ws?orchestrationProtocol=2");
+      const now = connectSessions(state).map((each) => each.sessionId);
+      const keyOf = (devices, id) => devices.find((each) => each.deviceId === id)?.publicKey;
+      const evidence = ctx.save("rotate.json", JSON.stringify({ sessionsBefore: before, openAfterPair, closed, sessionsLeft: left, oldPassTicket: oldPass, rotatedKeyChanged: keyOf(listed, device.deviceId) !== keyOf(after, device.deviceId), webAppKeyKept: keyOf(listed, state.deviceId) === keyOf(after, state.deviceId), describedStatus: described.status, again, sessionsNow: now }, null, 2));
+      if (before.length !== 1 || openAfterPair !== "still open") fail("Pairing the second device touched the runner WebSocket or session.", evidence);
+      if (keyOf(listed, device.deviceId) === keyOf(after, device.deviceId) || keyOf(listed, state.deviceId) !== keyOf(after, state.deviceId)) fail("The key change did not land on the second device alone.", evidence, rotated.path);
+      if (closed === "still open" || left !== 0 || oldPass !== 401) fail("The key change did not end the runner WebSocket and session.", evidence);
+      if (described.status !== 200 || !succeeded(again.result) || now.length !== 1 || now[0] === before[0]) fail("The untouched web app did not reach the runner on a new session.", evidence, again.path);
+      return [offered.path, paired.path, rotated.path, evidence, again.path];
+    },
+  },
+  {
+    user: "With a runner WebSocket open, stops Connect as an update or a quit does (SIGTERM). Then, as a control, starts it, opens /ws and kills it with kill -9, and starts it again.",
+    see: "The stop is clean and quick, the WebSocket ends and the runner lists no Connect session and refuses its old pass. After kill -9 the session is still listed and its pass works. The first /ws after the next start revokes it and leaves one new session.",
+    run: async (ctx, state) => {
+      const relink = async (name) => {
+        let result;
+        for (let tries = 0; tries < 10 && !result?.opened; tries += 1) { await state.browser.evaluate("window.connect().catch(() => undefined)"); result = (await probe(ctx, state, name, "/ws?orchestrationProtocol=2", { keep: true })).result; if (!result.opened) await pause(1_000); }
+        return result;
+      };
+      const kept = await probe(ctx, state, "stop-kept", "/ws?orchestrationProtocol=2", { keep: true });
+      if (!succeeded(kept.result)) fail("The WebSocket to keep open did not open.", kept.path);
+      const pass = state.record.passes.at(-1);
+      if (await ticketStatus(state, pass) !== 200 || connectSessions(state).length !== 1) fail("No working Connect session before the stop, so the stop would prove nothing.");
+      const began = Date.now();
+      await ctx.stopConnect({ graceful: true });
+      const stopMs = Date.now() - began;
+      const closed = await state.browser.evaluate("keptClosed(10000)");
+      const left = connectSessions(state).map((each) => each.sessionId);
+      const oldPass = await ticketStatus(state, pass);
+      const log = readFileSync(join(ctx.dir, "daemon.log"), "utf8");
+      await ctx.start();
+      const crashKept = await relink("crash-kept");
+      const crashPass = state.record.passes.at(-1);
+      const crashSessions = connectSessions(state).map((each) => each.sessionId);
+      await ctx.stopConnect({ crash: true });
+      const leftByCrash = connectSessions(state).map((each) => each.sessionId);
+      const crashPassTicket = await ticketStatus(state, crashPass);
+      await ctx.start();
+      const atStart = connectSessions(state).map((each) => each.sessionId);
+      const back = await relink("crash-back");
+      const afterBack = connectSessions(state).map((each) => each.sessionId);
+      const evidence = ctx.save("stop.json", JSON.stringify({ stopMs, closed, sessionsAfterStop: left, oldPassTicket: oldPass, revokeTrouble: /runner_revoke_(failed|late)/.test(log), crashOpened: succeeded(crashKept ?? {}), crashSessions, sessionsAfterCrash: leftByCrash, crashPassTicket, sessionsAtNextStart: atStart, nextOpened: succeeded(back ?? {}), sessionsAfterFirstWs: afterBack }, null, 2));
+      if (closed === "still open" || left.length !== 0 || oldPass !== 401) fail("Stopping Connect did not end the runner WebSocket and revoke its session.", evidence);
+      if (stopMs > 12_000) fail("Connect took too long to stop.", evidence);
+      if (!succeeded(crashKept ?? {}) || crashSessions.length !== 1 || leftByCrash.join() !== crashSessions.join() || crashPassTicket !== 200) fail("The kill -9 control did not leave the session in place, so the stop check above would prove nothing.", evidence);
+      if (!succeeded(back ?? {}) || afterBack.length !== 1 || afterBack[0] === crashSessions[0]) fail("The next start did not clear the session the crash left.", evidence);
+      return evidence;
+    },
+  },
+  {
+    user: "Installs the runner as its install script does with a home of its own (T3CODE_HOME): the enclavis command in ~/.local/bin runs <home>/runtime/versions/<version>/t3. Connect restarts with no runner named and finds one as an installed Connect does.",
+    see: "The control first: with no enclavis command to find, /ws and the description get 502 runner_unavailable and the runner sees nothing. With the command in place both answer, from the custom home, though ~/.enclavis does not exist.",
+    run: async (ctx, state) => {
+      ctx.env[setting] = "discover";
+      await ctx.stopConnect();
+      await ctx.start();
+      const command = join(ctx.home, ".local", "bin", "enclavis");
+      if (existsSync(command)) fail("The scratch home already has an enclavis command, so the control would prove nothing.");
+      for (let tries = 0; tries < 10 && await state.browser.evaluate("window.connect().then(() => true, () => false)") !== true; tries += 1) await pause(1_000);
+      const from = state.record.seen.length;
+      const nowhere = await probe(ctx, state, "discover-nowhere", "/ws?orchestrationProtocol=2");
+      const nowhereDescribed = await state.browser.evaluate(`raw("GET", "/.well-known/t3/environment")`);
+      const sawNothing = state.record.seen.length === from;
+      const versions = join(state.base, "runtime", "versions", "0.0.0-scratch");
+      mkdirSync(versions, { recursive: true, mode: 0o700 });
+      writeFileSync(join(versions, "t3"), readFileSync(state.wrapper, "utf8"), { mode: 0o755 });
+      mkdirSync(dirname(command), { recursive: true, mode: 0o700 });
+      writeFileSync(command, `#!/bin/sh\nexec '${join(versions, "t3")}' "$@"\n`, { mode: 0o755 });
+      const found = await probe(ctx, state, "discover-found", "/ws?orchestrationProtocol=2");
+      const described = await state.browser.evaluate(`raw("GET", "/.well-known/t3/environment")`);
+      const sessions = connectSessions(state).map((each) => each.sessionId);
+      const evidence = ctx.save("discover.json", JSON.stringify({ setting: ctx.env[setting], command: command.slice(ctx.dir.length), home: state.base.slice(ctx.dir.length), defaultHomeExists: existsSync(join(ctx.home, ".enclavis")), nowhere, nowhereDescribedStatus: nowhereDescribed.status, sawNothing, found, describedStatus: described.status, sessions }, null, 2));
+      if (!refusedWith(nowhere.result, 502, "runner_unavailable") || nowhereDescribed.status !== 502 || !sawNothing) fail("With no runner to find, Connect did not say Enclavis is not running.", evidence);
+      if (!succeeded(found.result) || described.status !== 200 || sessions.length !== 1 || existsSync(join(ctx.home, ".enclavis"))) fail("Connect did not find the runner in its custom home.", evidence);
+      state.sessionId = sessions[0];
+      return [nowhere.path, found.path, evidence];
     },
   },
   {

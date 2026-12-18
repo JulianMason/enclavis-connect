@@ -676,6 +676,8 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // A key nobody holds stands in until the device pairs again, so the old key is refused from now on.
       if (!rekeyPairedDevice(database, deviceId, randomBytes(32).toString("base64url"), new Date().toISOString())) return undefined;
       cut(deviceId);
+      // As a removal does, before the new code is asked for, which can fail.
+      options.runner?.end();
       return await openCode(undefined, undefined, deviceId);
     },
     admit: (key, name, role, deviceId) => {
