@@ -1,8 +1,11 @@
-// An OpenCode window that was open before its pass changed keeps sending the old pass, and Connect refuses it. One
+// An OpenCode window that was open before its pass changed keeps sending the old pass, and Connect refuses it. OpenCode
+// 2 loads Connect's new plugin by itself when it watches files, so the window here runs with OpenCode's own
+// OPENCODE_DISABLE_FILEWATCHER=1, as on a Mac where OpenCode's file watch is off or failed. One
 // refused ask is not enough for a card: a refusal that clears at once is normal. Refusals that go on for a while are,
 // and Home shows the same Fix card as a harness whose own service turned Connect off. When the owner opens that window
 // again, its next ask works and the card goes by itself. The open window is a real `opencode serve`, asked with
-// `opencode run --attach`, as OpenCode's own app does.
+// `opencode run --server`, as OpenCode's own app does.
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, freePort } from "../lib/scratch.mjs";
@@ -16,16 +19,18 @@ export const needs = ["opencode"];
 const card = "OpenCode stopped using Connect";
 const cause = "Connect refused OpenCode again and again.";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const ask = (state) => `opencode run --attach ${state.server} -m enclavis-connect/echo "Reply with the single word ok"`;
+const ask = (state) => `opencode run --server ${state.server} -m enclavis-connect/echo "Reply with the single word ok"`;
 const refusals = (ctx) => readFileSync(join(ctx.dir, "daemon.log"), "utf8").split("\n").filter((line) => line.includes("\"harness_refused\""));
 
 /** Starts OpenCode's own server, as its app does, and waits until it answers. */
 const openOpenCode = async (ctx, state) => {
   const port = await freePort();
-  state.window = ctx.spawn(join(ctx.bin, "opencode"), ["serve", "--port", String(port)], { log: join(ctx.dir, `opencode-serve-${port}.log`) });
+  // The server asks every client for this password, and the lines typed below send it.
+  ctx.env.OPENCODE_PASSWORD ??= randomBytes(24).toString("base64url");
+  state.window = ctx.spawn("/usr/bin/env", ["OPENCODE_DISABLE_FILEWATCHER=1", join(ctx.bin, "opencode"), "serve", "--hostname", "127.0.0.1", "--port", String(port)], { log: join(ctx.dir, `opencode-serve-${port}.log`) });
   state.server = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 120; i += 1) {
-    if (await fetch(`${state.server}/config`).then((answer) => answer.ok, () => false)) return ctx.save(`opencode-open-${port}.txt`, `opencode serve --port ${port}\n`);
+    if (await fetch(state.server).then(() => true, () => false)) return ctx.save(`opencode-open-${port}.txt`, `OPENCODE_DISABLE_FILEWATCHER=1 opencode serve --hostname 127.0.0.1 --port ${port}\n`);
     await pause(250);
   }
   fail("OpenCode's server did not start.", join(ctx.dir, `opencode-serve-${port}.log`));

@@ -1,7 +1,9 @@
 // OpenCode's background service turns Connect's plugin off and keeps it off, as it did on 2026-12-13. Connect sees
 // it, Home shows a Fix card, and Fix brings chats back with no restart by hand. The fault: OpenCode cannot read the
-// plugin folder when it loads the plugin in a project, then can again. The plugin file never changes, so OpenCode
-// never loads it again there. Control: the same Connect with its harness watch off shows no card.
+// plugin folder when it loads the plugin in a project, then can again. OpenCode 2.5 watches that folder and loads
+// the plugin again by itself, and then Connect shows nothing. A service whose file watch is off, with OpenCode's own
+// OPENCODE_DISABLE_FILEWATCHER=1, never loads it again there: that is the service Fix repairs. Control: the same
+// Connect with its harness watch off shows no card.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -21,6 +23,8 @@ const plugins = (ctx) => join(ctx.home, ".config/opencode/plugins");
 const log = (ctx) => join(ctx.home, ".local/share/opencode/log/opencode.log");
 const pluginLines = (ctx) => existsSync(log(ctx)) ? readFileSync(log(ctx), "utf8").split("\n").filter((line) => line.includes("enclavis-connect") && /plugin"/.test(line)) : [];
 const failures = (ctx) => pluginLines(ctx).filter((line) => /failed to (load|restore) plugin|deactivat/.test(line));
+const loadedAfterFailure = (ctx) => pluginLines(ctx).slice(pluginLines(ctx).findLastIndex((line) => failures(ctx).includes(line)) + 1).some((line) => /"loading plugin"/.test(line));
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const project = (ctx, name) => {
   const folder = join(ctx.home, name);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -31,6 +35,17 @@ const status = async (ctx, state) => (await ctx.check(`service-status-${Date.now
 const summary = async (ctx, name) => {
   const read = await ctx.check(name, "enclavis-connect control product.status query '{}' --json", "\"agentAccess\"");
   return { path: read.path, failing: read.out.includes("\"harness_failing\"") };
+};
+/** Connect stops, and OpenCode cannot read its plugin folder for one chat in the project. Then the folder reads again. */
+const breakPlugin = async (ctx, state, name) => {
+  await ctx.stopConnect();
+  const before = failures(ctx).length;
+  chmodSync(plugins(ctx), 0o400);
+  const broken = await ctx.check(name, ask, [], { cwd: state.folder, code: "any" });
+  chmodSync(plugins(ctx), 0o700);
+  const lines = ctx.save(`${name}-failure-lines.txt`, `${failures(ctx).join("\n")}\n`);
+  if (failures(ctx).length === before) fail("OpenCode's service logged no plugin failure, so the fault did not happen.", broken.path, lines);
+  return [broken.path, lines];
 };
 const restartConnect = async (ctx, watch) => {
   await ctx.stopConnect();
@@ -56,16 +71,46 @@ export const steps = [
     },
   },
   {
-    setup: "Connect stops. OpenCode cannot read its plugin folder for one chat in a project, so its service fails to load Connect's plugin there. Then the folder reads again. Connect starts with its harness watch off.",
+    setup: "The plugin folder fault, with the service as it ships. OpenCode loads the plugin again by itself once the folder reads again. Connect starts with its harness watch on, then once more, so no call from OpenCode reached the Connect that runs now.",
     run: async (ctx, state) => {
-      await ctx.stopConnect();
-      chmodSync(plugins(ctx), 0o400);
-      const broken = await ctx.check("chat-folder-unreadable", ask, [], { cwd: state.folder, code: "any" });
-      chmodSync(plugins(ctx), 0o700);
-      const lines = ctx.save("plugin-failure-lines.txt", `${failures(ctx).join("\n")}\n`);
-      if (failures(ctx).length === 0) fail("OpenCode's service logged no plugin failure, so the fault did not happen.", broken.path, lines);
+      const paths = await breakPlugin(ctx, state, "chat-folder-unreadable-watched");
+      for (let i = 0; i < 40 && !loadedAfterFailure(ctx); i += 1) await pause(500);
+      const lines = ctx.save("plugin-lines-reloaded.txt", `${pluginLines(ctx).join("\n")}\n`);
+      if (!loadedAfterFailure(ctx)) fail("OpenCode did not load the plugin again by itself.", lines);
+      await restartConnect(ctx, true);
+      // The plugin OpenCode loaded again asks Connect for its model list as soon as Connect answers; that call ends the
+      // signal by itself, so Connect starts once more and only OpenCode's log can say the plugin is back.
+      await pause(10_000);
+      await restartConnect(ctx, true);
+      state.calls = state.fixtures.model.calls.length;
+      return [...paths, lines];
+    },
+  },
+  {
+    user: "Opens the Connect window on Home, before any chat.",
+    see: `No "${card}" card. Connect's status does not say OpenCode is failing.`,
+    run: async (ctx, state) => {
+      const link = await openWindow(ctx, state);
+      await state.browser.see("Harnesses", { name: "reloaded-window" });
+      await pause(5_000);
+      const shot = await state.browser.shot("reloaded-no-card");
+      const read = await summary(ctx, "reloaded-status");
+      if ((await state.browser.text()).includes(card)) fail("Home shows the card after OpenCode loaded the plugin again.", shot);
+      if (read.failing) fail("Connect's status says OpenCode is failing after OpenCode loaded the plugin again.", read.path);
+      if (state.fixtures.model.calls.length !== state.calls) fail("A chat reached Connect's model, so this did not read the log alone.", read.path);
+      return [link, shot, read.path];
+    },
+  },
+  {
+    setup: "OpenCode's service starts again with its file watch off. The same plugin folder fault in the project. Connect starts with its harness watch off.",
+    run: async (ctx, state) => {
+      const stopped = await ctx.check("service-stop-watched", "opencode service stop", [], { code: "any" });
+      const started = await ctx.check("service-start-unwatched", "OPENCODE_DISABLE_FILEWATCHER=1 opencode service start", [/^http:\/\/127\.0\.0\.1:\d+/m]);
+      const paths = await breakPlugin(ctx, state, "chat-folder-unreadable");
+      await pause(5_000);
+      if (loadedAfterFailure(ctx)) fail("OpenCode loaded the plugin again with its file watch off.", ctx.save("plugin-lines-unwatched.txt", `${pluginLines(ctx).join("\n")}\n`));
       await restartConnect(ctx, false);
-      return [broken.path, lines];
+      return [stopped.path, started.path, ...paths];
     },
   },
   {
@@ -88,7 +133,7 @@ export const steps = [
     run: async (ctx, state) => {
       const link = await openWindow(ctx, state);
       await state.browser.see("Harnesses", { name: "control-window" });
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      await pause(5_000);
       const shot = await state.browser.shot("control-no-card");
       const read = await summary(ctx, "control-status");
       if ((await state.browser.text()).includes(card)) fail("Home shows the card with the watch off.", shot);
@@ -133,7 +178,7 @@ export const steps = [
       if (/^https?:\/\//m.test(running.out)) fail("OpenCode's old service still runs after Fix.", running.path);
       await state.browser.go((await ctx.check("window-link-after", "enclavis-connect link", "This link opens Connect once")).out.trim().split("\n").at(-1));
       await state.browser.see("Harnesses", { name: "window-after-fix" });
-      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      await pause(5_000);
       const after = await state.browser.shot("home-after-fix");
       if ((await state.browser.text()).includes(card)) fail("Home still shows the card after Fix.", after);
       return [shot, running.path, after];

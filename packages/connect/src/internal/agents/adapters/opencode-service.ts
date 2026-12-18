@@ -6,11 +6,13 @@ import { ask, probeEnvironment } from "./agent-binary.js";
 
 /**
  * OpenCode 2 runs one background service for every window, and it outlives the
- * window. When Connect's plugin fails to load there, OpenCode turns the plugin
- * off for as long as that service runs, and every chat through Connect fails.
- * Connect reads two things OpenCode keeps on this Mac to see that: the service's
- * own record of the copy that runs now, and the end of OpenCode's log. Nothing
- * read here leaves this Mac, and no log text is kept.
+ * window. When the setup of Connect's plugin fails there, OpenCode keeps the
+ * plugin off for as long as that service runs and the plugin file is the same,
+ * and every chat through Connect fails. OpenCode 2.5 loads a plugin file it
+ * could not read again by itself once its folder changes. Connect reads two
+ * things OpenCode keeps on this Mac to see that: the service's own record of
+ * the copy that runs now, and the end of OpenCode's log. Nothing read here
+ * leaves this Mac, and no log text is kept.
  */
 const folder = (variable: "XDG_DATA_HOME" | "XDG_STATE_HOME", fallback: string): string => join(process.env[variable] || join(homedir(), fallback), "opencode");
 const logPath = (): string => join(folder("XDG_DATA_HOME", ".local/share"), "log", "opencode.log");
@@ -49,19 +51,20 @@ const tail = (path: string): string => {
 };
 
 /**
- * When OpenCode last logged, after `sinceMs`, that Connect's plugin failed to load or was turned off. OpenCode keeps
- * a plugin that failed off in that project until the service starts again, and a later load in another project
- * does not bring it back there.
+ * When OpenCode last logged, after `sinceMs`, that Connect's plugin failed to load or was turned off, unless it
+ * logged later that it loads the plugin again. OpenCode keeps a plugin whose setup failed off in that project until
+ * the service starts again, and logs no new load for it.
  */
-// ponytail: an edit to the plugin file also brings it back without a restart, and the log does not say which
-// project a failure was in. A call from OpenCode that works after the failure ends the signal (running-harness.ts),
-// even when it came from another project.
+// ponytail: the log does not say which project a failure or a load was in, so a load in another project also ends
+// the signal. A call from OpenCode that works after the failure ends it too (running-harness.ts).
 export const pluginTurnedOffAt = (log: string, sinceMs: number): number | undefined => {
   let last: number | undefined;
   for (const line of log.split("\n")) {
-    if (!line.includes("enclavis-connect") || !/\b(?:msg|message)="(?:failed to load plugin|failed to restore plugin|[^"]*deactivat)/.test(line)) continue;
+    if (!line.includes("enclavis-connect")) continue;
+    const off = /\b(?:msg|message)="(?:failed to load plugin|failed to restore plugin|[^"]*deactivat)/.test(line);
+    if (!off && !/\b(?:msg|message)="loading plugin"/.test(line)) continue;
     const at = Date.parse(/\btimestamp=(\S+)/.exec(line)?.[1] ?? "");
-    if (Number.isFinite(at) && at >= sinceMs && (last === undefined || at > last)) last = at;
+    if (Number.isFinite(at) && at >= sinceMs) last = off ? at : undefined;
   }
   return last;
 };
