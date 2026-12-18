@@ -57,7 +57,7 @@ function checked(text: unknown): string {
 
 const promptText = (text: unknown) => checked(checked(text).replace(harnessNotes, "").trim());
 
-function transcript(data: string, folder: string, session: string, evidence = false, fail?: (reason: "codex_turn" | "codex_record") => void) {
+function transcript(data: string, folder: string, session: string, evidence = false, fail?: (reason: "codex_turn" | "codex_record" | "codex_part") => void) {
   if (!data.endsWith("\n")) throw unavailable();
   const messages: Message[] = [];
   const turns = new Set<string>();
@@ -127,6 +127,26 @@ function transcript(data: string, folder: string, session: string, evidence = fa
       continue;
     }
     if (type !== "response_item") { fail?.("codex_record"); throw unavailable(); }
+    if (p.type === "additional_tools") {
+      // Tool declarations for the open turn: validate strictly, never publish.
+      const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+      const exact = (value: Record<string, unknown>, keys: string): boolean => Object.keys(value).sort().join() === keys;
+      const named = (value: Record<string, unknown>): boolean => typeof value.name === "string" && !!value.name
+        && typeof value.description === "string" && !privateAction.test(JSON.stringify([value.name]));
+      const declaration = (tool: unknown): boolean => plain(tool) && named(tool) && (tool.type === "function"
+        ? exact(tool, "description,name,parameters,strict,type") && typeof tool.strict === "boolean" && plain(tool.parameters)
+        : tool.type === "custom" && exact(tool, "description,format,name,type") && plain(tool.format));
+      const namespace = (entry: unknown): boolean => plain(entry) && exact(entry, "description,name,tools,type")
+        && entry.type === "namespace" && named(entry) && Array.isArray(entry.tools) && entry.tools.length > 0
+        && (entry.tools as unknown[]).every(declaration);
+      const record: unknown = p;
+      if (!turn || user || answer || !plain(record) || !exact(record, "id,role,tools,type") || record.role !== "developer"
+        || typeof record.id !== "string" || !/^at_[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(record.id)
+        || !Array.isArray(record.tools) || !record.tools.length || !(record.tools as unknown[]).every(namespace)) {
+        fail?.("codex_record"); throw unavailable();
+      }
+      continue;
+    }
     if (p.type !== "message") {
       if (!["reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output",
         "web_search_call", "local_shell_call", "image_generation_call"].includes(p.type)) throw unavailable();
@@ -135,9 +155,11 @@ function transcript(data: string, folder: string, session: string, evidence = fa
     if (p.role === "developer" || p.role === "system") continue;
     if ((p.role !== "user" && p.role !== "assistant") || !Array.isArray(p.content) || !p.content.length
       || (p.status != null && p.status !== "completed") || p.error != null || p.incomplete_details != null) throw unavailable();
-    const text = checked(p.content.map((part: { type: string; text: unknown }) => {
+    const text = checked(p.content.map((part: { type: string; text: unknown }, index: number) => {
       if (part.type !== (p.role === "user" ? "input_text" : "output_text")) throw unavailable();
-      if (p.role === "user") promptText(part.text);
+      if (p.role === "user") {
+        try { promptText(part.text); } catch (error) { if (index > 0) fail?.("codex_part"); throw error; }
+      }
       return checked(part.text);
     }).join("\n").trim());
     if (!text) throw unavailable();
@@ -166,7 +188,7 @@ function transcript(data: string, folder: string, session: string, evidence = fa
     turn, pending: evidence && user ? sha256(user.text) : undefined, answering: !!answer };
 }
 
-export function sharedCodex(folder: string, session: string, fail?: (reason: "codex_turn" | "codex_record") => void) {
+export function sharedCodex(folder: string, session: string, fail?: (reason: "codex_turn" | "codex_record" | "codex_part") => void) {
   try {
     const { data, digest } = rollout(folder, session);
     const { messages } = transcript(data, folder, session, false, fail);

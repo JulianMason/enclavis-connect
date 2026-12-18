@@ -129,7 +129,7 @@ function snapshot(path: string, id: string, folder: string) {
 }
 
 export async function readSharedHistory(db: DatabaseSync, projectKey: string, agent: string, session: string, folder: string,
-  fail?: (reason: "codex_turn" | "codex_record") => void) {
+  fail?: (reason: "codex_turn" | "codex_record" | "codex_part") => void) {
   if (!projectKey || !session || !folder) throw unavailable();
   const check = () => {
     if (realpathSync(folder) !== folder || !statSync(folder).isDirectory() || sessionKeyFor(db, folder) !== projectKey
