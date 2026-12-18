@@ -15,13 +15,18 @@ The Connect phone app uses this package, and other web apps can use it the same 
 - `Handshake`, `CipherState`, `Finished` and `NoiseFailure`: the Noise IK and XXpsk3 handshakes.
 - `Frame`, `CHUNK` and `LINK_PROLOGUE`: the frames Connect reads.
 - `Json`, `JsonRecord`, `isRecord`, `isText`, `parseJson`, `toBase64url` and `fromBase64url`: small helpers.
+- `readInvite(hash)`, `Invite` and `pairDevice(relay, invite, own, name, showCode, passkey?)`: pairing from the QR code link. `pairDevice` shows the six digits to type on the Mac through `showCode`, and gives `{ deviceId }` once the owner confirms them. The passkey is optional. Without one, Connect lists the device as a phone and keeps no passkey, so it refuses a yes that needs the passkey re-check from that device.
+- `pairingKeys`, `PairingKeys`, `matchingCode`, `PairingDeclined`, `PairingPasskey`, `PAIR_PROLOGUE`, `derive`, `fingerprint` and `routeOf`: the parts pairing is made of.
 
 ```ts
-import { createLink, newKeyPair, relayOf } from "@enclavis/sealed-link-web";
+import { createLink, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
 
-// route and macKey are what pairing told this page about the Mac.
+// The QR code link's part after #. Keep own, invite.route and invite.macKey to link again later.
+const invite = readInvite(location.hash);
 const own = newKeyPair();
-const link = createLink({ relay: relayOf(location.host), route, macKey, own });
+const relay = relayOf(location.host);
+await pairDevice(relay, invite, own, "Web app", (code) => showDigits(code));
+const link = createLink({ relay, route: invite.route, macKey: invite.macKey, own });
 await link.connect();
 ```
 

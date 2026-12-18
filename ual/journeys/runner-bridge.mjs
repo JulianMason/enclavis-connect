@@ -56,8 +56,7 @@ const recorder = (state) => {
 
 // The page the web app runs: it pairs as a phone does, links, then talks to the runner over the link.
 const pageScript = `
-import { createLink, createSealedWebSocket, Frame, newKeyPair, relayOf } from "@enclavis/sealed-link-web";
-import { pairPhone, readInvite } from "${repo}/apps/phone/src/pairing.ts";
+import { createLink, createSealedWebSocket, Frame, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
 
 const invite = readInvite(location.hash);
 const own = newKeyPair();
@@ -65,7 +64,7 @@ const relay = relayOf(location.host);
 const text = new TextDecoder();
 const bytes = new TextEncoder();
 let link;
-window.paired = pairPhone(relay, invite, own, { id: "none", publicKey: "none" }, "Runner bridge check", (code) => { window.code = code; }).then(() => "paired", (error) => "not paired: " + error.message);
+window.paired = pairDevice(relay, invite, own, "Runner bridge check", (code) => { window.code = code; }).then(() => "paired", (error) => "not paired: " + error.message);
 window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }); return link.connect().then(() => "linked"); };
 
 // The same link, but each Upgrade frame also carries a pass and a cookie of the web app's own.

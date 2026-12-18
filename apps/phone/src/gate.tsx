@@ -6,8 +6,7 @@
 import { Button } from "@opencode/ui/button"
 import { createSignal, Match, type ParentProps, Show, Switch } from "solid-js"
 import "@/servers/connect/screen.css"
-import { createLink, relayOf, type LinkState } from "@enclavis/sealed-link-web"
-import { pairPhone, readInvite } from "./pairing"
+import { createLink, pairDevice, readInvite, relayOf, type LinkState } from "@enclavis/sealed-link-web"
 import { createPasskey, recoverPasskey, type PhoneKeys } from "./passkey"
 import { relayFetch } from "./relay-fetch"
 
@@ -90,13 +89,13 @@ export function EnclavisGate(props: ParentProps<{ platform: { fetch?: typeof fet
   const pair = run(async () => {
     if (!invite) return
     const made = await createPasskey(invite, "Enclavis Connect phone")
-    await pairPhone(relay, invite, made.own, made.passkey, "Phone", (code) => {
+    await pairDevice(relay, invite, made.own, "Phone", (code) => {
       // The Mac may already have consumed this invitation. A lost confirmation
       // can leave a valid passkey, so don't offer to reuse the link.
       inviteSpent = true
       history.replaceState(null, "", "/" + location.search)
       setStep({ at: "code", code })
-    })
+    }, made.passkey)
     await open(made)
   }, { at: "pair" })
 

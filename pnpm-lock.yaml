@@ -79,9 +79,6 @@ importers:
       '@enclavis/sealed-link-web':
         specifier: workspace:*
         version: link:../../packages/sealed-link-web
-      '@noble/curves':
-        specifier: 2.5.0
-        version: 2.5.0
       '@noble/hashes':
         specifier: 2.5.0
         version: 2.5.0

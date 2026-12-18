@@ -3,8 +3,7 @@
  * nothing else does. When the Mac wants Face ID before a yes (428 phone_presence_required), the
  * passkey signs its challenge and the same request goes once more with the answer.
  */
-import { isRecord, isText, parseJson, toBase64url, type Json, type SealedLink } from "@enclavis/sealed-link-web"
-import { fingerprint } from "./pairing"
+import { fingerprint, isRecord, isText, parseJson, toBase64url, type Json, type SealedLink } from "@enclavis/sealed-link-web"
 import { confirmPresence, type PresenceAsk } from "./passkey"
 
 /** The challenge in a 428 phone_presence_required answer, or undefined for any other answer. */

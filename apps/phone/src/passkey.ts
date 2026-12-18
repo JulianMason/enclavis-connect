@@ -4,13 +4,12 @@
  * key, made again on every visit behind Face ID. PRF needs iOS 18 or later.
  */
 import { concatBytes } from "@noble/hashes/utils.js";
-import { fromBase64url, keyPairFrom, toBase64url, type KeyPair } from "@enclavis/sealed-link-web";
-import { derive, type Invite, type PhonePasskey } from "./pairing.js";
+import { derive, fromBase64url, keyPairFrom, toBase64url, type Invite, type KeyPair, type PairingPasskey } from "@enclavis/sealed-link-web";
 
 type Bytes = Uint8Array;
 export interface PhoneKeys { readonly route: string; readonly macKey: Bytes; readonly own: KeyPair }
 /** A new passkey also gives what pairing sends the Mac. A later visit cannot give the public key again. */
-export interface NewPhoneKeys extends PhoneKeys { readonly passkey: PhonePasskey }
+export interface NewPhoneKeys extends PhoneKeys { readonly passkey: PairingPasskey }
 /** The Mac's one time challenge for a yes, from its 428 answer. */
 export interface PresenceAsk { readonly challenge: string; readonly rpId: string; readonly credentialId: string }
 /** The passkey answer the Mac checks, each field base64url. The signature is DER. */

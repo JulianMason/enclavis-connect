@@ -4,6 +4,7 @@
 // ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS, which a Connect on its default data folder ignores.
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
 import { openBrowser } from "../lib/browser.mjs";
 import { csp, pause, phoneSteps, relay } from "../lib/phone.mjs";
@@ -34,14 +35,14 @@ const service = (port, answer) => {
 
 // The page the web app runs: it pairs with the invite after #, links, and opens WebSockets on that link.
 const pageScript = `
-import { createLink, createSealedWebSocket, newKeyPair, relayOf } from "@enclavis/sealed-link-web";
-import { pairPhone, readInvite } from "${repo}/apps/phone/src/pairing.ts";
+import { createLink, createSealedWebSocket, newKeyPair, pairDevice, readInvite, relayOf } from "@enclavis/sealed-link-web";
 
 const invite = readInvite(location.hash);
 const own = newKeyPair();
 const relay = relayOf(location.host);
 let link;
-window.paired = pairPhone(relay, invite, own, { id: "none", publicKey: "none" }, "Sealed WebSocket check", (code) => { window.code = code; }).then(() => "paired", (error) => "not paired: " + error.message);
+// No passkey: the web app pairs as the phone does, but sends no passkey data.
+window.paired = pairDevice(relay, invite, own, "Sealed WebSocket check", (code) => { window.code = code; }).then(({ deviceId }) => { window.deviceId = deviceId; return "paired"; }, (error) => "not paired: " + error.message);
 window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }); return link.connect().then(() => "linked"); };
 
 const bytesOf = (data) => typeof data === "string" ? new TextEncoder().encode(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
@@ -124,6 +125,25 @@ export const steps = [
       const linked = await browser.evaluate("window.connect()");
       if (linked !== "linked") fail("The web app did not link to the Mac.", confirmed.path);
       return [confirmed.path, ctx.save("pair.txt", `six digits: ${code}\nweb app: ${paired}, ${linked}\n`)];
+    },
+  },
+  {
+    user: "Lists the paired devices: enclavis-connect devices list.",
+    see: "The web app is listed as a phone by the device id pairDevice gave it. Connect keeps no passkey for it, since it sent none.",
+    run: async (ctx, state) => {
+      const deviceId = await state.browser.evaluate("window.deviceId");
+      const listed = await ctx.check("devices-list", "enclavis-connect devices list");
+      const device = JSON.parse(listed.out).devices.find((each) => each.deviceId === deviceId);
+      if (device?.kind !== "phone" || device.removedAt) fail(`Connect does not list ${deviceId} as the paired web app.`, listed.path);
+      // Read only. The control: the same read finds the device's own row, so no passkey row is not a wrong file.
+      const database = new DatabaseSync(join(ctx.data, "connect.sqlite"), { readOnly: true });
+      const rows = (table) => database.prepare(`SELECT count(*) AS n FROM ${table} WHERE device_id = ?`).get(deviceId).n;
+      const seen = { deviceId, pairedDeviceRows: rows("paired_devices"), passkeyRows: rows("phone_passkeys") };
+      database.close();
+      const saved = ctx.save("passkey-less.json", JSON.stringify(seen, null, 2));
+      if (seen.pairedDeviceRows !== 1) fail("The read did not find the paired web app's row.", saved, listed.path);
+      if (seen.passkeyRows !== 0) fail("Connect keeps a passkey for a web app that sent none.", saved);
+      return [listed.path, saved];
     },
   },
   {
