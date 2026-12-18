@@ -153,10 +153,11 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       return;
     }
     const headerLinked = request.headers["x-enclavis-linked-context"] !== undefined;
-    // Header-linked context is Astra only; a followed resume must match its durable/active model pin.
+    // Header-linked context goes only to the models an OpenCode link may name: Astra, or Luna with its own consent.
+    // A followed resume must match its durable/active model pin.
     const linkModelOk = (): boolean => {
       const pin = resume.pinOf(principal);
-      return (!headerLinked || model === "gpt-6.3-astra") && (pin === undefined || pin === model);
+      return (!headerLinked || model === "gpt-6.3-astra" || model === "gpt-6-luna") && (pin === undefined || pin === model);
     };
     const linkedFollow = resume.follows(principal) || headerLinked;
     if (linkedFollow && !linkModelOk()) {
