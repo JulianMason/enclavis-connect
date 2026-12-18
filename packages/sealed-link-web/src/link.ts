@@ -32,6 +32,7 @@ export class RelayRefused extends Error { constructor(readonly code: number) { s
 
 /** One relay socket that dialled a route and was joined to the Mac. Binary messages queue until something takes them. */
 export interface Pipe {
+  readonly buffered: number;
   send(message: Bytes): void;
   next(waitMs?: number): Promise<Bytes>;
   hand(take: (message: Bytes) => void, ended: () => void): void;
@@ -50,6 +51,7 @@ export const dial = (url: string, route: string, waitMs = 15_000): Promise<Pipe>
   let closed = false;
   const timer = setTimeout(() => { socket.close(); reject(new RelayRefused(4408)); }, waitMs);
   const pipe: Pipe = {
+    get buffered() { return socket.bufferedAmount; },
     send: (message) => { if (socket.readyState === WebSocket.OPEN) socket.send(message); },
     next: (within = 10_000) => {
       const ready = queued.shift();
@@ -99,6 +101,7 @@ export const sealed = (pipe: Pipe, keys: Finished, onFrame: (type: number, strea
       return true;
     },
     end,
+    get buffered() { return pipe.buffered; },
     get ended() { return over; },
   };
 };
@@ -114,6 +117,7 @@ export interface Open { head(status: number, headers: JsonRecord): void; body(ch
 export interface Stream { send(type: Frame, payload?: Bytes): boolean; forget(): void; reset(): void }
 
 const pongWithinMs = 10_000;
+const maxReads = 4;
 const firstBackoffMs = 250;
 const lastBackoffMs = 15_000;
 const unreachable = "Your Mac is not reachable. Check that it is awake and that Connect is running on it.";
@@ -126,6 +130,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   let linking: Promise<Sealed> | undefined;
   let removed = false;
   let stopped = false;
+  let offline = globalThis.navigator?.onLine === false;
   let waitMs = firstBackoffMs;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let ping: ReturnType<typeof setInterval> | undefined;
@@ -133,14 +138,59 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   let nextStream = 1;
   const streams = new Map<number, Open>();
   const followers = new Set<() => void>();
+  const reads = new Set<number>();
+  const decisions = new Map<() => void, Open>();
+  const ordinary = new Map<() => void, Open>();
+
+  // The relay counts both directions on one route. Pace large bodies before sealing,
+  // keeping decisions and pings immediate. Never carry a partial upload to a new link.
+  const uploads = new Map<number, () => void>();
+  let wake: ReturnType<typeof setTimeout> | undefined;
+  let blockedSince: number | undefined;
+  const pump = (): void => {
+    if (wake || !uploads.size || !link) return;
+    const [id, sendChunk] = uploads.entries().next().value!;
+    if (link.buffered > 512 * 1024) {
+      blockedSince ??= performance.now();
+      if (performance.now() - blockedSince > 10_000) { link.end(); return; }
+    } else {
+      blockedSince = undefined;
+      uploads.delete(id);
+      sendChunk();
+    }
+    // One chunk per 70 ms, shared by every upload from this page.
+    if (uploads.size) wake = setTimeout(() => { wake = undefined; pump(); }, 70);
+  };
+
+  // A read owns its slot through the last frame, not just until fetch resolves.
+  const finish = (stream: number): void => {
+    uploads.delete(stream);
+    if (!uploads.size) blockedSince = undefined;
+    streams.delete(stream);
+    if (!reads.delete(stream)) return;
+    while (reads.size < maxReads) {
+      const queue = decisions.size ? decisions : ordinary;
+      const next = queue.keys().next().value;
+      if (!next) break;
+      queue.delete(next);
+      next();
+    }
+  };
 
   const dropped = (): void => {
     link = undefined;
+    clearTimeout(wake);
+    wake = undefined;
+    blockedSince = undefined;
+    uploads.clear();
     clearInterval(ping);
-    for (const open of streams.values()) open.fail(new Error(removed ? removedText : unreachable));
-    streams.clear();
+    reads.clear();
+    for (const pending of [decisions, ordinary, streams]) {
+      for (const open of pending.values()) open.fail(new Error(removed ? removedText : unreachable));
+      pending.clear();
+    }
     onState(removed ? "removed" : "offline");
-    if (stopped || removed || !visible()) return;
+    if (stopped || removed || offline || !visible()) return;
     retry = setTimeout(() => void connect().catch(() => undefined), waitMs);
     waitMs = Math.min(lastBackoffMs, waitMs * 2);
   };
@@ -151,11 +201,11 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     if (open === undefined) return;
     if (type === Frame.ResponseHead) {
       const head = parseJson(fromUtf8(payload));
-      if (!isRecord(head) || !isNumber(head.status)) { streams.delete(stream); open.fail(new Error("The Mac sent an answer this page cannot read.")); return; }
+      if (!isRecord(head) || !isNumber(head.status)) { finish(stream); open.fail(new Error("The Mac sent an answer this page cannot read.")); return; }
       open.head(head.status, isRecord(head.headers) ? head.headers : {});
     } else if (type === Frame.ResponseBody) open.body(payload);
-    else if (type === Frame.ResponseEnd) { streams.delete(stream); open.end(); }
-    else if (type === Frame.Reset) { streams.delete(stream); open.fail(new Error(unreachable)); }
+    else if (type === Frame.ResponseEnd) { finish(stream); open.end(); }
+    else if (type === Frame.Reset) { finish(stream); open.fail(new Error(unreachable)); }
     else open.frame?.(type, payload);
   };
 
@@ -165,7 +215,11 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       const noise = new Handshake("IK", true, target.own, utf8(`${LINK_PROLOGUE} ${target.route}`), { remoteStatic: target.macKey });
       pipe.send(noise.write());
       noise.read(await pipe.next());
+      if (stopped || offline) throw new Error(unreachable);
       const opened = sealed(pipe, noise.finish(), onFrame, dropped);
+      // hand() may have drained a sealed removal before link was assigned.
+      if (removed) { opened.end(); throw new Error(removedText); }
+      if (opened.ended) throw new Error(unreachable);
       link = opened;
       waitMs = firstBackoffMs;
       lastPong = Date.now();
@@ -181,6 +235,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   /** The live link, or one being made. A failed try schedules the next while the page is in view. */
   const connect = (): Promise<Sealed> => {
     if (removed) return Promise.reject(new Error(removedText));
+    if (stopped || offline) return Promise.reject(new Error(unreachable));
     if (link !== undefined && !link.ended) return Promise.resolve(link);
     if (linking !== undefined) return linking;
     clearTimeout(retry);
@@ -188,7 +243,19 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     linking = handshake().catch((error: Error) => { dropped(); throw error; }).finally(() => { linking = undefined; });
     return linking;
   };
-  const onVisible = (): void => { if (visible() && !stopped && link === undefined) { waitMs = firstBackoffMs; void connect().catch(() => undefined); } };
+  const onVisible = (): void => {
+    if (!visible() || stopped || removed) return;
+    // Safari may suspend the page between offline and online. Refresh on each foreground return.
+    offline = globalThis.navigator?.onLine === false;
+    if (offline) { link?.end(); return; }
+    if (Date.now() - lastPong > pingEveryMs + pongWithinMs) link?.end();
+    if (!link) { waitMs = firstBackoffMs; void connect().catch(() => undefined); }
+  };
+  const onOffline = (): void => { offline = true; clearTimeout(retry); link?.end(); };
+  const onOnline = (): void => { offline = false; onVisible(); };
+  globalThis.window?.addEventListener("offline", onOffline);
+  globalThis.window?.addEventListener("online", onOnline);
+  globalThis.window?.addEventListener("pageshow", onVisible);
   globalThis.document?.addEventListener("visibilitychange", onVisible);
 
   /** Opens a stream with its first frame; what the Mac sends on it arrives through open. */
@@ -206,11 +273,51 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   };
 
   /** Sends one request on its own stream; the answer arrives through open as the Mac streams it. */
-  const send = async (method: string, path: string, body: Bytes | undefined, answer: Open, headers: JsonRecord = body === undefined ? {} : { "content-type": "application/json" }): Promise<() => void> => {
-    const stream = await open(Frame.RequestHead, utf8(JSON.stringify({ method, path, headers })), answer);
-    for (let at = 0; body !== undefined && at < body.length; at += CHUNK) stream.send(Frame.RequestBody, body.subarray(at, at + CHUNK));
-    stream.send(Frame.RequestEnd);
-    return stream.reset;
+  const send = async (method: string, path: string, body: Bytes | undefined, answer: Open, headers: JsonRecord = body === undefined ? {} : { "content-type": "application/json" }, signal?: AbortSignal): Promise<() => void> => {
+    // Writes (including decisions) go straight to the original link or fail.
+    const read = method === "GET" || method === "HEAD";
+    const current = read ? await connect() : link;
+    signal?.throwIfAborted();
+    if (!current || current.ended || current !== link) throw new Error(unreachable);
+    const limited = read && !/^\/api\/event(?:\?|$)/.test(path);
+    const queue = /^\/api\/(?:session\/[^/]+\/)?(?:permission|form)(?:[/?]|$)/.test(path) ? decisions : ordinary;
+    let stream: number | undefined;
+    const start = (): void => {
+      if (signal?.aborted) return;
+      stream = nextStream;
+      nextStream = nextStream >= 0x7fffffff ? 1 : nextStream + 1;
+      streams.set(stream, answer);
+      if (limited) reads.add(stream);
+      try {
+        current.send(Frame.RequestHead, stream, utf8(JSON.stringify({ method, path, headers })));
+        if (body && body.length > 128 * 1024) {
+          const id = stream;
+          let at = 0;
+          const sendChunk = (): void => {
+            if (current !== link || current.ended || streams.get(id) !== answer || signal?.aborted) return;
+            try {
+              current.send(Frame.RequestBody, id, body.subarray(at, at + CHUNK));
+              at += CHUNK;
+              if (at < body.length) uploads.set(id, sendChunk);
+              else current.send(Frame.RequestEnd, id);
+            } catch { current.end(); }
+          };
+          uploads.set(id, sendChunk);
+          pump();
+          return;
+        }
+        for (let at = 0; body !== undefined && at < body.length; at += CHUNK) current.send(Frame.RequestBody, stream, body.subarray(at, at + CHUNK));
+        current.send(Frame.RequestEnd, stream);
+      } catch { current.end(); }
+    };
+    if (limited && reads.size >= maxReads) queue.set(start, answer);
+    else start();
+    return () => {
+      if (stream === undefined) { queue.delete(start); return; }
+      if (current !== link || streams.get(stream) !== answer) return;
+      try { current.send(Frame.Reset, stream); } catch { current.end(); return; }
+      finish(stream);
+    };
   };
 
   const request = (method: string, path: string, body?: Json): Promise<Answer> => new Promise((resolve, reject) => {
@@ -252,7 +359,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
         },
         end: () => undefined,
         fail: () => undefined,
-      }).then((stop) => { cancel = stop; }, () => undefined);
+      }).then((stop) => { if (over) stop(); else cancel = stop; }, () => undefined);
     };
     followers.add(follow);
     if (link !== undefined && !link.ended) follow(); else void connect().catch(() => undefined);
@@ -267,18 +374,32 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   const fetchOver = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const asked = new Request(input, init);
     const url = new URL(asked.url);
-    const body = asked.method === "GET" || asked.method === "HEAD" ? undefined : new Uint8Array(await asked.arrayBuffer());
+    // Older Macs ignore this flag and still return numeric offsets.
+    if (asked.method === "GET" && /^\/api\/session\/[^/]+\/message$/.test(url.pathname) && !url.searchParams.has("cursor")) url.searchParams.set("paging", "native");
+    const read = asked.method === "GET" || asked.method === "HEAD";
+    const started = link;
+    const body = read ? undefined : new Uint8Array(await asked.arrayBuffer());
+    // A write belongs to the link on which the person acted. Never queue it behind a reconnect.
+    if (!read && (!started || started.ended || started !== link)) throw new Error(unreachable);
     const headers: Record<string, string> = {};
     for (const name of ["content-type", "x-enclavis-presence"]) { const value = asked.headers.get(name); if (value !== null) headers[name] = value; }
     const aborted = (): DOMException => new DOMException("The request was stopped.", "AbortError");
     if (asked.signal.aborted) throw aborted();
+    if (body && body.length > 128 * 1024 && uploads.size >= 2) return Response.json({ error: { code: "phone_busy" }, message: "Wait for a screenshot upload to finish, then send again." }, { status: 409 });
     return new Promise<Response>((resolve, reject) => {
       let flow: ReadableStreamDefaultController<Bytes> | undefined;
       let stop: (() => void) | undefined;
       let done = false;
-      const fail = (error: Error): void => { if (!done) { done = true; reject(error); } else flow?.error(error); };
-      asked.signal.addEventListener("abort", () => { stop?.(); fail(aborted()); }, { once: true });
-      const answer = new ReadableStream<Bytes>({ start: (controller) => { flow = controller; }, cancel: () => stop?.() });
+      const fail = (error: Error): void => {
+        asked.signal.removeEventListener("abort", abort);
+        if (!done) { done = true; reject(error); } else flow?.error(error);
+      };
+      const abort = (): void => { stop?.(); fail(aborted()); };
+      asked.signal.addEventListener("abort", abort, { once: true });
+      const answer = new ReadableStream<Bytes>({
+        start: (controller) => { flow = controller; },
+        cancel: () => { asked.signal.removeEventListener("abort", abort); stop?.(); },
+      });
       void send(asked.method, url.pathname + url.search, body, {
         head: (status, said) => {
           done = true;
@@ -287,9 +408,12 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
           resolve(new Response(empty ? null : answer, { status, headers: Object.entries(said).flatMap(([name, value]) => isText(value) ? [[name, value] as [string, string]] : []) }));
         },
         body: (chunk) => flow?.enqueue(chunk.slice()),
-        end: () => { try { flow?.close(); } catch { /* already closed */ } },
+        end: () => {
+          asked.signal.removeEventListener("abort", abort);
+          try { flow?.close(); } catch { /* already closed */ }
+        },
         fail,
-      }, headers).then((cancel) => { stop = cancel; if (asked.signal.aborted) cancel(); }, fail);
+      }, headers, asked.signal).then((cancel) => { stop = cancel; if (asked.signal.aborted) cancel(); }, fail);
     });
   };
 
@@ -300,7 +424,20 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     events,
     fetch: fetchOver,
     get state(): LinkState { return removed ? "removed" : link !== undefined && !link.ended ? "linked" : "offline"; },
-    close: (): void => { stopped = true; clearTimeout(retry); clearInterval(ping); globalThis.document?.removeEventListener("visibilitychange", onVisible); link?.end(); },
+    isCurrent: (): (() => boolean) => {
+      const started = link;
+      return () => started !== undefined && !started.ended && started === link;
+    },
+    close: (): void => {
+      stopped = true;
+      clearTimeout(retry);
+      clearInterval(ping);
+      globalThis.window?.removeEventListener("offline", onOffline);
+      globalThis.window?.removeEventListener("online", onOnline);
+      globalThis.window?.removeEventListener("pageshow", onVisible);
+      globalThis.document?.removeEventListener("visibilitychange", onVisible);
+      link?.end();
+    },
   };
 };
 export type SealedLink = ReturnType<typeof createLink>;

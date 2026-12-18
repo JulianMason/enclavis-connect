@@ -1,12 +1,12 @@
 # Installing Enclavis Connect
 
-Enclavis Connect runs on a Mac with macOS 14 or later, with Apple silicon or an Intel chip. You download it from the Enclavis website as a disk image (a DMG file), or install it with Homebrew. On a Linux desktop, see Linux desktop app, below. To run it with no window, on a Linux server or a Mac, see Other ways to install, below.
+Check the release and chip before downloading. The [compatibility matrix](compatibility-matrix.json) lists only the Apple silicon Mac DMG (macOS 14 or later) and Mac arm64 npm package. Intel Mac, Linux and Windows instructions describe other packaging targets. They do not establish production support or availability for a particular release. Use only a published release with verified checksums.
 
-Enclavis signs Connect with its own certificate. Apple does not sign or notarize it. So the first time you open Connect, your Mac stops it and you must allow it once in System Settings. After that it opens normally.
+The production Apple silicon app uses Enclavis's own certificate, not Apple notarization. A preview or Intel build can be ad hoc signed. macOS may ask you to allow the app on first open.
 
 ## The easiest way
 
-Paste this line in Terminal. It checks that the release's `SHA256SUMS` is signed with the Enclavis release key, downloads the DMG for your chip, checks it against `SHA256SUMS`, installs Connect and opens it. Your Mac does not stop it, so you skip step 4. It also works on Linux.
+The shell installer checks the signature on `SHA256SUMS` with its embedded release key and verifies the selected Mac DMG or Linux AppImage. It normally opens Connect afterward. For a managed installation, use a reviewed and independently pinned copy of the script rather than a moving branch.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/JulianMason/enclavis-connect/main/scripts/install.sh | sh
@@ -20,11 +20,11 @@ Find out which chip your Mac has: open the Apple menu and choose **About This Ma
 
 The download page also shows each file's SHA-256 checksum, a 64 character code.
 
-Connect works the same on both chips. The browser tool, Herdr and the coding tools Connect installs each come from their vendor's own build for your chip, checked against a pinned SHA-256.
+The Intel app does not offer the Apple silicon update channel.
 
 ## 2. Check the file
 
-This step proves the file is the one Enclavis published.
+Compare against a trusted release listing. A checksum downloaded with an artifact alone does not authenticate its publisher.
 
 1. Open Terminal. It is in Applications, in the Utilities folder.
 2. Type `shasum -a 256` and a space. Do not press Return yet.
@@ -75,19 +75,34 @@ On a Mac with Apple silicon, use **Check for updates** in Connect. Connect downl
 - the new app is signed by the same certificate as the app you have;
 - the version is newer than the one you have.
 
-If any check fails, Connect refuses the update and changes nothing. Connect keeps the previous version and a copy of your data, and puts them back if the new version does not start. Your Mac does not ask you to allow an update, because Connect downloads it itself and macOS does not mark it as a download from the web.
+Review the version and choose **Update** in the window. The plan expires after ten minutes. Connect rechecks the download and makes a checked SQLite snapshot before exchanging the two app directories on the same volume. If the signed helper in the installed app cannot exchange bundles, use a verified installer with a current incoming helper. Keep enough space for the download, extracted app and database copy.
+
+**Installed** means the replacement passed signature and bundled service version checks. Choose **Restart** to activate the daemon and reopen the window. If the service version cannot be confirmed, check `enclavis-connect status` before retrying. An app exchange, a running service and a newly opened window are separate steps.
+
+### Recovery and rollback
+
+- **Mac app.** `<data>/updates/<plan-id>/` can hold `previous-Enclavis Connect.app`, `connect.sqlite` and `settled.json`. If the replacement fails its immediate checks, Connect attempts to exchange back only the verified original and keeps the rejected app as `refused.app`. It never restores a live database from that snapshot. The snapshot does not back up external keys, files or credentials. Protect it like the original data. Cleanup normally retains three successful backups and one refused build; unrecognized or incomplete copies can remain.
+- **Interrupted exchange.** If `swap-pending` remains, preserve both directories, the marker and database files. Do not delete the marker, run another installer, start from a backup path or remove data. Reconcile the recorded directory identities, signatures, code hashes and database copy with support before starting. A failure before exchange may also leave a snapshot even though the app never moved.
+- **Mac service.** `enclavis-connect versions` marks the selected helper. Use `enclavis-connect status` to check the running version. `enclavis-connect upgrade --rollback` selects the other of exactly two retained generations, which can be newer after a previous switch. With more alternatives, name one using `enclavis-connect upgrade <version>`. Settings also offers the other service version when available. These commands do not replace the desktop app. A stopped service stays stopped during a manual switch. A pending `<data>/runtime/switching.json` is a recovery record; retry with the matching compatible build and original settings.
+- **Database migration.** Back up the installation, data and applicable keys before upgrading. A new service can migrate the database. If the old build cannot read it, use the compatible newer release. Reinstalling old binaries does not undo a migration. Do not delete data to bypass a refusal.
+- **Reset.** Run `enclavis-connect reset` to preview what moves. Connect requires a database it recognizes. If verification fails, preserve the data and check the configured database path and release version. A reset uses a new dated directory under `<data>/backups` on the same volume. If `<data>/reset-pending` remains, keep the original data, that record and the backup together. The record lists the backup folder and files that may have moved. Stop and reconcile them with support before restarting, retrying reset or removing data. If the window confirms a backup but cannot start the service, check the log and retry startup instead of resetting again.
+- **Shell installation.** Quit the app before switching releases. The installer stages next to the destination and prints the previous app's path, under `.enclavis-install.XXXXXX/` as `Enclavis Connect.app` or `previous.AppImage`. It does not rotate these folders or take a database snapshot. Keep them until the new version and next login are confirmed. To switch back, use a verified, compatible prior release with the necessary installer helper. On Linux, rerunning the same installer also repairs the app menu.
+
+For maintainers: [guarded production journeys](../../ual/production-live.md).
 
 Herdr updates use Herdr's own verified release. Agents that their vendor installed open the vendor's update journey. Agents that Connect installed use Connect's verified staging, activation and rollback path. Connect never silently replaces an agent that is running.
 
 ## Settings from the environment
 
-Connect reads a few settings from the environment of the process that starts it. All of them are read in one place, `packages/connect/src/internal/lifecycle/connect-environment.ts`.
+Connect reads settings from the process that starts it. Use the same absolute paths for every service command, including upgrades and recovery. Use regular files with a single name for service logs, the database and its SQLite sidecars. If the database is missing but a journal, WAL or shared-memory file remains, preserve the files together for recovery before starting.
 
 | Variable | What it sets |
 | --- | --- |
 | `ENCLAVIS_CONNECT_HARNESS_PORT` | The port agents reach Connect at, from 1024 to 65535. Connect uses it only when it has no port yet. A port saved in Settings, or the port Connect last served on, wins. |
 | `ENCLAVIS_CONNECT_API_PORT` | The port the control API listens on when you turn it on in Settings, from 1024 to 65535. Connect uses it only when the API has no port yet, and tries 4791 when neither is set. It never carries the key. |
 | `ENCLAVIS_CONNECT_DATA_DIR` | The folder that holds Connect's data. |
+| `ENCLAVIS_CONNECT_SOCKET` | The owner socket, or on Windows the file that names the pipe. |
+| `ENCLAVIS_CONNECT_DATABASE` | Optional database path on Linux and Windows. A Mac launch agent requires `connect.sqlite` in its data folder. |
 | `ENCLAVIS_CONNECT_SOURCE_ROOT` | The folder Connect loads its built parts from. For a copy built from source. |
 | `ENCLAVIS_CONNECT_UPDATE_MANIFEST_URL` | Where Connect looks for updates. A release build ignores it and uses the address built into it. |
 | `ENCLAVIS_CONNECT_UPDATE_PUBLIC_KEY` | The key that update files must be signed with. A release build ignores it and uses the key built into it. |
@@ -98,13 +113,13 @@ Connect reads a few settings from the environment of the process that starts it.
 
 No variable turns off an approval rule or the check that refuses public addresses. Only `ENCLAVIS_CONNECT_HEADLESS` changes the check on the window, as below.
 
-The background service that starts when you log in does not read your shell's environment. It keeps the data folder it was installed with and nothing else from this list. The other variables take effect when the Connect service is started with them in its environment, as in a copy started from a terminal.
+Do not rely on a login service inheriting your shell. The Mac agent records its data, socket, mode and applicable headless key path. The Linux unit records its mode, data, socket and selected settings including ports, XDG locations, database, key path and telemetry endpoint. Windows records explicit data, socket, database and key paths in its sign-in command. These registrations do not store key contents or telemetry headers. Keep the original key available. Unregister the old service while preserving data before changing service modes; a different credential store does not automatically import your secrets.
 
 `enclavis-connect doctor` lists each variable that is set, by name only. It says when a setting saved in Connect wins over one. `enclavis-connect doctor --json` gives the same list as `setByEnvironment`.
 
 ## Headless Connect
 
-Connect can run with no window: on a Linux server, on Windows, or on a Mac the owner runs headless. On Linux and Windows it is always headless. `docs/platforms/linux.md` lists what each Mac only part does on Linux. Windows has its own steps under Windows, below.
+Windows runs without a window. Linux and Mac can run with or without one. See `docs/platforms/linux.md` for the differences on Linux.
 
 - **Folders on Linux.** Data lives in `$XDG_DATA_HOME/enclavis-connect`, else `~/.local/share/enclavis-connect`. The owner socket is `$XDG_RUNTIME_DIR/enclavis-connect.sock`. The service logs, `connectd.log` and `connectd.error.log`, are in `$XDG_STATE_HOME/enclavis-connect`, else `~/.local/state/enclavis-connect`. `ENCLAVIS_CONNECT_DATA_DIR` and `ENCLAVIS_CONNECT_SOCKET` override them. With a named data folder, the socket and the logs stay in it.
 
@@ -113,7 +128,8 @@ Connect can run with no window: on a Linux server, on Windows, or on a Mac the o
 - **Setup from a browser tab.** A tab opened from `enclavis-connect link` can add connections, models and Packages and attach harnesses for 15 minutes. After that it can only look; run `link` again for more time. The right belongs to that one tab, ends when Connect restarts, and never covers approvals, Trust, Touch ID, updates or a device on the local network. Activity shows each such change as From the browser, by link. On a Mac with the window, a tab instead asks, and the change goes through once you press Approve in the window.
 - **Approvals.** A tool call that waits for the owner is approved the same way: `enclavis-connect control invocations.resume resume '{"invocationId":"<id>","continuationId":"<id>","decision":"approve"}' --confirm`. Use `"decision":"deny"` to refuse it. Touch ID and press for yes need the Connect window on a Mac, so a headless Connect refuses to turn them on.
 - **Sign in.** A provider with device sign in shows a code and an address to open on any computer. For any other provider, open the address Connect prints on another computer. When the page then tries to open a `localhost` address, copy that address and run `enclavis-connect sign-in finish '<address>'` on the Connect box.
-- **Service.** `enclavis-connect service install` writes a systemd user service at `~/.config/systemd/user/enclavis-connect.service` with the settings of the shell that ran it, then starts it. `service start`, `stop`, `restart`, `status` and `uninstall` do what they say. `service unit` prints the service without writing it. To keep Connect running after you log out, run `loginctl enable-linger`. On Linux, `enclavis-connect install`, `start` and `stop` drive the Mac launch agent and refuse. Use the `service` commands.
+- **Linux service.** `enclavis-connect service install` installs and starts `enclavis-connect.service` under `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`). Use `service start`, `stop`, `restart`, `status` and `uninstall`. Uninstall preserves data. `service unit` prints the proposed unit. A failed activation can leave the previous unit disabled; inspect it and any `.previous` file before retrying. Check database compatibility before re-enabling. The desktop and headless modes share one unit name.
+- **Mac service.** From the headless archive in a logged-in user session, set `ENCLAVIS_CONNECT_HEADLESS=on` for all commands, then run `enclavis-connect install`. Use `start`, `restart`, `stop` and `uninstall --preserve` without `service`. A pre-existing desktop or legacy registration may require `uninstall --preserve` before changing modes. Keep the original credential store available.
 - **Executable packages** run only inside the Mac sandbox. On Linux Connect does not start them.
 
 Connect with no window installs from a tarball, npm, Homebrew or Docker. See Other ways to install, below.
@@ -146,7 +162,7 @@ You approve in the Connect window. Touch ID needs a Mac, so Linux has no Touch I
 
 ## Other ways to install
 
-These install Connect with no window, for a Linux server, a Windows computer or a Mac you run headless. Each carries the same daemon, built on a pinned official Node runtime. The build refuses that runtime unless its SHA-256 matches the one Node publishes. None of these updates itself: install the new version the same way, then restart Connect. Your data folder stays as it is.
+Headless packages do not update themselves. Unpack a verified release alongside the existing one. Use its full command path with the original settings. On Windows stop the existing service first. On Linux and Windows run the new version's `service install`; on a Mac use `install` with headless mode set. Check `status` and the registration before changing your command path. Keep the old directory until the next login succeeds. For a compatible Linux or Windows rollback, stop the service and run `service install` from the previous verified directory. See Recovery and rollback above for Mac and migration limits.
 
 ### Tarball
 
@@ -157,7 +173,7 @@ There is one tarball for each system: `enclavis-connect-<version>-<system>.tar.g
 3. Compare the code for your file in `SHA256SUMS` with the one on the download page.
 4. Unpack it, for example into `/opt`: `sudo tar -xzf enclavis-connect-<version>-linux-x64.tar.gz -C /opt`.
 5. Link the commands onto your path: `sudo ln -s /opt/enclavis-connect-<version>-linux-x64/bin/enclavis-connect /usr/local/bin/enclavis-connect`, and the same for `bin/connect`.
-6. Start it with `ENCLAVIS_CONNECT_HEADLESS=on enclavis-connect service install`, as in Headless Connect above.
+6. Linux: `enclavis-connect service install`. Mac: `export ENCLAVIS_CONNECT_HEADLESS=on`, then `enclavis-connect install`.
 
 On a Mac, download with `curl -fLO <address>` in Terminal. A browser marks the file as downloaded from the web, and then macOS blocks the first run. If that happens, open System Settings, click **Privacy & Security**, and click **Open Anyway** beside the blocked `connectd`, as in step 4 above.
 
@@ -169,7 +185,7 @@ Connect runs on Windows 11 x64 with no window: the daemon and the command line. 
 2. Check it in PowerShell: `(Get-FileHash .\enclavis-connect-<version>-win32-x64.zip -Algorithm SHA256).Hash.ToLower()`. The code it prints must match the line for that file in `SHA256SUMS` and the one on the download page. If it does not, delete the file.
 3. Unpack it, for example with `Expand-Archive .\enclavis-connect-<version>-win32-x64.zip "$env:LOCALAPPDATA\Programs"`.
 4. Add its `bin` folder to your user path, or run the commands from there: `bin\enclavis-connect.cmd` and `bin\connect.cmd`.
-5. Run `enclavis-connect service install`. It makes Connect start when you sign in to Windows, through your own Run key, and starts it now. It needs no administrator.
+5. Run `enclavis-connect service install`. A switch disables the old sign-in command before the new build can migrate data. Connect checks the new process and version before writing your Run value. The full sign-in command must be shorter than 260 characters. If registration cannot be confirmed, the process may still be running and sign-in may be disabled. Check `service status`, compare `service unit` with your Run value, and stop Connect before retrying with the compatible release.
 
 The program is not signed yet. The first time you run it, Windows may show a blue box that says "Windows protected your PC" and "Microsoft Defender SmartScreen prevented an unrecognized app from starting". Check the file against `SHA256SUMS` first. Then click **More info**, check that the app is `connectd.exe`, and click **Run anyway**. A file downloaded in a browser may also carry a mark from the web. To clear it after you have checked the code, run `Unblock-File` on the zip before you unpack it.
 

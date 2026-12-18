@@ -17,7 +17,7 @@ const harnesses: Record<string, { readonly label: string; readonly logo: string 
 
 export const harnessOf = (session: SessionInfo): string | undefined => {
   const named = (session.metadata as { harness?: unknown } | undefined)?.harness
-  return typeof named === "string" && named in harnesses ? named : undefined
+  return typeof named === "string" && Object.hasOwn(harnesses, named) ? named : undefined
 }
 
 export const harnessLabel = (session: SessionInfo): string | undefined => {
@@ -109,7 +109,8 @@ function HarnessMark(props: { session: SessionInfo }) {
   )
 }
 
-const [shown, setShown] = createSignal<string | null>(localStorage.getItem("enclavis.harness") || null)
+const saved = localStorage.getItem("enclavis.harness")
+const [shown, setShown] = createSignal(saved && saved !== "connect" && Object.hasOwn(harnesses, saved) ? saved : null)
 const [listed, noteSessions] = createSignal<readonly SessionInfo[]>([])
 
 /** The home list tells the filter every session it holds, before the filter applies. */

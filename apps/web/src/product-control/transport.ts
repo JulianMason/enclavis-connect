@@ -11,7 +11,7 @@ const SURFACE_KEY = "enclavis-connect-surface";
 /** The shape of a refusal code connectd answers with, which the desktop bridge passes on as is. Bridge faults are sentences. */
 const DAEMON_CODE = /^[a-z][a-z0-9_]*$/;
 /* Refusals whose message Connect wrote for the person, passed through as they are. */
-const SAYS_WHY = /^(room_wake_refused|built_tool_changed|schedule_changed|event_hook_changed|connection_changed|trial_refused|run_refused|built_tool_data_refused|screen_refused|token_refused|command_link_refused|sign_in_ended|sign_in_refused|hosted_refused|reach_refused): /;
+const SAYS_WHY = /^(trust_refused|room_wake_refused|built_tool_changed|schedule_changed|event_hook_changed|connection_changed|trial_refused|run_refused|built_tool_data_refused|screen_refused|token_refused|command_link_refused|sign_in_ended|sign_in_refused|hosted_refused|reach_refused): /;
 /* The desktop bridge could not open the socket (no such file, connection refused), so the request never left this window. */
 const NOT_SENT = /\(os error (2|61)\)$|^invalid Product Control envelope$|^unsupported connectd command path$|^Connect could not reach its window\.$/;
 const CHANGES: readonly ProductControlOperation[] = ["commit", "resume"];
@@ -72,7 +72,9 @@ const askUntilAnswered = (status: () => Promise<unknown>): void => {
   asking ??= (async () => {
     for (;;) {
       await new Promise((done) => window.setTimeout(done, 2_000));
-      try { await status(); break; } catch { /* Connect is still not answering. */ }
+      try { await status(); break; } catch (error) {
+        if (error instanceof ControlTransportFailure && ["missing_ticket", "invalid_or_expired_ticket", "invalid_or_expired_session"].includes(error.code)) break;
+      }
     }
     asking = undefined;
     window.dispatchEvent(new Event(ANSWERED));
@@ -111,7 +113,7 @@ const readJson = async <T>(response: Response): Promise<T> => {
     const said = value as { readonly message?: unknown; readonly proof?: unknown };
     const proof = code === "connect_window_required" && (said.proof === "link" || said.proof === "ask") ? said.proof : undefined;
     throw new ControlTransportFailure(code, code === "invalid_or_expired_session" || code === "invalid_or_expired_ticket"
-      ? "Your Connect session has expired. Reload Connect from its signed link."
+      ? "This Connect link or session has expired. Run enclavis-connect link and open the new address."
       : SAYS_WHY.test(`${code}: `) && typeof said.message === "string" ? said.message : refused(proof === undefined ? code : `${code}_${proof}`), response.status, false, proof);
   }
   return value as T;
@@ -135,9 +137,8 @@ const request = async <T>(url: string, init: RequestInit, timeoutMs: number, ope
 const fromHash = (name: "ticket" | "pair"): string | undefined => {
   const hash = window.location.hash;
   if (!hash.startsWith(`#${name}=`)) return undefined;
-  const value = decodeURIComponent(hash.slice(name.length + 2));
   window.history.replaceState(window.history.state, document.title, `${window.location.pathname}${window.location.search}`);
-  return value;
+  try { return decodeURIComponent(hash.slice(name.length + 2)); } catch { return ""; }
 };
 
 const persistedSession = (): ControlSession | undefined => {
@@ -156,8 +157,10 @@ const persistSession = (session: ControlSession): void => {
 };
 
 const clearSession = (): void => {
-  sessionStorage.removeItem(SESSION_KEY);
-  sessionStorage.removeItem(SURFACE_KEY);
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(SURFACE_KEY);
+  } catch { /* Storage-restricted tabs can still exchange a one-use link. */ }
 };
 
 const browserDownload = (name: string, body: Blob): "saved" => {
@@ -175,11 +178,16 @@ const browserDownload = (name: string, body: Blob): "saved" => {
 // One page holds one session. Its signed link works once, so every transport in the page shares the one exchange.
 let session: ControlSession | undefined;
 let sessionPromise: Promise<ControlSession> | undefined;
+// A second link pasted into this tab changes only the fragment. Start a new page, never
+// carry a pending command or a previous tab's permission into the new session.
+if (typeof window !== "undefined") window.addEventListener("hashchange", () => {
+  if (window.location.hash.startsWith("#ticket=")) window.location.reload();
+});
 /** True once Connect said this page came in through the local network. Known from the first status read on. */
 export const onLan = (): boolean => session?.lan === true;
 
 const browserTransport = (): ControlTransport => {
-  session ??= persistedSession();
+  if (!sessionPromise && !session && !window.location.hash.startsWith("#ticket=")) session = persistedSession();
   const open = (ticket?: string) => request<ControlSession>("/v1/ui/session", {
     method: "POST",
     headers: { ...ticket === undefined ? {} : { authorization: `Bearer ${ticket}` }, "content-type": "application/json" },
@@ -188,9 +196,13 @@ const browserTransport = (): ControlTransport => {
   const pair = (code: string) => request("/v1/lan/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) }, REQUEST_TIMEOUT_MS, "query");
   const exchange = async (): Promise<ControlSession> => {
     const ticket = fromHash("ticket");
-    if (ticket !== undefined && TICKET.test(ticket)) return open(ticket);
+    if (ticket !== undefined) {
+      clearSession();
+      if (!TICKET.test(ticket)) throw new ControlTransportFailure("invalid_or_expired_ticket", "This link is incomplete. Run enclavis-connect link and open the new address.");
+      return open(ticket);
+    }
     /* Only the dashboard on the local network is served over https. A paired device opens with its own cookie, and a new one pairs first. */
-    if (window.location.protocol !== "https:") throw new ControlTransportFailure("missing_ticket", "This page has no signed link from Connect, so it cannot start. Open it again from the Connect app.");
+    if (window.location.protocol !== "https:") throw new ControlTransportFailure("missing_ticket", "Run enclavis-connect link and open the new address to reconnect this tab.");
     try { return await open(); }
     catch (error) {
       if (!(error instanceof ControlTransportFailure && error.code === "pairing_required")) throw error;
@@ -202,7 +214,11 @@ const browserTransport = (): ControlTransport => {
   };
   const ensureSession = async (): Promise<ControlSession> => {
     if (session) return session;
-    sessionPromise ??= exchange().then((value) => { session = value; persistSession(value); return value; }).finally(() => { sessionPromise = undefined; });
+    sessionPromise ??= exchange().then((value) => {
+      try { persistSession(value); } catch { clearSession(); }
+      session = value;
+      return value;
+    }).finally(() => { sessionPromise = undefined; });
     return sessionPromise;
   };
   const call = async <T>(envelope: ProductControlEnvelope, again = false): Promise<T> => {
@@ -214,11 +230,11 @@ const browserTransport = (): ControlTransport => {
         body: JSON.stringify(envelope),
       }, envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS, envelope.operation);
     } catch (error) {
-      if (error instanceof ControlTransportFailure && error.code === "invalid_or_expired_session") { session = undefined; clearSession(); }
+      if (error instanceof ControlTransportFailure && error.code === "invalid_or_expired_session" && active === session) { session = undefined; clearSession(); }
       if (error instanceof ControlTransportFailure && error.code === "connect_local_only" && envelope.operation === "query") throw new ControlTransportFailure(error.code, ON_HOST_ONLY, error.status);
       if (mayHaveRun(error)) askUntilAnswered(status);
       /* A setup change this tab was refused: the page offers the link or Approve in the app, and an Approve sends the same change once more. */
-      if (error instanceof ControlTransportFailure && error.proof !== undefined && !again && await askForProof(error.proof)) return call<T>(envelope, true);
+      if (error instanceof ControlTransportFailure && error.proof !== undefined && !again && await askForProof(error.proof) && active === session) return call<T>(envelope, true);
       throw error;
     }
   };
@@ -263,12 +279,15 @@ const tauriTransport = (): ControlTransport => {
   if (!invoke) throw new ControlTransportFailure("unsupported_host", "The desktop control bridge is unavailable.");
   const answer = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
-    try { return await Promise.race([invoke("connect_control", { envelope, ...((envelope.actionId === "invocations.resume" || envelope.actionId === "built_tools.decide" || envelope.actionId === "built_tools.trial" || envelope.actionId === "built_tools.run" || envelope.actionId === "built_tools.restore" || envelope.actionId === "built_tools.skill" || envelope.actionId === "built_tools.screen" || envelope.actionId === "schedules.change" || envelope.actionId === "trust.change" || envelope.actionId === "memory.change") && pressed ? { at: pressed.at } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
+    const update = envelope.actionId === "product.update";
+    const timeout = update ? 3_610_000 : envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS;
+    const control = CHANGES.includes(envelope.operation) ? pressed : undefined;
+    try { return await Promise.race([invoke("connect_control", { envelope, ...(control ? { at: control.at } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), timeout); })]) as T; }
     catch (error) {
       if (error instanceof ControlTransportFailure) throw error;
       if (typeof error === "string" && SAYS_WHY.test(error)) { const [code, ...said] = error.split(": "); throw new ControlTransportFailure(code!, said.join(": ")); }
       /* Connect answered with a refusal code, such as an action this build does not know; only a call that got no answer is "not answering". */
-      if (error === "approval_needs_touch_id") throw new ControlTransportFailure(error, confirmAgain(pressed?.name));
+      if (error === "approval_needs_touch_id") throw new ControlTransportFailure(error, confirmAgain(control?.name));
       if (typeof error === "string" && DAEMON_CODE.test(error)) throw new ControlTransportFailure(error, refused(error));
       if (error === "connectd refused that request") throw new ControlTransportFailure("refused", refused(error));
       if (error === "connectd command exceeded 1 MiB") throw new ControlTransportFailure("command_too_large", "This is more than Connect takes in one change, which is 1 MiB. Make it smaller, then try again.");
@@ -334,10 +353,14 @@ const tauriTransport = (): ControlTransport => {
         if (typeof said !== "string") throw new Error("invalid reset preview");
         return said;
       },
-      // The reset moves data only while the service is stopped, and the service starts again either way.
+      // A failed reset can leave files split between two directories. Start only after a confirmed move.
       reset: async () => {
-        await invoke("connect_lifecycle", { action: "stop" });
-        try { await invoke("connect_reset", { apply: true }); } finally { await invoke("connect_lifecycle", { action: "start" }); }
+        try { await invoke("connect_lifecycle", { action: "stop" }); }
+        catch { throw new ControlTransportFailure("reset_stop_failed", "Connect could not confirm the service stopped. The reset did not start."); }
+        try { await invoke("connect_reset", { apply: true }); }
+        catch { throw new ControlTransportFailure("reset_unconfirmed", "Connect could not confirm the reset. Check the data and backup folders before starting the service or resetting again.", undefined, true); }
+        try { await invoke("connect_lifecycle", { action: "start" }); }
+        catch { throw new ControlTransportFailure("reset_start_failed", "Connect moved your data to a backup but could not confirm the service started. Check the log before starting the service again.", undefined, true); }
       },
       openLog: async () => {
         try { await invoke("connect_open_log"); }

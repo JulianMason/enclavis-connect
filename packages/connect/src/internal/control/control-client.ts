@@ -24,13 +24,20 @@ export interface ConnectHealth { readonly status: "running"; readonly startedAt:
 export const readHealth = (socketPath: string): Promise<ConnectHealth | undefined> => new Promise((resolve) => {
   const req = request({ agent: false, socketPath: controlEndpoint(socketPath), path: "/v1/health", method: "GET", timeout: 3_000 }, (res) => {
     let body = "";
+    res.once("error", () => resolve(undefined));
+    res.once("aborted", () => resolve(undefined));
     res.setEncoding("utf8");
     res.on("data", (chunk: string) => { body += chunk; if (body.length > 4096) req.destroy(); });
     res.on("end", () => {
-      try { const value = JSON.parse(body) as Partial<ConnectHealth>; resolve(res.statusCode === 200 && value.status === "running" && typeof value.startedAt === "string" && typeof value.version === "string" && typeof value.processId === "number" ? value as ConnectHealth : undefined); }
+      try {
+        const value = JSON.parse(body) as Partial<ConnectHealth> & { schema?: string };
+        resolve(res.statusCode === 200 && value.schema === "ConnectHealthV1" && value.status === "running" && typeof value.startedAt === "string" && typeof value.version === "string" && Number.isSafeInteger(value.processId) && (value.processId ?? 0) > 0 ? value as ConnectHealth : undefined);
+      }
       catch { resolve(undefined); }
     });
   });
+  const deadline = setTimeout(() => { req.destroy(); resolve(undefined); }, 3_000);
+  req.once("close", () => { clearTimeout(deadline); resolve(undefined); });
   req.on("timeout", () => { req.destroy(); });
   req.on("error", () => { resolve(undefined); });
   req.end();
@@ -46,6 +53,8 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
     const envelope = JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
     const req = request({ agent: false, socketPath: controlEndpoint(socketPath), path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope) } }, (res) => {
       let body = "";
+      res.once("error", fail);
+      res.once("aborted", () => fail(new Error("connectd interrupted its status response")));
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => { body += chunk; if (body.length > 1_048_576) fail(new Error("connectd status response exceeded 1 MiB")); });
       res.on("end", () => {
@@ -64,7 +73,8 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
         }
       });
     });
-    req.setTimeout(timeoutMs, () => fail(new Error(`connectd status timed out after ${timeoutMs}ms`)));
+    const deadline = setTimeout(() => fail(new Error(`connectd status timed out after ${timeoutMs}ms`)), timeoutMs);
+    req.once("close", () => { clearTimeout(deadline); if (!settled) fail(new Error("connectd closed without returning status")); });
     req.on("error", () => fail(new Error("connectd is not answering. Start it, then try again.")));
     req.end(envelope);
   });
@@ -77,14 +87,23 @@ export type ControlCommandOperation = typeof controlCommandOperations[number];
 /** `confirm` is the owner's explicit yes, which a headless Connect takes in place of its window. */
 export const requestControl = (actionId: string, operation: ControlCommandOperation, input: object, socketPath = controlSocketPath(), timeoutMs = 120_000, confirm = false): Promise<unknown> => new Promise((resolve, reject) => {
   const envelope = JSON.stringify({ schema: "connect.control.v1", actionId, operation, input });
+  const uncertain = operation === "query" ? "" : " The outcome is unknown. Check the current state before repeating this action.";
+  const interrupted = () => reject(new Error(`Connect lost the connection before the reply was complete.${uncertain}`));
   const req = request({ agent: false, socketPath: controlEndpoint(socketPath), path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope), ...confirm ? { "x-connect-confirm": "yes" } : {} } }, (res) => {
     let body = "";
+    res.on("error", interrupted);
     res.setEncoding("utf8");
     res.on("data", (chunk: string) => { body += chunk; });
     res.on("end", () => { try { const value: unknown = JSON.parse(body); if (res.statusCode === 200) resolve(value); else reject(new Error(`connectd returned HTTP ${res.statusCode ?? 0}: ${body.slice(0, 200)}`)); } catch { reject(new Error("connectd returned invalid JSON")); } });
   });
-  req.setTimeout(timeoutMs, () => req.destroy(new Error(`connectd timed out after ${timeoutMs}ms`)));
-  req.on("error", () => reject(new Error("connectd is not answering. Start it, then try again.")));
+  req.setTimeout(timeoutMs, () => {
+    reject(new Error(`Connect timed out after ${timeoutMs / 1000} seconds.${uncertain}`));
+    req.destroy();
+  });
+  req.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ECONNREFUSED") reject(new Error("Could not reach Connect. Check that it is running."));
+    else interrupted();
+  });
   req.end(envelope);
 });
 
@@ -216,14 +235,26 @@ const decodeLaunch = (value: unknown, token: string): AgentAttachmentLeafV1 | un
 /** Where `run` puts `<harness>:<seat>` for that harness's credential helper; another harness started inside it does not use it. */
 export const PROJECT_SEAT_ENV = "ENCLAVIS_CONNECT_PROJECT_SEAT";
 
-export const holdGrant = (agentId: string, supplied: readonly string[] = [], memory: string | undefined = undefined, socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs, cwd: string | undefined = undefined): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+export const ROOM_TOKEN_ENV = "ENCLAVIS_CONNECT_ROOM_TOKEN";
+
+/** Both CLI entry points must preserve the launcher's project. The server checks seat lifetime. */
+export const harnessCredential = async (agentId: string, generation: number, socket?: string): Promise<string> => {
+  const room = process.argv.includes("--room");
+  const value = process.env[room ? ROOM_TOKEN_ENV : PROJECT_SEAT_ENV];
+  if (room && !value?.startsWith(`${agentId}:`)) throw new Error("Room credential unavailable.");
+  if (!value?.startsWith(`${agentId}:`)) return requestAttachmentCredential(agentId, generation, socket);
+  const seat = value.slice(agentId.length + 1);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(seat)) throw new Error("Invalid project seat.");
+  return seat;
+};
+export const holdGrant = (agentId: string, supplied: readonly string[] = [], memory: string | undefined = undefined, socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs, cwd: string | undefined = undefined, mailbox?: string): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
   // The response stream is the lifetime of the held grant. A dedicated
   // keep-alive agent prevents Node's default `Connection: close` behaviour
   // from closing that stream immediately after the first line is read.
   const agent = new Agent({ keepAlive: true });
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); agent.destroy(); reject(error); } };
-  const req = request({ agent, socketPath: controlEndpoint(socketPath), path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}${memory === undefined ? "" : `&memory=${encodeURIComponent(memory)}`}${cwd === undefined ? "" : `&cwd=${encodeURIComponent(cwd)}`}`, method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ agent, headers: mailbox ? { "x-connect-mailbox": mailbox } : {}, socketPath: controlEndpoint(socketPath), path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}${memory === undefined ? "" : `&memory=${encodeURIComponent(memory)}`}${cwd === undefined ? "" : `&cwd=${encodeURIComponent(cwd)}`}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     // The answer is one line and the connection then stays open, so this reads

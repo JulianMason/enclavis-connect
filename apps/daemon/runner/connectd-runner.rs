@@ -38,8 +38,48 @@ fn refuse(step: &str) -> ! {
     exit(REFUSED);
 }
 
+// The Mac bundle already ships this native helper. Exchange the two directories
+// in one filesystem operation or leave both names alone, even on interruption.
+#[cfg(target_os = "macos")]
+fn move_apps(args: &[OsString], exchange: bool) {
+    use std::ffi::{c_char, CString};
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    use std::path::Path;
+    extern "C" {
+        fn renamex_np(a: *const c_char, b: *const c_char, flags: u32) -> i32;
+    }
+    const RENAME_SWAP: u32 = 2;
+    const RENAME_EXCL: u32 = 4;
+    let checked = |name: &OsString, expected: &OsString| {
+        let path = Path::new(name);
+        let Ok(meta) = path.symlink_metadata() else { refuse("app metadata") };
+        if !path.is_absolute() || !path.extension().is_some_and(|ext| ext == "app")
+            || !meta.is_dir() || expected.to_str() != Some(format!("{}:{}", meta.dev(), meta.ino()).as_str()) {
+            exit(REFUSED);
+        }
+        CString::new(name.as_bytes()).unwrap_or_else(|_| exit(REFUSED))
+    };
+    if !exchange {
+        if args.len() != 3 { exit(REFUSED); }
+        let a = checked(&args[0], &args[1]);
+        let dest = Path::new(&args[2]);
+        if !dest.is_absolute() || !dest.extension().is_some_and(|ext| ext == "app") { exit(REFUSED); }
+        let b = CString::new(args[2].as_bytes()).unwrap_or_else(|_| exit(REFUSED));
+        if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_EXCL) } != 0 { refuse("exclusive app move"); }
+        return;
+    }
+    if args.len() != 4 || args[1] == args[3] { exit(REFUSED); }
+    let a = checked(&args[0], &args[1]);
+    let b = checked(&args[2], &args[3]);
+    if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_SWAP) } != 0 { refuse("app exchange"); }
+}
+
 fn main() {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(target_os = "macos")]
+    if args.first().is_some_and(|arg| arg == "swap-apps") { return move_apps(&args[1..], true); }
+    #[cfg(target_os = "macos")]
+    if args.first().is_some_and(|arg| arg == "place-app") { return move_apps(&args[1..], false); }
     if args.len() == 1 && args[0] == "ready" { exit(0); }
     let daemon = args.get(1).and_then(|pid| pid.to_str()).and_then(|pid| pid.parse::<u32>().ok());
     let (Some(level), Some(daemon)) = (args.first().and_then(|level| level.to_str()), daemon) else {

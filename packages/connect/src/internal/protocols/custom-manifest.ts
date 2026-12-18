@@ -1,4 +1,4 @@
-import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
 import { addressRefusal, listedServerRoute, type Route, serverRefused, serverRoute } from "./server-route.js";
 
@@ -74,7 +74,7 @@ export const createCustomManifestProtocolAdapter = (): ProtocolAdapter => ({
     if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(compiled.operations[0]!.origin, route.refusal) };
     return { serverLabel, protocolVersion, tools: compiled.operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
-  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, _audience, context) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This custom-manifest catalogue entry has no valid durable delivery recipe; reconnect the source." };
     let route: Route;
@@ -97,6 +97,15 @@ export const createCustomManifestProtocolAdapter = (): ProtocolAdapter => ({
     const body = operation.body && input.body !== undefined ? JSON.stringify(input.body) : undefined;
     if (operation.bodyRequired && body === undefined) return { outcome: "refused", message: "The custom-manifest operation requires a JSON body." };
     if (body !== undefined) headers["content-type"] = "application/json";
-    try { const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024, ...route }); if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The custom-manifest service returned HTTP ${answer.status}.` }; const result = parse(answer.body); return result === undefined ? { outcome: "refused", message: "The custom-manifest service did not return a JSON object." } : { outcome: "answered", result }; } catch (error) { const refused = addressRefusal(error); return refused === undefined ? { outcome: "unreachable", message: "The custom-manifest service did not answer." } : { outcome: "refused", message: serverRefused(operation.origin, refused) }; }
+    try {
+      const answer = await sendOutbound({ withdrawn: context?.withdrawn, url: target.toString(), method: operation.method, headers, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024, ...route });
+      if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The custom-manifest service returned HTTP ${answer.status}.` };
+      const result = parse(answer.body);
+      return result === undefined ? { outcome: "refused", message: "The custom-manifest service did not return a JSON object." } : { outcome: "answered", result };
+    } catch (error) {
+      if (operation.method !== "GET" && error instanceof OutboundTransportError && error.dispatch === "possibly_sent") return { outcome: "uncertain", message: "The custom-manifest change lost its answer." };
+      const refused = addressRefusal(error);
+      return refused === undefined ? { outcome: "unreachable", message: "The custom-manifest service did not answer." } : { outcome: "refused", message: serverRefused(operation.origin, refused) };
+    }
   },
 });

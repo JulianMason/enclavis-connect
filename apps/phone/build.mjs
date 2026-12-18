@@ -31,17 +31,20 @@ run("bun", ["install", "--frozen-lockfile", "--ignore-scripts"], tree);
 // The sealed link package as pnpm built it, where the app's imports find it.
 const sealedLink = resolve(here, "../../packages/sealed-link-web");
 for (const entry of ["package.json", "dist"]) cpSync(join(sealedLink, entry), join(tree, "packages/app/node_modules/@enclavis/sealed-link-web", entry), { recursive: true });
+const pierre = join(tree, "packages/ui/node_modules/@pierre/diffs");
+const license = readFileSync(join(pierre, "LICENSE.md"), "utf8");
+if (!license.trim()) throw new Error("Empty @pierre/diffs license");
+if (process.argv.includes("--prepare-only")) process.exit(0);
 run("bun", ["run", "build"], join(tree, "packages/app"), { ENCLAVIS_PHONE_ICONS: join(here, "public/icons") });
 
 rmSync(dist, { recursive: true, force: true });
 cpSync(join(tree, "packages/app/dist"), dist, { recursive: true, filter: (source) => !source.endsWith(".map") });
 
 // The licence texts of OpenCode and of what its build bundles, shipped beside the app.
-const pierre = join(tree, "node_modules/@pierre/diffs");
 const notices = [
   ["Enclavis Connect phone app", readFileSync(resolve(here, "../../LICENSE"), "utf8")],
   [`OpenCode ${JSON.parse(readFileSync(join(vendor, "UPSTREAM.json"), "utf8")).tag} web app (MIT), with our changes in apps/phone/patches`, readFileSync(join(vendor, "LICENSE"), "utf8")],
-  ["@pierre/diffs (Apache License 2.0)", ["LICENSE", "LICENSE.md", "NOTICE", "NOTICE.md"].filter((file) => existsSync(join(pierre, file))).map((file) => readFileSync(join(pierre, file), "utf8")).join("\n\n")],
+  ["@pierre/diffs (Apache License 2.0)", [license, ...["NOTICE", "NOTICE.md"].filter((file) => existsSync(join(pierre, file))).map((file) => readFileSync(join(pierre, file), "utf8"))].join("\n\n")],
   ["Fonts and Nerd Fonts glyphs (SIL Open Font License 1.1, MIT and others)", ["nerd-fonts-notice.txt", "nerd-fonts-licenses.txt"].map((file) => readFileSync(join(vendor, "packages/app/src/settings/about/notices", file), "utf8")).join("\n\n")],
 ];
 writeFileSync(join(dist, "THIRD_PARTY_NOTICES.txt"), notices.map(([name, text]) => `${name}\n${"=".repeat(name.length)}\n\n${text.trim()}\n`).join("\n\n"));

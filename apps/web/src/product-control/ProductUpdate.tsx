@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
@@ -31,6 +31,7 @@ const envelope = (operation: ProductControlEnvelope["operation"], input: Record<
 /** Check, review, update, then restart. Nothing is replaced until the owner says Update. */
 export function ProductUpdate({ transport, onDone }: { transport: ControlTransport; onDone: () => void }) {
   const [stage, setStage] = useState<Stage>({ at: "checking" });
+  const installed = useRef<string | undefined>(undefined);
   const { working: pressing, once } = useOnce();
   const fail = (fallback: string) => (error: unknown) => setStage({ at: "lost", message: error instanceof Error ? error.message : fallback });
 
@@ -45,6 +46,7 @@ export function ProductUpdate({ transport, onDone }: { transport: ControlTranspo
     try {
       const result = await transport.action<AppUpdateResultV1>(envelope("commit", { planId: plan.planId, planDigest: plan.planDigest, decision }));
       if (decision === "deny") { onDone(); return; }
+      if (result.status === "applied") installed.current = plan.toVersion;
       setStage({ at: "done", result });
     } catch (error) { if (decision === "deny") onDone(); else fail("Connect stopped answering while it installed the update. Check for updates again to see whether it finished.")(error); }
   };
@@ -52,11 +54,24 @@ export function ProductUpdate({ transport, onDone }: { transport: ControlTranspo
     setStage({ at: "restarting" });
     try {
       const answer = await transport.action<LifecycleAcceptedV1>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "restart" } });
-      if (answer.status !== "failed") { onDone(); return; }
+      if (answer.schema === "LifecycleAcceptedV1" && answer.action === "restart" && answer.status !== "failed" && answer.terminal === "ready") {
+        const actual = (await transport.status()).product.daemon.diagnostics.version;
+        if (installed.current && actual === installed.current) {
+          // The same signing identity can keep the old window's seat across a daemon restart.
+          try {
+            if (!transport.service) throw new Error("No desktop window");
+            await transport.service.relaunch();
+            onDone();
+          } catch { setStage({ at: "lost", message: `The service is running version ${actual}. Quit Connect and open it again to reload the window.` }); }
+          return;
+        }
+        setStage({ at: "lost", message: `The service is running version ${actual}. Check the saved versions before switching to ${installed.current}.` });
+        return;
+      }
       setStage(answer.terminal === "stopped"
-        ? { at: "lost", message: "Connect did not come back. Start Connect again. Your setup is safe." }
-        : { at: "lost", message: "Connect could not restart. The update is installed and starts the next time Connect opens.", again: "restart" });
-    } catch (error) { fail("Connect did not answer after the restart. Start Connect again. The update is installed and your setup is safe.")(error); }
+        ? { at: "lost", message: "The service stopped. Open Connect again and check which version starts." }
+        : { at: "lost", message: "Connect could not confirm the new version is running. Check the service version before trying again.", again: "restart" });
+    } catch { setStage({ at: "lost", message: "Connect did not answer after the restart. Check the service version before trying again.", again: "restart" }); }
   };
 
   const working = (text: string) => <p className="working" role="status" aria-live="polite"><span className="beat" />{text}</p>;
@@ -88,7 +103,7 @@ export function ProductUpdate({ transport, onDone }: { transport: ControlTranspo
     }
     const { fromVersion: from, toVersion: to } = plan;
     return <>
-      <p className="ask">Version {to} is ready. You have version {from}. Your setup and data stay as they are.</p>
+      <p className="ask">Version {to} is ready. You have version {from}. Connect saves a copy of the app and database before replacing the app.</p>
       <ul className="lines">{plan.checks.map((line) => <li key={line}>{line}</li>)}</ul>
       <div className="note-acts">
         <button className="cta" type="button" disabled={pressing} onClick={() => once(() => decide(plan, "approve"))}>Update</button>

@@ -43,6 +43,10 @@ export interface CredentialHandleBinding {
 
 /** One outbound call. Hosts are `URL.host` values; `*.example.com` matches exactly one more label. */
 export interface EgressScope {
+  readonly signal?: AbortSignal;
+  /** Last synchronous admission, after all lookups and before any bytes can leave. */
+  readonly beforeSend?: () => void;
+  readonly withdrawn?: (() => boolean) | undefined;
   readonly runId: string;
   readonly connectionId: string;
   readonly generation: number;
@@ -163,6 +167,7 @@ export const createCredentialEgress = (now: () => number = Date.now, send: (requ
         if (fields.some(([name, value]) => typeof value !== "string" ? carries(JSON.stringify(value)) : carries(value) && !placed("body", name))) return placementRefusal;
       }
       for (const handle of found) {
+        scope.signal?.throwIfAborted();
         const value = await handles.get(handle)?.read();
         if (value === undefined || value.length === 0) return refused("credential_unavailable", "The sealed key could not be read, so Connect did not send this request.");
         values.set(handle, value);
@@ -177,9 +182,12 @@ export const createCredentialEgress = (now: () => number = Date.now, send: (requ
       if (body !== undefined && carries(body)) body = swapJson(body);
       const pairs = [...values].map(([handle, value]) => ({ value, replacement: handle }));
       const scrub = (text: string): string => redactValues(text, pairs);
+      // Stop can arrive while a key is being read. Once sent, wait for the actual receipt.
+      scope.signal?.throwIfAborted();
+      scope.beforeSend?.();
       try {
         const budget = Math.max(1_000, Math.min(scope.budgetMs ?? 300_000, 300_000));
-        const answer = await send({ url: url.href, method: method as OutboundRequest["method"], headers: sentHeaders, ...(body === undefined ? {} : { body }), timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: credentialBodyLimit });
+        const answer = await send({ withdrawn: scope.withdrawn, url: url.href, method: method as OutboundRequest["method"], headers: sentHeaders, ...(body === undefined ? {} : { body }), timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: credentialBodyLimit });
         return { ok: true, status: answer.status, headers: Object.fromEntries(Object.entries(answer.headers).map(([name, value]) => [name, scrub(value)])), body: scrub(answer.body) };
       } catch (error) {
         return refused("egress_failed", scrub(error instanceof Error ? error.message : String(error)).slice(0, 1_024));

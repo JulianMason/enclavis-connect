@@ -198,20 +198,20 @@ function HarnessUpdates() {
 function Updates({ off, hostOff, check }: { off?: string; hostOff?: string; check: ReactNode }) {
   const holds = useHolds();
   const [state, setState] = useState<Awaited<ReturnType<NonNullable<typeof holds>["updates"]>>>();
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<string>();
   const [refused, setRefused] = useState<string>();
   const reread = () => { void holds?.updates().then(setState, () => undefined); };
   useEffect(reread, [holds !== null]);
   const other = state?.other ?? undefined;
   const kept = state?.kept.length ? `Kept from before updates: ${state.kept.map((item) => `${item.version} from ${dayName(Date.parse(item.at))}`).join(", ")}` : undefined;
-  const line = off ?? refused ?? other?.refused ?? kept;
+  const line = refused ?? other?.refused ?? off ?? kept;
   const go = other === undefined ? "" : `${other.newer ? "Move to" : "Go back to"} ${other.version}`;
   const blocked = other?.refused ?? hostOff;
   return (
     <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{line ? <small>{line}</small> : null}</span>
-      <span className="act-row">{other ? <button type="button" className="btn" aria-disabled={blocked ? true : undefined} title={blocked} onClick={() => { if (!blocked) setAsking(true); }}>{go}</button> : null}
+      <span className="act-row">{other ? <button type="button" className="btn" aria-disabled={blocked ? true : undefined} title={blocked} onClick={() => { if (!blocked) setAsking(other.version); }}>{go}</button> : null}
         {check}</span>
-      {asking && other ? <Confirm title={`${go}?`} say={`Connect restarts on version ${other.version}. Work in progress may stop. Your data stays as it is.`} act={go} onConfirm={async () => { setRefused(await holds?.switchVersion()); setAsking(false); reread(); }} onClose={() => setAsking(false)} /> : null}
+      {asking && asking === other?.version && !blocked ? <Confirm title={`${go}?`} say={`The background service restarts on version ${asking}. Work in progress may stop. This keeps the installed app and uses your current data. A newer service may upgrade the database and prevent switching back.`} act={go} onConfirm={async () => { setRefused(await holds?.switchVersion(asking)); setAsking(undefined); reread(); }} onClose={() => setAsking(undefined)} /> : null}
     </div>
   );
 }

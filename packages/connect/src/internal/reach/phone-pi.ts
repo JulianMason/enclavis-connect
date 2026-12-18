@@ -10,7 +10,7 @@ import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { onPath } from "../agents/adapters/agent-binary.js";
-import { createStdioServe, sweepLeftOver, type JsonRecord, type StdioServe } from "../agents/stdio-serve.js";
+import { createStdioServe, sweepLeftOver, type JsonRecord, type StdioLink, type StdioServe } from "../agents/stdio-serve.js";
 import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
 import { createTranscriptScan, readEnds } from "./transcript-scan.js";
 
@@ -26,7 +26,7 @@ const outcomeOf = (stop: unknown): string => stop === "aborted" ? "interrupted" 
 const errorOf = (message: V): WireItem | undefined => message.stopReason === "aborted" ? { type: "aborted", message: "Step interrupted" } : message.stopReason === "error" ? { type: "unknown", message: String(message.errorMessage ?? "The step failed.") } : undefined;
 const modelOf = (message: V | undefined): WireItem => ({ id: String(message?.model ?? ""), providerID: String(message?.provider ?? ""), variant: "default" });
 
-interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string; readonly model?: V }
+interface Known { readonly id: string; readonly file: string; readonly cwd: string; readonly created: number; readonly updated: number; readonly title: string; readonly model?: string }
 
 /** The list reads a session's first and last entries; the phone's transcript shows its most recent entries. */
 const listEdge = 1024 * 1024;
@@ -41,10 +41,11 @@ const readSession = async (file: string): Promise<{ readonly known: Known } | un
   const entries = lines.slice(1);
   const named = entries.filter((entry) => entry.type === "session_info").at(-1)?.name;
   const first = entries.find((entry) => entry.type === "message" && entry.message?.role === "user");
-  const title = typeof named === "string" && named !== "" ? named : textOf(first?.message?.content).slice(0, 200) || "Pi session";
+  const title = (typeof named === "string" && named !== "" ? named : textOf(first?.message?.content) || "Pi session").slice(0, 200);
   // The model Pi is on: its last model change, or the model of its last answer.
   const picked = entries.filter((entry) => (entry.type === "model_change" && typeof entry.modelId === "string") || (entry.type === "message" && entry.message?.role === "assistant" && typeof entry.message.model === "string")).at(-1);
-  const model = picked === undefined ? undefined : picked.type === "model_change" ? { model: picked.modelId, provider: picked.provider } : picked.message;
+  // Cache only the label, never the assistant message and its attachments.
+  const model = picked?.type === "model_change" ? picked.modelId : picked?.message.model;
   return { known: { id: header.id, file, cwd: String(header.cwd ?? homedir()), created: Date.parse(header.timestamp) || Math.floor(facts.birthtimeMs), updated: Math.floor(facts.mtimeMs), title, model } };
 };
 
@@ -92,7 +93,6 @@ const transcript = (entries: readonly V[]): WireItem[] => {
 
 interface Live {
   running: boolean;
-  settled: number;
   release?: () => void;
   readonly inbox: string[];
   assistant?: { readonly id: string; readonly parts: Map<number, { readonly kind: string; readonly ordinal: number }>; readonly counts: Record<string, number>; message?: V };
@@ -111,21 +111,22 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
   const emit = (type: string, data: WireItem, sessionId: string): void => { for (const listener of listeners) listener(type, data, known.get(sessionId)?.cwd ?? homedir()); };
   const next = (kind: string): string => { counter += 1; return `${kind}_pi${Date.now().toString(36)}${counter}`; };
 
-  const scan = async (): Promise<Known[]> => {
-    const found = await scanFolder(join(agentDirectory(), "sessions"));
+  const scan = async (signal: AbortSignal, fresh = false): Promise<Known[]> => {
+    const found = await scanFolder(join(agentDirectory(), "sessions"), signal, fresh);
     for (const each of found) known.set(each.id, each);
     return found;
   };
-  const native = async (wireId: string): Promise<Known> => {
+  const native = async (wireId: string, signal: AbortSignal): Promise<Known> => {
+    signal.throwIfAborted();
     const id = wireId.startsWith(prefix) ? wireId.slice(prefix.length) : undefined;
-    if (id !== undefined && !known.has(id)) await scan();
+    if (id !== undefined && !known.has(id)) await scan(signal);
     const found = id === undefined ? undefined : known.get(id);
     if (found === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
     return found;
   };
   const sessionInfo = (each: Known): WireItem => ({
     id: wireOf(each.id), projectID: "global", cost: 0, tokens: zero, time: { created: each.created, updated: each.updated },
-    title: each.title, metadata: { harness: "pi", ...(each.model ? { model: String(each.model.model) } : {}) }, location: { directory: each.cwd },
+    title: each.title, metadata: { harness: "pi", ...(each.model ? { model: each.model } : {}) }, location: { directory: each.cwd },
   });
 
   const step = (sessionId: string, type: string, data: WireItem): void => {
@@ -144,7 +145,6 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
     if (state === undefined || !state.running) return;
     stepEnded(sessionId);
     state.running = false;
-    state.settled += 1;
     state.inbox.length = 0;
     state.release?.();
     state.release = undefined;
@@ -153,15 +153,21 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
     if (outcome === "succeeded") emit("session.execution.succeeded", { sessionID }, sessionId);
     else if (outcome === "interrupted") emit("session.execution.interrupted", { sessionID, reason: "user" }, sessionId);
     else emit("session.execution.failed", { sessionID, error: errorOf(state.last ?? {}) ?? { type: "unknown", message: "The run failed." } }, sessionId);
+    state.last = undefined;
   };
 
   /** One event from a Pi child, as the phone's 2.x events. */
-  const heard = (sessionId: string, record: JsonRecord): void => {
-    const state = live.get(sessionId) ?? { running: false, settled: 0, inbox: [] };
+  const heard = (sessionId: string, record: JsonRecord, link: StdioLink): void => {
+    const state: Live = live.get(sessionId) ?? { running: false, inbox: [] };
     live.set(sessionId, state);
     const sessionID = wireOf(sessionId);
     const message = record.message as V | undefined;
-    if (record.type === "agent_start" && !state.running) { state.running = true; emit("session.execution.started", { sessionID }, sessionId); return; }
+    if (record.type === "agent_start" && !state.running) {
+      state.running = true;
+      state.release = link.retain();
+      emit("session.execution.started", { sessionID }, sessionId);
+      return;
+    }
     if (record.type === "message_start" && message?.role === "user") {
       const inboxID = state.inbox.shift() ?? next("msg");
       emit("session.inbox.enqueued", { sessionID, inboxID, item: { type: "user", payload: { text: textOf(message.content), files: [], agents: [], metadata: {} }, delivery: "steer" } }, sessionId);
@@ -194,7 +200,13 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
       }
       return;
     }
-    if (record.type === "message_end" && message?.role === "assistant") { if (state.assistant !== undefined) state.assistant.message = message; state.last = message; return; }
+    if (record.type === "message_end" && message?.role === "assistant") {
+      // Neither completion nor settlement needs the transcript, images or tool inputs.
+      const result = { stopReason: message.stopReason, errorMessage: message.errorMessage };
+      if (state.assistant !== undefined) state.assistant.message = result;
+      state.last = result;
+      return;
+    }
     if (record.type === "tool_execution_update") { step(sessionId, "session.tool.progress", { id: record.toolCallId, metadata: { output: textOf(record.partialResult?.content).slice(-8192) } }); return; }
     if (record.type === "tool_execution_end") {
       if (record.isError) step(sessionId, "session.tool.failed", { id: record.toolCallId, error: { type: "unknown", message: textOf(record.result?.content) || "The tool failed." }, metadata: {} });
@@ -205,7 +217,7 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
     if (record.type === "agent_settled") { settled(sessionId); return; }
     if (record.type === "session_info_changed") {
       const found = known.get(sessionId);
-      if (found !== undefined && typeof record.name === "string") known.set(sessionId, { ...found, title: record.name });
+      if (found !== undefined && typeof record.name === "string") known.set(sessionId, { ...found, title: structuredClone(record.name.slice(0, 200)) });
       if (typeof record.name === "string") emit("session.renamed", { sessionID, title: record.name }, sessionId);
     }
   };
@@ -222,72 +234,76 @@ export const createPiDriver = (dataDirectory: string): PhoneDriver & { close(): 
         return binary === undefined ? undefined : { binary, args: ["--mode", "rpc", "--session", session.file], cwd: session.cwd, ...(process.env.PI_CODING_AGENT_DIR ? { env: { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR } } : {}) };
       },
       answers: (record) => record.type === "response",
-      heard: (record) => heard(session.id, record),
-      ended: () => { const state = live.get(session.id); if (state?.running) { state.last = { stopReason: "aborted" }; settled(session.id); } },
+      heard: (record, link) => heard(session.id, record, link),
+      ended: () => {
+        const state = live.get(session.id);
+        if (state?.running) { state.last = { stopReason: "aborted" }; settled(session.id); }
+        live.delete(session.id);
+      },
     });
     children.set(session.id, child);
     return child;
   };
   /** One command to the Pi child for a session. */
-  const command = async (session: Known, record: V, signal: AbortSignal): Promise<{ readonly answer: V; readonly release: () => void }> => {
+  const command = async (session: Known, record: V, signal: AbortSignal): Promise<void> => {
     await swept;
+    signal.throwIfAborted();
     const held = await childOf(session).hold();
     if (held === undefined) throw new PhoneRefusal(503, "agent_unavailable", "Connect could not start Pi on this Mac. Check that Pi is installed and up to date.");
     try {
       const answer = await held.link.ask(record, signal);
       if (answer.success !== true) throw new PhoneRefusal(502, "agent_unavailable", "Pi on this Mac did not take that.");
-      return { answer, release: held.release };
-    } catch (error) { held.release(); throw error; }
+    } finally { held.release(); }
   };
 
   return {
     harness: "pi",
     owns: (id) => id.startsWith(prefix),
-    projects: async () => {
+    projects: async (signal, purpose) => {
       const folders = new Map<string, number>();
-      for (const each of await scan()) if (each.cwd !== "/") folders.set(each.cwd, Math.max(folders.get(each.cwd) ?? 0, each.updated));
+      for (const each of await scan(signal, purpose !== "display")) if (each.cwd !== "/") folders.set(each.cwd, Math.max(folders.get(each.cwd) ?? 0, each.updated));
       return [...folders].map(([folder, updated]) => ({ id: `pi_${createHash("sha256").update(folder).digest("hex").slice(0, 16)}`, canonical: folder, time: { created: updated, updated, active: updated }, sandboxes: [] }));
     },
-    sessions: async () => (await scan()).map(sessionInfo),
+    sessions: async (signal) => (await scan(signal)).map(sessionInfo),
     active: async () => [...live].filter(([, state]) => state.running).map(([id]) => wireOf(id)),
-    session: async (wireId) => {
-      const found = await native(wireId);
-      const read = await readSession(found.file);
+    session: async (wireId, signal) => {
+      const found = await native(wireId, signal);
+      const read = structuredClone(await readSession(found.file));
       if (read !== undefined) known.set(found.id, read.known);
       return sessionInfo(read?.known ?? found);
     },
-    messages: async (wireId) => {
-      const found = await native(wireId);
+    messages: async (wireId, signal) => {
+      const found = await native(wireId, signal);
       const entries = await readEnds(found.file, 0, transcriptTail);
       if (entries === undefined) throw new PhoneRefusal(404, "phone_not_found", "That session is not on this Mac.");
       return transcript(entries.filter((entry) => entry.type !== "session")).reverse();
     },
     create: refused("Start a Pi session in Pi on your Mac."),
     prompt: async (wireId, messageId, text, _choice, files, signal) => {
-      const session = await native(wireId);
-      const state = live.get(session.id) ?? { running: false, settled: 0, inbox: [] };
+      const session = await native(wireId, signal);
+      const state: Live = live.get(session.id) ?? { running: false, inbox: [] };
       live.set(session.id, state);
       // Pi reads a named file by its path, so a mentioned file goes in as its path.
       const message = [text, ...files.map((file) => `@${file.path}`)].join(" ");
       state.inbox.push(messageId);
       try {
-        const settledBefore = state.settled;
-        const { release } = await command(session, { type: "prompt", message, ...(state.running ? { streamingBehavior: "steer" } : {}) }, signal);
-        // The child stays while the run goes, though no phone listens; a run that already ended lets it go.
-        if (state.release !== undefined || (state.settled !== settledBefore && !state.running)) release();
-        else state.release = release;
-      } catch (error) { state.inbox.splice(state.inbox.indexOf(messageId), 1); throw error; }
+        await command(session, { type: "prompt", message, ...(state.running ? { streamingBehavior: "steer" } : {}) }, signal);
+      } catch (error) {
+        const index = state.inbox.indexOf(messageId);
+        if (index !== -1) state.inbox.splice(index, 1);
+        throw error;
+      }
     },
     update: async (wireId, change, signal) => {
-      const session = await native(wireId);
+      const session = await native(wireId, signal);
       if (change.archived !== undefined) throw new PhoneRefusal(403, "phone_not_allowed", "Pi does not archive sessions.");
-      if (change.title !== undefined) (await command(session, { type: "set_session_name", name: change.title }, signal)).release();
+      if (change.title !== undefined) await command(session, { type: "set_session_name", name: change.title }, signal);
     },
     interrupt: async (wireId, signal) => {
-      const session = await native(wireId);
-      if (live.get(session.id)?.running) (await command(session, { type: "abort" }, signal)).release();
+      const session = await native(wireId, signal);
+      if (live.get(session.id)?.running) await command(session, { type: "abort" }, signal);
     },
-    busy: async (wireId) => live.get((await native(wireId)).id)?.running === true,
+    busy: async (wireId, signal) => live.get((await native(wireId, signal)).id)?.running === true,
     revert: refused("Go back in a Pi session in Pi on your Mac."),
     diff: async () => [],
     permissions: async () => [],

@@ -62,9 +62,17 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     .map((operation) => [`${item.connectionId}\u0000${operation.operationKey}`, operation.label] as const))));
   const built = new Set((database.prepare("SELECT connection_id FROM tool_connections WHERE protocol = 'custom' AND source = ?").all(BUILT_TOOLS_SOURCE) as { connection_id: string }[]).map((row) => row.connection_id));
   // A schedule's own run row names the call, so a harness cannot pass its call off as scheduled.
-  // Stop works at a step, wait or sleep, so only a run that has reached one offers it.
+  // Unscheduled built tools offer Stop once they reach a step, wait or sleep.
   const stepping = new Set((database.prepare("SELECT DISTINCT invocation_id FROM built_tool_steps").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
   const started = startedByAll(database);
+  // A completed program can still have a live wake. Keep its actual program receipt in Activity.
+  const cancellable = new Set(database.prepare(`SELECT r.invocation_id FROM schedule_runs r JOIN invocations i USING(invocation_id)
+    WHERE r.result IN ('running','waiting') AND ((r.reason IS NULL AND i.lifecycle_state IN ('accepted','dispatching','approval_pending'))
+      OR (r.outcome = 'waking' AND r.reason NOT LIKE 'Stop requested%'))`).all().map(row => row.invocation_id));
+  // An unawaited child can outlast its program. Only the child offers Stop in that
+  // interval: the completed parent is not evidence that a wake has started.
+  const openPrograms = new Set(database.prepare(`SELECT r.invocation_id FROM schedule_runs r JOIN schedules s USING(schedule_id)
+    WHERE s.script_code IS NOT NULL AND r.result IN ('running','waiting') AND r.reason IS NULL AND r.outcome IS NULL`).all().map(row => row.invocation_id));
   const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, (SELECT via FROM approval_answers WHERE approval_answers.invocation_id = invocations.invocation_id) AS answered_via, parent_invocation_id, created_at, updated_at, upstream_ms, policy_context
     FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND (${isToolCall("resource_address")} OR json_extract(resource_address, '$.schema') = '${HARNESS_TOOL_SCHEMA}')
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
@@ -87,6 +95,10 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     const referenced = wanted !== undefined && wanted.length >= 8 && row.invocation_id.startsWith(wanted);
     if (wanted !== undefined && wanted.length > 0 && !referenced && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(label?.toLowerCase().includes(wanted)) && !(code && "run code".includes(wanted))) continue;
     const approval = approvalOf(row);
+    const parent = row.parent_invocation_id;
+    const scheduledChild = parent !== null && (started.get(parent) === "schedule" || started.get(parent) === "webhook");
+    const stoppable = scheduledChild ? openPrograms.has(parent) && !terminal.has(row.lifecycle_state)
+      : cancellable.has(row.invocation_id) || (started.get(row.invocation_id) !== "schedule" && started.get(row.invocation_id) !== "webhook" && outcome === "running" && connectionId !== undefined && built.has(connectionId) && stepping.has(row.invocation_id));
     const durationMs = duration(row);
     const project = projectNamed(row.policy_context);
     const login = frozenLoginBinding(row.policy_context);
@@ -109,7 +121,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(login === undefined ? {} : { login: { title: login.title } }),
       ...(started.get(row.invocation_id) === "schedule" ? { scheduled: true as const } : {}),
       ...(started.has(row.invocation_id) ? { startedBy: started.get(row.invocation_id)! } : {}),
-      ...(outcome === "running" && connectionId !== undefined && built.has(connectionId) && stepping.has(row.invocation_id) ? { stoppable: true as const } : {}),
+      ...(stoppable ? { stoppable: true as const } : {}),
     });
   }
   // A disconnect whose provider sign out failed or got no answer: Connect removed the grant here, but the provider may still hold it.

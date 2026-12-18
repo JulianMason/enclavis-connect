@@ -8,7 +8,7 @@
  * the list, and so a fix reaches all of them.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 
@@ -74,7 +74,8 @@ export const replaceOwnedFile = (path: string, bytes: string | undefined, expect
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
   // The owner's own permissions, so a file Connect writes back is still as open
   // or as closed as they left it. A file Connect makes is theirs alone.
-  const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
+  const existing = existsSync(target);
+  const mode = existing ? statSync(target).mode & 0o777 : 0o600;
   // Written beside the target and renamed over it, so an interrupted write
   // leaves the old file whole rather than half of a new one. The bytes are
   // flushed first: a rename that arrives before its contents would leave an
@@ -98,6 +99,9 @@ export const replaceOwnedFile = (path: string, bytes: string | undefined, expect
       if (wrote <= 0) throw new Error("this file could not be written whole");
       written += wrote;
     }
+    // The umask can take bits off the mode given to open, so an existing
+    // file's permissions are set again on the descriptor itself.
+    if (existing && process.platform !== "win32") fchmodSync(handle, mode);
     fsyncSync(handle);
   } catch (error) {
     closeSync(handle);

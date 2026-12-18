@@ -62,6 +62,7 @@ export const roomWakeLandedCapabilityV1 = "room-wake.landed.v1" as const;
 export const roomWakeDiffCapabilityV1 = "room-wake.diff.v1" as const;
 /** Opts in to ``wake.decide``: Enclavis asks for the owner's Accept, Discard or Undo of one wake's change. It waits for Approve in the Connect window. ``wake.decided`` answers it, and the first answer, ``waiting``, is the ack. */
 export const roomWakeDecideCapabilityV1 = "room-wake.decide.v1" as const;
+export const roomWakeBindingCapabilityV1 = "room-wake.binding.v1" as const;
 /** Opts in to the server asking this Mac: the server may send the six catalogue and invocation kinds below, each with a requestId, and Connect answers with a ``response`` on that requestId. Payloads are the V1 ones; reverse ``invocation.start`` may add ``budgetMs``. */
 export const catalogueServeCapabilityV1 = "catalogue-serve.v1" as const;
 /** Opts in to ``invocation.input``: a model request too large for one message goes as pieces, then a start that names them. The result then carries ``invocationInput``. */
@@ -78,7 +79,7 @@ export interface WebhookDeliveryResultAckV1 { readonly schema: "WebhookDeliveryR
 export const catalogueServeKindsV1 = Object.freeze(["catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel"] as const);
 export type CatalogueServeKindV1 = typeof catalogueServeKindsV1[number];
 export interface RoomWakeStageV1 { readonly schema: "RoomWakeStageV1"; readonly wakeId: string; readonly stage: "started" | "reading" | "command" | "writing" }
-export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome" | "levels.ack" | "wake.stage" | "wake.decided";
+export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome" | "levels.ack" | "wake.stage" | "wake.decided" | "wake.room";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
 /** What a woken agent may do (read < edit < run < full) and what happens to its change (ask < branch < merge). */
 export interface RoomWakeLevelV1 { readonly work: "read" | "edit" | "run" | "full"; readonly finish: "ask" | "branch" | "merge" }
@@ -97,10 +98,16 @@ export interface RoomWakeProjectsV1 { readonly schema: "RoomWakeProjectsV1"; rea
 export interface RoomWakeOfferV1 { readonly schema: "RoomWakeOfferV1"; readonly wakeId: string; readonly agentKey: string }
 export interface RoomWakeCancelV1 { readonly schema: "RoomWakeCancelV1"; readonly wakeId: string }
 export interface RoomWakeClaimV1 { readonly schema: "RoomWakeClaimV1"; readonly wakeId: string }
-export interface RoomWakeJobV1 { readonly schema: "RoomWakeJobV1"; readonly wakeId: string; readonly agentKey: string; readonly prompt: string; readonly conversationId: string; readonly runId: string; readonly requestedBy: { readonly displayName: string; readonly accountId?: string }; readonly leaseSeconds: number; readonly project?: RoomWakeJobProjectV1 }
+export interface RoomWakeJobV1 { readonly schema: "RoomWakeJobV1"; readonly wakeId: string; readonly agentKey: string; readonly prompt: string; readonly conversationId: string; readonly runId: string; readonly requestedBy: { readonly displayName: string; readonly accountId?: string }; readonly leaseSeconds: number; readonly project?: RoomWakeJobProjectV1; readonly roomBinding?: RoomWakeBindingV1 }
+export interface RoomWakeBindingV1 {
+  readonly bindingId: string;
+  readonly conversationId: string;
+  readonly participantId: string;
+  readonly agentId: string;
+}
 export interface RoomWakeOutputV1 { readonly schema: "RoomWakeOutputV1"; readonly wakeId: string; readonly seq: number; readonly text: string }
-export interface RoomWakeOutcomeV1 { readonly schema: "RoomWakeOutcomeV1"; readonly wakeId: string; readonly decision: "accepted" | "discarded"; readonly filesChanged?: number }
-export interface RoomWakeOutcomeResultV1 { readonly schema: "RoomWakeOutcomeResultV1"; readonly wakeId: string; readonly decision: "accepted" | "discarded" }
+export interface RoomWakeOutcomeV1 { readonly schema: "RoomWakeOutcomeV1"; readonly wakeId: string; readonly decision: "accepted" | "discarded" | "undone"; readonly filesChanged?: number }
+export interface RoomWakeOutcomeResultV1 { readonly schema: "RoomWakeOutcomeResultV1"; readonly wakeId: string; readonly decision: RoomWakeOutcomeV1["decision"] }
 export interface RoomWakeDecideV1 { readonly schema: "RoomWakeDecideV1"; readonly requestId: string; readonly wakeId: string; readonly decision: "accept" | "discard" | "undo"; readonly requestedBy: string; readonly requestedByName: string }
 export interface RoomWakeDecidedV1 { readonly schema: "RoomWakeDecidedV1"; readonly requestId: string; readonly wakeId: string; readonly decision: RoomWakeDecideV1["decision"]; readonly status: "waiting" | "done" | "refused" | "declined" | "expired"; readonly message?: string; readonly filesChanged?: number; readonly undone?: "deleted" | "reverted" }
 export interface RoomWakeSettleV1 { readonly schema: "RoomWakeSettleV1"; readonly wakeId: string; readonly status: "completed" | "failed" | "refused" | "cancelled"; readonly finalText?: string; readonly errorText?: string; readonly project?: RoomWakeSettleProjectV1 }

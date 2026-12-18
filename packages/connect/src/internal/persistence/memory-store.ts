@@ -1,10 +1,31 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { TRUST, trustOn } from "../trust/trust-settings.js";
 
 /** The caller Brain's own model calls run as. Usage names it Brain. */
 export const memoryAgentId = "connect-memory";
 /** The pass the repair doctor asks the owner's model under. Brain never learns from it. */
 export const doctorAgentId = "connect-doctor";
+
+/** Undefined while private, otherwise the last time learning resumed (empty if never interrupted).
+ * Replay only this harness and home, in commit order: clearing an override can also make a harness private. */
+export const memoryLearningSince = (db: DatabaseSync, agentId: string): string | undefined => {
+  if (!trustOn(db, "memory_learn", { agentId })) return undefined;
+  const changes = db.prepare("SELECT scope, origin, value_json, at FROM trust_changes WHERE key = 'memory_learn' AND scope IN ('home', ?) ORDER BY seq");
+  let home: boolean | undefined, harness: boolean | undefined, owner: boolean | undefined;
+  let enabled: boolean = TRUST.memory_learn.value;
+  let since = "";
+  for (const row of changes.iterate(`harness:${agentId}`)) {
+    const value = row.value_json === '"inherit"' ? undefined : row.value_json === "true";
+    if (row.scope === "home") home = value;
+    else if (row.origin === "harness") harness = value;
+    else owner = value;
+    const next = owner ?? harness ?? home ?? TRUST.memory_learn.value;
+    if (!enabled && next) since = String(row.at);
+    enabled = next;
+  }
+  return since;
+};
 
 export type MemorySessionMode = "learn_only" | "private";
 export interface MemorySessionRow {
@@ -42,7 +63,10 @@ export const readMemorySession = (db: DatabaseSync, sessionHash: string): Memory
  * The project is the call's own, already resolved: null after a move to the home folder means no project now, not unknown.
  */
 export const touchMemorySession = (db: DatabaseSync, sessionHash: string, agentId: string, project: string | null, at: string): void => {
-  db.prepare("INSERT INTO memory_sessions (session_hash, agent_id, project, seen_at, first_seen_at) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT (session_hash) DO UPDATE SET seen_at = excluded.seen_at, project = excluded.project").run(sessionHash, agentId, project, at);
+  db.prepare(`INSERT INTO memory_sessions (session_hash, agent_id, project, seen_at, first_seen_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (session_hash) DO UPDATE SET seen_at = excluded.seen_at, project = excluded.project,
+      snapshot_text = CASE WHEN memory_sessions.project IS excluded.project THEN memory_sessions.snapshot_text END,
+      last_human_digest = CASE WHEN memory_sessions.project IS excluded.project THEN memory_sessions.last_human_digest END`).run(sessionHash, agentId, project, at, at);
 };
 
 /**
@@ -53,11 +77,18 @@ export const keepMemoryTurn = (db: DatabaseSync, turn: { readonly sessionHash: s
   db.exec("BEGIN IMMEDIATE");
   try {
     const before = readMemorySession(db, turn.sessionHash);
-    touchMemorySession(db, turn.sessionHash, turn.agentId, turn.project, turn.at);
-    if (before?.lastHumanDigest === turn.humanDigest) {
-      if (turn.assistantText.length > 0) db.prepare("UPDATE memory_turns SET assistant_text = assistant_text || char(10) || ?, tokens = tokens + ? WHERE id = (SELECT max(id) FROM memory_turns WHERE session_hash = ?)").run(turn.assistantText, roughTokens(turn.assistantText), turn.sessionHash);
+    // An older request may settle after a move. Its answer belongs to the old
+    // queue, but must not move the current session or overwrite its digest.
+    if (before?.mode === "private" || before && before.agentId !== turn.agentId) { db.exec("COMMIT"); return; }
+    if (!before) touchMemorySession(db, turn.sessionHash, turn.agentId, turn.project, turn.at);
+    // Injection may already have moved the session. Only the queued turn itself can
+    // establish that this is another tool round, including after a selective forget.
+    const last = before?.project === turn.project && before.lastHumanDigest === turn.humanDigest
+      ? db.prepare("SELECT id, agent_id, project, user_text FROM memory_turns WHERE session_hash = ? ORDER BY id DESC LIMIT 1").get(turn.sessionHash) : undefined;
+    if (last && last.agent_id === turn.agentId && last.project === turn.project && last.user_text === turn.userText) {
+      if (turn.assistantText.length > 0) db.prepare("UPDATE memory_turns SET assistant_text = assistant_text || char(10) || ?, tokens = tokens + ? WHERE id = ?").run(turn.assistantText, roughTokens(turn.assistantText), last.id);
     } else {
-      db.prepare("UPDATE memory_sessions SET last_human_digest = ? WHERE session_hash = ?").run(turn.humanDigest, turn.sessionHash);
+      db.prepare("UPDATE memory_sessions SET last_human_digest = ? WHERE session_hash = ? AND project IS ?").run(turn.humanDigest, turn.sessionHash, turn.project);
       db.prepare("INSERT INTO memory_turns (session_hash, agent_id, project, at, user_text, assistant_text, tokens) VALUES (?, ?, ?, ?, ?, ?, ?)").run(turn.sessionHash, turn.agentId, turn.project, turn.at, turn.userText, turn.assistantText, roughTokens(turn.userText) + roughTokens(turn.assistantText));
     }
     db.exec("COMMIT");
@@ -67,4 +98,8 @@ export const keepMemoryTurn = (db: DatabaseSync, turn: { readonly sessionHash: s
 /** A session marker only ever makes the session stricter. */
 export const setMemorySessionMode = (db: DatabaseSync, sessionHash: string, mode: MemorySessionMode): void => {
   db.prepare("UPDATE memory_sessions SET mode = ? WHERE session_hash = ? AND (mode IS NULL OR (mode = 'learn_only' AND ? = 'private'))").run(mode, sessionHash, mode);
+  if (mode === "private") {
+    db.prepare("DELETE FROM memory_turns WHERE session_hash = ?").run(sessionHash);
+    db.prepare("UPDATE memory_sessions SET snapshot_text = NULL, last_human_digest = NULL WHERE session_hash = ?").run(sessionHash);
+  }
 };

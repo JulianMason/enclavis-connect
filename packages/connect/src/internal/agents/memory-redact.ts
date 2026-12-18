@@ -11,7 +11,7 @@ const shapes: readonly RegExp[] = [
   /\bec[a-z]_[A-Za-z0-9_-]{16,}/g,
 ];
 /** The value after a key that names a secret, such as token=, password: or "secret": "...". */
-const named = /\b((?:pass(?:word|wd)?|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;}]+)/gi;
+const named = /((?:\b|_)(?:pass(?:word|wd)?|(?:access[_-]?|refresh[_-]?)?token|secret|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret)["']?\s*[=:]\s*)("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s,;}]+)/gi;
 const bearer = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const run = /[A-Za-z0-9_+=-]{32,}/g;
 

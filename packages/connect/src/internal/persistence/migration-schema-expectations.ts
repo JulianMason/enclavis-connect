@@ -18,6 +18,7 @@ import { memoryBackfillColumns, memoryBackfillSourcesColumns } from "./migration
 import { modelHoldsColumns } from "./migration-v110-model-holds.js";
 import { skillLibraryColumns, skillSourcesColumns } from "./migration-v113-skill-library.js";
 import { modelDebugRecordsColumns, modelDebugWindowsColumns } from "./migration-v114-connection-rules.js";
+import { mailboxTriggers } from "./migration-v138-mail.js";
 import { projectChoicesColumns, projectScopesColumns, projectsColumns } from "./migration-v116-projects.js";
 import { builtToolVersionsColumnsV117, npmPackagesColumns } from "./migration-v117-tool-packages.js";
 import { agentFeedbackColumns, approvalAnswersV119Columns, pairedDevicesV119Columns, projectScopesV119Columns, setOwnerKeysColumns, skillLibraryEventsColumns, toolInputRulesColumns, toolkitAgentApprovalsColumns } from "./migration-v119-governance.js";
@@ -657,6 +658,19 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v133Expectation,
   // v134 rebuilds approval_answers with the same columns, so only the version moves.
   { ...v133Expectation, version: 134 },
+  ...[135, 136, 137, 138].map((version) => ({ ...v133Expectation, version,
+    triggers: [...(v133Expectation.triggers ?? []), ...(version >= 138 ? mailboxTriggers : [])], tables: [...v133Expectation.tables,
+    { name: "project_claims", columns: ["project_id", "grant_key", "attachment", "run_id", "task", "files", "expires_at"] },
+    { name: "project_handoffs", columns: ["seq", "project_id", "grant_key", "recipient", "sender", "message", "at", ...(version >= 136 ? ["recipient_run"] : [])] },
+    ...(version < 138 ? [] : [
+      { name: "private_boxes", columns: ["address", "proof", "installation", "project_id", "folder", "grant_key", "agent", "attachment", "generation", "toolkit", "expires"] },
+      { name: "private_messages", columns: ["sender", "request_id", "recipient", "digest", "message", "sent"] },
+    ]),
+    ...(version < 137 ? [] : [
+      { name: "shared_sources", columns: ["conversation", "project", "folder", "agent", "session"] },
+      { name: "shared_events", columns: ["conversation", "sequence", "agent", "digest"] },
+    ]),
+  ], indexes: [...v133Expectation.indexes, { name: "project_inbox", table: "project_handoffs", columns: ["project_id", "recipient", "seq"], unique: false, where: undefined }] })),
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

@@ -34,13 +34,15 @@ export const changeFingerprint = (method: string, url: string, body: unknown): s
  * Each try of a step holds a token. A try that ran out of time loses its
  * token, so a change it tries to send late is refused.
  */
-export const builtToolSteps = (database: DatabaseSync, invocationId: string) => {
-  const tries = new Map<string, { readonly name: string; open: boolean; changes: number; wake?: () => void }>();
+export const builtToolSteps = (database: DatabaseSync, invocationId: string, closing?: AbortSignal) => {
+  const tries = new Map<string, { readonly name: string; open: boolean; changes: number; pending?: boolean; wake?: () => void }>();
   let sent = 0;
   const stopper = new AbortController();
+  const signal = closing ? AbortSignal.any([closing, stopper.signal]) : stopper.signal;
+  let closed = false;
   stoppers.set(invocationId, stopper);
   if (runStopped(database, invocationId)) stopper.abort(refusal(STOPPED_TEXT));
-  const notStopped = (): void => { if (runStopped(database, invocationId)) throw refusal(STOPPED_TEXT); };
+  const notStopped = (): void => { if (signal.aborted || !database.isOpen || runStopped(database, invocationId)) throw refusal(STOPPED_TEXT); };
   const nap = (ms: number, onWake?: (wake: () => void) => void): Promise<void> => new Promise((resolve) => {
     const group = sleepers.get(invocationId) ?? new Set<() => void>();
     sleepers.set(invocationId, group);
@@ -64,7 +66,7 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
   return {
     get sent(): number { return sent; },
     /** Aborted when the person stops the run. */
-    signal: stopper.signal,
+    signal,
     /** True while some try of a step is still going; a change then must go through that step. */
     get open(): boolean { return [...tries.values()].some((held) => held.open); },
     step: async (request: unknown): Promise<unknown> => {
@@ -72,7 +74,9 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
       const record = request as Readonly<Record<string, unknown>>;
       if ("value" in record) {
         const token = String(record.token);
-        liveTry(token);
+        notStopped();
+        const held = liveTry(token);
+        if (held.name !== name || held.pending || stepSending(database, invocationId, name)) throw refusal("A step cannot finish with an unconfirmed change.");
         const why = saveStep(database, invocationId, name, record.value);
         if (why !== undefined) throw refusal(why);
         end(token);
@@ -105,6 +109,7 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
       // A wait between tries that a restart cut short goes on until its saved time.
       const due = nextTryAt(database, invocationId, name);
       if (due !== undefined && due > Date.now()) { await nap(due - Date.now()); notStopped(); }
+      if ([...tries.values()].some(held => held.open && held.name === name)) throw refusal("This step is already running.");
       const attempt = beginAttempt(database, invocationId, name);
       if (typeof attempt === "string") throw refusal(attempt);
       const token = randomUUID();
@@ -113,6 +118,7 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
     },
     /** With a token, waits until the try ends or the time runs out; without one, waits between tries. */
     wait: async (request: unknown): Promise<unknown> => {
+      notStopped();
       const record = isObject(request) ? request : {};
       const ms = within(record.ms, 0, 24 * 60 * 60_000);
       if (ms === undefined) throw refusal("wait needs ms up to a day.");
@@ -128,6 +134,7 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
       const record = request as Readonly<Record<string, unknown>>;
       notStopped();
       const saved = readStep(database, invocationId, name);
+      if (stepSending(database, invocationId, name) || [...tries.values()].some(held => held.open && held.name === name)) throw refusal("This name belongs to an unfinished step.");
       let wakeAt = saved.done && isObject(saved.value) && typeof saved.value.wakeAt === "number" ? saved.value.wakeAt : undefined;
       if (wakeAt === undefined) {
         wakeAt = typeof record.until === "number" ? record.until : typeof record.ms === "number" ? Date.now() + record.ms : Number.NaN;
@@ -139,22 +146,37 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
       return null;
     },
     /** Sends one change for a try of a step, or gives back the answer an earlier try or run got for the same change. */
-    send: async (token: unknown, fingerprint: string, go: () => Promise<unknown>): Promise<unknown> => {
+    send: async (token: unknown, fingerprint: string, go: (admit: () => void) => Promise<unknown>): Promise<unknown> => {
       const held = liveTry(token);
       notStopped();
-      const index = held.changes;
-      held.changes += 1;
-      const saved = savedReceipt(database, invocationId, held.name, index, fingerprint);
+      if (held.pending) throw refusal("Wait for the previous change in this step to finish before sending another.");
+      const saved = savedReceipt(database, invocationId, held.name, held.changes, fingerprint);
       if (typeof saved === "string") throw refusal(saved);
-      sent += 1;
-      if (saved !== undefined) return saved.answer;
-      markSending(database, invocationId, held.name);
-      const answer = await go();
-      saveReceipt(database, invocationId, held.name, fingerprint, answer);
-      return answer;
+      if (saved !== undefined) { held.changes += 1; sent += 1; return saved.answer; }
+      held.pending = true;
+      try {
+        const answer = await go(() => {
+          notStopped();
+          liveTry(token);
+          markSending(database, invocationId, held.name);
+          sent += 1;
+        });
+        // Stop prevents new sends, but cannot invalidate the receipt of a sent change.
+        if (closed || !database.isOpen) throw refusal(STOPPED_TEXT);
+        saveReceipt(database, invocationId, held.name, fingerprint, answer);
+        if (stepSending(database, invocationId, held.name)) throw refusal("Connect could not save the answer to this change. It will not send it again.");
+        held.changes += 1;
+        return answer;
+      } finally { held.pending = false; }
     },
     checkTry: (token: unknown): void => { liveTry(token); notStopped(); },
     notStopped,
-    close: (): void => { if (stoppers.get(invocationId) === stopper) stoppers.delete(invocationId); for (const token of tries.keys()) end(token); wakeRun(invocationId); },
+    close: (): void => {
+      closed = true;
+      stopper.abort(refusal(STOPPED_TEXT)); // Pending lookups must not send after the runner exits.
+      if (stoppers.get(invocationId) === stopper) stoppers.delete(invocationId);
+      for (const token of tries.keys()) end(token);
+      wakeRun(invocationId);
+    },
   };
 };

@@ -128,7 +128,10 @@ export interface Thing {
   packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string; harnesses?: readonly PackageHarness[]; toolSource?: { protocol: import("../../../../packages/connect/src/contracts/types").ToolProtocolV1; source: string } };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
-  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; needsDetach?: true; signsIn?: true; supported: boolean; workbenchEligible: boolean; acquire?: "connect" | "vendor"; page?: string; paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }; repair?: { cause: string; fix: string }; alwaysAllowed?: readonly import("../../../../packages/connect/src/contracts/types").ApprovalRuleV1[] };
+  agentControl?: Pick<import("../../../../packages/connect/src/contracts/agent-types").AgentSummaryV1, "modelAttached" | "enclavisModels"> & {
+    generation?: number;
+    agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; needsDetach?: true; signsIn?: true; supported: boolean; workbenchEligible: boolean; acquire?: "connect" | "vendor"; page?: string; paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }; repair?: { cause: string; fix: string }; alwaysAllowed?: readonly import("../../../../packages/connect/src/contracts/types").ApprovalRuleV1[];
+  };
   context?: string;
   /** What a model costs, in the provider's own terms. It is on the thing as
    *  well as in its fields, because the list shows it beside the name and a
@@ -266,6 +269,7 @@ export interface AccessAction {
   readonly operationKey: string;
   readonly label: string;
   readonly description: string;
+  /** The matching toolkit rule. Trust settings can relax the source floor, but not this rule. */
   readonly policy: "allow" | "require_approval" | "block";
   readonly sourceFloor?: "allow" | "require_approval";
 }
@@ -285,6 +289,8 @@ export interface AccessTarget {
 
 export interface AccessControl {
   readonly kind: "agent" | "connection";
+  /** Other attached harnesses governed by this same set of rules. */
+  readonly sharedWith?: readonly string[];
   readonly ownerId: string;
   readonly ownerLabel: string;
   readonly toolkit: {

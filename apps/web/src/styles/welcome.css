@@ -11,10 +11,10 @@
   align-items: center; height: 100%; padding: var(--space-32) var(--gutter-page);
 }
 /* Auto margins centre the block and still let it start at the top when it is taller than the window. */
-.welcome-head { margin-top: auto; display: flex; flex-direction: column; align-items: center; text-align: center; flex: none; }
+.welcome-head { margin-top: auto; display: flex; flex-direction: column; align-items: center; text-align: center; flex: none; max-width: 100%; }
 .welcome-head h1 { margin: var(--gap-block) 0 0; font-size: var(--text-display); font-weight: 400; letter-spacing: -0.032em; outline: none; }
-.welcome-head p { margin: var(--gap-inline) 0 0; font-size: var(--text-body); color: var(--ink2); }
-.welcome-head .welcome-helper { margin-top: var(--gap-tight); font-size: var(--text-label); color: var(--ink3); }
+.welcome-head p { margin: var(--gap-inline) 0 0; font-size: var(--text-body); color: var(--ink2); max-width: 65ch; text-wrap: balance; overflow-wrap: anywhere; }
+.welcome-head .welcome-helper { margin-top: var(--gap-tight); font-size: var(--text-label); color: var(--ink2); }
 
 /* The tiles scroll when the window is short, so the button under them stays in reach. */
 .welcome-body {
@@ -31,7 +31,7 @@
   .welcome-body { animation: fade-over linear both; animation-timeline: scroll(self); animation-range: calc(100% - 28px) 100%; }
 }
 .tiles-group + .tiles-group { margin-top: var(--gap-block); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, var(--tile-w)); grid-auto-rows: var(--tile-h); gap: var(--gap-stack); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tile-w)), 1fr)); grid-auto-rows: minmax(var(--tile-h), auto); gap: var(--gap-stack); }
 
 .tile {
   display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto 1fr auto auto;
@@ -49,9 +49,9 @@
 .tile > .ava .logo, .tile > .ava .icon { width: 24px; height: 24px; }
 .tile > .ava .mark { width: 26px; height: 26px; }
 .tile[aria-pressed="false"] > .ava { opacity: 0.45; }
-.tile > b { grid-area: name; font-size: var(--text-body); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile > b { grid-area: name; font-size: var(--text-body); font-weight: 600; overflow-wrap: anywhere; }
 .tile[aria-pressed="false"] > b { color: var(--ink2); }
-.tile > small { grid-area: sub; margin-top: var(--space-2); font-size: var(--text-label); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile > small { grid-area: sub; margin-top: var(--space-2); font-size: var(--text-label); color: var(--ink2); overflow-wrap: anywhere; }
 /* An unseen line in the sub line's place, so a name sits on one baseline with or without a sub line. */
 .tile::after { content: "\00a0"; grid-area: sub; margin-top: var(--space-2); font-size: var(--text-label); visibility: hidden; }
 .tile-mark { grid-area: mark; display: flex; color: var(--ink2); }
@@ -69,5 +69,28 @@
 /* One column of buttons, as wide as its widest label. */
 .welcome-foot { margin: var(--gap-section) 0 auto; display: grid; gap: var(--gap-inline); flex: none; }
 .welcome-foot .btn.main { height: var(--h-control-lg); padding: 0 var(--space-24); }
+.welcome-foot .btn.main[aria-disabled="true"] { background: var(--glass); color: var(--ink2); opacity: 1; }
+.home-page [aria-labelledby="first-prompt"] strong { user-select: text; }
+@media (max-width: 880px) {
+  .home-page [aria-labelledby="first-prompt"] .banner { flex-wrap: wrap; gap: var(--gap-stack); }
+  .home-page [aria-labelledby="first-prompt"] .act-row { grid-auto-flow: row; }
+}
 
+/* Keep the last provider row clear of the scroll fade in laptop windows. */
+@media (max-height: 820px) {
+  .welcome { padding-block: var(--gap-block); }
+  .welcome-body, .welcome-foot { margin-top: var(--gap-block); }
+}
+@media (max-height: 580px) {
+  .page-body:has(> .welcome) { height: auto; min-height: 100%; }
+  .panel.welcome { flex: none; height: auto; }
+  .welcome-body { overflow: visible; mask-image: none; }
+}
+@media (max-width: 560px) {
+  .welcome .tiles-group .banner, .welcome .fixes .banner { display: flex; flex-direction: column; align-items: stretch; }
+  .welcome .tiles-group .act-row { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .welcome-foot { max-width: 100%; grid-template-columns: minmax(0, 1fr); }
+  .welcome .btn { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: var(--h-control-sm); }
+  .welcome .welcome-foot .btn.main { height: auto; min-height: var(--h-control-lg); }
+}
 @media (prefers-reduced-motion: reduce) { .tile, .tile-mark > * { transition: none; animation: none; } }

@@ -65,7 +65,7 @@ type McpDoorOptions = Pick<ModelEndpointOptions, "database" | "catalogue" | "art
 export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witness, observeExternalMcpHandshake, origin }: McpDoorOptions) => {
   const elicitations = createElicitationBroker();
   // Tool requests still open, by caller and MCP request id, so a cancellation notice can name one.
-  const openRequests = new Map<string, { readonly attachmentId: string; readonly since: string; stopped: boolean }>();
+  const openRequests = new Map<string, { readonly attachmentId: string; readonly since: string; stopped: boolean; controller: AbortController; projectRead: boolean }>();
   // A caller's project comes only from the pass Connect issued to `enclavis-connect run`, never from what the request says.
   const projectView = (principal: McpCallV1["principal"]): Catalogue => inProject(everywhere, principal.kind === "grant" ? principal.projectId : undefined);
 
@@ -139,7 +139,8 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
       const open = openRequests.get(`${principalKey}\n${JSON.stringify((message as { params?: { requestId?: unknown } }).params?.requestId ?? null)}`);
       if (open !== undefined) {
         open.stopped = true;
-        const ended = heldCallsSince(database, open.attachmentId, open.since)
+        open.controller.abort();
+        const ended = open.projectRead ? [] : heldCallsSince(database, open.attachmentId, open.since)
           .filter((invocationId) => endHeldCall(database, invocationId, "cancelled", HARNESS_STOPPED_TEXT, new Date().toISOString()));
         if (ended.length > 0) projectionChanged(database);
       }
@@ -171,11 +172,13 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
     }
     const stream = elicitations.open(principalKey, request, response, headers, version, principal.budgetMs);
     let gone = false;
-    response.once("close", () => { gone = true; });
+    const controller = new AbortController();
+    response.once("close", () => { gone = true; controller.abort(); });
+    if (response.destroyed) controller.abort();
     const requestKey = typeof message === "object" && message !== null && "id" in message
       ? `${principalKey}\n${JSON.stringify((message as { id?: unknown }).id ?? null)}`
       : undefined;
-    const open = { attachmentId: "", since: new Date().toISOString(), stopped: false };
+    const open = { attachmentId: "", since: new Date().toISOString(), stopped: false, controller, projectRead: ["project_status", "project_inbox", "wait_project_status", "wait_project_inbox"].includes(toolNamed(message) ?? "") };
     const holdUntil = Date.now() + HARNESS_HOLD_MS;
     let answer: McpAnswer;
     let completedInvocation = false;
@@ -235,6 +238,8 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
         codeOnly(call) ? "code" : "full",
         listing(call),
         principal.agentId,
+        principal.kind === "grant" ? principal.runId : undefined,
+        controller.signal,
       );
     } catch {
       // A malformed source result or a local implementation fault must not

@@ -350,7 +350,11 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
       assertDispatchable?.();
       outboundStarted = "possibly_sent";
       if (trace !== undefined) trace.request = { method: outboundBase.method, url: outboundBase.url, headers: outboundBase.headers, body: outboundBase.body?.toString() ?? "" };
-      answer = await sendOutbound(outbound);
+      // A proven-unsent retry still needs current project, grant and consent checks.
+      answer = await sendOutbound(assertDispatchable ? { ...outbound, withdrawn: () => {
+        assertDispatchable();
+        return false;
+      } } : outbound);
       if (realtime !== undefined && upgraded !== undefined) {
         // Only the upstream that read this key may take the session.
         if (answer.headers["sec-websocket-accept"] !== createHash("sha1").update(`${socketKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64")) {
@@ -393,7 +397,7 @@ export const createUpstreamForward = ({ database, credentials, oauth, grants }: 
 
   /** One call, with its record kept when the owner has the connection's request log on. */
   const forwardOnce = async (...args: Tail<Parameters<typeof sendCall>>): ReturnType<typeof sendCall> => {
-    const trace = debugTrace(database, args[0].connection);
+    const trace = args[0].linkedContext ? undefined : debugTrace(database, args[0].connection);
     if (trace === undefined) return sendCall(undefined, ...args);
     try {
       const answer = await sendCall(trace, ...args);

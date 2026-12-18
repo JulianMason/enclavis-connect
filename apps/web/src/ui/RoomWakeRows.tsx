@@ -9,7 +9,7 @@ export type RoomWakeLink = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposal = EnclavisRoomWakeSnapshotV1["proposals"][number];
 export const HIDDEN_PROJECT = "A Project you cannot open";
 
-const OUTCOME: Record<NonNullable<EnclavisRoomWakeAgentV1["lastWake"]>["status"], string> = { claiming: "starting", running: "running", completed: "answered", failed: "failed", refused: "declined", cancelled: "stopped" };
+const OUTCOME: Record<NonNullable<EnclavisRoomWakeAgentV1["lastWake"]>["status"], string> = { claiming: "starting", running: "running", completed: "answered", failed: "failed", refused: "declined", cancelled: "stopped", effect_unknown: "outcome unknown. Check the room and project before retrying" };
 const SPANS: readonly [Intl.RelativeTimeFormatUnit, number][] = [["day", 86_400], ["hour", 3_600], ["minute", 60]];
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 

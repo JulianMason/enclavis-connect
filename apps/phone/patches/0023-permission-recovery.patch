@@ -1,0 +1,169 @@
+--- a/packages/app/src/session/composer/session-composer-region.tsx
++++ b/packages/app/src/session/composer/session-composer-region.tsx
+@@ -60,5 +60,5 @@
+         <div class="relative z-[70] flex flex-col">
+           {props.above}
+-          <ComposerMorph face={face()} instant={(face) => !!face.question}>
++          <ComposerMorph face={face()} instant={(face) => !!face.question || !!face.permission}>
+             {(current) => (
+               <div class="flex flex-col">
+@@ -78,12 +78,13 @@
+                 </Grow>
+
+-                <Grow when={current().permission} fade card class={controller.child() ? "mb-2" : undefined}>
++                <Grow when={current().permission} instant fade card class={controller.child() ? "mb-2" : undefined}>
+                   {(request) => (
+                     <SessionPermissionDock
+                       request={request}
+                       responding={controller.state.permissionResponding()}
+                       onDecide={(response) => {
++                        if (controller.state.permissionRequest() !== request) return
+                         controller.onResponseSubmit()
+                         controller.state.decide(response)
+                       }}
+                     />
+--- a/packages/client/src/solid/data.ts
++++ b/packages/client/src/solid/data.ts
+@@ -444,4 +444,5 @@
+   const jobUpdates = new Map<string, Map<string, JobInfo | undefined>>()
+   const pendingUpdates = new Map<string, Map<string, SessionInboxInfo | SessionInbox.Delivery | undefined>>()
++  const permissionUpdates = new Map<string, Map<string, PermissionRequest | undefined>>()
+
+   function setSessionActive(sessionID: string, status: DataSessionStatus) {
+@@ -464,3 +465,4 @@
+   function removePermission(sessionID: string, requestID: string) {
++    permissionUpdates.get(sessionID)?.set(requestID, undefined)
+     const requests = store.session.permission[sessionID]
+     if (!requests?.some((request) => request.id === requestID)) return
+@@ -1517,3 +1519,4 @@
+       case "permission.asked":
++        permissionUpdates.get(event.data.sessionID)?.set(event.data.id, event.data)
+         if (store.session.permission[event.data.sessionID]?.some((request) => request.id === event.data.id)) return
+         setStore("session", "permission", event.data.sessionID, [
+@@ -2335,7 +2338,19 @@
+           return sync.run(`session.permission:${sessionID}`, async () => {
+             const started = deletionEpoch
+-            const list = await api().permission.list({ sessionID }).catch(evictMissing)
+-            if ((deletedAt.get(sessionID) ?? 0) > started) return
+-            setStore("session", "permission", sessionID, list)
++            // Like the inbox, a reconnect list can arrive after a newer ask or reply.
++            const updates = new Map<string, PermissionRequest | undefined>()
++            permissionUpdates.set(sessionID, updates)
++            try {
++              const list = await api().permission.list({ sessionID }).catch(evictMissing)
++              if ((deletedAt.get(sessionID) ?? 0) > started) return
++              const current = new Map(list.map((item) => [item.id, item]))
++              updates.forEach((item, id) => {
++                if (item) current.set(id, item)
++                else current.delete(id)
++              })
++              setStore("session", "permission", sessionID, [...current.values()])
++            } finally {
++              permissionUpdates.delete(sessionID)
++            }
+           })
+         },
+@@ -2343,7 +2358,7 @@
+           sync.invalidate(`session.permission:${sessionID}`)
+         },
+-        async reply(input: PermissionReplyInput) {
++        async reply(input: PermissionReplyInput, signal?: AbortSignal) {
+           await api()
+-            .permission.reply(input)
++            .permission.reply(input, signal ? { signal } : undefined)
+             .catch((error: unknown) => {
+               if (!isPermissionNotFoundError(error)) throw error
+--- a/packages/app/src/session/requests/model.ts
++++ b/packages/app/src/session/requests/model.ts
+@@ -1,5 +1,4 @@
+ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+ import {
+-  isPermissionNotFoundError,
+   type FormInfo,
+   type JobInfo,
+@@ -300,5 +299,43 @@
+   }
+
++  // The phone stream can reconnect before the Mac is following OpenCode again.
++  // A reply settles the ask, not the run. Recover a missed terminal event from
++  // the session's own execution times, never from an empty cross-harness list.
++  const [denied, setDenied] = createSignal<{ sessionID: string; busy: number }>()
++  createEffect(() => {
++    const run = denied()
++    if (!run) return
++    const { sessionID, busy } = run
++    if (params.id !== sessionID || data.session.status(sessionID) !== "running") {
++      setDenied(undefined)
++      return
++    }
++    if (serverSDK.connection.status() !== "connected") return
++    const controller = new AbortController()
++    const { signal } = controller
++    const check = async () => {
++      const session = await serverSDK.api.session.get({ sessionID }, { signal }).catch(() => undefined)
++      if (signal.aborted) return
++      const time = session?.time
++      if (data.session.get(sessionID)?.time.busy !== busy) return setDenied(undefined)
++      if (session?.id === sessionID && time?.busy === busy && time.idle !== undefined && time.idle > busy) {
++        data.session.setStatus(sessionID, "idle")
++        data.session.message.invalidate(sessionID)
++        void data.session.message.sync(sessionID).catch(() => undefined)
++        return
++      }
++      delay *= 2
++      if (delay <= 16_000) timer = setTimeout(check, delay)
++      else setDenied(undefined)
++    }
++    let delay = 1000
++    let timer: ReturnType<typeof setTimeout> = setTimeout(check, delay)
++    onCleanup(serverSDK.event.on("session.execution.started", (event) => {
++      if (event.data.sessionID === sessionID) setDenied(undefined)
++    }))
++    onCleanup(() => { clearTimeout(timer); controller.abort() })
++  })
++
+   function dispatch(requestID: string, event: PermissionReplyEvent) {
+     const state = untrack(() => replyState(requestID))
+     const result = transitionPermissionReply(state, event)
+@@ -306,5 +343,10 @@
+     if (result.state !== state) setReplies((current) => pruneReplied({ ...current, [requestID]: result.state }))
+
++    if (state.status === "responding" && state.decision === "reject" && result.state.status === "replied") {
++      const time = data.session.get(state.sessionID)?.time
++      if (time?.busy !== undefined && (time.idle === undefined || time.idle < time.busy))
++        setDenied({ sessionID: state.sessionID, busy: time.busy })
++    }
+     result.effects.forEach((effect) => execute(requestID, effect))
+   }
+
+@@ -334,22 +376,17 @@
+       ),
+     })
+-    // A request another client or the TUI already answered counts as replied.
+-    void serverSDK.api.permission
+-      .reply({ sessionID: effect.sessionID, requestID, decision: effect.decision }, { signal: controller.signal })
++    // Remove an acknowledged request from the shared store even if its event was missed.
++    void data.session.permission
++      .reply({ sessionID: effect.sessionID, requestID, decision: effect.decision }, controller.signal)
+       .then(
+         () => dispatch(requestID, { type: "reply.succeeded", attempt: effect.attempt }),
+         (error) =>
+-          dispatch(
+-            requestID,
+-            isPermissionNotFoundError(error)
+-              ? { type: "reply.succeeded", attempt: effect.attempt }
+-              : {
+-                  type: "reply.failed",
+-                  attempt: effect.attempt,
+-                  error: error instanceof Error ? error.message : String(error),
+-                },
+-          ),
++          dispatch(requestID, {
++            type: "reply.failed",
++            attempt: effect.attempt,
++            error: error instanceof Error ? error.message : String(error),
++          }),
+       )
+   }
+
+   return {

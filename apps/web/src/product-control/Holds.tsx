@@ -6,7 +6,7 @@ import type { CommandLineV1, HarnessTokenChangeV1, HarnessTokensV1, ModelDelegat
 import type { FeedbackNoteV1, FeedbackPreviewV1 } from "../../../../packages/connect/src/contracts/hosted-types";
 import { connectFoundSignIns, type FoundSignIn } from "./found-sign-ins";
 import type { HoldRequest } from "./hold";
-import type { ControlTransport } from "./types";
+import type { ControlTransport, LifecycleAcceptedV1 } from "./types";
 
 /** Pause and the removals that wait for an Undo, for every screen that offers them. */
 export interface Holds {
@@ -22,7 +22,7 @@ export interface Holds {
   /** Which tools of a connection a harness may use; nothing means every tool. */
   toolScope(agentId: string, connectionId: string): ToolScopeV1 | undefined;
   /** `always` names the tools this harness may call there with no card; left out, those stay as they are. */
-  setToolScope(agentId: string, connectionId: string, scope: ToolScopeV1["kind"], names: readonly string[], always?: readonly string[]): Promise<void>;
+  setToolScope(agentId: string, connectionId: string, scope: ToolScopeV1["kind"], names: readonly string[], always?: readonly string[]): Promise<boolean>;
   /** The tools of a connection this harness may always call with no card. */
   alwaysAllowed(agentId: string, connectionId: string): readonly string[];
   /** When one tool's Always allow ends, if its harness's Always allow lasts a set time. */
@@ -61,7 +61,7 @@ export interface Holds {
   /** Turns that on or off; answers Connect's reason when it did not. */
   setHarnessUpdates(on: boolean): Promise<string | undefined>;
   /** Switches the service to that other version; answers the reason when it did not. */
-  switchVersion(): Promise<string | undefined>;
+  switchVersion(version: string): Promise<string | undefined>;
   /** Whether connect and enclavis-connect are linked in ~/.local/bin, and whether the shell looks there. */
   commandLine(): Promise<CommandLineV1>;
   /** Links or removes them; answers Connect's reason when it did not. */
@@ -167,8 +167,14 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
     },
     toolScope: (agentId, connectionId) => scopes?.find((scope) => scope.agentId === agentId && scope.connectionId === connectionId),
     setToolScope: async (agentId, connectionId, scope, names, always) => {
-      try { await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope, names: [...names], ...(always === undefined ? {} : { always: [...always] }) } }); }
-      catch (error) { toast(said(error)); }
+      try {
+        const result = await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope, names: [...names], ...(always === undefined ? {} : { always: [...always] }) } });
+        const receipt = result as Record<string, unknown> | undefined;
+        if (receipt?.schema !== "ToolScopeV1" || receipt.agentId !== agentId || receipt.connectionId !== connectionId || receipt.scope !== scope ||
+          JSON.stringify(receipt.names) !== JSON.stringify(names) || JSON.stringify(receipt.always) !== JSON.stringify(always)) throw new Error("Connect could not confirm the tool selection.");
+        return true;
+      }
+      catch (error) { toast(said(error)); return false; }
       finally { await refresh(); }
     },
     alwaysAllowed: (agentId, connectionId) => rules?.filter((rule) => rule.agentId === agentId && rule.connectionId === connectionId).map((rule) => rule.operationKey) ?? [],
@@ -210,8 +216,14 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.harness_updates", operation: "commit", input: { on } }); return undefined; }
       catch (error) { return said(error); }
     },
-    switchVersion: async () => {
-      try { return (await transport.action<{ status?: string }>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "rollback" } })).status === "failed" ? "Connect could not switch versions." : undefined; }
+    switchVersion: async (version) => {
+      try {
+        if (!transport.service) return "Switch service versions in the Connect window.";
+        const answer = await transport.action<LifecycleAcceptedV1>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "rollback", version } });
+        if (answer.schema !== "LifecycleAcceptedV1" || answer.action !== "rollback" || answer.status === "failed" || answer.terminal !== "ready") return `Connect could not confirm the switch to ${version}. Check the saved versions.`;
+        const actual = (await transport.status()).product.daemon.diagnostics.version;
+        return actual === version ? undefined : `The service is running ${actual}. Check the saved versions before switching to ${version}.`;
+      }
       catch (error) { return said(error); }
     },
     commandLine: async () => transport.action<CommandLineV1>({ schema: "connect.control.v1", actionId: "product.command_line", operation: "query", input: {} }),

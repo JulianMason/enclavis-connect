@@ -40,9 +40,10 @@ import {
 import { providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody, withoutSecrets } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import { modelSessionFor } from "./model-session.js";
-import { captureMemoryTurn } from "./memory-capture.js";
+import { answerOf, captureMemoryTurn } from "./memory-capture.js";
+import { resumeContext } from "./resume-context.js";
 import { memoryCallFor } from "./memory-mode.js";
-import { injectMemory, withoutMemoryOnRefusal } from "./memory-inject.js";
+import { injectMemory, memoryStillCurrent, withoutMemoryOnRefusal } from "./memory-inject.js";
 import type { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { ownEndpoint, withUpstreamModel } from "./model-contract.js";
 import { allowedContentType } from "./egress-guard.js";
@@ -100,6 +101,7 @@ type ModelCallOptions = Pick<ModelEndpointOptions, "database" | "grants" | "mode
 };
 
 export const createModelCall = ({ database, grants, modelDelivery, artifacts, witness, forward, relayHostedModel }: ModelCallOptions) => {
+  const resume = resumeContext(database, grants);
   // A connection that refused stream_options and then answered without it is
   // not asked again. This is held in memory only, so a restart asks once more.
   const refusingStreamUsage = new Set<string>();
@@ -142,9 +144,25 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const routedModel = requestedModel.startsWith("enclavis-connect/")
       ? requestedModel.slice("enclavis-connect/".length)
       : requestedModel;
-    const model = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code" && principal.kind === "attachment"
-      ? attachment?.credentialModelKey ?? requestedModel
-      : routedModel;
+    const alias = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code";
+    const resumeRun = alias && principal.kind === "grant" && principal.runId && grants.resumeOf(principal.runId) ? principal.runId : undefined;
+    const model = resumeRun ? grants.resumeModelOf(resumeRun) : alias && principal.kind === "attachment"
+      ? attachment?.credentialModelKey ?? requestedModel : routedModel;
+    if (!model || (resumeRun && model.startsWith("enclavis/"))) {
+      send(response, 403, failure("The resume model is unavailable for this launch.", "invalid_grant"));
+      return;
+    }
+    const headerLinked = request.headers["x-enclavis-linked-context"] !== undefined;
+    // Header-linked context is Astra only; a followed resume must match its durable/active model pin.
+    const linkModelOk = (): boolean => {
+      const pin = resume.pinOf(principal);
+      return (!headerLinked || model === "gpt-6.3-astra") && (pin === undefined || pin === model);
+    };
+    const linkedFollow = resume.follows(principal) || headerLinked;
+    if (linkedFollow && !linkModelOk()) {
+      send(response, 403, failure("Linked context requires the authorized model.", "model_not_delegated"));
+      return;
+    }
     if (principal.kind === "delegation" && principal.models !== null && !principal.models.includes(model)) {
       send(response, 403, failure("This delegation does not cover that model.", "model_not_delegated"));
       return;
@@ -208,8 +226,8 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     }
     // A project only narrows: the owner's own route, and each model connection behind it, may be kept to named projects.
     const here = (target: { readonly connectionId: string }): boolean => availableIn(database, "model_connection", target.connectionId, projectId);
-    const routeHere = route === undefined || route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId);
-    if (!routeHere || (counted ? !here(connection!) : !route!.targets.some(here))) {
+    const routeHere = () => route === undefined || route.routeId === catalogueRouteId || availableIn(database, "model_route", route.routeId, projectId);
+    if (!routeHere() || (counted ? !here(connection!) : !route!.targets.some(here))) {
       refuse(response, projectRefusal(database, projectId), "project_scope");
       return;
     }
@@ -247,8 +265,45 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
     const pinned = interacting ? madeOn(database, principal, asked.previous_interaction_id) : undefined;
     const session = modelSessionFor(request, asked, attachmentId);
     // The owner's Brain stays with the owner: a delegated call neither reads nor feeds it.
-    const memory = ownEndpoint(path) !== undefined || principal.kind === "delegation" ? undefined : memoryCallFor(database, { asked, agentId: principal.agentId ?? "local", sessionKey: session.key, header: request.headers["x-enclavis-memory"], launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId) });
-    const remembered = injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
+    // A shared prompt cache key is not a conversation ID. Match the harness
+    // transcript for privacy and backfill without changing upstream affinity.
+    const conversation = principal.agentId === "opencode" ? request.headers["x-opencode-session"]
+      : principal.agentId === "claude-code" ? request.headers["x-claude-code-session-id"]
+      : principal.agentId === "codex" ? request.headers["session-id"] ?? request.headers.session_id : undefined;
+    const preparedLink = !counted && !admitted.form && !admitted.realtime && request.headers["x-enclavis-responses-socket"] === undefined && principal.kind === "grant" && principal.runId
+      ? await resume.prepare(principal, request, model, path, asked).catch(() => undefined) : undefined;
+    if (preparedLink === "busy") {
+      response.off("close", halt);
+      send(response, 409, failure("Another request is continuing this conversation. Wait for it to finish.", "resume_busy"));
+      return;
+    }
+    using linked = preparedLink;
+    const linkedContext = !!linked || resume.follows(principal) || request.headers["x-enclavis-linked-context"] !== undefined;
+    if (linkedContext && (!linkModelOk() || (linked && linked.model !== model) || counted && countModel !== model)) {
+      response.off("close", halt);
+      send(response, 403, failure("Linked context cannot use a substitute model.", "model_not_delegated"));
+      return;
+    }
+    const memory = ownEndpoint(path) !== undefined || principal.kind === "delegation" ? undefined : memoryCallFor(database, {
+      asked, projectId, agentId: principal.agentId ?? "local", header: request.headers["x-enclavis-memory"],
+      linkedContext,
+      sessionKey: typeof conversation === "string" && affinityPattern.test(conversation) ? conversation : session.key, cacheKey: session.key,
+      launched: principal.agentId === undefined ? undefined : grants.launchedMemoryMode(principal.agentId),
+    });
+    if (linked) asked = linked.request;
+    const remembered = linkedContext ? undefined : injectMemory(database, memory, path, asked, geminiCall !== undefined || geminiAnswer !== undefined);
+    const live = () => principal.isCurrent() && (principal.kind === "grant" ? grants.remainingMs(token) > 0 : principal.budgetMs > 0);
+    const allowed = (target: { connectionId: string }) => routeHere() && here(target) && (!resumeRun || grants.resumeModelOf(resumeRun) === model)
+      && (linkedContext || !resume.follows(principal))
+      && (!linkedContext || (linkModelOk() && (!linked || linked.model === model)));
+    const checkMemory = () => {
+      if (counted && (!live() || !allowed(connection!))) {
+        throw new EndpointRefusal(409, "The resume changed before dispatch.", "invalid_grant", "not_sent");
+      }
+      if (remembered && memory && !memoryStillCurrent(database, memory, remembered.notes)) {
+        throw new EndpointRefusal(409, "Brain's context changed before the call went out. Ask again.", "invalid_grant", "not_sent");
+      }
+    };
     if (!counted) {
       let observedFailure: ModelConversionFailure | undefined;
       let refusedDialect: string | undefined;
@@ -260,6 +315,12 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         ? `${attachmentId}:${idempotencyKey}`
         : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`;
       const invocationId = createHash("sha256").update(invocationSeed).digest("hex");
+      // Admission can replay a completed answer without invoking transport. A
+      // retry must still have the same grant scope and visible Brain context.
+      const input = createHash("sha256");
+      if (linked) input.update(linked.key);
+      if (idempotencyKey) input.update(JSON.stringify([projectId, memory?.project, memory?.sessionHash, memory?.mode, remembered?.notes]));
+      let dispatched = false;
       const delivery: Parameters<ModelDeliveryOwnerV1["deliver"]>[0] = {
         identity: {
           invocationId,
@@ -275,7 +336,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             routeGeneration: route!.generation,
             modelId: model,
           }),
-          inputDigest: createHash("sha256").update(JSON.stringify(asked)).update(admitted.form?.bytes ?? "").digest("hex"),
+          inputDigest: input.update(JSON.stringify(asked)).update(admitted.form?.bytes ?? "").digest("hex"),
           requestInline: null,
           policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow", ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }) }),
         },
@@ -285,17 +346,23 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
         attachmentId,
         attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
         affinityKey: affinityKey ?? session.key,
-        allowsTarget: (target) => here(target) && (pinned === undefined || target.connectionId === pinned),
+        allowsTarget: (target) => here(target) && (!linkedContext || target.upstreamModelId === model) && (pinned === undefined || target.connectionId === pinned),
         transport: (lease, output) => withoutMemoryOnRefusal(database, memory, remembered !== undefined, response, async (withMemory): Promise<ModelPhysicalResultV1> => {
           if (watchedStagingCredential) markConnectionCheck(database, invocationId);
           observedFailure = undefined;
           const targetConnection = connectedRow(lease.target.connectionId, lease.target.connectionGeneration);
           if (targetConnection === undefined) return { outcome: "proved_not_dispatched", reason: "target_stale_before_send" };
           const assertDispatchable = (): void => {
-            if (!principal.isCurrent() || (principal.kind === "grant" ? grants.remainingMs(token) <= 0 : principal.budgetMs <= 0)) {
+            if (!live()) {
               throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant", "not_sent");
             }
             lease.assertDispatchable();
+            if (!allowed(lease.target) || (linkedContext && lease.target.upstreamModelId !== model)
+              || (linked && !linked.dispatch())) {
+              throw new EndpointRefusal(409, "Linked history changed before dispatch. Check the conversation.", "invalid_grant", "not_sent");
+            }
+            if (withMemory) checkMemory();
+            dispatched = true;
           };
           const upstreamModelId = lease.target.upstreamModelId;
           // A route may mix Gemini and other connections: a Gemini connection takes the native call, any other takes it as Chat.
@@ -311,7 +378,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           const targetPath = native ? path : "/v1/chat/completions";
           const targetGeminiCall = native ? geminiCall : undefined;
           const targetGeminiAnswer = native ? geminiAnswer : geminiCall;
-          const outboundAsked = withUpstreamModel(targetPath, withMemory ? remembered! : targetAsked, upstreamModelId) as WireObject;
+          const outboundAsked = withUpstreamModel(targetPath, withMemory ? remembered!.request : targetAsked, upstreamModelId) as WireObject;
           const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
           const streaming = targetGeminiAnswer === undefined ? targetAsked.stream === true : targetGeminiAnswer.method === "streamGenerateContent";
           const plan = translationFor(targetConnection, targetPath, principal.agentId, targetGeminiCall !== undefined, targetGeminiAnswer !== undefined, outboundAsked);
@@ -348,7 +415,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           // A streamed answer Connect rewrites carries the provider usage to the harness only when the harness asked for it.
           const harnessAsksUsage = !askStreamUsage(targetAsked).added;
           const body = JSON.stringify(chatUsage?.request ?? upstreamRequest);
-          const call: UpstreamCallV1 = targetGeminiCall !== undefined
+          const prepared: UpstreamCallV1 = targetGeminiCall !== undefined
             ? {
               connection: targetConnection,
               requestPath: targetPath,
@@ -379,6 +446,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 ...(admitted.form === undefined ? {} : { form: await modelFormFor(admitted.form, upstreamModelId) }),
                 ...(admitted.realtime === undefined ? {} : { socket: admitted.realtime }),
               };
+          const call = linkedContext ? { ...prepared, linkedContext } : prepared;
           // Sent once more without the usage Connect added, and only when the
           // provider named that field in a refusal before any byte went out.
           const withoutStreamUsage = (status: number | undefined, body: string | Buffer | undefined): UpstreamCallV1 | undefined =>
@@ -517,6 +585,16 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       const held = { invocationId };
       inFlight.add(held);
       const outcome = await modelDelivery.deliver(delivery).finally(() => inFlight.delete(held));
+      if (!dispatched && outcome.status === "completed") {
+        const prior = currentModelAttempt(database, invocationId);
+        if (!prior || !live() || !allowed(prior) || !connectedRow(prior.connectionId, prior.connectionGeneration)
+          || (linkedContext && prior.upstreamModelId !== model) || (linked && !linked.valid())
+          || (remembered && memory && !memoryStillCurrent(database, memory, remembered.notes))) {
+          response.off("close", halt);
+          send(response, 409, failure("The saved answer is no longer available for this request.", "invalid_grant"));
+          return;
+        }
+      }
       if (asked.stream === true && response.headersSent && !response.writableEnded) {
         if (outcome.status === "completed") response.end();
         else response.destroy();
@@ -549,7 +627,12 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
       } else if (outcome.status === "effect_unknown" && !response.headersSent) {
         send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
       }
-      if (outcome.status === "completed" && memory !== undefined) captureMemoryTurn({ database, artifacts, path, answeredGemini: geminiCall !== undefined || geminiAnswer !== undefined, output: outcome.output, memory });
+      if (dispatched && outcome.status === "completed" && linked) {
+        try {
+          const answer = answerOf({ artifacts, path, answeredGemini: false, output: outcome.output });
+          if (answer) linked.completed(answer);
+        } catch { /* An unverifiable reply leaves the page unread. */ }
+      } else if (dispatched && !linkedContext && !resume.follows(principal) && outcome.status === "completed" && memory !== undefined) captureMemoryTurn({ database, artifacts, path, answeredGemini: geminiCall !== undefined || geminiAnswer !== undefined, output: outcome.output, memory });
     } else if (connection !== undefined) {
       let call: UpstreamCallV1;
       if (geminiCall !== undefined) {
@@ -581,13 +664,13 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
           requestPath: path,
           path: upstreamPath,
           search: search,
-          body: JSON.stringify({ ...(remembered ?? asked), model: countModel }),
+          body: JSON.stringify({ ...(remembered?.request ?? asked), model: countModel }),
           carried: carriedFrom(request),
           anthropic: anthropicDialect(path),
         };
       }
       try {
-        const answer = await forward(call, token, principal, stop);
+        const answer = await forward(linkedContext ? { ...call, linkedContext } : call, token, principal, stop, undefined, undefined, checkMemory);
         if (answer.status < 200 || answer.status > 299) {
           const said = providerRefusal(connection, answer.body).said;
           send(response, answer.status, said === undefined

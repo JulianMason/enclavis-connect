@@ -171,6 +171,8 @@ interface PendingPlan extends PreparedPlan {
  * daemon owes the last one, so it is offered here and nowhere else.
  */
 export interface LocalAgentAccess extends AgentAccess {
+  /** Share an import scan's probe of a previously missing app with the next status read. */
+  detectForImport(adapter: AgentAdapter): Promise<AgentInstallationV1 | undefined>;
   /** Undoes any change the last run of this daemon did not finish. After `stopping`, only a change to files and rows already begun is finished. */
   recover(stopping?: AbortSignal): Promise<void>;
   /** Daemon-private current attachment material for the local credential helper. */

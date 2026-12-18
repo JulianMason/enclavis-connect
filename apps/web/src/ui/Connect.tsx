@@ -64,7 +64,8 @@ import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 import { onLan } from "../product-control/transport";
 import { packageCommand, packageMend } from "../product-control/package-truth";
-import { attachAll, installHarness } from "../product-control/setup-run";
+import { attachAll, installHarness, rememberAccess } from "../product-control/setup-run";
+import { useHolds } from "../product-control/Holds";
 import type { ConnectProps } from "./connect-props";
 import { MAC, THIS_MAC } from "../data/platform";
 /** The page header names fixed pages; section pages take their section label. */
@@ -86,8 +87,12 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const [showByHand, setShowByHand] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [range, setRange] = useState<Range>(RANGES[2]!);
-  const [world, setWorld] = useState<World>(() => projectionWorld ?? worldFor(stage));
-  const [mood, setMood] = useState<AccountMood>(() => moodOf(stage.signed, stage.account));
+  const [localWorld, setWorld] = useState<World>(() => projectionWorld ?? worldFor(stage));
+  // Keep Account, Home, detail actions and the sidebar on the same status read.
+  const world = projectionWorld ?? localWorld;
+  const paused = useHolds()?.paused === true;
+  const [localMood, setMood] = useState<AccountMood>(() => moodOf(stage.signed, stage.account));
+  const mood = projectionWorld ? moodOf(stage.signed, stage.account) : localMood;
   const signed = signedOf(mood);
   const [flow, setFlow] = useState<Running | null>(null);
   const [deep, setDeep] = useState<string | null>(null);
@@ -114,9 +119,9 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   useEffect(() => { onWatch?.(watched); }, [watched, onWatch]);
   const trail = thing && !readOnly ? trailOf(section.key, thing, stage.usage) : undefined;
   useEffect(() => {
-    setWorld(projectionWorld ?? worldFor(stage));
-    setMood(moodOf(stage.signed, stage.account));
-  }, [stage, projectionWorld]);
+    if (readOnly && projectionWorld && !paused && !stage.stale && stage.health === "Ready") rememberAccess(projectionWorld.agents.rows ?? projectionWorld.agents.marks, accountSnapshot);
+    if (!projectionWorld) { setWorld(worldFor(stage)); setMood(moodOf(stage.signed, stage.account)); }
+  }, [stage, projectionWorld, readOnly, accountSnapshot, paused]);
   useEffect(() => {
     setOpen(stage.shows?.key ?? stage.opens ?? null);
     setDetail(stage.shows?.name ?? null); setSpot(null); returnFocus.current = null; setFlow(null);
@@ -269,6 +274,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     const ask = askById(world, item.id);
     if (ask) { start(approveFlow(world, ask)); return; }
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }
+    if (item.id.startsWith("setup:") && item.to?.open === "models") { openList("models"); return; }
     if (item.to?.open === "models") { openList("add-provider"); return; }
     if (item.to) go({ open: item.to.open, detail: item.to.detail ?? null, spot: null });
   };
@@ -509,11 +515,13 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         ) : open === null ? (
           <Home
             world={world} stage={stage} wants={wants} still={still} onList={openList}
+            account={accountSnapshot}
             onAct={actOn}
             onAttend={onAttend}
             onStart={onStart}
             onUpdate={() => start(updateFlow(stage))}
             onBench={() => { if (readOnly) openWorkspace("new"); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
+            onSession={readOnly && desktop && onProductIntent ? openWorkbench : undefined}
             onWorkspace={readOnly && desktop && onProductIntent ? openWorkspace : undefined}
             recent={onToolCalls}
             unused={usageSnapshot?.status === "empty"}
@@ -615,7 +623,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             ) : section.key === "connections" ? (<>
               {listOf(world, "connections").length ? <ConnectedShelf title="Attached" list={listOf(world, "connections")} onOpen={(name) => openThing("connections", name)} forGroup={forGroup} />
                 : <p className="group-none">{world.connections.none}</p>}
-              {readOnly ? <BrowserSetup onIntent={onProductIntent} /> : null}
+              {readOnly ? <BrowserSetup attached={listOf(world, "connections").some((row) => row.browser)} onIntent={onProductIntent} /> : null}
             </>) : section.key === "packages" ? (
               <PackageList
                 world={world}

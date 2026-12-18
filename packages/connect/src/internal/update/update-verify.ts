@@ -45,14 +45,18 @@ export const stableSignerRequirement = async (appPath: string): Promise<string |
   return requirement.startsWith("cdhash ") ? undefined : requirement;
 };
 
+export const codeSignatureIntact = async (path: string): Promise<boolean> => {
+  try { await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", path], { timeout: 120_000 }); return true; }
+  catch { return false; }
+};
+
 /**
  * Why an update's code signature is not acceptable, or undefined when it is.
  * The signature must be intact. When the installed app is signed by a stable
  * identity, the update must be signed by that same identity.
  */
 export const codeSignatureProblem = async (updatePath: string, installedPath: string): Promise<string | undefined> => {
-  try { await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", updatePath], { timeout: 120_000 }); }
-  catch { return "the app is not signed, or its signature does not cover every file"; }
+  if (!await codeSignatureIntact(updatePath)) return "the app is not signed, or its signature does not cover every file";
   let requirement: string | undefined;
   try { requirement = await stableSignerRequirement(installedPath); } catch { return "Connect could not read the installed app's signature"; }
   if (requirement === undefined) return undefined;
@@ -62,7 +66,7 @@ export const codeSignatureProblem = async (updatePath: string, installedPath: st
 
 /** The full SHA-256 hash of an app's signed code directory, which names one exact build, or undefined when it cannot be read. */
 export const codeDirectoryHash = async (appPath: string): Promise<string | undefined> => {
-  try { const { stderr } = await run("/usr/bin/codesign", ["-d", "-vvv", appPath], { timeout: 30_000 }); return /^CandidateCDHashFull sha256=([0-9a-f]{64})$/m.exec(stderr)?.[1]; }
+  try { const { stderr } = await run("/usr/bin/codesign", ["-d", "-vvvv", appPath], { timeout: 30_000 }); return /^CandidateCDHashFull sha256=([0-9a-f]{64})$/m.exec(stderr)?.[1]; }
   catch { return undefined; }
 };
 
@@ -78,8 +82,12 @@ export const bundleIdentity = async (appPath: string): Promise<BundleIdentityV1 
   return identifier === undefined || version === undefined ? undefined : { identifier, version };
 };
 
-const versionPattern = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
-export const isVersion = (value: string): boolean => versionPattern.test(value);
+const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+export const isVersion = (value: string): boolean => {
+  const parts = versionPattern.exec(value);
+  return parts !== null && !parts[4]?.split(".").some((part) => /^0\d+$/.test(part));
+};
+const digits = (a: string, b: string): number => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
 
 /** Semantic version order: negative when a is older than b. */
 export const compareVersions = (a: string, b: string): number => {
@@ -87,7 +95,7 @@ export const compareVersions = (a: string, b: string): number => {
   const right = versionPattern.exec(b);
   if (left === null || right === null) return Number.NaN;
   for (let index = 1; index <= 3; index += 1) {
-    const difference = Number(left[index]) - Number(right[index]);
+    const difference = digits(left[index], right[index]);
     if (difference !== 0) return difference;
   }
   if (left[4] === undefined || right[4] === undefined) return left[4] === right[4] ? 0 : left[4] === undefined ? 1 : -1;
@@ -97,8 +105,8 @@ export const compareVersions = (a: string, b: string): number => {
     const l = leftParts[index];
     const r = rightParts[index];
     if (l === undefined || r === undefined) return l === undefined ? -1 : 1;
-    const numeric = /^\d+$/.test(l) && /^\d+$/.test(r);
-    const difference = numeric ? Number(l) - Number(r) : l < r ? -1 : l > r ? 1 : 0;
+    const ln = /^\d+$/.test(l), rn = /^\d+$/.test(r);
+    const difference = ln !== rn ? ln ? -1 : 1 : ln ? digits(l, r) : l < r ? -1 : l > r ? 1 : 0;
     if (difference !== 0) return difference;
   }
   return 0;

@@ -1,4 +1,4 @@
-import { startedBy, startedByWords } from "../persistence/trial-store.js";
+import { startedBy, startedByWords, trialFor } from "../persistence/trial-store.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { ApprovalCardV1, ApprovalRuleV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
@@ -71,6 +71,15 @@ const harnessOf = (database: DatabaseSync, agentId: string | undefined): string 
   return (agentId === undefined ? undefined : agentDisplayName(agentId) ?? signedInAppName(database, agentId)) ?? "A harness";
 };
 
+// A notification cannot show program code, a bound login and site or the exact version under review.
+export const needsApprovalCard = (database: DatabaseSync, invocationId: string): boolean => {
+  // The visible approval for a paused program is its child, which looks like an ordinary tool.
+  if (database.prepare("SELECT 1 FROM invocations WHERE invocation_id = ? AND parent_invocation_id IS NOT NULL").get(invocationId)) return true;
+  const frozen = frozenInvocation(database, invocationId);
+  const schema = frozen && record(parsed(frozen.resource_address))?.schema;
+  return !frozen || (schema !== HARNESS_TOOL_SCHEMA && schema !== "ResourceAddressV1") || frozenLoginBinding(frozen.policy_context) !== undefined || trialFor(database, frozen.client_request_id, frozen.attachment_id) !== undefined;
+};
+
 /** Builds the card for each local approval from the frozen call: who asks, which tool, and each argument as label and value. */
 export const withApprovalCards = (database: DatabaseSync, approvals: readonly PendingInvocationApprovalV1[]): readonly PendingInvocationApprovalV1[] => {
   if (approvals.length === 0) return approvals;
@@ -99,7 +108,8 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const reason = frozenInputReason(frozen.policy_context) ?? (login === undefined ? undefined : `It sends your login ${login.title} to ${login.origin}.`);
     const changed = agentId !== undefined && allowEndedByChange(database, agentId, address.connectionId, address.operationKey) ? "This tool changed since you chose Always allow, so it asks again." : undefined;
     const access = agentId === undefined || where === undefined ? {} : { access: { agentId, connection: where } };
-    const card: ApprovalCardV1 = { harness, ...access, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, ...(reason === undefined ? { remember: true, ...(changed === undefined ? {} : { reason: changed }) } : { remember: false, reason }), sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
+    const remember = agentId !== undefined && tool !== undefined && reason === undefined && trialFor(database, frozen.client_request_id, frozen.attachment_id) === undefined;
+    const card: ApprovalCardV1 = { harness, ...access, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember, ...(reason !== undefined ? { reason } : remember && changed ? { reason: changed } : {}), sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
     return { ...approval, card };
   });
 };

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { scheduledTurn, type ScheduledTurn } from "../agents/scheduled-turn.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { controlSocketPath } from "../control/control-client.js";
@@ -62,6 +63,8 @@ export interface DroidHostIo {
   readonly hook: (body: string, timeoutMs: number) => Promise<string>;
   /** Ends the run. */
   readonly signal: AbortSignal;
+  /** A scheduled launch owns a private process group, including any commands Droid starts. */
+  readonly turn?: ScheduledTurn;
   /** True while an ask or a question waits for the person, false once it is answered. */
   readonly holding?: (waiting: boolean) => void;
   /** Reads the prompt from stdin when the launch line has none. */
@@ -77,13 +80,18 @@ export const hostDroid = async (argv: readonly string[], env: NodeJS.ProcessEnv,
   const prompt = plan.prompt ?? (io.stdin !== true || process.stdin.isTTY ? undefined : (await readStdin()).trim() || undefined);
   if (prompt === undefined) { io.tell("Tell Droid what to do: enclavis-connect run droid \"what to do\""); return 2; }
   if (plan.dropped.length > 0) io.tell(`Connect answers Droid's asks itself, so ${plan.dropped.join(" and ")} is not used.`);
-  const child = spawn(plan.binary, ["exec", "--input-format", "stream-jsonrpc", "--output-format", "stream-jsonrpc", ...plan.passed], { cwd: plan.cwd, env, stdio: ["pipe", "pipe", "inherit"] });
+  if (io.signal.aborted) return 1;
+  const args = ["exec", "--input-format", "stream-jsonrpc", "--output-format", "stream-jsonrpc", ...plan.passed];
+  const turn = io.turn && scheduledTurn({ ...io.turn, signal: io.signal }, plan.binary, args, plan.cwd, env, true);
+  const child = turn?.child ?? spawn(plan.binary, args, { cwd: plan.cwd, env, stdio: ["pipe", "pipe", "inherit"] });
+  const stdin = child.stdin!;
+  stdin.on("error", () => { /* An interrupted turn can close the pipe while an answer is being written. */ });
   let protocol = "1.0.0"; let session = "none"; let code = 1; let pending = ""; let saidNo = false;
-  const write = (value: Json): void => { if (child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, ...value })}\n`); };
+  const write = (value: Json): void => { if (!io.signal.aborted && stdin.writable) stdin.write(`${JSON.stringify({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, ...value })}\n`); };
   // Hook calls go one at a time, in the order Droid sent them, so an ask finds the row its call began.
   let queue: Promise<unknown> = Promise.resolve();
   const hook = (body: Json, timeoutMs: number): Promise<string> => {
-    const sent = queue.then(() => io.hook(JSON.stringify({ session_id: session, cwd: plan.cwd, ...body }), timeoutMs));
+    const sent = queue.then(() => io.signal.aborted ? "" : io.hook(JSON.stringify({ session_id: session, cwd: plan.cwd, ...body }), timeoutMs));
     queue = sent;
     return sent;
   };
@@ -153,7 +161,7 @@ export const hostDroid = async (argv: readonly string[], env: NodeJS.ProcessEnv,
     else if (type === "agent_turn_completed") {
       code = note.reason === "completed" ? 0 : 1;
       if (saidNo) io.tell("Droid stopped, as the answer in Connect was no.");
-      void queue.then(() => { child.stdin.end(); setTimeout(() => child.kill("SIGTERM"), 2_000).unref(); });
+      void queue.then(() => { stdin.end(); setTimeout(() => turn ? turn.stop() : child.kill("SIGTERM"), 2_000).unref(); });
     }
   };
 
@@ -162,7 +170,7 @@ export const hostDroid = async (argv: readonly string[], env: NodeJS.ProcessEnv,
     try { message = record(JSON.parse(raw) as unknown); } catch { return; }
     if (typeof message.factoryProtocolVersion === "string") protocol = message.factoryProtocolVersion;
     const error = record(message.error);
-    if ((message.id === "initialize" || message.id === "message") && text(error.message) !== undefined) { io.tell(`Droid did not start: ${text(error.message)!}`); child.stdin.end(); return; }
+    if ((message.id === "initialize" || message.id === "message") && text(error.message) !== undefined) { io.tell(`Droid did not start: ${text(error.message)!}`); stdin.end(); return; }
     if (message.id === "initialize" && message.result !== undefined) {
       session = text(record(message.result).sessionId) ?? session;
       write({ type: "request", id: "message", method: "droid.add_user_message", params: { text: prompt } });
@@ -178,15 +186,15 @@ export const hostDroid = async (argv: readonly string[], env: NodeJS.ProcessEnv,
   };
 
   return await new Promise<number>((done) => {
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
+    child.stdout!.setEncoding("utf8");
+    child.stdout!.on("data", (chunk: string) => {
       pending += chunk;
       for (let at = pending.indexOf("\n"); at >= 0; at = pending.indexOf("\n")) { const raw = pending.slice(0, at); pending = pending.slice(at + 1); line(raw); }
     });
-    const stop = (): void => { child.kill("SIGTERM"); };
-    io.signal.addEventListener("abort", stop, { once: true });
-    child.on("error", () => { io.tell("Connect could not start Droid."); done(1); });
-    child.on("close", () => { io.signal.removeEventListener("abort", stop); void queue.then(() => done(code)); });
+    const stop = (): void => { if (turn) turn.stop(); else child.kill("SIGTERM"); };
+    if (!turn) io.signal.addEventListener("abort", stop, { once: true });
+    child.on("error", () => { io.tell("Connect could not start Droid."); });
+    child.on("close", () => { io.signal.removeEventListener("abort", stop); void queue.then(() => done(code), () => done(1)); });
     if (io.signal.aborted) stop();
     write({ type: "request", id: "initialize", method: "droid.initialize_session", params: { machineId: "enclavis-connect", cwd: plan.cwd, autonomyLevel: "off", ...plan.modelId === undefined ? {} : { modelId: plan.modelId }, ...plan.reasoningEffort === undefined ? {} : { reasoningEffort: plan.reasoningEffort } } });
   });

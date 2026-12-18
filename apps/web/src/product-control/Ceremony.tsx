@@ -28,7 +28,7 @@ import { Workspaces } from "./Workspaces";
 import { plain, planRefusal } from "./plain";
 import { mayHaveRun } from "./transport";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
-import type { Limit } from "../data/types";
+import type { AccessTarget, Limit } from "../data/types";
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
 import { awaitAnswer, unanswered } from "./lost-approval";
 import { openTrust } from "../ui/Trust";
@@ -36,7 +36,7 @@ import { heardRepair } from "./repair-said";
 import { RepairProgress, useRepairProgress, type RepairEnd } from "./RepairProgress";
 import { restartWords } from "./running-harness";
 import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay } from "./skill-readers";
-import { accessCommand, BUSY, disposition, ENDED, envelope, errorText, LOST, packageSourceInput, plannedOf, raisedAccess, record, REPLAN, targetKey } from "./change";
+import { accessCommand, BUSY, disposition, ENDED, envelope, errorText, LOST, packageSourceInput, plannedOf, previewTarget, raisedAccess, record, REPLAN, sameCommand, targetKey } from "./change";
 import { actLabel, afterRelease, AGENT_TESTING, AGENT_WORKING, agentStep, authorityOf, inPlaceId, intentTitle, kindOf, PACKAGE_SAY, readersChange, subjectOf, takesOut, waitingOf, workingLabel, type AuthorityId, type Decision, type Pending, type Planned, type ProductIntent } from "./intent";
 import { KEYCHAIN, THIS_MAC, THIS_MAC_UP, YOUR_MAC } from "../data/platform";
 
@@ -124,11 +124,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     setSource(intent.kind === "add_tool_source" ? intent.source ?? "" : intent.kind === "edit_connection" ? intent.address : "");
     setAgentId(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
     if (intent.kind === "access_change") {
-      const selected = Object.fromEntries(intent.access.targets.map((target) => [targetKey(target), target.selected]));
-      const limits = Object.fromEntries(intent.access.targets.map((target) => [targetKey(target), target.limit]));
-      const unique = [...new Set(intent.access.targets.filter((target) => target.selected).map((target) => target.limit))];
+      // Only the editable toolkit shares this draft. Separate policies may name the same connection.
+      const editable = intent.access.targets.filter(target => target.disabledReason === undefined);
+      const selected = Object.fromEntries(editable.map((target) => [targetKey(target), target.selected]));
+      const unique = [...new Set(editable.map((target) => target.mixed ? "mixed" as const : target.limit))];
       setAccessSelected(selected);
-      setAccessLimits(limits);
+      setAccessLimits({});
       setAccessLimitChoice(unique.length === 1 ? unique[0]! : "mixed");
     } else {
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
@@ -330,6 +331,11 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       setMessage(fixed ?? (typeof value.cause === "string" && typeof value.fix === "string" ? `${value.cause} ${value.fix}` : intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect."));
       return undefined;
     }
+    if (draft.actionId === "toolkits.configure" && (value.schema !== "ToolkitPlanV1" || value.status !== "ready" || !value.planId || !value.planDigest || !sameCommand(draft.input, value.command))) {
+      setRaised(null);
+      setMessage("Connect couldn’t match the access rules to your choices. Close this sheet and review them again.");
+      return undefined;
+    }
     return { label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan };
   };
   /* The person already chose this change by pressing its button, so the plan
@@ -346,6 +352,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         if (plannedOf(open).expiresAtMs > Date.now() + 5_000) { confirmed.current = plannedOf(open); await decide(open, "approve"); return; }
         void turnDown(open);
       }
+      if (keyRequired && !secret.trim()) { pasteKey(); setMessage("Enter your API key again to retry."); return; }
       if (!previewed) { const plan = await prepare(); if (typeof plan === "object") await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
@@ -383,7 +390,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (stepped && result === undefined) setRepairPlan(null);
     if (decision === "approve" && subject !== undefined) awaitAnswer(subject, result === undefined ? pending : undefined);
     /* Closing the sheet turns a waiting plan down. */
-    if (decision === "approve" && record(result)?.reason === BUSY) { waited.current = pending; shown.current = pending; }
+    if (decision === "approve" && record(result)?.reason === BUSY) {
+      // An editable access sheet can change the rules and scopes before retry.
+      // Replan from that draft rather than submitting a previously refused choice.
+      if (intent.kind === "access_change") { await turnDown(pending); setRaised(null); }
+      else { waited.current = pending; shown.current = pending; }
+    }
     setPending(null); setSecret("");
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
@@ -394,10 +406,24 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       return;
     }
     if (decision === "approve" && intent.kind === "access_change" && disposition(result).kind === "success") {
+      if (value?.schema !== "ToolkitResultV1" || value.status !== "applied" || value.planId !== pending.planId || value.lifecycleState !== "active" ||
+          value.toolkitId !== intent.access.toolkit.toolkitId || value.generation !== intent.access.toolkit.generation + 1) {
+        setRaised(null);
+        setDone({ partial: true, say: "Connect couldn’t confirm the updated rules. Review access before trying again. Individual tool selections weren’t sent.", lines: [] });
+        return;
+      }
+      const missed: string[] = [];
       for (const target of intent.access.targets) {
+        if (target.authorityId !== "local" || target.disabledReason !== undefined || !(accessSelected[targetKey(target)] ?? target.selected)) continue;
         const agentId = intent.access.kind === "agent" ? intent.access.ownerId : target.agentId;
         const picked = agentId === undefined ? undefined : scopeDraft[scopeKey(agentId, target.connectionId)];
-        if (agentId !== undefined && picked !== undefined) await holds?.setToolScope(agentId, target.connectionId, picked.kind, picked.names, picked.always);
+        if (agentId !== undefined && picked !== undefined && !await holds?.setToolScope(agentId, target.connectionId, picked.kind, picked.names, picked.always)) missed.push(target.label);
+      }
+      if (missed.length) {
+        confirmed.current = null;
+        setRaised(null);
+        setDone({ partial: true, say: "Access rules saved. Connect couldn’t confirm these tool selections. Close this sheet and review them before using the connection.", lines: missed });
+        return;
       }
     }
     await settle(result, decision === "deny");
@@ -410,6 +436,15 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     await decide({ label: intent.label, actionId: "agents.attach", planId: plan.planId, planDigest: plan.planDigest, plan }, "approve");
   };
   const direct = async (decision?: Decision, remember?: true | "session") => {
+    if (intent.kind === "disconnect" && intent.browser) {
+      const result = record(await run("browser.remove", "commit", { connectionId: intent.connectionId }));
+      if (!result) return;
+      await refresh();
+      if (result.schema !== "BrowserSetupStatusV1" || result.setUp !== false) {
+        toast(record(result.problem)?.reason === "Browser changed" ? "Browser changed. Review the connection before removing it." : "Browser removal did not finish. Choose Remove again.");
+      }
+      await close(); return;
+    }
     if (intent.kind === "resume_approval") {
       const result = await run("invocations.resume", "resume", { authorityId: intent.authorityId, invocationId: intent.invocationId, continuationId: intent.continuationId, decision, ...(remember ? { remember } : {}) });
       await refresh(); await settle(result, decision === "deny"); return;
@@ -429,12 +464,28 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   };
 
   const primary = () => {
-    if (intent.kind === "workbench_open" || intent.kind === "lifecycle") return direct();
+    if (intent.kind === "workbench_open" || intent.kind === "lifecycle" || (intent.kind === "disconnect" && intent.browser)) return direct();
     if (intent.kind === "skill_import") return prepareSkill();
     if (intent.kind === "resume_approval") return direct("approve");
     if (intent.kind === "access_change" && raised === null) {
       const lines = raisedAccess(intent.access, accessSelected, accessLimits);
-      if (lines.length) { setRaised(lines); return; }
+      for (const target of intent.access.targets) {
+        const agent = intent.access.kind === "agent" ? intent.access.ownerId : target.agentId;
+        if (!agent || target.authorityId !== "local" || target.disabledReason || !(accessSelected[targetKey(target)] ?? target.selected)) continue;
+        const picked = scopeDraft[scopeKey(agent, target.connectionId)];
+        if (!picked) continue;
+        const saved = holds?.toolScope(agent, target.connectionId);
+        if (saved && (saved.ended || saved.kind !== "all" && (saved.kind !== picked.kind || picked.kind === "selected" && picked.names.some(name => !saved.names.includes(name))))) {
+          const scope = picked.kind === "all" ? "all tools" : picked.kind === "read" ? "read-only tools" : "the selected tools";
+          lines.push(`${target.label}: ${saved.ended ? "restore access to" : "change the selection to"} ${scope}.`);
+        }
+        const always = picked.always;
+        if (!always) continue;
+        const before = holds?.alwaysAllowed(agent, target.connectionId) ?? [];
+        const added = target.actions.filter(action => always.includes(action.operationKey) && !before.includes(action.operationKey));
+        if (added.length) lines.push(`${target.label}: always allow ${added.map(action => action.label).join(", ")}.`);
+      }
+      if (lines.length) { setRaised([...new Set(lines)]); return; }
     }
     return go();
   };
@@ -448,7 +499,20 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (done !== null) { toast(`${intent.label} is attached`, { id: inPlaceId(intent), description: [done.say, ...done.lines].join(" ") }); void close(); return; }
     if (planned !== null && !going) { toast(AGENT_WORKING[intent.command], { id: inPlaceId(intent) }); once(go); }
   }, [quiet, planned, message, own, done, waiting, blocked]);
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked && !spent) once(primary); };
+  // A busy retry already owns a prepared plan. Only a new plan needs another key.
+  const keyRequired = intent.kind === "add_model" && intent.needsKey && way === "key";
+  const missingKey = keyRequired && !refused && !secret.trim();
+  const noReads = (target: AccessTarget) => target.disabledReason === undefined && (accessSelected[targetKey(target)] ?? target.selected) &&
+    (accessLimits[targetKey(target)] ?? target.limit) === "read" && !(target.mixed && accessLimitChoice === "mixed") && !target.actions.some(action => action.sourceFloor === "allow");
+  const tooManyRules = draft?.actionId === "toolkits.configure" && "rules" in draft.input && Array.isArray(draft.input.rules) && draft.input.rules.length > 256;
+  const invalidScope = intent.kind === "access_change" && intent.access.targets.some(target => {
+    const agent = intent.access.kind === "agent" ? intent.access.ownerId : target.agentId;
+    if (!agent || target.authorityId !== "local" || target.disabledReason || !(accessSelected[targetKey(target)] ?? target.selected)) return false;
+    const picked = scopeDraft[scopeKey(agent, target.connectionId)];
+    return picked && [picked.names, picked.always ?? []].some(list => list.length > 500 || list.some(name => !name.length || name.length > 256));
+  });
+  const emptyAccess = intent.kind === "access_change" && (tooManyRules || invalidScope || intent.access.targets.some(noReads));
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && !working && valid && !missingKey && !emptyAccess && !blocked && !spent) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
@@ -468,7 +532,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   /* A place whose own docs name the page that hands out a key offers that page beside the key. */
   const keyUrl = intent.kind === "add_model" || intent.kind === "add_tool_source" ? intent.keyUrl : undefined;
   const fixButton = (word: string, act: () => unknown) => <button className="pill" type="button" onClick={() => void act()}>{word}</button>;
-  const keyInput = <input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" />;
+  const keyInput = <input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" required={keyRequired && !refused} autoComplete="off" />;
   const keyBox = <Box id="cer-key" label={(intent.kind === "add_model" && intent.needsKey) || keyUrl || trouble?.reason === "credential_rejected" ? "API key" : intent.kind === "edit_connection" ? "New API key (optional)" : "API key (optional)"} note={keyHost ? `Saved in ${KEYCHAIN}. Sent only to ${keyHost}.` : `Saved in ${KEYCHAIN}.`}>{keyUrl ? <span className="key-line">{keyInput}{fixButton("Get a key", () => opened(keyUrl))}</span> : keyInput}</Box>
   const app = intent.kind === "add_model" ? LOCAL_APPS.find((name) => name === intent.provider) : undefined;
   /* The failures Connect knows the fix for, each said in one line. */
@@ -511,7 +575,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         {say(`${pending.label} comes from the folder you chose. Once you add it, your harnesses can use it.`)}
         <div className="note-acts"><button className="cta" type="button" aria-busy={working} disabled={busy || working} onClick={() => once(() => decide(pending, "approve"))}>{pressed(`Add ${pending.label}`)}</button><button className="pill" type="button" disabled={busy || working} onClick={() => once(() => decide(pending, "deny"))}>Cancel</button></div>
       </section> : raised ? <section className="scroll">
-        {say("After you save:")}
+        {say("After you save, these rules apply within each harness’s tool selection. Always allow can skip a request. Other restrictions still apply.")}
         <ul className="lines">{raised.map((line) => <li key={line}>{line}</li>)}</ul>
         <div className="note-acts"><button className="cta" type="button" aria-busy={working} disabled={busy || going || working} onClick={() => once(go)}>{pressed("Give access")}</button><button className="pill" type="button" disabled={busy || going || working} onClick={() => setRaised(null)}>Back</button></div>
       </section> : <form className="scroll" onSubmit={submit}>
@@ -545,7 +609,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} autoComplete="url" spellCheck={false} /></Box>
           {intent.clientCredentials ? <ClientCredentialsFields draft={client} onDraft={setClient} replacing={savedClient !== undefined} /> : intent.keyed ? keyBox : null}
         </> : intent.kind === "reauthorize" ? <>{say("Connect opens your browser so you can sign in to this service again.")}{own ? <OwnClientStep own={own} onOwn={setOwn} open={(address) => void opened(address)} /> : null}</>
-          : intent.kind === "disconnect" ? say(intent.browser ? "Harnesses stop using Browser. Chrome removes the Browse extension at its next start." : intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
+          : intent.kind === "disconnect" ? say(intent.browser ? "Harnesses stop using Browser. If you installed Browse yourself, remove it in Chrome too." : intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[agentStep(intent)] ? <p className="ask" role="status">{AGENT_TESTING[agentStep(intent)]}</p> : intent.newPass && !intent.unavailableReason ? null : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? `Connect takes its settings out of this harness. The harness stays on ${YOUR_MAC}.` : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
             {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
             {changeLines}
@@ -553,20 +617,26 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             {lostLines.length ? <><p className="ask">Skills it loses:</p><ul className="lines">{lostLines.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
           </>
           : intent.kind === "access_change" ? <>
-            {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
+            {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first requests approval for changes unless you’ve chosen Always allow. Make changes follows your settings in Permissions.`)}
+            {intent.access.sharedWith?.length ? say(`These rules also apply to ${intent.access.sharedWith.join(", ")}. Individual tool selections only affect ${intent.access.ownerLabel}.`) : null}
+            {intent.access.kind === "connection" && intent.access.targets.filter(target => target.disabledReason === undefined).length > 1 ? say("Harnesses that share these access rules are selected together. Review their names before saving.") : null}
             <ul className="rows access-pick">{intent.access.targets.map((target) => {
               const id = targetKey(target);
-              const checked = accessSelected[id] ?? target.selected;
+              const checked = target.disabledReason === undefined ? accessSelected[id] ?? target.selected : target.selected;
+              const limit = accessLimits[id] ?? target.limit;
               return <li key={`${target.agentId ?? "connection"}-${id}`} className="row">
                 <label><Checkbox checked={checked} disabled={target.disabledReason !== undefined} onCheckedChange={(next) => setAccessSelected((current) => ({ ...current, [id]: next === true }))} /><span>{target.label}</span></label>
-                <span className="thing-meta">{target.disabledReason ?? (target.mixed ? "Mixed" : target.limit === "read" ? "Read only" : target.limit === "ask" ? "Ask first" : "Can make changes")}</span>
+                <span className="thing-meta">{target.disabledReason ?? (!checked ? "No access" : noReads(target) ? "No read-only tools" : target.mixed && accessLimitChoice === "mixed" ? "Mixed" : limit === "read" ? "Read only" : limit === "ask" ? "Ask first" : "Can make changes")}</span>
               </li>;
             })}</ul>
             {select("cer-limit", "What can the ticked ones do?", accessLimitChoice, (value) => {
               setAccessLimitChoice(value as Limit | "mixed");
-              if (value !== "mixed") setAccessLimits((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value as Limit])));
+              setAccessLimits(value === "mixed" ? {} : Object.fromEntries(intent.access.targets.filter(target => target.disabledReason === undefined).map(target => [targetKey(target), value as Limit])));
             }, [["mixed", "Keep each as it is"], ["read", "Read only"], ["ask", "Ask first before changes"], ["write", "Make changes"]])}
-            <ToolScopeRows control={{ ...intent.access, targets: intent.access.targets.map((target) => ({ ...target, selected: accessSelected[targetKey(target)] ?? target.selected, limit: accessLimits[targetKey(target)] ?? target.limit })) }} draft={scopeDraft} onDraft={setScopeDraft} />
+            {tooManyRules ? <WarnNote role="status">This change would exceed the limit of 256 access rules. Choose fewer connections or keep the existing rules.</WarnNote>
+              : invalidScope ? <WarnNote role="status">Choose up to 500 tools per list. Each tool name must be 1 to 256 characters.</WarnNote>
+              : emptyAccess ? <WarnNote role="status">Read only gives no access to the marked items. Untick them or choose another access level.</WarnNote> : null}
+            <ToolScopeRows control={{ ...intent.access, targets: intent.access.targets.filter(target => target.disabledReason === undefined).map(target => previewTarget(target, accessSelected[targetKey(target)] ?? target.selected, accessLimits[targetKey(target)])) }} draft={scopeDraft} onDraft={setScopeDraft} />
           </>
           : intent.kind === "resume_approval" ? intent.card ? <>{intent.card.reason ? say(intent.card.reason) : null}<ApprovalCard card={intent.card} /></> : say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))
@@ -593,10 +663,10 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused || retry ? "Try again" : actLabel(intent, signIn && intent.kind === "add_model" ? intent.signIn?.profile : undefined))}</button>}
+          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid || missingKey || emptyAccess}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused || retry ? "Try again" : actLabel(intent, signIn && intent.kind === "add_model" ? intent.signIn?.profile : undefined))}</button>}
           {/* Always allow on a harness's own ask covers that kind of call for that harness, and says so. */}
-          {intent.kind === "resume_approval" && intent.card?.remember && intent.card.rememberLabel ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("approve", true))}>{intent.card.rememberLabel}</button>
-            : intent.kind === "resume_approval" && intent.card?.remember ? <Menu>
+          {intent.kind === "resume_approval" && intent.authorityId !== "enclavis" && intent.card?.remember && intent.card.rememberLabel ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("approve", true))}>{intent.card.rememberLabel}</button>
+            : intent.kind === "resume_approval" && intent.authorityId !== "enclavis" && intent.card?.remember ? <Menu>
             <MenuTrigger asChild><button className="pill" type="button" disabled={busy || working}>Always allow</button></MenuTrigger>
             <MenuContent align="start">
               <MenuItem onSelect={() => once(() => direct("approve", "session"))}>For this session</MenuItem>

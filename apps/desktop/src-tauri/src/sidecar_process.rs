@@ -127,7 +127,7 @@ fn publish_lifecycle_observation(result: LifecycleSidecarResult) {
 }
 
 fn sidecar_failure_message(args: &[&str], result: &LifecycleSidecarResult) -> String {
-    let outcome = if result.deadline_fired { "exceeded 30s deadline" } else if let Some(status) = result.status { return format!("connectd lifecycle {:?} failed with exit status {status}: {}", args, result.stderr.trim()); } else if let Some(signal) = result.signal { return format!("connectd lifecycle {:?} terminated by signal {signal}: {}", args, result.stderr.trim()); } else { "did not produce an exit status" };
+    let outcome = if result.deadline_fired { "exceeded lifecycle deadline" } else if let Some(status) = result.status { return format!("connectd lifecycle {:?} failed with exit status {status}: {}", args, result.stderr.trim()); } else if let Some(signal) = result.signal { return format!("connectd lifecycle {:?} terminated by signal {signal}: {}", args, result.stderr.trim()); } else { "did not produce an exit status" };
     format!("connectd lifecycle {:?} {outcome}: {}", args, result.stderr.trim())
 }
 
@@ -175,7 +175,12 @@ pub(crate) fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: Path
     }
     let mut capture = BoundedStderr { bytes: Vec::with_capacity(SIDECAR_STDERR_LIMIT), truncated: false };
     let pid = child.id() as libc::pid_t;
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // Allow both the target's health deadline and a recovery bootstrap.
+    let seconds = match args.first().copied() {
+        Some("start" | "restart" | "install" | "upgrade") => 180,
+        _ => 30,
+    };
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
         if let Err(error) = drain_stderr(&mut stderr, &mut capture) {
             let _ = terminate_owned_process_group(&mut child, pid);
@@ -215,7 +220,7 @@ pub(crate) fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: Path
             let exited = result.status.is_some() || result.signal.is_some();
             publish_lifecycle_observation(result.clone());
             if let Some(error) = capture_error { return Err(format!("connectd lifecycle {:?} stderr capture failed after deadline: {error}", args)); }
-            if !exited { return Err(format!("connectd lifecycle {:?} blocked: sidecar exceeded 30s deadline and did not exit after SIGTERM/SIGKILL", args)); }
+            if !exited { return Err(format!("connectd lifecycle {:?} blocked: sidecar exceeded {seconds}s deadline and did not exit after SIGTERM/SIGKILL", args)); }
             return Err(sidecar_failure_message(args, &result));
         }
         std::thread::sleep(Duration::from_millis(10));

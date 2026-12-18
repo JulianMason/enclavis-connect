@@ -1,6 +1,12 @@
 # The phone remote
 
-Status: Mac side built. The phone page lives in `apps/phone`. The window card comes later.
+The phone page lives in `apps/phone`. The Mac and phone changes below require a paired rollout.
+
+## Recovering a send
+
+Check the conversation on the Mac before resending a message whose outcome is unclear. A lost connection can hide a successful send. The phone can automatically retry a screenshot once within 30 seconds using exactly the same message ID and bytes. The Mac can return a confirmed receipt once, including after restart. An unresolved admission, a different body or an exhausted recovery cannot start a second prompt. A confirmed busy refusal before dispatch allows another attempt.
+
+The Mac uses the native OpenCode session ID for admission and checks previous records under both session names. Earlier releases recorded only the request hash. For old-format messages in a previously used session, a different hash cannot prove the message is new. If the Mac refuses that send, check the conversation first and update the phone page before writing a new message. New phone IDs end with `PhoneV2` and preserve OpenCode's time prefix.
 
 ## What it is
 

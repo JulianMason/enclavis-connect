@@ -26,11 +26,16 @@
 .about-btn:hover, .about-btn[data-state="open"], .about-btn:focus-visible { background: var(--chip); color: var(--ink); outline: none; }
 .about-btn .icon { width: 14px; height: 14px; }
 .about-card {
-  position: absolute; top: calc(100% + var(--space-4)); left: -6px; /* layout-ok: the card's corner tucks under the button's corner */ z-index: 60; width: 300px; padding: var(--space-12) var(--space-16);
+  position: fixed; inset: 0; margin: auto; height: fit-content; z-index: 60; width: 300px; padding: var(--space-12) var(--space-16);
+  max-width: calc(100vw - var(--space-32)); max-height: 85dvh; overflow: auto;
   border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--bg); box-shadow: var(--win-shadow);
   font-size: var(--text-label); color: var(--ink2); animation: rise 0.2s var(--ease) both;
 }
 .about-card:focus { outline: none; }
+@media (max-width: 720px) {
+  .reads.three { grid-template-columns: 1fr; }
+  .usage-bar { flex-wrap: wrap; }
+}
 .about-title { margin: 0 0 var(--space-8); font-size: var(--text-label); font-weight: 500; color: var(--ink); }
 .about-card dl { display: grid; gap: var(--space-4); margin: 0 0 var(--space-8); }
 .about-card dl > div { display: flex; justify-content: space-between; gap: var(--space-12); }

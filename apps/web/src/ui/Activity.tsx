@@ -87,6 +87,7 @@ export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boole
     catch (error) { setStopping(false); toast(error instanceof Error && error.message ? error.message : "Connect did not answer. Try again."); }
   };
   const outcome = outcomeOf(entry);
+  const wake = entry.stoppable && entry.tool.kind === "code" && entry.outcome === "succeeded";
   const denied = outcome.denied;
   const Face = onOpen ? "button" : "span";
   return (
@@ -101,7 +102,7 @@ export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boole
         </span>
       </Face>
       <span className="end">
-        <span className={`state${outcome.tone}`}>{outcome.word}</span>
+        <span className={`state${outcome.tone}`}>{wake ? "Waking" : outcome.word}</span>
         <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined || denied ? "" : ` · ${secs(entry.durationMs)}`}</span>
         {/* The reference a harness was told finds this run in the search box; it is copied, never shown. */}
         {(entry.outcome === "failed" || entry.outcome === "effect_unknown") && !denied && !entry.invocationId.startsWith("revoke-") && !entry.webhook && !entry.harnessUpdate ? <CopyName name={entry.invocationId} label="Copy reference" className="pill" /> : null}

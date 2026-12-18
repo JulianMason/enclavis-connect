@@ -71,13 +71,14 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
           </section>
           <section>
             <h2>Read past sessions</h2>
-            <p className="line">Let attached agents read past sessions for the projects you choose. Private sessions stay private. This works even when Brain is off.</p>
+            <p className="line">Let attached agents read past sessions, share work and use mail in the projects you choose. Unregistered folders allow only imports and shared conversations. This works even when Brain is off. Private sessions stay private.</p>
             {read.sessionReading.length === 0 ? <p className="a-none">Add a project or choose Past work to find projects.</p> : (
               <div className="list">
-                {read.sessionReading.map(({ project, label, enabled }) => (
+                {read.sessionReading.map(({ project, label, enabled, folder }) => (
                   <div key={project} className="set">
-                    <span>{label}<small>{project}</small></span>
-                    <Switch aria-label={`Read past sessions for ${project}`} checked={enabled} disabled={savingProject} onCheckedChange={(on) => void sessions(project, on)} />
+                    <span>{label}<small>{folder ?? project}</small></span>
+                    {folder ? <Switch aria-label={`Read past sessions for ${folder}`} checked={enabled} disabled={savingProject} onCheckedChange={(on) => void sessions(project, on)} />
+                      : <button type="button" className="btn sm" aria-label={`Revoke previous permission for ${project}`} disabled={savingProject} onClick={() => void sessions(project, false)}>Revoke</button>}
                   </div>
                 ))}
               </div>

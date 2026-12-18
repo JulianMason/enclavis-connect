@@ -119,7 +119,9 @@ const modelState = (model: ControlStatusV1["product"]["connections"]["models"][n
   if (health === "disabled" || !model.enabled) return "Disabled";
   if (health === "staging") return "Connecting";
   if (health === "disconnected") return "Disconnected";
-  return "Ready";
+  // Hosted catalogues may supply just an enabled summary. Local connections must confirm eligibility.
+  if (!model.detail) return model.authorityId === "enclavis" ? "Ready" : "Needs attention";
+  return health === "ready" && model.detail.eligibility.status === "eligible" ? "Ready" : "Needs attention";
 };
 type ModelConnection = ControlStatusV1["product"]["connections"]["models"][number];
 /* A plan sign in is named after the plan, so it wears the plan's own mark. */
@@ -190,20 +192,21 @@ const selectorMatches = (rule: AccessControl["toolkit"]["rules"][number], author
 };
 const actionFor = (toolkit: AccessControl["toolkit"], authorityId: "local" | "enclavis", connectionId: string, operationKey: string): "allow" | "require_approval" | "block" => {
   const rules = toolkit.rules.filter((rule) => selectorMatches(rule, authorityId, connectionId, operationKey));
-  const selected = rules.sort((left, right) => left.position - right.position || left.ruleId.localeCompare(right.ruleId)).at(-1);
+  // The daemon resolves the most specific selector first, then position and rule id.
+  const rank = ({ selector: s }: typeof rules[number]) => s.connectionId && s.operationKey ? s.operationKey.kind === "exact" ? 4 : 3
+    : s.connectionId || s.operationKey || s.resourceKind ? 2 : s.authorityId ? 1 : 0;
+  const selected = rules.sort((left, right) => rank(left) - rank(right) || left.position - right.position || left.ruleId.localeCompare(right.ruleId)).at(-1);
   return selected?.action ?? toolkit.defaultAction;
 };
-const effectiveAction = (toolkitAction: "allow" | "require_approval" | "block", sourceMinimum: "allow" | "require_approval" | undefined): "allow" | "require_approval" | "block" => sourceMinimum === "require_approval" && toolkitAction === "allow" ? "require_approval" : toolkitAction;
-type Ruled = { readonly operationKey: string; readonly label: string; readonly policy: "allow" | "require_approval" | "block"; readonly sourceFloor?: "allow" | "require_approval" };
+type Ruled = AccessTarget["actions"][number];
 /* A level is read back by the same rule that wrote it, so a saved Read only reads as read only.
    Where more than one level gives the same rules, the narrowest says what the harness can do. */
-const asLevel = (limit: Limit, action: Ruled): boolean => action.policy === effectiveAction(policyFor(limit, action), action.sourceFloor);
+const asLevel = (limit: Limit, action: Ruled): boolean => action.policy === policyFor(limit, action);
 const levelOf = (actions: readonly Ruled[]): Limit | undefined => (["read", "ask", "write"] as const).find((limit) => actions.every((action) => asLevel(limit, action)));
 const limitForActions = (actions: readonly Ruled[]): Limit => levelOf(actions)
   ?? (actions.some((action) => action.policy === "allow" && !asLevel("ask", action)) ? "write" : actions.some((action) => action.policy === "require_approval") ? "ask" : "read");
-const toolkitFor = (toolkits: ControlStatusV1["product"]["toolkits"]["toolkits"], toolkitId: string | undefined) => toolkitId === undefined
-  ? toolkits.find((toolkit) => toolkit.toolkitId === "default")
-  : toolkits.find((toolkit) => toolkit.toolkitId === toolkitId);
+const toolkitFor = (toolkits: ControlStatusV1["product"]["toolkits"]["toolkits"], toolkitId: string | undefined) =>
+  toolkits.find((toolkit) => toolkit.lifecycleState === "active" && toolkit.toolkitId === (toolkitId ?? "default"));
 const accessToolkit = (toolkit: NonNullable<ReturnType<typeof toolkitFor>>): AccessControl["toolkit"] => ({
   toolkitId: toolkit.toolkitId,
   generation: toolkit.generation,
@@ -214,13 +217,13 @@ const accessToolkit = (toolkit: NonNullable<ReturnType<typeof toolkitFor>>): Acc
   rules: toolkit.rules,
 });
 const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], toolkit: AccessControl["toolkit"] | undefined, agentId?: string): AccessTarget => {
-  const operations = source.detail?.operations ?? [];
+  const operations = source.detail?.operations.filter(operation => operation.sourceMinimum !== "block") ?? [];
   const actions = operations.map((operation) => ({
     operationKey: operation.operationKey,
     label: operationName(operation),
     description: operation.description,
     ...(operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? { sourceFloor: operation.sourceMinimum } : {}),
-    policy: toolkit === undefined ? "block" as const : effectiveAction(actionFor(toolkit, source.authorityId, source.connectionId, operation.operationKey), operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? operation.sourceMinimum : undefined),
+    policy: toolkit === undefined ? "block" as const : actionFor(toolkit, source.authorityId, source.connectionId, operation.operationKey),
   }));
   const disabledReason = !source.enabled ? "This connection is turned off. Turn it on in Connections to set its access." : source.detail === undefined ? "Connect is still reading this connection. Wait a moment, then open this again." : operations.length === 0 ? "This connection has no actions a harness can use, so there is nothing to set." : toolkit === undefined ? "This harness has no access rules yet, so they cannot change here. Open the harness page to set them up." : undefined;
   return {
@@ -236,11 +239,11 @@ const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSource
     ...(toolkit === undefined ? {} : { toolkit }),
   };
 };
-const accessForAgent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], sources: readonly ControlStatusV1["product"]["connections"]["toolSources"][number][], toolkits: ControlStatusV1["product"]["toolkits"]["toolkits"]): AccessControl | undefined => {
-  if (!item.attached) return undefined;
+const accessForAgent = (item: AgentItem, sources: readonly ToolSourceStatus[], toolkits: Product["toolkits"]["toolkits"], attached: readonly AgentItem[]): AccessControl | undefined => {
   const toolkit = toolkitFor(toolkits, item.toolkitId);
   if (toolkit === undefined) return undefined;
-  return { kind: "agent", ownerId: item.agentId, ownerLabel: item.displayName, toolkit: accessToolkit(toolkit), targets: sources.map((source) => targetFor(source, accessToolkit(toolkit))) };
+  const sharedWith = attached.filter(other => other.agentId !== item.agentId && (other.toolkitId ?? "default") === toolkit.toolkitId).map(other => other.displayName);
+  return { kind: "agent", ownerId: item.agentId, ownerLabel: item.displayName, sharedWith, toolkit: accessToolkit(toolkit), targets: sources.map((source) => targetFor(source, accessToolkit(toolkit))) };
 };
 
 const accountMood = (state: ControlStatusV1["product"]["enclavisAccount"]["state"]): AccountMood => {
@@ -263,7 +266,7 @@ const catalogueModel = (model: ResourceSummaryV1, connection: ModelConnection | 
   from: connection === undefined ? model.sourceLabel : providerName(connection),
   authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
   offer: null,
-  modelControl: { authorityId: model.address.authorityId, connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey, enabled: true, connectionIds: [model.address.connectionId] },
+  modelControl: { authorityId: model.address.authorityId, connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey, enabled: connection?.enabled === true, connectionIds: [] },
   usageControl: { kind: "model", connectionId: model.address.connectionId, operationKey: model.address.operationKey },
   fields: fields(
     ["Provider", connection === undefined ? model.sourceLabel ?? "Unavailable" : providerName(connection)],
@@ -278,12 +281,12 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
   const byKey = new Map<string, { label: string; lists: { connection: ModelConnection; enabled: boolean }[] }>();
   for (const connection of connections) for (const model of connection.detail?.models ?? []) {
     const entry = byKey.get(model.operationKey) ?? { label: model.label, lists: [] };
-    entry.lists.push({ connection, enabled: model.enabled !== false });
+    entry.lists.push({ connection, enabled: model.enabled === true });
     byKey.set(model.operationKey, entry);
   }
   return [...byKey].map(([operationKey, { label, lists }]) => {
     const enabled = lists.some((item) => item.enabled);
-    const connection = (lists.find((item) => item.enabled) ?? lists[0]!).connection;
+    const connection = (lists.find((item) => item.enabled && modelState(item.connection) === "Ready") ?? lists.find((item) => item.enabled) ?? lists[0]!).connection;
     const provider = providerName(connection);
     const state = modelState(connection);
     const authorityId = connection.authorityId === "enclavis" ? "enclavis" as const : "local" as const;
@@ -377,17 +380,22 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     install,
     attach: attached,
     /* An outside MCP app talks to Connect over MCP and has no terminal to put in a pane. */
-    pane: item.certified && item.attachmentKind !== "external_mcp_client" ? "certified" : "unavailable",
+    pane: item.certified === true && item.supported === true && item.attachmentKind === "certified_agent" ? "certified" : "unavailable",
     fresh: item.updateAvailable,
     drift: item.needsRepair,
     idle: !item.attached,
     warn: agentHurt(status),
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, ...(item.needsDetach === true ? { needsDetach: true as const } : {}), ...(item.signsIn ? { signsIn: true as const } : {}), supported: item.supported !== false, workbenchEligible, ...(item.acquisition === undefined ? {} : { page: item.acquisition.journeyUrl ?? item.acquisition.officialUrl, ...(item.acquisitionAvailable ? { acquire: "connect" as const } : item.acquisition.kind === "vendor_managed_acquisition" ? { acquire: "vendor" as const } : {}) }), ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }), ...(alwaysAllowed.length ? { alwaysAllowed } : {}) },
+    agentControl: {
+      agentId: item.agentId, generation: item.generation, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached,
+      ...(item.modelAttached === undefined ? {} : { modelAttached: item.modelAttached }),
+      ...(item.enclavisModels === undefined ? {} : { enclavisModels: item.enclavisModels }),
+      modelCapable: item.modelCapable === true, toolsCapable: item.toolsCapable === true, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, ...(item.needsDetach === true ? { needsDetach: true as const } : {}), ...(item.signsIn ? { signsIn: true as const } : {}), supported: item.supported === true, workbenchEligible, ...(item.acquisition === undefined ? {} : { page: item.acquisition.journeyUrl ?? item.acquisition.officialUrl, ...(item.acquisitionAvailable ? { acquire: "connect" as const } : item.acquisition.kind === "vendor_managed_acquisition" ? { acquire: "vendor" as const } : {}) }), ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }), ...(alwaysAllowed.length ? { alwaysAllowed } : {}),
+    },
     usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
       ...(item.signsIn ? [["Signed in", signedInWhen(item.signsIn.at)] as Field] : []),
-      ...(item.enclavisModels ? [["Enclavis models", item.enclavisModels === "waiting" ? "Waiting for Allow in Account. It cannot run until then." : "The test after Allow failed, so it cannot run yet. Connect tests again when it next connects to Enclavis."] as Field] : []),
+      ...(item.enclavisModels ? [["Enclavis models", item.enclavisModels === "waiting" ? "Waiting for model access. Check Account for the next step." : "The test after Allow failed, so it cannot run yet. Connect tests again when it next connects to Enclavis."] as Field] : []),
       ...(access ? [["Tool access", accessWords(access, "No connection yet"), "Change"] as Field] : []),
       ...(item.ownTools ? [["Own tools", item.ownTools === "watched" ? "Connect sees its shell, file and web tools." : item.ownTools === "needs_trust" ? "Trust Connect's hooks in Codex with /hooks, so Connect sees its own tools." : "The hook was taken out, so Connect does not see its own tools."] as Field] : []),
     ),
@@ -607,7 +615,8 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
   for (const model of product.catalogue.models) {
     const connection = models.find((candidate) => candidate.authorityId === model.address.authorityId && candidate.connectionId === model.address.connectionId && candidate.generation === model.address.connectionGeneration);
     if (connection?.detail?.models.some((listed) => listed.operationKey === model.address.operationKey)) continue;
-    world.models.rows!.push(catalogueModel(model, connection));
+    // A catalogue-only operation cannot override an absent local switch or a newer provider list.
+    world.models.rows!.push(catalogueModel(model, connection?.authorityId === "enclavis" && !connection.detail ? connection : undefined));
   }
   world.models.marks = [...providers.values()].map((connections) => {
     const first = connections[0]!;
@@ -634,10 +643,11 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
       fields: fields(["Signs in with", ways.join(" and ")], ...(connections.length === 1 && addedOn(first) ? [["Added", addedOn(first)!] as Field] : []), ["Models", modelCount.toLocaleString("en-GB"), "Show"]),
     } satisfies Thing;
   });
-  const attachedAgents = product.agentAccess.agents.filter((item) => item.attached);
+  // A model-only attachment must add tools on its harness page before it can use a connection.
+  const attachedAgents = product.agentAccess.agents.filter((item) => item.attached && item.toolsAttached === true);
   /* Enclavis chat is no harness on this Mac: it is only a row in each connection's Harness access. */
   const harnesses = product.agentAccess.agents.filter((item) => item.attachmentKind !== "enclavis_chat");
-  const accessByAgent = new Map(attachedAgents.flatMap((item) => { const access = accessForAgent(item, tools, product.toolkits.toolkits); return access === undefined ? [] : [[item.agentId, access] as const]; }));
+  const accessByAgent = new Map(attachedAgents.flatMap((item) => { const access = accessForAgent(item, tools, product.toolkits.toolkits, attachedAgents); return access === undefined ? [] : [[item.agentId, access] as const]; }));
   const accessByConnection = new Map(tools.map((source) => {
     const first = attachedAgents.map((item) => accessByAgent.get(item.agentId)).find((access) => access !== undefined);
     const targets: AccessTarget[] = [];
@@ -674,6 +684,8 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     key: "production",
     title: "Current Connect state",
     health,
+    ...(product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" ||
+      [product.agentAccess, product.connections, product.enclavisConnections, product.catalogue].some(part => part.status === "degraded" && part.degradation === "stale_projection") ? { stale: true } : {}),
     ...(product.daemon.status === "degraded" ? { because: daemonSays(product, staleForMs) ?? "" } : keychain ? { because: keychain.what } : {}),
     wait: 0,
     attend,

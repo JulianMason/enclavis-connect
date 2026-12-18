@@ -1,7 +1,7 @@
 import { nudgeOf } from "../data/stages";
 import { canOpenPane } from "../data/agent-state";
-import { homeCount, homeMarks, marksOf } from "../data/world";
-import { SECTION_KEYS, type Attend, type SectionKey, type Stage, type World } from "../data/types";
+import { homeCount, homeMarks, listOf, marksOf } from "../data/world";
+import { SECTION_KEYS, type Attend, type SectionKey, type Stage, type Thing, type World } from "../data/types";
 import { Attention } from "./Attention";
 import { Face } from "./Cluster";
 import { ICONS } from "./icons";
@@ -15,7 +15,8 @@ import { FirstRun, setUpWants } from "./FirstRun";
 import { CopyName } from "./Note";
 import { PhoneEntry } from "./Phone";
 import type { Option } from "../flows/types";
-import { findNow, setUpNow, useSetUp } from "../product-control/setup-run";
+import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import { checkingAccess, currentSetup, findNow, modelAttachment, reviewAttachment, setUpNow, ticked, useSetUp, waitingForAccess } from "../product-control/setup-run";
 import { useEffect, useRef, useState } from "react";
 
 /** The four sets you own, in the order the sidebar lists them. */
@@ -28,15 +29,17 @@ const CIRCLES: readonly { key: SectionKey; label: string }[] = [
 
 /* Home is the same shape on the first launch and the thousandth: the four sets,
    what wants you, and what ran last. A broken Connect says so in one line. */
-const SAMPLE = "Say hello and name the model you run on.";
+const SAMPLE = "Suggest three ways to make a meeting shorter. Use one sentence each.";
 /* Set when the person skips or finishes the first run, so it does not take the window again. */
 const LEFT = "connect.setup.left";
+const PROMPT_HIDDEN = "connect.setup.prompt-hidden";
 
 export function Home({
-  world, stage, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace, recent, unused, onPlace, onRefresh, onHarness,
+  world, stage, account, wants: theirs, still, onList, onAct, onAttend, onStart, onUpdate, onBench, onSession, onWorkspace, recent, unused, onPlace, onRefresh, onHarness,
 }: {
   world: World;
   stage: Stage;
+  account?: EnclavisAccountSnapshotV1;
   wants: Attend[];
   still: boolean;
   onList: (key: string) => void;
@@ -45,6 +48,7 @@ export function Home({
   onStart: () => void;
   onUpdate: () => void;
   onBench: () => void;
+  onSession?: (thing: Thing) => void;
   onWorkspace?: (view: "new" | "all" | "resume", workspaceId?: string) => void;
   recent?: RecentRead;
   /** Nothing but the attach check has used Connect yet. */
@@ -61,54 +65,136 @@ export function Home({
   const thingOf = (agentId: string) => (world.agents.rows ?? world.agents.marks).find((thing) => thing.agentControl?.agentId === agentId);
   const down = stage.health === "Stopped";
   const agents = world.agents.rows ?? world.agents.marks;
-  const hasModel = homeCount(world, "models") > 0;
+  const hasModel = listOf(world, "models").some((row) => row.modelControl?.enabled && row.state === "Ready" &&
+    (row.modelControl.authorityId !== "enclavis" || account?.state === "ready"));
+  const needsProvider = !hasModel && world.models.marks.length > 0;
   const harness = agents.find((thing) => thing.agentControl?.attached && thing.pane === "certified");
-  const setUp = useSetUp();
-  /* Until a harness is attached, Home is the one press set up and what it left for you. */
-  useEffect(() => { if (onPlace && !harness && !down && setUp.phase === "idle") void findNow(); }, [onPlace, harness, down, setUp.phase]);
-  const fresh = onPlace !== undefined && !down && (setUp.phase === "running" || !harness && (!hasModel || setUp.lines.some((line) => line.state === "todo")));
-  const fixes = onPlace ? setUpWants(setUp, hasModel, (agentId) => agents.some((thing) => thing.agentControl?.agentId === agentId && thing.agentControl.attached)) : [];
-  const wants = [...fixes, ...theirs.filter((want) => !fresh || (want.id !== "first-model" && want.id !== "first-harness"))];
-  const attend = (item: Attend) => { if (item.id.startsWith("setup:") && !item.to) void setUpNow(onRefresh, item.id.slice("setup:".length)); else onAttend(item); };
+  const snapshot = useSetUp();
+  const current = stage.health === "Ready" && !paused && !stage.stale;
+  const setUp = onPlace && current ? currentSetup(snapshot, agents, account) : snapshot;
+  const waiting = setUp.lines.some(waitingForAccess);
+  const refusal = account?.state === "ready" ? account.channel?.refusal : undefined;
+  const allow = current && refusal?.code === "hosted_grant_required" ? setUp.lines.filter(waitingForAccess).flatMap(line => {
+    const thing = line.agentId ? thingOf(line.agentId) : undefined;
+    const app = thing?.agentControl;
+    return thing && modelAttachment(thing) && app?.attachmentId && app.enclavisModels === "waiting" && app.modelAttached === false && line.check && line.check.generation === app.generation &&
+      line.check.attachmentId === app.attachmentId && refusal.attachmentIds.includes(app.attachmentId) ? [line.label] : [];
+  }) : [];
+  const pendingAccess = waiting || agents.some(({ agentControl }) => agentControl?.attached && agentControl.enclavisModels === "waiting");
+  const fresh = onPlace !== undefined && !down && (setUp.phase === "running" || !harness || pendingAccess);
+  const fixes = onPlace && current ? setUpWants(setUp, hasModel) : [];
+  if (onPlace && current) for (const line of setUp.lines.filter(checkingAccess)) {
+    const thing = line.agentId ? thingOf(line.agentId) : undefined;
+    const app = thing?.agentControl;
+    if (line.reason === "attachment_changed") continue;
+    if (!thing || !app || !modelAttachment(thing) || (app.enclavisModels ? app.modelAttached !== false : app.modelAttached !== true)) {
+      const index = fixes.findIndex(item => item.id === `setup:${line.id}`);
+      if (index !== -1) fixes.splice(index, 1);
+      fixes.push({ id: `setup:${line.id}`, level: "Waiting", title: `Check ${line.label}`, body: app && !app.attached && !app.needsRepair && !app.needsDetach ? "This app is no longer attached. Review it before attaching again." : "Connect can’t confirm a model connection for this app.",
+        act: app ? `Open ${line.label}` : "Open Harnesses", to: { open: "agents", detail: app ? line.label : undefined } });
+    }
+  }
+  const accountNeeded = setUp.lines.some(line => waitingForAccess(line) && !fixes.some(item => item.id === `setup:${line.id}`));
+  const wants = [...fixes, ...theirs.filter((want) => !(fresh || !current) || (want.id !== "first-model" && want.id !== "first-harness"))];
+  const attend = (item: Attend) => {
+    if (item.id.startsWith("setup:")) {
+      const id = item.id.slice("setup:".length);
+      if (!item.to) { void setUpNow(onRefresh, id); return; }
+      const line = setUp.lines.find(line => line.id === id);
+      if (item.to.open === "agents" && item.to.detail && onHarness) {
+        const thing = line?.agentId ? thingOf(line.agentId) : undefined;
+        const app = thing?.agentControl;
+        if (!thing || !app) { onList("agents"); return; }
+        if (line && checkingAccess(line) && (line.reason === "attachment_changed" || !app.attached && app.generation === 0 && !app.needsRepair && !app.needsDetach)) reviewAttachment(id);
+        onHarness(thing.name);
+        return;
+      }
+    }
+    onAttend(item);
+  };
   /* Until it is skipped or done, the first run is the whole window. A run in progress holds it,
      so its ticks settle in place before Home comes back. */
   const [left, setLeft] = useState(() => { try { return localStorage.getItem(LEFT) === "1"; } catch { return false; } });
+  // A hosted reply need not appear in this Mac's usage ledger.
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(PROMPT_HIDDEN) === "1"; } catch { return false; } });
+  const hidePrompt = () => { setHidden(true); try { localStorage.setItem(PROMPT_HIDDEN, "1"); } catch { /* hidden for this visit */ } };
   const [held, setHeld] = useState(false);
+  /* A newly installed app may appear while setup is away on the Harnesses page.
+     Recheck once per new set of apps, never over a run or its recovery steps. */
+  const installed = agents.filter(({ pane, agentControl: app }) => pane === "certified" && app?.installed && app.supported && !app.attached && !app.needsDetach);
+  const newApps = installed.map((thing) => thing.agentControl!.agentId).filter((id) => !snapshot.lines.some((line) => line.agentId === id)).join(",");
+  const canDiscover = !left && !snapshot.error && !waiting && !snapshot.lines.some((line) => line.state === "failed" || line.state === "needs_person");
+  const checked = useRef("");
+  // Returning from Harnesses remounts Home. A vendor install has no Connect
+  // receipt to wake the page, so let an empty guide look once on return.
+  const returning = useRef(snapshot.phase === "ready" && !snapshot.lines.some(line => line.kind === "harness"));
+  useEffect(() => {
+    if (!onPlace || !current || harness || pendingAccess || snapshot.phase === "finding" || snapshot.phase === "running") return;
+    const rescan = returning.current;
+    returning.current = false;
+    if (snapshot.phase === "idle" || (canDiscover && (rescan || newApps && newApps !== checked.current))) {
+      checked.current = newApps;
+      void findNow();
+    }
+  }, [onPlace, current, harness, pendingAccess, snapshot.phase, canDiscover, newApps]);
   const leave = () => { setHeld(false); setLeft(true); try { localStorage.setItem(LEFT, "1"); } catch { /* it opens again next launch */ } };
-  const back = () => { setLeft(false); try { localStorage.removeItem(LEFT); } catch { /* nothing kept */ } void findNow(); };
-  const clean = held && setUp.phase === "settled" && !setUp.error && !setUp.lines.some((line) => line.state === "failed" || line.state === "needs_person");
+  const back = () => {
+    setLeft(false);
+    try { localStorage.removeItem(LEFT); } catch { /* nothing kept */ }
+    if (current && !fixes.length && !pendingAccess && setUp.phase !== "settled") void findNow();
+  };
+  const clean = held && harness && !pendingAccess && current && setUp.phase === "settled" && !setUp.error && !setUp.lines.some((line) =>
+    line.state === "failed" || line.state === "needs_person" || line.state === "todo" && ticked(line, setUp.flips) ||
+    line.state === "done" && line.agentId && !thingOf(line.agentId)?.agentControl?.attached);
   useEffect(() => { if (!clean) return; const done = setTimeout(leave, 1200); return () => clearTimeout(done); }, [clean]);
-  const hurt = stage.health === "Needs attention";
   const say = stage.health === "Recovering"
     ? "Connect stopped unexpectedly. Nothing was lost."
-    : hurt && stage.stale
-      ? "Connect has paused itself. Nothing is running until this is settled."
+    : stage.stale
+      ? onPlace ? stage.because || "Connect is catching up. Check again before continuing setup." : "Connect has paused itself. Nothing is running until this is settled."
       : paused && !down ? "Paused. Harnesses cannot use Connect." : null;
   /* The pane is offered once: Needs you installs it, Work opens it. */
-  const ready = marksOf(world, "agents").some(canOpenPane) && !wants.some((want) => want.id === "workbench-update" && want.act === "Install");
-  const found = agents.filter((thing) => thing.pane === "certified" && thing.agentControl?.installed && !thing.agentControl.attached).length;
+  const ready = current && marksOf(world, "agents").some((thing) => canOpenPane(thing) && !thing.agentControl?.enclavisModels &&
+    !setUp.lines.some((line) => checkingAccess(line) && line.agentId === thing.agentControl?.agentId)) &&
+    !wants.some((want) => want.id === "workbench-update" && want.act === "Install");
+  const found = installed.length;
+  const resume = setUp.phase === "running" ? "Setting up your choices…"
+    : found === 1 ? `Connect found ${installed[0]!.name}.`
+    : found ? `Connect found ${found} apps.`
+    : hasModel ? "Choose an app to use with your models." : "Finish setting up Connect.";
   const nudge = nudgeOf(world);
   const bare = SECTION_KEYS.every((key) => world[key].marks.length === 0);
-  const advise = nudge && !wants.length && !down && !bare && !fresh;
-  /* A model and an attached harness are all a first prompt needs. */
-  const first = hasModel && harness && unused && !down && !fresh;
+  const advise = nudge && !wants.length && !down && !paused && !stage.stale && !bare && !fresh;
+  const candidates = hasModel && unused && !hidden && current && !setUp.error && setUp.phase !== "running" ? agents.filter((thing) => {
+    const app = thing.agentControl;
+    return modelAttachment(thing) && app?.attachmentId && !refusal?.attachmentIds.includes(app.attachmentId) && app.modelAttached === true && !app.enclavisModels && canOpenPane(thing) &&
+      !setUp.lines.some((line) => line.agentId === app.agentId && checkingAccess(line));
+  }) : [];
+  const first = (onSession && candidates.find(thing => thing.agentControl?.workbenchEligible)) || candidates[0];
   const flagged = (key: SectionKey) => wants.some((want) => want.to?.open === key);
-  const welcome = onPlace !== undefined && !down && !left && (fresh || held);
+  // The sidebar contains the Pause switch. Keep it in reach while paused.
+  const welcome = onPlace !== undefined && current && !left && (fresh || held && setUp.phase === "settled");
   /* The page that held the focus is gone when Home comes back, so the heading takes it. */
   const top = useRef<HTMLHeadingElement>(null);
   const was = useRef(welcome);
   useEffect(() => { if (was.current && !welcome && document.activeElement === document.body) top.current?.focus(); was.current = welcome; }, [welcome]);
   if (welcome) {
-    return <FirstRun hasModel={hasModel} still={still} fixes={fixes} onPlace={onPlace} onKey={() => onList("add-provider")} onHarness={onHarness ?? (() => onList("agents"))}
-      onFix={attend} onSetUp={() => { setHeld(true); void setUpNow(onRefresh); }} onLeave={leave} />;
+    return <FirstRun view={setUp} stale={stage.stale} allow={allow} signedIn={account?.state === "ready"} hasModel={hasModel} needsProvider={needsProvider} still={still} fixes={fixes} onPlace={onPlace} onKey={() => onList("add-provider")}
+      onFix={attend} onRefresh={onRefresh} onSetUp={() => { setHeld(true); void setUpNow(onRefresh); }} onLeave={leave} />;
   }
   return (
     <div className="panel home-page act-col" key="home">
       <div className="body-top"><h3 ref={top} tabIndex={-1}>Home</h3></div>
       {say ? <p className="banner">{ICONS.warn}<span>{say}</span></p> : null}
-      {fresh ? (
-        <p className="banner quiet">{ICONS.enclavis}<span>Finish setting up Connect.</span>
-          <span className="act-row"><button type="button" className="btn sm" onClick={back}>Set up</button></span>
+      {!current ? null : onPlace && accountNeeded ? (
+        <p className="banner quiet">{ICONS.enclavis}<span>Review access to your Enclavis models in Account.</span>
+          <span className="act-row">
+            {fresh && left ? <button type="button" className="btn sm" onClick={back}>Resume setup</button> : null}
+            <button type="button" className="btn sm" onClick={() => onList("account")}>Open Account</button>
+          </span>
+        </p>
+      ) : fresh ? (
+        <p className="banner quiet">{ICONS.enclavis}<span>{resume}</span>
+          <span className="act-row"><button type="button" className="btn sm" onClick={back}>{setUp.phase === "running" ? "View progress" : "Resume setup"}</button></span>
         </p>
       ) : null}
       <section className="circles" aria-label="Summary">
@@ -129,7 +215,7 @@ export function Home({
                 <b className="num">{count}</b>
                 <span>{label}</span>
               </button>
-              {down ? null : (
+              {!current ? null : (
                 <button
                   type="button" className="btn sm"
                   onClick={() => (key === "agents" && !count && found > 0 ? onList(key) : onAct(key))}
@@ -143,17 +229,20 @@ export function Home({
         <div className="acts"><button type="button" className="btn main" onClick={onStart}>{ICONS.power}<span>Start Connect</span></button></div>
       ) : null}
       {first ? (
-        <section>
-          <h2>Send your first prompt</h2>
-          <p className="banner quiet"><span>Start a new {harness.name} session, then send: {SAMPLE}</span>
-            <span className="act-row"><CopyName name={SAMPLE} label="Copy" className="btn sm" /></span>
+        <section aria-labelledby="first-prompt">
+          <h2 id="first-prompt">Send your first prompt<span className="grow" /><button type="button" className="quiet" onClick={hidePrompt}>Dismiss</button></h2>
+          <p className="banner quiet"><span>Start a new {first.name} session and send:<br /><strong>{SAMPLE}</strong></span>
+            <span className="act-row">
+              <CopyName name={SAMPLE} label="Copy prompt" className="btn sm" />
+              {ready && onSession && first.agentControl?.workbenchEligible ? <button type="button" className="btn main sm" onClick={() => onSession(first)}>Open {first.name}</button> : null}
+            </span>
           </p>
         </section>
       ) : null}
       {wants.length ? (
         <section className="act-col">
           <h2>Needs you</h2>
-          <Attention list={wants} onGo={attend} onAll={() => onList("attention")} still={still} />
+          <Attention list={wants} all={fixes.length > 0} onGo={attend} onAll={() => onList("attention")} still={still} />
         </section>
       ) : null}
       {advise && nudge ? (
@@ -166,7 +255,7 @@ export function Home({
           <span className="act-row"><button type="button" className="btn sm" onClick={onUpdate}>Read what changed</button></span>
         </p>
       ) : null}
-      {!down && ready && !fresh ? (
+      {!down && ready && (!fresh || left) ? (
         <section>
           <h2>Work</h2>
           <div className="list">

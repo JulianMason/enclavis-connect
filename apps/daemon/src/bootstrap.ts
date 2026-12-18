@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { runMain } from "node:module";
+import { spawn } from "node:child_process";
 // The daemon is imported only once this handler is installed, so failing to resolve, link, parse or evaluate it is caught too: Node's
 // default report quotes the whole bundled source line, tens of kilobytes on every respawn.
 let serving = false;
@@ -12,6 +13,22 @@ const fail = (error: Error): void => {
 if (process.argv[2] === "node-package") {
   process.argv.splice(1, 2);
   runMain(process.argv[1]);
+} else if (process.argv[2] === "schedule-wake") {
+  // This detached group belongs to one turn. Install the death watch before asking for
+  // the launch. A killed daemon closes IPC even if it died before seeing our pid.
+  if (!process.send || process.platform === "win32") process.exit(1);
+  const end = (): void => { process.kill(-process.pid, "SIGKILL"); };
+  process.once("disconnect", end);
+  process.once("uncaughtException", end);
+  process.once("message", message => {
+    const { file, args, env } = message as { file: string; args: string[]; env: NodeJS.ProcessEnv };
+    const turn = spawn(file, args, { env, stdio: "inherit" });
+    turn.once("error", end);
+    turn.once("spawn", () => process.send!({ pid: turn.pid }));
+    // Send the actual exit receipt before ending any remaining members of this group.
+    turn.once("exit", code => process.send!({ code }, end));
+  });
+  process.send("ready");
 } else if (process.argv[2] === "code-runner") {
   // The daemon starts this mode under Node's permission model and sends the checked code runner over the channel (conductor-runtime-loader.ts).
   process.once("message", (source) => { new Function(String(source))(); });

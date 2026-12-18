@@ -1138,6 +1138,101 @@
             "required": [
               "op",
               "project",
+              "folder",
+              "agent",
+              "session"
+            ],
+            "properties": {
+              "op": {
+                "const": "shared_link"
+              },
+              "project": {
+                "type": "string"
+              },
+              "folder": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "session": {
+                "type": "string"
+              },
+              "conversationId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "project",
+              "folder",
+              "conversationId",
+              "after"
+            ],
+            "properties": {
+              "op": {
+                "const": "shared_read"
+              },
+              "project": {
+                "type": "string"
+              },
+              "folder": {
+                "type": "string"
+              },
+              "conversationId": {
+                "type": "string"
+              },
+              "after": {
+                "type": "number"
+              },
+              "member": {
+                "type": "object",
+                "required": [
+                  "agent",
+                  "session"
+                ],
+                "properties": {
+                  "agent": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "project",
+              "folder",
+              "conversationId"
+            ],
+            "properties": {
+              "op": {
+                "const": "shared_unlink"
+              },
+              "project": {
+                "type": "string"
+              },
+              "folder": {
+                "type": "string"
+              },
+              "conversationId": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "project",
               "enabled"
             ],
             "properties": {
@@ -2095,12 +2190,14 @@
             ],
             "properties": {
               "agentKey": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$"
               },
               "enabled": {
                 "type": "boolean"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2110,12 +2207,14 @@
             ],
             "properties": {
               "agentKey": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$"
               },
               "allowProposals": {
                 "type": "boolean"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2125,7 +2224,8 @@
             ],
             "properties": {
               "projectId": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$"
               },
               "folder": {
                 "anyOf": [
@@ -2135,9 +2235,12 @@
                   {
                     "type": "string"
                   }
-                ]
+                ],
+                "minLength": 1,
+                "maxLength": 4096
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2147,7 +2250,8 @@
             ],
             "properties": {
               "proposalId": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
               },
               "decision": {
                 "enum": [
@@ -2155,7 +2259,8 @@
                   "discard"
                 ]
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2166,7 +2271,61 @@
               "projects": {
                 "const": "refresh"
               }
-            }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "publish"
+            ],
+            "properties": {
+              "publish": {
+                "type": "string",
+                "pattern": "^enclavis/wake/[a-f0-9]{10}$"
+              },
+              "review": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "abandonLanding",
+              "resultCommit"
+            ],
+            "properties": {
+              "abandonLanding": {
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
+              },
+              "resultCommit": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "abandonProposal",
+              "resultCommit"
+            ],
+            "properties": {
+              "abandonProposal": {
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
+              },
+              "resultCommit": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2178,10 +2337,12 @@
             ],
             "properties": {
               "agentKey": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$"
               },
               "audience": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^(teammates|own|account:[A-Za-z0-9._:@-]{1,128})$"
               },
               "work": {
                 "enum": [
@@ -2201,7 +2362,8 @@
               "confirmed": {
                 "type": "boolean"
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2212,15 +2374,18 @@
             ],
             "properties": {
               "agentKey": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,128}$"
               },
               "audience": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^account:[A-Za-z0-9._:@-]{1,128}$"
               },
               "remove": {
                 "const": true
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2230,12 +2395,14 @@
             ],
             "properties": {
               "landingId": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
               },
               "undo": {
                 "const": true
               }
-            }
+            },
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2245,12 +2412,14 @@
             ],
             "properties": {
               "landingId": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[a-f0-9-]{36}$"
               },
               "seen": {
                 "const": true
               }
-            }
+            },
+            "additionalProperties": false
           }
         ],
         "title": "EnclavisRoomWakeV1"
@@ -5573,7 +5742,7 @@
         },
         "x-connect-effect": "owner.command",
         "x-connect-owner": "Trust",
-        "x-connect-window-only": "For a higher spend limit."
+        "x-connect-window-only": "For a higher spend limit, enabling session reading, importing, linking or unlinking sessions, and starting or resuming backfill. Shared session access requires local owner control."
       },
       "projects.read.query": {
         "type": "object",
@@ -7517,13 +7686,14 @@
             "title": "BrowserSetupV1",
             "examples": [
               {
-                "browser": "chrome"
+                "browser": "Google Chrome"
               }
             ]
           }
         },
         "x-connect-effect": "owner.command",
-        "x-connect-owner": "Connections"
+        "x-connect-owner": "Connections",
+        "x-connect-window-only": "The Connect window or its approval for this request. On headless Connect, use a fresh signed link or --confirm."
       },
       "browser.open_store.commit": {
         "type": "object",
@@ -7555,7 +7725,8 @@
           }
         },
         "x-connect-effect": "owner.command",
-        "x-connect-owner": "Connections"
+        "x-connect-owner": "Connections",
+        "x-connect-window-only": "The Connect window or its approval for this request. On headless Connect, use a fresh signed link or --confirm."
       },
       "browser.remove.commit": {
         "type": "object",
@@ -7579,10 +7750,24 @@
           },
           "input": {
             "type": "object",
+            "additionalProperties": false,
+            "required": [],
+            "properties": {
+              "connectionId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "Remove only the displayed connection. Null retries cleanup without a live source."
+              }
+            },
             "title": "BrowserRemoveV1",
-            "description": "An empty object is a complete input.",
             "examples": [
-              {}
+              {
+                "connectionId": "connection"
+              }
             ]
           }
         },

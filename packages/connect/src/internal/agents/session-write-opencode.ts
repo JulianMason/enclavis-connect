@@ -65,7 +65,9 @@ export const writeOpenCodeSession = async (record: ImportedSession): Promise<Wri
   const scratch = await mkdtemp(join(tmpdir(), "connect-import-"));
   try {
     const file = join(scratch, "session.json");
+    record.checkAccess();
     await writeFile(file, JSON.stringify({ info, messages }));
+    record.checkAccess();
     if (!(await run(["import", file, "--pure"])).includes(`Imported session: ${sessionID}`)) throw new Error("opencode_import");
   } finally { await rm(scratch, { recursive: true, force: true }); }
   return { session: sessionID, path: pastHomes().opencode, resume: `opencode --session ${sessionID}` };

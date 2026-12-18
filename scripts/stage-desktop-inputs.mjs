@@ -1,4 +1,5 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -18,6 +19,41 @@ const placeholderText = "Placeholder for the Rust check. The Desktop build write
 const macSidecars = { "aarch64-apple-darwin": "connectd-macos-arm64", "x86_64-apple-darwin": "connectd-macos-x64" };
 const sidecars = { ...macSidecars, "x86_64-unknown-linux-gnu": "connectd-linux-x64", "aarch64-unknown-linux-gnu": "connectd-linux-arm64" };
 const hostTarget = Object.keys(sidecars).find((triple) => sidecars[triple].endsWith(`${process.platform.replace("darwin", "macos")}-${process.arch}`));
+
+// Ship only the reviewed entry points and their local imports. OpenCode loads the sidebar as tui.tsx.
+const stageOpenCode = (root) => {
+  const sources = {
+    "server.ts": "server.ts",
+    "shared-source.ts": "shared-source.ts",
+    "shared-read.ts": "shared-read.ts",
+    "tui.tsx": "shared-session.tsx",
+  };
+  const git = (...args) => execFileSync("git", ["--no-replace-objects", ...args], {
+    cwd: root, env: { PATH: process.env.PATH, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+  });
+  const commit = git("rev-parse", "--verify", "HEAD^{commit}").toString().trim();
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("OpenCode resources require a source commit");
+  const resources = join(realpathSync(root), "apps/desktop/src-tauri/resources");
+  if (realpathSync(resources) !== resources) throw new Error("Linked desktop resources");
+  const output = join(resources, "opencode");
+  mkdirSync(output, { recursive: true });
+  if (realpathSync(output) !== output) throw new Error("Linked OpenCode resource directory");
+  const manifestPath = join(output, "manifest.json");
+  rmSync(manifestPath, { force: true });
+  const files = {};
+  for (const [name, source] of Object.entries(sources)) {
+    const relative = `integrations/opencode/${source}`;
+    const path = join(root, relative);
+    const bytes = git("cat-file", "blob", `${commit}:${relative}`);
+    if (!bytes.length || !lstatSync(path).isFile() || !readFileSync(path).equals(bytes)) throw new Error(`Expected ${relative} from ${commit}`);
+    const destination = join(output, name);
+    rmSync(destination, { force: true });
+    writeFileSync(destination, bytes, { flag: "wx" });
+    files[name] = createHash("sha256").update(bytes).digest("hex");
+  }
+  const manifest = { schema: "OpenCodeSharedSessionManifestV1", source_commit: commit, files };
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
+};
 
 export const stageDesktopInputs = (root, { stubMissing = false, target = hostTarget ?? "aarch64-apple-darwin" } = {}) => {
   const tauri = join(root, "apps/desktop/src-tauri");
@@ -58,6 +94,7 @@ export const stageDesktopInputs = (root, { stubMissing = false, target = hostTar
   // The connect and enclavis-connect commands ship in the app and run the app's own connectd.
   stage(join(root, "scripts/connect-command.sh"), "resources/bin/connect", placeholderBinary, 0o755);
   stage(join(root, "scripts/enclavis-connect-command.sh"), "resources/bin/enclavis-connect", placeholderBinary, 0o755);
+  stageOpenCode(root);
   if (stubMissing) mkdirSync(join(tauri, "resources/licenses"), { recursive: true });
 };
 

@@ -79,8 +79,11 @@ export const savedReceipt = (db: DatabaseSync, invocationId: string, name: strin
   return receipt.fingerprint === fingerprint ? { answer: receipt.answer } : `The step ${name} already sent a different change at this point, so Connect does not send this one.`;
 };
 
-/** Marks a step as sending before its change goes out. */
-export const markSending = (db: DatabaseSync, invocationId: string, name: string): void => { db.prepare("UPDATE built_tool_steps SET sending = 1 WHERE invocation_id = ? AND name = ?").run(invocationId, name); };
+/** One open send per step: a parallel reply must not clear another send's crash guard. */
+export const markSending = (db: DatabaseSync, invocationId: string, name: string): void => {
+  if (!db.prepare("UPDATE built_tool_steps SET sending = 1 WHERE invocation_id = ? AND name = ? AND sending = 0 AND result_json IS NULL").run(invocationId, name).changes)
+    throw Object.assign(new Error("Wait for the previous change in this step to finish before sending another."), { name: "ConnectRefusal" });
+};
 
 /**
  * Keeps the answer to a sent change and clears the sending mark in one
@@ -93,23 +96,31 @@ export const saveReceipt = (db: DatabaseSync, invocationId: string, name: string
   try { changing(db, invocationId, name, () => db.prepare("UPDATE built_tool_steps SET receipts_json = json_insert(receipts_json, '$[#]', json(?)), sending = 0 WHERE invocation_id = ? AND name = ?").run(text, invocationId, name)); } catch { /* too large: the mark stays */ }
 };
 
-/** Marks every open step as sending before a change goes out. A change outside any step marks the whole run. */
+/** An effect outside a receipted step makes replay of the whole run unsafe. A later step cannot clear this marker. */
 export const markStepSending = (db: DatabaseSync, invocationId: string): void => {
-  if (db.prepare("UPDATE built_tool_steps SET sending = 1 WHERE invocation_id = ? AND result_json IS NULL").run(invocationId).changes === 0) changing(db, invocationId, "", () => db.prepare("INSERT OR IGNORE INTO built_tool_steps (invocation_id, name, result_json, sending) VALUES (?, '', NULL, 1)").run(invocationId));
+  changing(db, invocationId, "", () => db.prepare("INSERT INTO built_tool_steps (invocation_id, name, result_json, sending) VALUES (?, '', NULL, 1) ON CONFLICT(invocation_id, name) DO UPDATE SET result_json = NULL, sending = 1").run(invocationId));
 };
 
+/** Keep the actual replies to earlier writes, even if a later send lost its answer.
+ * A terminal invocation is never a candidate for step recovery. */
+const keepReceipt = `receipts_json <> '[]' AND EXISTS (
+  SELECT 1 FROM invocations i WHERE i.invocation_id = built_tool_steps.invocation_id
+    AND i.lifecycle_state IN ('failed', 'effect_unknown')
+    AND coalesce(i.parent_invocation_id, i.invocation_id) IN (SELECT invocation_id FROM schedule_runs WHERE invocation_id IS NOT NULL))`;
+
 export const clearSteps = (db: DatabaseSync, invocationId: string): void => {
-  db.prepare("DELETE FROM built_tool_steps WHERE invocation_id = ?").run(invocationId);
-  db.prepare("DELETE FROM built_tool_stops WHERE invocation_id = ?").run(invocationId);
   keptBytes.get(db)?.delete(invocationId);
+  if (!db.prepare("SELECT 1 FROM built_tool_steps WHERE invocation_id = ? UNION ALL SELECT 1 FROM built_tool_stops WHERE invocation_id = ? LIMIT 1").get(invocationId, invocationId)) return;
+  db.prepare(`DELETE FROM built_tool_steps WHERE invocation_id = ? AND NOT (${keepReceipt})`).run(invocationId);
+  db.prepare("DELETE FROM built_tool_stops WHERE invocation_id = ?").run(invocationId);
 };
 
 export const stopRun = (db: DatabaseSync, invocationId: string, at: string): void => { db.prepare("INSERT OR IGNORE INTO built_tool_stops (invocation_id, stopped_at) VALUES (?, ?)").run(invocationId, at); };
 export const runStopped = (db: DatabaseSync, invocationId: string): boolean => db.prepare("SELECT 1 FROM built_tool_stops WHERE invocation_id = ?").get(invocationId) !== undefined;
 
-/** Drops saved steps and stops of runs that are over; the restart sweep has already put a run that can go on back to accepted. */
+/** Finish cleanup if the previous owner stopped between settlement and cleanup. */
 export const dropFinishedStepRows = (db: DatabaseSync): void => {
-  db.prepare("DELETE FROM built_tool_steps WHERE invocation_id NOT IN (SELECT invocation_id FROM invocations WHERE lifecycle_state IN ('accepted', 'dispatching'))").run();
+  db.prepare(`DELETE FROM built_tool_steps WHERE invocation_id NOT IN (SELECT invocation_id FROM invocations WHERE lifecycle_state IN ('accepted', 'dispatching')) AND NOT (${keepReceipt})`).run();
   keptBytes.delete(db);
   db.prepare("DELETE FROM built_tool_stops WHERE invocation_id NOT IN (SELECT invocation_id FROM invocations WHERE lifecycle_state IN ('accepted', 'dispatching', 'approval_pending'))").run();
 };

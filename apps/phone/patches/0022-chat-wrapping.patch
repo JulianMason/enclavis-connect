@@ -1,0 +1,26 @@
+--- a/packages/session-ui/src/components/message-part.css
++++ b/packages/session-ui/src/components/message-part.css
+@@ -162,4 +162,5 @@
+   [data-slot="user-message-text"] {
+     display: inline-block;
++    max-width: 100%;
+     white-space: pre-wrap;
+     word-break: break-word;
+@@ -179,5 +180,10 @@
+     :root[data-motion="reduce"] & {
+       transition: none;
+     }
+
++    /* Keep literal prompts pre-wrapped, but don't render whitespace between Markdown blocks. */
++    [data-component="markdown"] {
++      white-space: normal;
++    }
++
+     [data-highlight="file"],
+--- a/packages/session-ui/src/components/markdown.css
++++ b/packages/session-ui/src/components/markdown.css
+@@ -65,3 +65,3 @@
+   }
+-  overflow-wrap: break-word;
++  overflow-wrap: anywhere;
+   color: var(--v2-text-text-base);

@@ -5,8 +5,9 @@ import { actionWords, toolToUse, toolWords } from "../contracts/operation-label.
 import { agentDisplayName } from "../internal/agents/agent-adapter.js";
 import { builtToolRecipe, builtToolRows, isBuiltToolsConnection, listBuiltTools, toolNameOf } from "../internal/persistence/built-tool-store.js";
 import { dataChanges } from "../internal/persistence/built-tool-data.js";
+import { markStepSending } from "../internal/persistence/built-tool-step-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
-import { wakeSchedule } from "../internal/persistence/schedule-store.js";
+import { scheduleWrite, wakeSchedule } from "../internal/persistence/schedule-store.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { writeCounter } from "../internal/persistence/write-counter.js";
@@ -58,10 +59,15 @@ export const eventRecorder = (database: DatabaseSync, tool: Pick<BuiltToolV1, "n
   const keep = (): void => {
     if (tool.status !== "live" || waiting.length === 0) return;
     let added = false;
-    for (const row of waiting) added = insert(database, { ...row, invocation_id: invocationId }) || added;
+    scheduleWrite(database, () => {
+      // A crash after publication but before invocation settlement must not replay
+      // a saved countdown and publish a new event with a different caller-supplied id.
+      markStepSending(database, invocationId);
+      for (const row of waiting) added = insert(database, { ...row, invocation_id: invocationId }) || added;
+    });
     if (added) { projectionChanged(database); dataChanges.emit("sent", tool.name); }
   };
-  return { emit, keep };
+  return { emit, keep, pending: () => waiting.length > 0 };
 };
 
 /**
@@ -158,7 +164,9 @@ export const eventRouter = (database: DatabaseSync, deliver: Delivery) => {
         const whole = JSON.stringify({ event: { ...event, data: JSON.parse(row.data_json) as unknown } });
         // A call's input is at most 64 KiB; a larger event comes without its data, and says so.
         const input = whole.length <= 65_536 ? whole : JSON.stringify({ event: { ...event, dataLeftOut: true } });
-        if (add.run(schedule.schedule_id, row.event_id, input, at).changes === 1) wakeSchedule(database, schedule.schedule_id, at);
+        scheduleWrite(database, () => {
+          if (add.run(schedule.schedule_id, row.event_id, input, at).changes === 1) wakeSchedule(database, schedule.schedule_id, at);
+        });
       }
       deliver(row);
     }

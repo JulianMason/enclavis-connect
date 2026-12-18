@@ -42,6 +42,7 @@ import { repairSaid } from "../product-control/repair-said";
 import type { UsageQuery } from "./usage/report";
 import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
+import { needsHarnessPick } from "./LinkList";
 import { ConnectionCheck } from "./ConnectionCheck";
 import { useHolds } from "../product-control/Holds";
 import { scopeTargets, ToolScopeRows } from "./ToolScope";
@@ -305,6 +306,12 @@ export function ThingPanel({
   </span>;
   const harness = section.key === "agents" && onAgentAction ? thing.agentControl : undefined;
   const linked = section.key === "connections" && thing.control && onConnectionIntent ? thing.control : undefined;
+  const pickHarnesses = section.key === "connections" && onAccessIntent && needsHarnessPick(thing);
+  const connectionWhy = section.key === "connections" ? thing.fix ?? (
+    pickHarnesses ? "No harness has access yet. Choose which harnesses can use these tools and what they can do."
+      : linked?.signsInAgain && thing.state === "Sign in again" ? "The service rejected this sign-in. Sign in again to reconnect this account."
+      : whyOf(thing)
+  ) : undefined;
   /* Add tools attaches Connect's tools where they are not yet, and otherwise adds a connection for them. */
   const addTools = harness?.attached && harness.toolsCapable
     ? !harness.toolsAttached && world.connections.marks.length > 0 ? () => onAgentAction!(thing, "attach") : onAddTools
@@ -374,9 +381,7 @@ export function ThingPanel({
       {/* What the state means, in a sentence, on the one page where somebody
           has stopped to ask. The word alone told people what to call it and
           not what it meant. */}
-      {section.key === "connections" && (thing.fix ?? whyOf(thing)) ? (
-        <p className="thing-why">{thing.fix ?? whyOf(thing)}</p>
-      ) : null}
+      {connectionWhy ? <p className="thing-why">{connectionWhy}</p> : null}
       {section.key === "models" && thing.control?.borrowed ? <p className="thing-why">{borrowedSentence(thing.control.borrowed.harness, thing.control.borrowed.problem)}</p> : null}
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>
@@ -428,7 +433,9 @@ export function ThingPanel({
                           {ICONS["gear"]}
                         </button>
                       )
-                      : <button className="field-act" onClick={act}>{action}</button>)
+                      : pickHarnesses && label === "Harness access"
+                        ? <button type="button" className="btn sm" onClick={act}>Pick harnesses</button>
+                        : <button className="field-act" onClick={act}>{action}</button>)
                     : <span></span>}
                 </div>
 

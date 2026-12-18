@@ -10,16 +10,18 @@ import { currentAuthorityRevision } from "../internal/persistence/authority-revi
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { RUN_INPUT_BYTES, answerHeld, beginInvocation, claimInvocation, frozenConductorChildInvocation, holdAnswer, pauseConductorInvocationForApproval, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import { scheduledCalls, trustPlaceFor } from "../internal/trust/trust-settings.js";
-import { scriptToolsOf } from "../internal/persistence/schedule-store.js";
+import { admitScheduleRun, scheduleWithdrawn, scriptToolsOf } from "../internal/persistence/schedule-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { CODE_RUNNER_UNAVAILABLE, loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { codeSurfaceOn } from "./trust-gates.js";
 import { codeModeEgress } from "./code-mode-egress.js";
+import { reenter } from "./held-calls.js";
 import { missingText } from "./tool-path.js";
 import { resolveToolImports } from "./tools-folder.js";
 import { asRecord, conductorAddress, conductorInvocationName, digest, failed, maximumInlineBytes, maximumRequestIdLength, storedInlineOutput } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposalFrom, proposeBuiltTool, type HttpGate } from "./built-tools.js";
-import { proposeSchedule } from "./schedules.js";
+import { endScheduledStage, proposeSchedule, scheduledStage } from "./schedules.js";
+import { STOPPED_TEXT } from "../contracts/operation-label.js";
 import { decodeConductorResourceAddress, decodeConductorSearchQuery, type MutableSearchQueryV1 } from "./catalogue-input.js";
 import { hostedProjection, hostedProjectionReceipt, isHostedProjectionReceipt, parseHostedProjectionReceipt, type ConductorHostedProjectionReceiptV1, type HostedProjectionV1 } from "./hosted-projection.js";
 import { noToolkitPolicyContext, policyContext } from "./frozen-policy.js";
@@ -36,6 +38,7 @@ export const lineageKey = (request: InvocationRequestV1): string => `${request.a
 
 /** What a program run needs from the catalogue owner that runs it. */
 export interface ProgramOwner {
+  readonly closing?: AbortSignal | undefined;
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly artifacts?: ArtifactStore | undefined;
@@ -58,17 +61,20 @@ const maximumConductorOutputBytes = maximumInlineBytes;
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
 const loadConductor = (): Promise<ConductorRuntime> => loadConductorRuntime();
 
-export const runProgram = async ({ database, credentials, artifacts, egress, connectTool, catalogue, local, httpGate, checkOnce, reads, lineage, projectId }: ProgramOwner, request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
+export const runProgram = async ({ database, closing, credentials, artifacts, egress, connectTool, catalogue, local, httpGate, checkOnce, reads, lineage, projectId }: ProgramOwner, request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
   const code = request.code;
   const codeDigest = typeof code === "string" ? digest(code) : "";
   const invocationId = conductorInvocationName(request, codeDigest);
   if (request.schema !== "ConductorRunRequestV1" || typeof request.clientRequestId !== "string" || request.clientRequestId.length === 0 || request.clientRequestId.length > maximumRequestIdLength || typeof request.attachmentId !== "string" || request.attachmentId.length === 0 || typeof code !== "string" || conductorAddress === undefined) {
     return failed(invocationId, "invalid_request", "the program did not name who is asking or contain code");
   }
-  const catalogueRevision = currentAuthorityRevision(database);
+  const script = scriptToolsOf(database, request.clientRequestId, invocationId);
+  const saved = script && database.prepare("SELECT catalogue_revision FROM invocations WHERE invocation_id = ?").get(invocationId);
+  const catalogueRevision = saved ? Number(saved.catalogue_revision) : currentAuthorityRevision(database);
   const identityRequest = { attachmentId: request.attachmentId, clientRequestId: request.clientRequestId, catalogueRevision };
   if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit. Send a larger file to artifact_create in parts, one part in each program");
-  const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval", attachmentBound: findAttachedById(database, request.attachmentId) !== undefined, ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }) }) }, new Date().toISOString());
+  const identity = { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval", attachmentBound: findAttachedById(database, request.attachmentId) !== undefined, ...(projectId === undefined ? {} : { projectId, projectName: projectLabel(database, projectId) }) }) };
+  const started = admitScheduleRun(database, scheduledCalls.get(request)?.runId, invocationId, () => beginInvocation(database, identity, new Date().toISOString()));
   if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
   const parentStoredOutput = started.status === "replay" ? storedInlineOutput(database, started.outcome) : undefined;
   if (parentStoredOutput?.status === "invalid") return failed(invocationId, "dispatch_failed", "the stored Conductor result is not a canonical JSON receipt");
@@ -185,14 +191,17 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
       return { address, catalogueRevision: Number(called!.catalogueRevision), identity: { addressDigest: admitted.addressDigest, projectionDigest: admitted.projectionDigest } };
     }
     const wanted = path ?? address;
-    const reader = catalogue();
+    // Use the same catalogue that checked the schedule's paths before launch.
+    const reader = script ? local : catalogue();
     if (wanted === undefined || reader.locate === undefined) throw new Error(`${verb} needs a tool path, or an address from search`);
     const found = await reader.locate(wanted, request.attachmentId);
+    if (script) closing?.throwIfAborted();
     if (found.status === "missing") throw Object.assign(new Error(missingText(found)), { name: "ConnectRefusal" });
     refuseOutsideScope(found.address);
     return { address: found.address, catalogueRevision: found.catalogueRevision, identity: { target: path ?? digest(canonicalJson(found.address) ?? "") } };
   };
   const conductorRuntime = await loadConductor().catch(() => undefined);
+  if (script) closing?.throwIfAborted();
   if (conductorRuntime === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE)) : failed(invocationId, "dispatch_failed", CODE_RUNNER_UNAVAILABLE);
   const { runConductor } = conductorRuntime;
   // Imports of the harness's tools files become catalogue.invoke calls; an import of a file that is gone refuses the program.
@@ -207,6 +216,7 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
     const childInput = called?.input === undefined || called.input === null ? {} : asRecord(called.input);
     if (childInput === undefined) throw new Error("invoke needs object input");
     const { address, catalogueRevision: revision } = await located(called, "invoke");
+    if (script && (closing?.aborted || !script.current())) throw Object.assign(new Error("This schedule can no longer make calls."), { name: "ConnectRefusal" });
     const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);
     if (notBuilt !== undefined) throw Object.assign(new Error(notBuilt), { name: "ConnectRefusal" });
     const child: InvocationRequestV1 = {
@@ -219,28 +229,36 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
     };
     const frozenChild = address.authorityId === "local" ? frozenConductorChildInvocation(database, invocationId, childOrdinal) : undefined;
     const admittedChild = frozenChild === undefined ? child : { ...child, catalogueRevision: frozenChild.catalogue_revision };
+    if (script) scheduledCalls.set(admittedChild, script);
     lineage.set(lineageKey(admittedChild), { parentInvocationId: invocationId, childOrdinal });
     try {
-      const answer = await (frozenChild === undefined ? catalogue() : local).invoke(admittedChild, Math.max(1, deadline - Date.now()));
+      const answer = await (script || frozenChild ? local : catalogue()).invoke(admittedChild, Math.max(1, deadline - Date.now()));
       if (answerHeld(answer.invocationId)) usedLogin = true;
       return answer;
+    } catch (error) {
+      // A script can catch a rejected callback. Reconcile its actual child before
+      // letting it make another call, including errors while saving the answer.
+      if (!script || closing?.aborted || !database.isOpen) throw error;
+      const row = database.prepare("SELECT invocation_id FROM invocations WHERE parent_invocation_id = ? AND child_ordinal = ?").get(invocationId, childOrdinal);
+      if (typeof row?.invocation_id !== "string") throw error;
+      return reenter(database, row.invocation_id, async () => { throw error; }, closing);
     } finally { lineage.delete(lineageKey(admittedChild)); }
   };
   // A schedule's script runs unattended, so it gets invoke alone, for the tool paths the person confirmed. Read from the
   // schedule, so a run resumed after an approval keeps the same limits; the request id only narrows what a program may do.
-  const script = scriptToolsOf(database, request.clientRequestId);
+  if (script && !script.current()) return finish(failed(invocationId, "cancelled", scheduleWithdrawn));
+  const stage = script && scheduledStage(database, invocationId);
   const scriptInvoke = script === undefined ? undefined : async (input: unknown): Promise<unknown> => {
     const path = asRecord(input)?.path;
+    if (closing?.aborted || !script.current()) throw Object.assign(new Error("This schedule can no longer make calls."), { name: "ConnectRefusal" });
     if (typeof path !== "string" || !script.tools.includes(path)) {
       refusal = `This schedule's script may call only the tools the person confirmed${script.tools.length === 0 ? ", and it lists none" : `: ${script.tools.join(", ")}`}. Propose a new schedule to call another tool.`;
       throw Object.assign(new Error(refusal), { name: "ConnectRefusal" });
     }
-    // Each call reads the schedule's own Trust choices, as a built tool run does.
-    const key = `code-${invocationId}-${ordinal + 1}`;
-    scheduledCalls.set(key, script.scheduleId);
-    try { return await invoke(input); } finally { scheduledCalls.delete(key); }
+    // An address supplied alongside the confirmed path must never override it.
+    return invoke({ path, input: asRecord(input)?.input });
   };
-  const result = await runConductor({ code: program.code, timeoutMs: allowedBudgetMs, maxOutputBytes: maximumConductorOutputBytes }, scriptInvoke !== undefined ? { invoke: scriptInvoke } : {
+  const result = await runConductor({ code: program.code, timeoutMs: allowedBudgetMs, maxOutputBytes: maximumConductorOutputBytes, signal: stage?.signal }, scriptInvoke !== undefined ? { invoke: scriptInvoke } : {
     ...http,
     propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
     proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),
@@ -271,8 +289,10 @@ export const runProgram = async ({ database, credentials, artifacts, egress, con
       return readCallback("describe", { schema: "ConductorDescribeCallbackIdentityV1", ...identity }, () => catalogue().describe(address, catalogueRevision, request.attachmentId));
     },
     invoke,
-  });
+  }).finally(() => { if (stage) endScheduledStage(database, invocationId, stage); });
   egress?.end(invocationId);
+  if (script && closing?.aborted && result.status !== "completed") throw closing.reason;
+  if (stage?.signal.aborted && result.status !== "completed") return finish(failed(invocationId, "cancelled", STOPPED_TEXT));
   if (result.status === "continuation") {
     if (parentReplayReceipt !== undefined) return failed(invocationId, "dispatch_failed", "the stored hosted projection did not replay to the same completed program");
     const paused = pauseConductorInvocationForApproval(database, invocationId, {

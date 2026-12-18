@@ -190,7 +190,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;
     const entry = map.get(value);
-    if (!entry || entry.expiresAt <= Date.now()) { if (entry) map.delete(value); return false; }
+    // Leave expired sessions for the sweep, which also closes their grants and pending asks.
+    if (!entry || entry.expiresAt <= Date.now()) return false;
     return true;
   };
   /* A device on the local network comes in with lanOrigin set; its server has already checked the Host. */
@@ -262,14 +263,15 @@ export const startBrowserServer = async (projection: ProductProjection, database
           // The one gate for a device on the local network: an action not on its list is for this machine only.
           if (lanOrigin !== undefined && !lanAllows(raw)) { send(response, 403, JSON.stringify({ error: "connect_local_only" })); return; }
           const session = sessions.get(token!);
-          if (session === undefined) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
+          if (!session || session.expiresAt <= Date.now() || (lanOrigin !== undefined && lanDevice(request) !== device)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
           // A setup change this tab proved by its link or by Approve in the window sits in the window's seat for that one change (browser-access.ts).
           const proof = lanOrigin === undefined ? browserProof(session.surfaceSessionId, raw) : undefined;
           const caller: SurfaceCallerV1 = proof === undefined ? { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation, identity: session.surfaceSessionId } : { kind: "local-control", window: true };
           const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", caller));
           if (outcome !== undefined && proof !== undefined) recordBrowserChange(database.database, raw, proof, outcome);
-          if (outcome !== undefined && lanOrigin === undefined) notePlan(database.database, session.surfaceSessionId, raw, outcome);
-          const said = outcome === undefined || proof !== undefined || lanOrigin !== undefined ? outcome : refusedSetup(session.surfaceSessionId, raw, outcome);
+          const tabStillOpen = lanOrigin === undefined && sessions.get(token!) === session && session.expiresAt > Date.now();
+          if (outcome !== undefined && tabStillOpen) notePlan(database.database, session.surfaceSessionId, raw, outcome);
+          const said = outcome === undefined || proof !== undefined || !tabStillOpen ? outcome : refusedSetup(session.surfaceSessionId, raw, outcome);
           if (said !== undefined) { send(response, said.status, said.body); return; }
         }
         send(response, 410, JSON.stringify({ error: "control_required" })); return;
@@ -321,7 +323,17 @@ export const startBrowserServer = async (projection: ProductProjection, database
     return { schema: "McpAppOpenV1", artifactId: reference.artifactId, sha256: reference.sha256, declaredArtifactIds: reference.declaredArtifactIds, bridgeToken, url: `${origin}/v1/apps/${bridgeToken}` };
   };
   if (credentials !== undefined) await startLanDashboard(database.database, credentials, handle);
-  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) { sessions.delete(key); presentation.close(value.surfaceSessionId); sessionEnded(value.surfaceSessionId); } for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
+  const expiry = setInterval(() => {
+    const now = Date.now();
+    for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key);
+    for (const [key, value] of receipts) if (value.expiresAt <= now) receipts.delete(key);
+    for (const [key, value] of sessions) if (value.expiresAt <= now) {
+      sessions.delete(key);
+      presentation.close(value.surfaceSessionId);
+      sessionEnded(value.surfaceSessionId);
+    }
+    for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key);
+  }, 30_000);
   expiry.unref();
   let phoneSurface: ReturnType<typeof presentation.register> | undefined;
   return {
@@ -334,6 +346,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
       const issued_at = new Date().toISOString();
       const expiresAt = Date.now() + windowTicketTtlMs;
       tickets.set(ticket, { expiresAt });
+      while (tickets.size > maxTicketReceipts) { const oldest = tickets.keys().next().value; if (oldest === undefined) break; tickets.delete(oldest); }
       receipts.set(ticket_sha256, { issued_at, expiresAt, session_issued: false });
       while (receipts.size > maxTicketReceipts) { const oldest = receipts.keys().next().value; if (oldest === undefined) break; receipts.delete(oldest); }
       return { ticket, ticket_sha256, issued_at };

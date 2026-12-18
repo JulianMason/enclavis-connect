@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
+import { toast } from "sonner";
 
 import type { BrowserStatusV1 } from "../../../../packages/connect/src/contracts/browser-setup";
 import type { Field, Thing, World } from "../data/types";
-import { createControlTransport, onLan } from "./transport";
+import { ControlTransportFailure, createControlTransport, onLan } from "./transport";
 
 /* Where the Browser connection stands, read once for the whole page: the
    setup row and the Connected row are one Browser, so they read one answer. */
@@ -26,14 +27,31 @@ let held: BrowserStatusV1 | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const heard = new Set<() => void>();
 let transport: ReturnType<typeof createControlTransport> | undefined;
+let revision = 0;
 
 /** Asks Connect, then every reader shows the answer at once. */
-export const askBrowser = async (actionId: string, operation: "query" | "commit" = "query", input: Record<string, string> = {}): Promise<void> => {
-  try { held = await (transport ??= createControlTransport()).action<BrowserStatusV1>({ schema: "connect.control.v1", actionId, operation, input }); } catch { /* the next read says where it stands */ }
+export const askBrowser = async (actionId: string, operation: "query" | "commit" = "query", input: Record<string, string | null> = {}): Promise<void> => {
+  const before = ++revision;
+  try {
+    const next = await (transport ??= createControlTransport()).action<BrowserStatusV1>({ schema: "connect.control.v1", actionId, operation, input });
+    if (operation === "query" && before !== revision) return;
+    held = next;
+  }
+  catch (error) {
+    if (operation === "query" && before !== revision) return;
+    if (error instanceof ControlTransportFailure && error.proof !== undefined) return;
+    if (operation === "commit") toast(error instanceof Error ? error.message : "Check Browser before trying again.");
+    held = { ...held ?? { schema: "BrowserSetupStatusV1", browsers: [], setUp: false, paired: false }, state: "unavailable", problem: { reason: "Browser status is unavailable", cause: "Connect could not confirm the connection", fix: "Check Connect and try again" } };
+  }
+  if (operation === "commit") revision++;
   heard.forEach((tell) => tell());
 };
+let polling = false;
 const poll = async () => {
+  if (polling) return;
+  polling = true;
   await askBrowser("browser.status");
+  polling = false;
   if (heard.size) timer = setTimeout(() => { void poll(); }, held && settling.has(held.state) ? 2_000 : 10_000);
 };
 const subscribe = (tell: () => void) => {
@@ -70,6 +88,12 @@ const browserRow = (row: Thing, status: BrowserStatusV1): Thing => {
 
 export const withBrowser = (world: World | undefined, status: BrowserStatusV1 | null): World | undefined => {
   if (world === undefined || !world.connections.marks.some((row) => row.browser)) return world;
-  const marks = world.connections.marks.flatMap((row) => !row.browser ? [row] : status?.paired ? [browserRow(row, status)] : []);
+  const marks = world.connections.marks.flatMap((row) => {
+    if (!row.browser) return [row];
+    if (!status) return [];
+    // A separately added or replacement source still needs its own management controls.
+    if (row.control?.connectionId !== status.connectionId) return [{ ...row, browser: undefined }];
+    return status.paired && !status.removing ? [browserRow(row, status)] : [];
+  });
   return { ...world, connections: { ...world.connections, marks } };
 };

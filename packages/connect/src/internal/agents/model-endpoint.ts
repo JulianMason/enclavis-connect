@@ -21,10 +21,11 @@ import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
-import { EndpointRefusal, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, readBytes, retryLater, refuse, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
+import { EndpointRefusal, claudeLocalModelAlias, toolPath, maximumRequestBytes, doorRequestTimeoutMs, send, failure, bearer, readBody, readBytes, retryLater, refuse, relayedPaths, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions } from "./model-endpoint-primitives.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { bindLoopback, rememberedPort, rememberPort } from "./loopback-address.js";
 import { createMcpDoor } from "./model-endpoint-mcp.js";
+import { answerRoom } from "./room-mcp.js";
 import { createModelCall } from "./model-call.js";
 import { readModelForm, type ModelFormV1 } from "./model-form.js";
 import { createUpstreamForward } from "./model-upstream.js";
@@ -48,6 +49,17 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (request.headers.host !== new URL(origin).host) { send(response, 400, failure("This is not the address Connect serves.", "invalid_host")); return; }
       const askedUrl = new URL(request.url ?? "/", origin);
       const path = askedUrl.pathname;
+      const token = bearer(request);
+      const room = grants.roomOf(token);
+      if (room || path === `${toolPath}/room`) {
+        if (!room || path !== `${toolPath}/room` || !enclavis) {
+          send(response, 403, failure("Room launches require the authorized conversation channel.", "invalid_scope"));
+          return;
+        }
+        await answerRoom(request, response, room.bindingId, enclavis.requestRoom, () => grants.roomOf(token) === room &&
+          !connectPaused(database) && !isHeld(database, "harness", room.agentId));
+        return;
+      }
       const scopedToolkitMatch = /^\/mcp\/toolkits\/([A-Za-z0-9_-]{1,128})$/.exec(path);
       const scopedToolkitId = scopedToolkitMatch?.[1];
       const isMcpRequest = path === toolPath || scopedToolkitId !== undefined;
@@ -81,7 +93,6 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         deliverArtifact(response, artifacts, ticketedArtifact[1]);
         return;
       }
-      const token = bearer(request);
       const watchedStagingCredential = token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token);
       let attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, () => liveAttachments(database), true);
       if (attachment?.lifecycleState === "staging" && !isExternalMcpAttachment(attachment) && !watchedStagingCredential) attachment = undefined;
@@ -114,7 +125,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
           ? delegated !== undefined ? { kind: "delegation", agentId: `${DELEGATION_AGENT}:${delegated.tokenId}`, tokenId: delegated.tokenId, models: delegated.models, budgetMs: Math.max(0, Math.min(300_000, Date.parse(delegated.expiresAt) - Date.now())), isCurrent: () => { const current = delegationRead?.(); return current?.tokenId === delegated.tokenId && current.expiresAt > new Date().toISOString(); } }
           : named !== undefined ? { kind: "token", agentId: named.agentId, tokenId: named.tokenId, budgetMs: Math.max(0, Math.min(300_000, named.expiresAt === null ? 300_000 : Date.parse(named.expiresAt) - Date.now())), isCurrent: harnessTokenStaysCurrent(database, token, named.tokenId) }
-          : (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token), projectId: grants.projectOf(token) } : undefined)
+          : (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token), projectId: grants.projectOf(token), runId: grants.runOf(token) } : undefined)
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 300_000, isCurrent: attachmentStaysCurrent(database, attachment.attachmentId, attachment.generation) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
@@ -199,6 +210,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const geminiCall = geminiNativeCall(path);
       const upstreamPath = relayedPaths[path] ?? (geminiCall === undefined ? undefined : path);
       if (upstreamPath !== undefined && request.method === "POST") {
+        const run = principal.kind === "grant" && principal.agentId === "claude-code" ? principal.runId : undefined;
+        const resume = run && grants.resumeOf(run);
         let asked: ReturnType<typeof parseWireObject>;
         let form: ModelFormV1 | undefined;
         const type = request.headers["content-type"] ?? "";
@@ -210,6 +223,16 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (geminiCall !== undefined) asked = { ...asked, model: geminiCall.model, stream: geminiCall.method === "streamGenerateContent" };
         const normalized = geminiCall === undefined ? normalizeModelRequest(path, asked) : { model: geminiCall.model };
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
+        // A project seat bypasses the attachment-token probe. Check the same route, then the pinned launch after the await.
+        if (run && resume && resume.agent === "claude-code" && normalized.model === claudeLocalModelAlias) {
+          const ids = request.headersDistinct["x-claude-code-session-id"];
+          if ((path !== "/v1/messages" && path !== "/v1/messages/count_tokens") || ids?.length !== 1 || ids[0] !== resume.session
+            || ["session-id", "session_id", "x-opencode-session"].some(name => request.headers[name] !== undefined)
+            || !await isAgentCurrent(resume.agent) || grants.resumeModelOf(run) === undefined) {
+            send(response, 401, failure("This Claude resume no longer matches its launch attachment.", "invalid_grant"));
+            return;
+          }
+        }
         const realtime = path === "/v1/realtime" ? realtimeBridge(request) : undefined;
         if (path === "/v1/realtime" && realtime === undefined) { send(response, 400, failure("A realtime session runs over a websocket. Open one at /v1/realtime?model= with your model.", "invalid_request")); return; }
         await modelCall.answer({ request, response, principal, attachment, token, watchedStagingCredential, path, search: askedUrl.search, upstreamPath, geminiCall, asked, requestedModel: normalized.model, ...(form === undefined ? {} : { form }), ...(realtime === undefined ? {} : { realtime }) });
@@ -222,6 +245,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   // A Responses websocket runs each turn as a POST to this same door, and a Realtime one is admitted by one; the socket only carries events.
   const sockets = new Set<import("node:stream").Duplex>();
   server.on("upgrade", (request, socket, head) => {
+    if (grants.roomOf(bearer(request))) { socket.destroy(); return; }
     sockets.add(socket); socket.once("close", () => sockets.delete(socket));
     if (new URL(request.url ?? "/", origin).pathname === "/v1/realtime") answerRealtimeSocket(request, socket, head, origin);
     else answerResponsesSocket(request, socket, head, origin);

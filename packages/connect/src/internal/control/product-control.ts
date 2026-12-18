@@ -8,7 +8,7 @@ import type { ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import type { BuiltToolSourceChangeV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { TrustChangeV1 } from "./trust-commands.js";
 import type { MemoryBackfillChoicesV1, MemoryChangeV1 } from "../../contracts/memory-types.js";
-import { parseBackfillChange, parseBackfillQuery } from "./memory-backfill-input.js";
+import { parseBackfillChange, parseBackfillQuery, parseSessionChange } from "./memory-backfill-input.js";
 import type { SkillChangeV1, SkillReadQueryV1 } from "../../contracts/package-types.js";
 import { parseSkillChange, parseSkillRead } from "./skill-commands.js";
 import { parseToolSource } from "./built-tool-source-commands.js";
@@ -116,7 +116,7 @@ type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; re
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
 type UsageQueryActionV1 = { readonly kind: "usage_query"; readonly query: UsageQueryV1 } | { readonly kind: "tool_call_log"; readonly query: ToolCallLogQueryV1 } | { readonly kind: "plan_limits" };
-type BrowserActionV1 = { readonly kind: "browser_status" | "browser_store" | "browser_remove" } | { readonly kind: "browser_setup"; readonly browser: string };
+type BrowserActionV1 = { readonly kind: "browser_status" | "browser_store" } | { readonly kind: "browser_remove"; readonly expected?: string | null } | { readonly kind: "browser_setup"; readonly browser: string };
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
@@ -354,7 +354,13 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "enclavis.retry" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_retry" };
   if (id === "enclavis.allow" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_allow" };
   if (id === "agents.import_preview" && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "agent_import_preview" };
-  if ((id === "browser.status" && operation === "query") || ((id === "browser.open_store" || id === "browser.remove") && operation === "commit")) return object(value) !== undefined && Object.keys(object(value)!).length === 0 ? { kind: id === "browser.status" ? "browser_status" : id === "browser.remove" ? "browser_remove" : "browser_store" } : undefined;
+  if ((id === "browser.status" && operation === "query") || (id === "browser.open_store" && operation === "commit")) return object(value) !== undefined && Object.keys(object(value)!).length === 0 ? { kind: id === "browser.status" ? "browser_status" : "browser_store" } : undefined;
+  if (id === "browser.remove" && operation === "commit") {
+    const item = object(value);
+    if (!item || !exact(item, ["connectionId"])) return undefined;
+    if (item.connectionId === undefined) return { kind: "browser_remove" };
+    return item.connectionId === null || boundedId(item.connectionId) ? { kind: "browser_remove", expected: item.connectionId } : undefined;
+  }
   if (id === "browser.setup" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["browser"]) && isWireText(item.browser) && item.browser.length <= 64 ? { kind: "browser_setup", browser: item.browser } : undefined; }
   if (id === "agents.import" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["itemIds"]) && Array.isArray(item.itemIds) && item.itemIds.length > 0 && item.itemIds.length <= 256 && item.itemIds.every((itemId) => isWireText(itemId) && /^[a-f0-9]{32}$/.test(itemId)) ? { kind: "agent_import", itemIds: item.itemIds as string[] } : undefined; }
   if (id === "community.read" && operation === "query") { const item = object(value); return item !== undefined && exact(item, ["q", "offset"]) && (item.q === undefined || isWireText(item.q) && item.q.length <= 100) && (item.offset === undefined || Number.isSafeInteger(item.offset) && Number(item.offset) >= 0 && Number(item.offset) <= 100_000) ? { kind: "community_read", ...(item.q === undefined ? {} : { q: item.q as string }), ...(item.offset === undefined ? {} : { offset: Number(item.offset) }) } : undefined; }
@@ -424,10 +430,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     if (item === undefined) return undefined;
     if (exact(item, ["op", "itemId"]) && item.op === "forget" && Number.isSafeInteger(item.itemId) && Number(item.itemId) >= 1) return { kind: "memory_change", change: { op: "forget", itemId: Number(item.itemId) } };
     if (exact(item, ["op"]) && item.op === "forget_all") return { kind: "memory_change", change: { op: "forget_all" } };
-    if (item.op === "sessions" && exact(item, ["op", "project", "enabled"]) && isWireText(item.project) && item.project.trim() !== "" && item.project.length <= 1024 && !item.project.includes("\0") && typeof item.enabled === "boolean") return { kind: "memory_change", change: { op: "sessions", project: item.project, enabled: item.enabled } };
-    if (item.op === "import" && exact(item, ["op", "from", "session", "to", "project"]) && (item.from === "claude-code" || item.from === "codex" || item.from === "opencode") && (item.to === "claude-code" || item.to === "opencode" || item.to === "pi") && isWireText(item.session) && /^[\w.:-]{1,128}$/.test(item.session) && isWireText(item.project) && item.project.trim() !== "" && item.project.length <= 1024 && !item.project.includes("\0")) return { kind: "memory_change", change: { op: "import", from: item.from, session: item.session, to: item.to, project: item.project } };
-    const backfill = parseBackfillChange(item);
-    if (backfill !== undefined) return { kind: "memory_change", change: backfill };
+    const change = parseSessionChange(item) ?? parseBackfillChange(item);
+    if (change !== undefined) return { kind: "memory_change", change };
     if (exact(item, ["op", "agentId", "mode"]) && item.op === "mode" && boundedId(item.agentId) && (item.mode === "on" || item.mode === "learn_only" || item.mode === "private")) return { kind: "memory_change", change: { op: "mode", agentId: item.agentId, mode: item.mode } };
     // A higher limit lets Brain spend more, so it is a Trust change and takes the Connect window as other looser choices do.
     return exact(item, ["op", "cents"]) && item.op === "spend" && Number.isSafeInteger(item.cents) ? { kind: "trust_change", change: { scope: "home", key: "memory_spend", value: Number(item.cents) } } : undefined;
@@ -586,7 +590,9 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "browser_status" || typed.kind === "browser_setup" || typed.kind === "browser_store" || typed.kind === "browser_remove") {
     const humanCaller = caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined;
     if (!humanCaller) return error(403, "local_user_required");
-    return (await execute(`/browser/${typed.kind.slice("browser_".length)}`, JSON.stringify(typed.kind === "browser_setup" ? { browser: typed.browser } : {}))) ?? error(404, "not_found");
+    if ((typed.kind === "browser_setup" || typed.kind === "browser_store") && !(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
+    const input = typed.kind === "browser_setup" ? { browser: typed.browser } : typed.kind === "browser_remove" ? { connectionId: typed.expected } : {};
+    return (await execute(`/browser/${typed.kind.slice("browser_".length)}`, JSON.stringify(input))) ?? error(404, "not_found");
   }
   if (typed.kind === "model_debug_log") {
     // The log holds what agents asked and were answered, so only the person at this Mac turns it on or reads it.
@@ -629,10 +635,8 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     // A harness never changes a trust setting. The person can, and a change that gives less protection takes the Connect window.
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     if (typed.kind === "trust_read") return (await execute("/trust/query", "{}")) ?? error(404, "not_found");
-    const preview = await execute("/trust/preview", JSON.stringify(typed.change));
-    if (typed.kind === "trust_preview" || preview === undefined || preview.status !== 200) return preview ?? error(404, "not_found");
-    if ((JSON.parse(preview.body) as { loosens: boolean }).loosens && !seat) return error(403, "connect_window_required");
-    return (await execute("/trust/change", JSON.stringify(typed.change))) ?? error(404, "not_found");
+    const path = typed.kind === "trust_preview" ? "/trust/preview" : seat ? "/trust/change" : "/trust/tighten";
+    return (await execute(path, JSON.stringify(typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "projects_read" || typed.kind === "projects_change") {
     // Which projects exist and what each may use is the person's choice; a harness neither reads nor changes it.
@@ -645,6 +649,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     return (await execute(typed.kind === "skills_read" ? "/skills/read" : "/skills/change", JSON.stringify(typed.kind === "skills_read" ? typed.query : typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "memory_read" || typed.kind === "memory_change") {
+    if (typed.kind === "memory_change" && typed.change.op.startsWith("shared_") && (caller.kind !== "local-control" || typed.change.op !== "shared_read" && !seat)) return error(403, "connect_window_required");
     // What Brain knows is the person's own; a harness neither reads nor changes it here.
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     // Starting a backfill sends past history to a model and spends money, so it takes the Connect window as a looser Trust choice does.
@@ -730,10 +735,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     // Only the owner answers an approval, in the Connect window. A harness, a script or a browser tab on this machine is the caller, never the answer.
     if (!(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
     if (continuation === undefined) return error(503, "catalogue_unavailable");
-    // Remembered before the answer, while the call still waits: the rule keys on that waiting call.
-    if (typed.remember !== undefined) await execute("/approvals/remember", JSON.stringify({ invocationId: typed.invocationId, ...(typed.remember === "session" ? { session: true } : {}) }));
-    // Activity says where the person answered, so an answer from a macOS notification reads as one.
-    if (typed.via !== undefined) await execute("/approvals/via", JSON.stringify({ invocationId: typed.invocationId }));
+    if (typed.via || typed.remember) return (await execute("/approvals/options", JSON.stringify(typed))) ?? error(503, "approvals_unavailable");
     const result = await continuation.resume({ schema: "ResumeRequestV1", ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId, completion: createApprovalResume({ invocationId: typed.invocationId, continuationId: typed.continuationId, decision: typed.decision }) });
     return { status: 200, body: JSON.stringify(result) };
   }

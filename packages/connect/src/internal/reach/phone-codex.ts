@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { onPath } from "../agents/adapters/agent-binary.js";
 import { createStdioServe, sweepLeftOver, type JsonRecord, type StdioLink } from "../agents/stdio-serve.js";
-import { PhoneRefusal, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
+import { PhoneRefusal, shareInventory, type PhoneDriver, type PhoneEmit, type WireItem } from "./phone-wire.js";
 
 type V = Record<string, any>;
 const prefix = "ses.codex.";
@@ -75,14 +75,22 @@ const transcript = (thread: V): WireItem[] => (thread.turns ?? []).flatMap((turn
 });
 
 interface Asked { readonly key: string; readonly rpcId: unknown; readonly method: string; readonly params: V; readonly link: StdioLink }
-interface Live { readonly threadId: string; started: boolean; readonly counts: Record<string, number>; readonly parts: Map<string, { readonly kind: string; readonly ordinal: number; text: string }> }
+interface Live { readonly threadId: string; started: boolean; readonly release: () => void; readonly counts: Record<string, number>; readonly parts: Map<string, { readonly kind: string; readonly ordinal: number; text: string; overflow?: boolean; ended?: boolean }> }
 
 export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(): Promise<void> } => {
-  const threads = new Map<string, V>();
+  // Resume and started can carry the entire transcript. Only live events need this cache.
+  const threads = new Map<string, { cwd?: string; model?: string; modelProvider?: string }>();
+  const remember = (thread: V): void => {
+    const before = threads.get(thread.id);
+    threads.set(thread.id, {
+      cwd: typeof thread.cwd === "string" ? thread.cwd : before?.cwd,
+      model: typeof thread.model === "string" ? thread.model : before?.model,
+      modelProvider: typeof thread.modelProvider === "string" ? thread.modelProvider : before?.modelProvider,
+    });
+  };
   const archived = new Set<string>();
   const loaded = new Set<string>();
   const turns = new Map<string, string>();
-  const turnHolds = new Map<string, () => void>();
   const asked = new Map<string, Asked>();
   const live = new Map<string, Live>();
   const listeners = new Set<PhoneEmit>();
@@ -115,6 +123,8 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
     const known = live.get(turnId);
     if (known === undefined) return;
     if (item.type === "userMessage") {
+      if (known.parts.has(item.id)) return;
+      known.parts.set(item.id, { kind: "user", ordinal: 0, text: "", ended: true });
       const inboxID = String(item.clientId ?? item.id);
       emit("session.inbox.enqueued", { sessionID: wireOf(known.threadId), inboxID, item: { type: "user", payload: { text: userText(item.content), files: [], agents: [], metadata: {} }, delivery: "steer" } }, known.threadId);
       emit("session.inbox.delivered", { sessionID: wireOf(known.threadId), inboxID }, known.threadId);
@@ -131,31 +141,41 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
   };
   const itemDelta = (turnId: string, itemId: string, delta: string): void => {
     const part = live.get(turnId)?.parts.get(itemId);
-    if (part === undefined) return;
-    part.text += delta;
-    if (part.kind === "tool") step(turnId, "session.tool.progress", { id: itemId, metadata: { output: part.text.slice(-8192) } });
-    else step(turnId, `session.${part.kind}.delta`, { ordinal: part.ordinal, delta });
+    if (!part || part.ended) return;
+    if (part.kind === "tool") {
+      // The completed item supplies the full output. Retain only the live preview.
+      part.text = structuredClone((part.text + delta).slice(-8192));
+      step(turnId, "session.tool.progress", { id: itemId, metadata: { output: part.text } });
+    } else {
+      // A completed text item carries the authoritative text, even if a very long
+      // stream outgrew the prefix used for filling in a missing final delta.
+      if (part.text.length + delta.length > 6 * 1024 * 1024) part.overflow = true;
+      if (!part.overflow) part.text += delta;
+      step(turnId, `session.${part.kind}.delta`, { ordinal: part.ordinal, delta });
+    }
   };
   const itemCompleted = (turnId: string, item: V): void => {
     itemStarted(turnId, item);
     const part = live.get(turnId)?.parts.get(item.id);
-    if (part === undefined) return;
+    if (!part || part.ended) return;
+    part.ended = true;
     if (part.kind === "text") {
       const text = String(item.text ?? "");
-      if (text.length > part.text.length && text.startsWith(part.text)) step(turnId, "session.text.delta", { ordinal: part.ordinal, delta: text.slice(part.text.length) });
+      if (!part.overflow && text.length > part.text.length && text.startsWith(part.text)) step(turnId, "session.text.delta", { ordinal: part.ordinal, delta: text.slice(part.text.length) });
       step(turnId, "session.text.ended", { ordinal: part.ordinal, text });
     } else if (part.kind === "reasoning") step(turnId, "session.reasoning.ended", { ordinal: part.ordinal, text: [...(item.summary ?? []), ...(item.content ?? [])].join("\n") || part.text });
     else if (toolFailed(item)) step(turnId, "session.tool.failed", { id: item.id, error: toolErrorOf(item), metadata: {} });
     else step(turnId, "session.tool.success", { id: item.id, content: [{ type: "text", text: toolOutput(item) }], metadata: {}, executed: false });
+    part.text = "";
   };
   const turnEnded = (threadId: string, turn: V): void => {
     const known = live.get(turn.id);
     const error = turnError(turn);
     if (known?.started) step(turn.id, error === undefined ? "session.step.ended" : "session.step.failed", error === undefined ? { finish: "stop", rawFinish: "stop", cost: 0, tokens: zero } : { error });
     live.delete(turn.id);
+    known?.release();
+    if (turns.get(threadId) !== turn.id) return;
     turns.delete(threadId);
-    turnHolds.get(threadId)?.();
-    turnHolds.delete(threadId);
     const sessionID = wireOf(threadId);
     if (turn.status === "completed") emit("session.execution.succeeded", { sessionID }, threadId);
     else if (turn.status === "interrupted") emit("session.execution.interrupted", { sessionID, reason: "user" }, threadId);
@@ -175,11 +195,20 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
       } else link.send({ jsonrpc: "2.0", id: record.id, error: { code: -32601, message: "Enclavis Connect does not answer this request from the phone." } });
       return;
     }
-    if (method === "thread/started") { const thread = params.thread as V; const known = threads.has(thread.id); threads.set(thread.id, thread); loaded.add(thread.id); if (!known) emit("session.created", { sessionID: wireOf(thread.id), projectID: "global", location: { directory: thread.cwd }, slug: "", version: "", ...(thread.name ? { title: thread.name } : {}), metadata: { harness: "codex", ...(thread.model ? { model: String(thread.model) } : {}) }, ...(thread.parentThreadId ? { parentID: wireOf(thread.parentThreadId) } : {}) }, thread.id); return; }
-    if (method === "thread/name/updated") { const thread = threads.get(params.threadId); if (thread !== undefined) thread.name = params.threadName; if (typeof params.threadName === "string") emit("session.renamed", { sessionID: wireOf(params.threadId), title: params.threadName }, params.threadId); return; }
+    if (method === "thread/started") { const thread = params.thread as V; const known = threads.has(thread.id); remember(thread); loaded.add(thread.id); if (!known) emit("session.created", { sessionID: wireOf(thread.id), projectID: "global", location: { directory: thread.cwd }, slug: "", version: "", ...(thread.name ? { title: thread.name } : {}), metadata: { harness: "codex", ...(thread.model ? { model: String(thread.model) } : {}) }, ...(thread.parentThreadId ? { parentID: wireOf(thread.parentThreadId) } : {}) }, thread.id); return; }
+    if (method === "thread/name/updated") { if (typeof params.threadName === "string") emit("session.renamed", { sessionID: wireOf(params.threadId), title: params.threadName }, params.threadId); return; }
     if (method === "thread/archived") { archived.add(params.threadId); emit("session.archived", { sessionID: wireOf(params.threadId) }, params.threadId); return; }
     if (method === "thread/unarchived") { archived.delete(params.threadId); emit("session.unarchived", { sessionID: wireOf(params.threadId) }, params.threadId); return; }
-    if (method === "turn/started") { turns.set(params.threadId, params.turn.id); live.set(params.turn.id, { threadId: params.threadId, started: false, counts: {}, parts: new Map() }); emit("session.execution.started", { sessionID: wireOf(params.threadId) }, params.threadId); return; }
+    if (method === "turn/started") {
+      const id = params.turn.id as string;
+      if (live.has(id)) return;
+      // Completion can precede the start RPC reply, even in the same pipe read.
+      const turn: Live = { threadId: params.threadId, started: false, counts: {}, parts: new Map(), release: link.retain() };
+      turns.set(turn.threadId, id);
+      live.set(id, turn);
+      emit("session.execution.started", { sessionID: wireOf(turn.threadId) }, turn.threadId);
+      return;
+    }
     if (method === "item/started") { itemStarted(params.turnId, params.item); return; }
     if (method === "item/completed") { itemCompleted(params.turnId, params.item); return; }
     if (["item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/commandExecution/outputDelta"].includes(method)) { itemDelta(params.turnId, params.itemId, String(params.delta ?? "")); return; }
@@ -203,7 +232,7 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
     ended: (link) => {
       loaded.clear();
       for (const [key, each] of asked) if (each.link === link) { asked.delete(key); emit("permission.replied", { sessionID: wireOf(each.params.threadId), requestID: key }, each.params.threadId); }
-      for (const [threadId, turnId] of turns) turnEnded(threadId, { id: turnId, status: "interrupted" });
+      for (const [id, turn] of live) turnEnded(turn.threadId, { id, status: "interrupted" });
     },
   });
   const swept = sweepLeftOver(dataDirectory, "phone-codex");
@@ -211,6 +240,7 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
   /** One request to Connect's Codex app-server. */
   const call = async (method: string, params: V, signal: AbortSignal): Promise<any> => {
     await swept;
+    signal.throwIfAborted();
     const held = await serve.hold();
     if (held === undefined) throw new PhoneRefusal(503, "agent_unavailable", "Connect could not start Codex on this Mac. Check that Codex is installed and up to date.");
     try {
@@ -219,11 +249,37 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
       return answer.result;
     } finally { held.release(); }
   };
-  const list = async (signal: AbortSignal): Promise<V[]> => {
-    const [open, closed] = await Promise.all([false, true].map((wanted) => call("thread/list", { limit: 200, sortKey: "updated_at", archived: wanted, modelProviders: [] }, signal) as Promise<{ data: V[] }>));
-    for (const thread of open!.data) { archived.delete(thread.id); threads.set(thread.id, { ...threads.get(thread.id), ...thread }); }
-    for (const thread of closed!.data) { archived.add(thread.id); threads.set(thread.id, { ...threads.get(thread.id), ...thread }); }
-    return [...open!.data, ...closed!.data];
+  const listPage = async (archived: boolean, signal: AbortSignal, exec = false): Promise<V[]> => {
+    const params = { limit: 200, sortKey: "updated_at", archived, modelProviders: [], ...(exec ? { sourceKinds: ["exec"] } : {}) };
+    const { data } = await call("thread/list", params, signal) as { data: V[] };
+    // Discard long previews and unrelated thread fields before waiting for the other pages.
+    return structuredClone(data.map(({ id, parentThreadId, createdAt, updatedAt, name, preview, cwd, model, modelProvider, source }) => ({
+      id, parentThreadId, createdAt, updatedAt, name: String(name || preview || "Codex session").slice(0, 200), cwd, model, modelProvider, source: source === "exec" ? source : undefined,
+    })));
+  };
+  const currentPage = shareInventory(signal => listPage(false, signal));
+  const archivedPage = shareInventory(signal => listPage(true, signal));
+  const list = async (signal: AbortSignal, scope: "projects" | "sessions" | "authorize"): Promise<V[]> => {
+    const page = async (archived: boolean): Promise<V[]> => {
+      // Project folders authorize file access. An exec working directory alone must not grant it.
+      if (scope === "authorize") return listPage(archived, signal);
+      const interactive = (archived ? archivedPage : currentPage)(signal);
+      if (scope === "projects") return interactive;
+      // sourceKinds replaces Codex's interactive defaults, which include custom clients. Add only exec.
+      const exec = listPage(archived, signal, true);
+      // A server rejecting the extra filter must not hide interactive sessions.
+      const [usual, extra] = await Promise.all([interactive, exec.catch(() => {
+        signal.throwIfAborted();
+        return [];
+      })]);
+      const byId = new Map(usual.map(thread => [thread.id, thread]));
+      for (const thread of extra) if (thread.source === "exec" && !byId.has(thread.id)) byId.set(thread.id, thread);
+      return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 200);
+    };
+    const [open, closed] = await Promise.all([page(false), page(true)]);
+    for (const thread of open) { archived.delete(thread.id); remember(thread); }
+    for (const thread of closed) { archived.add(thread.id); remember(thread); }
+    return [...open, ...closed];
   };
   const sessionInfo = (thread: V): WireItem => ({
     id: wireOf(thread.id), ...(thread.parentThreadId ? { parentID: wireOf(thread.parentThreadId) } : {}), projectID: "global", cost: 0, tokens: zero,
@@ -238,7 +294,7 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
   const open = async (threadId: string, signal: AbortSignal): Promise<void> => {
     if (loaded.has(threadId)) return;
     const { thread } = await call("thread/resume", { threadId }, signal) as { thread: V };
-    threads.set(thread.id, { ...threads.get(thread.id), ...thread });
+    remember(thread);
     loaded.add(threadId);
   };
   const busy = async (threadId: string, signal: AbortSignal): Promise<boolean> => {
@@ -250,21 +306,21 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
   return {
     harness: "codex",
     owns: (id) => id.startsWith(prefix),
-    projects: async (signal) => {
+    projects: async (signal, purpose) => {
       const folders = new Map<string, number>();
-      for (const thread of await list(signal)) if (thread.cwd && thread.cwd !== "/" && !thread.parentThreadId) folders.set(thread.cwd, Math.max(folders.get(thread.cwd) ?? 0, ms(thread.updatedAt)));
+      for (const thread of await list(signal, purpose === "display" ? "projects" : "authorize")) if (thread.source !== "exec" && thread.cwd && thread.cwd !== "/" && !thread.parentThreadId) folders.set(thread.cwd, Math.max(folders.get(thread.cwd) ?? 0, ms(thread.updatedAt)));
       return [...folders].map(([folder, updated]) => ({ id: `codex_${Buffer.from(folder).toString("base64url").slice(-24)}`, canonical: folder, time: { created: updated, updated, active: updated }, sandboxes: [] }));
     },
-    sessions: async (signal) => (await list(signal)).map(sessionInfo),
+    sessions: async (signal) => (await list(signal, "sessions")).map(sessionInfo),
     active: async () => [...turns.keys()].map(wireOf),
     session: async (wireId, signal) => {
       const { thread } = await call("thread/read", { threadId: native(wireId), includeTurns: false }, signal) as { thread: V };
-      threads.set(thread.id, { ...threads.get(thread.id), ...thread });
+      remember(thread);
       return sessionInfo(thread);
     },
     messages: async (wireId, signal) => {
       const { thread } = await call("thread/read", { threadId: native(wireId), includeTurns: true }, signal) as { thread: V };
-      threads.set(thread.id, { ...threads.get(thread.id), ...thread, turns: undefined });
+      remember(thread);
       return transcript(thread).reverse();
     },
     create: refused("Start a Codex session in Codex on your Mac."),
@@ -274,10 +330,7 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
       const input = [{ type: "text", text, text_elements: [] }, ...files.map((file) => ({ type: "mention", name: file.name, path: file.path }))];
       const running = turns.get(threadId);
       if (running !== undefined) { await call("turn/steer", { threadId, clientUserMessageId: messageId, input, expectedTurnId: running }, signal); return; }
-      // The app-server stays while a turn runs, though no phone listens.
-      const held = await serve.hold();
-      try { await call("turn/start", { threadId, clientUserMessageId: messageId, input }, signal); } catch (error) { held?.release(); throw error; }
-      if (held !== undefined) { turnHolds.get(threadId)?.(); turnHolds.set(threadId, held.release); }
+      await call("turn/start", { threadId, clientUserMessageId: messageId, input }, signal);
     },
     update: async (wireId, change, signal) => {
       const threadId = native(wireId);
@@ -313,6 +366,7 @@ export const createCodexDriver = (dataDirectory: string): PhoneDriver & { close(
     catalog: async () => ({ models: [], model: null, providers: [], agents: [] }),
     events: async (emitTo, signal) => {
       await swept;
+      signal.throwIfAborted();
       // A phone that listens keeps the app-server, so a turn the phone starts streams to it.
       const held = await serve.hold();
       if (held === undefined) throw new Error("unavailable");

@@ -1,18 +1,17 @@
-import { DatabaseSync } from "node:sqlite";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
-import { ownerLockIsHeld } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
+import { checkDatabaseFiles, databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
+import { ownerLockIsHeld, withLifecycleLock } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { keptRuntimes, linkedRuntime, otherRuntime, releasedVersions, switchRefusal } from "../../../packages/connect/src/internal/lifecycle/runtime-versions.js";
-import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
+import { assertOwnedDataDirectory, checkAppExchange, checkControlSocket, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker, removeStaleControlSocket } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { readHealth, requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath, type ConnectHealth } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 import { normalizeEnclavisDeployment } from "../../../packages/connect/src/internal/adapters/enclavis/deployment.js";
-import { systemctl, systemdUnit, unitName, unitPath } from "../../../packages/connect/src/internal/cli/headless-command.js";
-import { serviceLogDirectory } from "../../../packages/connect/src/internal/lifecycle/connect-environment.js";
+import { activateSystemd, checkSystemdRegistration, ownedUnit, removeSystemdUnit, systemctl, systemdUnit, unitName } from "../../../packages/connect/src/internal/cli/headless-command.js";
+import { connectEnvironment, serviceLogDirectory } from "../../../packages/connect/src/internal/lifecycle/connect-environment.js";
 import { diagnoseService } from "./diagnose.js";
-import { chosenPath, installedIsPackaged, installedPiExtensionPath, installedSidecarPath, installPiExtension, installStableConductor, installStableSidecar, linkStableHelper, removePath, replaceFile, runtimeDirectory, runtimeVersion, serviceVersion, sidecarPath, switchIntentPath, writeJson, writeRuntimeManifest } from "./runtime-files.js";
+import { assertBuildCompatible, assertKeptRuntime, chosenPath, installedIsPackaged, installedPiExtensionPath, installedSidecarPath, installPiExtension, installStableConductor, installStableSidecar, linkStableHelper, removePath, replaceFile, retireOlderRuntimes, runtimeDirectory, runtimeVersion, savedChoice, serviceVersion, sidecarPath, switchIntentPath, writeJson, writeRuntimeManifest } from "./runtime-files.js";
 
 const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
 const launchAgentLabel = (() => {
@@ -151,7 +150,14 @@ export const launchAgentPlist = (): string => {
   const signInOrigin = process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN;
   const appPath = installedAppPath();
   const appIdentifier = installedAppIdentifier();
-  const runtimeInputs = `${appPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_INSTALL_PATH</key><string>${xml(appPath)}</string>`}${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}${handoffResult === undefined ? "" : `<key>ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH</key><string>${xml(handoffResult)}</string>`}${deployment === undefined ? "" : `<key>ENCLAVIS_CONNECT_DEPLOYMENT</key><string>${xml(deployment)}</string>`}${signInOrigin === undefined ? "" : `<key>ENCLAVIS_CONNECT_SIGN_IN_ORIGIN</key><string>${xml(signInOrigin)}</string>`}`;
+  const headless = appPath === undefined && connectEnvironment.headless();
+  const keyFile = headless ? connectEnvironment.credentialKeyFile() : undefined;
+  if (!isAbsolute(socketPath())) throw new Error("Use an absolute service socket path.");
+  if (keyFile && !isAbsolute(keyFile)) throw new Error("Use an absolute path for the service credential key file.");
+  if (databasePath() !== join(data, "connect.sqlite")) throw new Error("A Mac LaunchAgent requires the database in its data directory.");
+  const mode = `<key>ENCLAVIS_CONNECT_HEADLESS</key><string>${headless ? "on" : "off"}</string>`;
+  const key = keyFile ? `<key>ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE</key><string>${xml(keyFile)}</string>` : "";
+  const runtimeInputs = mode + key + `${appPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_INSTALL_PATH</key><string>${xml(appPath)}</string>`}${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}${handoffResult === undefined ? "" : `<key>ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH</key><string>${xml(handoffResult)}</string>`}${deployment === undefined ? "" : `<key>ENCLAVIS_CONNECT_DEPLOYMENT</key><string>${xml(deployment)}</string>`}${signInOrigin === undefined ? "" : `<key>ENCLAVIS_CONNECT_SIGN_IN_ORIGIN</key><string>${xml(signInOrigin)}</string>`}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -173,19 +179,22 @@ ${appIdentifier === undefined ? "" : `<!-- Login Items shows this service under 
 };
 
 const writeValidatedPlist = (path: string, content: string): Promise<void> => replaceFile(path, async (temporary) => {
-  writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
+  writeFileSync(temporary, content, { mode: 0o600, flag: "wx", flush: true });
   await runOwnedCommand("plutil", ["-lint", temporary], { timeoutMs: 5_000, label: "daemon lifecycle plist validation", stdio: "ignore" });
 });
 
 const waitForSettlement = async (timeout = 5_000, requireUnloaded = true, allowDataCleanup = true): Promise<void> => {
-  if (!allowDataCleanup) return;
+  if (!allowDataCleanup) {
+    if (requireUnloaded && await loaded()) throw new Error("Connect is still registered with the service manager.");
+    return;
+  }
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if ((!requireUnloaded || !(await loaded())) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   if ((!requireUnloaded || !(await loaded())) && existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) {
-    try { unlinkSync(socketPath()); } catch {}
+    removeStaleControlSocket();
   }
   if ((!requireUnloaded || !(await loaded())) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
   throw new Error("timed out waiting for connectd launch, socket and owner lock settlement");
@@ -248,46 +257,38 @@ const kickstartUntilAnswering = async (timeout = 30_000): Promise<ConnectHealth>
   throw new Error("timed out waiting for connectd control socket");
 };
 
-const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => {
-  assertOwnedDataDirectory();
-  const path = lifecycleLockPath();
-  // A holder's install can wait 30 seconds for the service to answer, so a waiter allows as long.
-  // The CLI and the desktop app bound the whole command at 30 seconds as well.
-  const deadline = Date.now() + 30_000; let database: DatabaseSync | undefined;
-  while (Date.now() < deadline) {
-    try { database = new DatabaseSync(path); chmodSync(path, 0o600); database.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); break; }
-    catch (error) {
-      database?.close(); database = undefined;
-      if (!/SQLITE_BUSY|database is locked/i.test(error instanceof Error ? error.message : String(error))) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-  if (!database) throw new Error("timed out acquiring the Connect lifecycle serialization lease");
-  try { return await operation(); } finally { try { database.exec("ROLLBACK"); } finally { database.close(); } }
-};
-
 /**
  * Puts the chosen version's files in place and points the stable helper at it. Running it again
  * changes nothing. Returns whether a file the service runs changed. Callers hold the lifecycle lock.
  */
-const placeRuntime = async (): Promise<boolean> => {
+const placeRuntime = async (stageOnly = false): Promise<boolean> => {
   ensureOwnedDataDirectory();
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
   if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
   // A kept version the owner picked is already complete on disk; only this build's own files are copied.
-  const own = serviceVersion() === runtimeVersion();
-  if (own) removePath(chosenPath());
+  const own = serviceVersion() === runtimeVersion() && !existsSync(switchIntentPath());
+  if (own) assertBuildCompatible(); else assertKeptRuntime(serviceVersion());
   const conductorChanged = own && await installStableConductor();
   const sidecarChanged = own && await installStableSidecar(sidecar);
-  if (own) await writeRuntimeManifest();
   const piExtensionChanged = own && await installPiExtension();
+  if (own) await writeRuntimeManifest();
+  if (stageOnly) return false;
+  // Running the selected build's CLI must not unpin it for the next app launch.
+  if (own && linkedRuntime(dataDirectory()) !== runtimeVersion()) removePath(chosenPath());
   const helperLinkChanged = await linkStableHelper();
   // A killed run can leave its temporary behind. The lock means no live run owns one now.
-  for (const directory of [join(dataDirectory(), "runtime"), runtimeDirectory(), registrationDirectoryForHome(homedir())]) {
+  const root = join(dataDirectory(), "runtime");
+  const registration = registrationDirectoryForHome(homedir());
+  for (const directory of [root, runtimeDirectory(), ...(linux ? [] : [registration])]) {
     for (const entry of existsSync(directory) ? readdirSync(directory) : []) {
       const path = join(directory, entry);
-      if (/\.tmp-\d+$/.test(entry) && (directory !== registrationDirectoryForHome(homedir()) || isConnectOwnedLaunchAgentPath(path))) removePath(path);
+      const name = /^(.*)\.tmp-\d+$/.exec(entry)?.[1];
+      if (!name) continue;
+      const ours = directory === registration ? isConnectOwnedLaunchAgentPath(path) : directory === root
+        ? ["connectd", "chosen.json", "switching.json"].includes(name)
+        : ["Enclavis Connect", "conductor-runtime.cjs", "conductor-runtime-manifest.json", "pi-connect-extension.mjs", "connectd-runner", "runtime-manifest.json"].includes(name);
+      if (ours && !lstatSync(path).isDirectory()) removePath(path);
     }
   }
   return conductorChanged || sidecarChanged || piExtensionChanged || helperLinkChanged;
@@ -295,28 +296,59 @@ const placeRuntime = async (): Promise<boolean> => {
 
 /** Linux: the same placed files, run by the systemd user service. A change to them or to the unit restarts it. */
 const installSystemd = async (restart = false): Promise<void> => {
-  const filesChanged = await placeRuntime();
   const desired = systemdUnit({ sidecar: installedSidecarPath(), conductor: runtimeDirectory(), version: serviceVersion(), piExtension: installedPiExtensionPath(), window: process.env.APPIMAGE ?? join(dirname(sidecarPath()), "enclavis-connect-desktop") });
-  const unitChanged = !existsSync(unitPath()) || readFileSync(unitPath(), "utf8") !== desired;
-  // systemd makes the log files but not their folder.
-  mkdirSync(serviceLogDirectory(dataDirectory()), { recursive: true, mode: 0o700 });
-  if (unitChanged) {
-    mkdirSync(dirname(unitPath()), { recursive: true, mode: 0o700 });
-    await replaceFile(unitPath(), (temporary) => writeFileSync(temporary, desired, { mode: 0o600, flag: "wx" }));
-    await systemctl("daemon-reload");
+  checkSystemdRegistration(desired);
+  const previous = linkedRuntime(dataDirectory());
+  try {
+    const filesChanged = await placeRuntime();
+    await activateSystemd(desired, serviceVersion(), restart || filesChanged);
+  } catch (error) {
+    const active = await readHealth(socketPath());
+    if (previous && previous !== serviceVersion() && linkedRuntime(dataDirectory()) === serviceVersion() && (active?.version === previous || !ownerLockIsHeld(dataDirectory()))) {
+      assertKeptRuntime(previous);
+      await linkStableHelper(previous);
+    }
+    throw error;
   }
-  await systemctl("enable", unitName);
-  await systemctl(restart || filesChanged || unitChanged ? "restart" : "start", unitName);
-  await waitForSocket(30_000);
+  retireOlderRuntimes(previous);
 };
 
+const checkLaunchAgent = async (health: ConnectHealth): Promise<void> => {
+  const job = await launchctl(["print", `${launchDomain()}/${launchAgentLabel}`]);
+  if (health.version !== serviceVersion() || health.processId !== Number(/^\s*pid = (\d+)\s*$/m.exec(job)?.[1])) throw new Error("A different Connect service answered. Check the registered version.");
+};
+
+const ownedAgent = (): string | undefined => {
+  const registration = lstatSync(launchAgentPath(), { throwIfNoEntry: false });
+  if (registration && (!registration.isFile() || registration.nlink !== 1 || registration.size > 1_048_576 || registration.uid !== process.getuid?.())) throw new Error("Check the existing Connect LaunchAgent before installing.");
+  const current = registration ? readFileSync(launchAgentPath(), "utf8") : undefined;
+  if (current !== undefined && (!current.includes(`<key>Label</key><string>${launchAgentLabel}</string>`) || !current.includes(`<key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(dataDirectory())}</string>`) || !current.includes(`<key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string>`))) throw new Error("The existing LaunchAgent does not match this Connect data directory and socket.");
+  return current;
+};
+const validateRegistration = (desired: string): string | undefined => {
+  const current = ownedAgent();
+  if (current && current.includes("<key>ENCLAVIS_CONNECT_HEADLESS</key><string>on</string>") !== desired.includes("<key>ENCLAVIS_CONNECT_HEADLESS</key><string>on</string>")) throw new Error("Keep the existing Connect service mode when upgrading. Uninstall with --preserve before changing modes.");
+  const existingKey = current?.match(/<key>ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE<\/key><string>[^<]*<\/string>/)?.[0];
+  if (current && existingKey !== desired.match(/<key>ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE<\/key><string>[^<]*<\/string>/)?.[0]) throw new Error("Use the existing service credential key setting before reinstalling.");
+  return current;
+};
 const install = async (socketTimeout = 30_000): Promise<void> => {
   if (linux) return installSystemd();
+  const desired = launchAgentPlist();
+  const current = validateRegistration(desired);
+  if (current === undefined && await loaded()) throw new Error("Check the loaded Connect job before replacing a missing registration.");
+  const previous = linkedRuntime(dataDirectory());
+  // A newly installed app may be the first caller of this build. Stage it
+  // without moving the live link, then use the same journal as a manual switch.
+  if (previous && previous !== serviceVersion() && !existsSync(switchIntentPath())) {
+    await placeRuntime(true);
+    await runSwitch({ from: previous, to: serviceVersion(), registered: current !== undefined, running: true, installing: true, wasRunning: await loaded() });
+    return;
+  }
   const filesChanged = await placeRuntime();
   mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
-  const desired = launchAgentPlist();
-  const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
   const changed = filesChanged || current !== desired;
+  if (ownedAgent() !== current) throw new Error("Connect registration changed during installation.");
   if (!changed) {
     if (!(await loaded())) {
       await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
@@ -329,30 +361,25 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
       catch { await kickstartUntilAnswering(); }
     }
     await waitForSocket(socketTimeout);
+    await checkLaunchAgent(await waitForIdentity(5_000));
     return;
   }
   if (changed && await loaded()) {
-    // Remove KeepAlive's desired registration before unloading the old
-    // sidecar. Otherwise launchd can re-adopt the old executable between
-    // bootout and bootstrap of the replacement plist. If the old job does not
-    // let go, its registration goes back, so login still finds a service and
-    // the next install still sees the change it has to make.
-    if (current !== undefined) unlinkSync(launchAgentPath());
-    try {
-      await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
-      await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
-      await waitForSettlement(15_000);
-    } catch (error) {
-      if (current !== undefined) await writeValidatedPlist(launchAgentPath(), current);
-      throw error;
-    }
+    // Boot out the loaded job by label. Keep its registration until the
+    // replacement is ready for atomic publication, even across a killed CLI.
+    await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
+    await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
+    await waitForSettlement(15_000);
   }
+  if (ownedAgent() !== current || await loaded()) throw new Error("Connect registration changed while stopping the old service.");
   await writeValidatedPlist(launchAgentPath(), desired);
   if (!(await loaded())) {
     await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
     await waitForLoaded();
   }
   await waitForSocket(socketTimeout);
+  await checkLaunchAgent(await waitForIdentity(5_000));
+  if (!existsSync(switchIntentPath())) retireOlderRuntimes(previous);
 };
 
 const start = async (): Promise<void> => {
@@ -361,7 +388,7 @@ const start = async (): Promise<void> => {
     catch (error) {
       // A service from another build can hold the lock and answer in a form this build rejects.
       // Install replaces that service; only this build's own silent service is an error here.
-      if (!ownerLockIsHeld(dataDirectory())) unlinkSync(socketPath());
+      if (!ownerLockIsHeld(dataDirectory())) removeStaleControlSocket();
       else if (installedIsPackaged()) throw new Error(`connectd socket is unavailable while its owner lock is held: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -378,11 +405,13 @@ const start = async (): Promise<void> => {
   if (await loaded()) {
     await kickstartUntilAnswering();
     await waitForSocket();
+    await checkLaunchAgent(await waitForIdentity(5_000));
     return;
   }
   await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
   await waitForLoaded();
   await waitForSocket();
+  await checkLaunchAgent(await waitForIdentity(5_000));
 };
 
 const restartRegistered = async (): Promise<void> => {
@@ -390,17 +419,21 @@ const restartRegistered = async (): Promise<void> => {
   // Validate every deterministic input before interrupting the healthy owner.
   // Restart reuses the already registered job; Start remains responsible for
   // rebuilding a missing registration.
-  void launchAgentPlist();
-  if (!existsSync(registration) || !lstatSync(registration).isFile() || lstatSync(registration).isSymbolicLink()) throw new Error("Connect restart requires its owned LaunchAgent registration");
+  const desired = launchAgentPlist();
+  if (validateRegistration(desired) === undefined) throw new Error("Connect restart requires its owned LaunchAgent registration");
   await runOwnedCommand("plutil", ["-lint", registration], { timeoutMs: 5_000, label: "daemon lifecycle registered plist validation", stdio: "ignore" });
   if (!(await loaded())) throw new Error("Connect restart requires a loaded LaunchAgent registration");
+  // Restart from the new app must not kickstart the old executable's plist.
+  if (installedAppPath() && (linkedRuntime(dataDirectory()) !== serviceVersion() || readFileSync(registration, "utf8") !== desired || serviceVersion() === runtimeVersion() && !installedIsPackaged())) return install();
+  if (linkedRuntime(dataDirectory()) !== serviceVersion() || !readFileSync(registration, "utf8").includes(`<key>ProgramArguments</key><array><string>${xml(installedSidecarPath())}</string></array>`)) throw new Error("Use the installed Connect build and settings to restart, or install this version first.");
+  assertKeptRuntime(serviceVersion());
   const prior = await readHealth(socketPath());
   // A daemon that does not answer is stopped, starting or stuck, and restart then needs only one that answers. One
   // still running is ended first: waiting it out would take longer than the window gives a lifecycle change.
   if (prior === undefined) {
     const job = `${launchDomain()}/${launchAgentLabel}`;
     if (/^\s*pid = \d+\s*$/m.test(await launchctl(["print", job], true))) await launchctl(["kill", "SIGKILL", job], true);
-    await kickstartUntilAnswering();
+    await checkLaunchAgent(await kickstartUntilAnswering());
     return;
   }
 
@@ -410,6 +443,7 @@ const restartRegistered = async (): Promise<void> => {
   await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`]);
   await waitForSettlement(15_000, false, true);
   const current = await kickstartUntilAnswering();
+  await checkLaunchAgent(current);
   if (current.processId === prior.processId || current.startedAt === prior.startedAt) throw new Error("Connect restart did not establish a new daemon identity");
 };
 
@@ -448,25 +482,26 @@ const openBrowser = async (): Promise<void> => {
 const stop = async (ownedData: boolean): Promise<void> => {
   if (ownedData) assertOwnedDataDirectory();
   if (linux) {
-    await systemctl("stop", unitName).catch(() => "");
+    if (ownedUnit(true)) await systemctl("stop", unitName);
+    else if (await loaded()) throw new Error("No matching Connect user unit for the running service.");
     await waitForSettlement(15_000, true, ownedData);
     return;
   }
   // `print` can lose a race with launchd while the exact service is still
   // registered. Always address this label directly so disposable runs cannot
   // leave an active registration behind when status is already unavailable.
+  if (ownedAgent() === undefined) {
+    if (await loaded()) throw new Error("No matching LaunchAgent for the running service.");
+    return waitForSettlement(15_000, true, ownedData);
+  }
   await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
   await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
   await waitForSettlement(15_000, true, ownedData);
 };
 
 const removeLaunchAgentRegistration = async (): Promise<void> => {
-  if (linux) {
-    await systemctl("disable", unitName).catch(() => "");
-    removePath(unitPath());
-    await systemctl("daemon-reload").catch(() => "");
-    return;
-  }
+  if (linux) return removeSystemdUnit();
+  ownedAgent();
   const directory = registrationDirectoryForHome(homedir());
   if (!existsSync(directory) || !lstatSync(directory).isDirectory()) return;
   for (const entry of readdirSync(directory)) {
@@ -503,6 +538,11 @@ const handoffPlist = (label: string, action: ReturnType<typeof lifecycleAction>)
     PATH: agentSearchPath(),
   };
   const resultPath = c0HandoffResultPath();
+  if (!installedAppPath() && connectEnvironment.headless()) {
+    environment.ENCLAVIS_CONNECT_HEADLESS = "on";
+    const keyFile = connectEnvironment.credentialKeyFile();
+    if (keyFile) environment.ENCLAVIS_CONNECT_CREDENTIAL_KEY_FILE = keyFile;
+  }
   if (resultPath !== undefined) environment.ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH = resultPath;
   const variables = Object.entries(environment).map(([key, value]) => `<key>${xml(key)}</key><string>${xml(value)}</string>`).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -540,25 +580,22 @@ const removeOwnedState = async (): Promise<void> => {
   const data = dataDirectory();
   if (!existsSync(data)) return;
   const database = join(data, "connect.sqlite");
-  if (!existsSync(markerPath()) || readFileSync(markerPath(), "utf8") !== ownershipMarker || (existsSync(database) && !isConnectDatabase(database))) {
+  if (databasePath() !== database || !existsSync(markerPath()) || readFileSync(markerPath(), "utf8") !== ownershipMarker || (checkDatabaseFiles(database) && !isConnectDatabase(database))) {
     throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
   }
+  if (checkControlSocket() || ownerLockIsHeld(data)) throw new Error("Connect returned during removal. Check the running service before retrying.");
   const deferred = new Set(lifecycleLockPaths());
   for (const path of listExistingConnectOwnedDataPaths(data)) {
     if (path === markerPath() || deferred.has(path)) continue;
     removePath(path);
   }
-  // The marker is intentionally retained until the lifecycle lease files have
-  // been released and every other policy-owned path has disappeared.
-};
-
-const finishOwnedStateRemoval = (): void => {
-  const data = dataDirectory();
-  for (const path of lifecycleLockPaths()) removePath(path);
-  if (!existsSync(data)) return;
-  const remaining = listExistingConnectOwnedDataPaths(data).filter((path) => path !== markerPath());
+  // Only Mac and Linux support --remove. Invalidate the ownership generation
+  // while still holding the POSIX lease. Never unlink a successor's lock after release.
+  const remaining = listExistingConnectOwnedDataPaths(data).filter(path => path !== markerPath() && !deferred.has(path));
   if (remaining.length !== 0) throw new Error(`Connect state removal incomplete; ownership marker retained with owned paths: ${remaining.join(", ")}`);
+  for (const path of deferred) if (path !== lifecycleLockPath()) removePath(path);
   removePath(markerPath());
+  removePath(lifecycleLockPath());
   if (existsSync(data) && readdirSync(data).length === 0) removePath(data);
 };
 
@@ -566,37 +603,36 @@ const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>
   if (action === "stop") {
     const owned = inspectConnectDataDirectory() === "owned";
     // A pending switch finishes once the service is down, so it never starts the service it stops.
-    if (owned) await withLifecycleLock(async () => { await stop(true); await settlePendingSwitch(); }); else await stop(false);
+    if (owned) await withLifecycleLock(async () => { await stop(true); await settlePendingSwitch(true); }); else await stop(false);
     return;
   }
   const remove = action === "uninstall-remove";
+  if (remove) checkAppExchange();
   const owned = inspectConnectDataDirectory() === "owned";
-  if (!remove && owned && existsSync(databasePath())) {
+  if (owned) {
     await withLifecycleLock(async () => {
+      if (remove) checkAppExchange();
       await stop(true);
+      // Finish the choice while stopped, before removing the login item. A
+      // failed settlement must leave its journal and registration together.
+      if (!remove && !linux) await settlePendingSwitch(true);
       await removeLaunchAgentRegistration();
-      // A removed service has no switch left to finish; a later stop must not register it again.
-      removePath(switchIntentPath());
-      // A corrupt database must remain untouched for recovery. Service
-      // registration cleanup is still safe because ownership is established by
-      // the data-directory marker and this branch removes no data-local bytes.
-      if (isConnectDatabase(databasePath())) prepareOwnerDatabaseForPreservation(databasePath());
+      // A corrupt database must remain untouched for recovery.
+      if (remove) await removeOwnedState();
+      else if (existsSync(databasePath()) && isConnectDatabase(databasePath())) prepareOwnerDatabaseForPreservation(databasePath());
     });
   } else {
-    await stop(owned);
+    await stop(false);
     // Registration cleanup is safe even when the data directory is corrupt or
     // foreign; no data-local lock, socket cleanup, or directory mutation occurs
     // on that path.
     await removeLaunchAgentRegistration();
-    if (owned) removePath(switchIntentPath());
   }
   if (!remove) return;
   if (!owned) {
     if (!existsSync(dataDirectory())) return;
     throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
   }
-  await withLifecycleLock(removeOwnedState);
-  finishOwnedStateRemoval();
 };
 
 const performScheduledLifecycleAction = async (rawAction: string): Promise<void> => {
@@ -624,57 +660,116 @@ const performScheduledLifecycleAction = async (rawAction: string): Promise<void>
  * `--rollback` the one it ran before. A version not on this Mac comes through Check for updates.
  */
 const switchRuntime = async (args: readonly string[]): Promise<void> => {
-  const rollback = args.includes("--rollback");
-  const requested = args.find((arg) => !arg.startsWith("--"));
-  if (rollback && requested !== undefined) throw new Error("usage: connectd lifecycle upgrade [version] | --rollback");
+  const rollback = args[0] === "--rollback";
+  const requested = args[rollback ? 1 : 0];
+  if (args.length > (rollback ? 2 : 1) || requested !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(requested)) throw new Error("usage: connectd lifecycle upgrade [version] | --rollback [expected-version]");
   const data = dataDirectory();
   const current = linkedRuntime(data);
   const kept = keptRuntimes(data);
-  const target = rollback ? kept.find((runtime) => runtime.version === otherRuntime(data)?.version) : kept.find((runtime) => runtime.version === (requested ?? kept[0]?.version));
+  const selected = rollback ? otherRuntime(data)?.version : requested ?? kept[0]?.version;
+  if (rollback && requested !== undefined && selected !== requested) throw new Error("The saved Connect versions changed. Review them before switching.");
+  if (rollback && !selected && kept.length > 2) throw new Error("More than one alternative is kept. Name the version to select.");
+  const target = kept.find((runtime) => runtime.version === selected);
   const refused = target === undefined ? rollback ? "No earlier version of Connect is kept on this Mac." : `Version ${requested ?? "(none)"} is not on this Mac. Use Check for updates in Settings to get it.` : target.version === current ? undefined : switchRefusal(data, target);
   // A refusal is an answer for the person, so it prints as one line, not as a failure trace.
   if (refused !== undefined || target === undefined) { process.stderr.write(`${refused}\n`); process.exitCode = 1; return; }
-  if (target.version !== current) await runSwitch({ from: current ?? runtimeVersion(), to: target.version, registered: existsSync(launchAgentPath()) });
+  if (current === undefined) throw new Error("Connect cannot identify the active version. Repair the installation before switching.");
+  validateRegistration(launchAgentPlist());
+  if (runtimeVersion() !== current && runtimeVersion() !== target.version) throw new Error("Use the active or destination build to switch versions.");
+  if (target.version !== current) await runSwitch({ from: current, to: target.version, registered: existsSync(launchAgentPath()), running: await loaded() });
+  else {
+    assertKeptRuntime(current);
+    if (await loaded()) await checkLaunchAgent(await waitForIdentity(5_000));
+  }
   process.stdout.write(`${JSON.stringify({ schema: "ConnectRuntimeSwitchV1", from: current ?? null, to: target.version })}\n`);
 };
 
-type SwitchIntent = { readonly from: string; readonly to: string; readonly registered: boolean };
+type SwitchIntent = { readonly from: string; readonly to: string; readonly registered: boolean; readonly running: boolean; readonly reverting?: boolean; readonly installing?: boolean; readonly priorOver?: string | null; readonly wasRunning?: boolean };
 /**
  * Brings every store in line with the owner's pick. A running service moves now. A stopped one
  * gets its files and registration, so launchd starts the picked version next time.
  */
-const applyChosen = async (registered: boolean): Promise<void> => {
-  if (await loaded()) return install();
-  await placeRuntime();
-  if (registered) await writeValidatedPlist(launchAgentPath(), launchAgentPlist());
+const applyChosen = async (intent: SwitchIntent): Promise<void> => {
+  const version = intent.reverting ? intent.from : intent.to;
+  // A failed start may already have migrated the database. Check on recovery too.
+  assertKeptRuntime(version);
+  await writeJson(chosenPath(), { version, over: intent.reverting ? intent.to : intent.from });
+  if (serviceVersion() !== version) throw new Error("This build cannot activate the selected runtime.");
+  if (intent.running || await loaded()) {
+    await install();
+  } else {
+    await placeRuntime();
+    if (intent.registered) {
+      const desired = launchAgentPlist();
+      validateRegistration(desired);
+      await writeValidatedPlist(launchAgentPath(), desired);
+    } else if (intent.reverting && intent.installing && ownedAgent()?.includes(`<key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(intent.to)}</string>`)) {
+      // A failed reinstall after --preserve must not create a login item.
+      unlinkSync(launchAgentPath());
+    }
+  }
+  if (linkedRuntime(dataDirectory()) !== version) throw new Error("The active helper does not match the selected version.");
+  // Restore an earlier owner choice exactly, including the build it overrode.
+  // Without a prior choice a failed activation must not create a new pin.
+  if (intent.reverting && intent.priorOver) await writeJson(chosenPath(), { version, over: intent.priorOver });
+  else if (intent.reverting ? intent.priorOver === null || intent.installing : intent.installing && runtimeVersion() === intent.to) removePath(chosenPath());
 };
 /** Records the switch, moves every store, then clears the record. A failure goes back to `from`. */
 const runSwitch = async (intent: SwitchIntent): Promise<void> => {
+  if (intent.reverting) {
+    await applyChosen(intent);
+    removePath(switchIntentPath());
+    return;
+  }
+  if (!existsSync(switchIntentPath())) {
+    assertKeptRuntime(intent.from);
+    const prior = savedChoice();
+    intent = { ...intent, priorOver: prior?.version === intent.from ? prior.over : null };
+  }
+  assertKeptRuntime(intent.to);
   await writeJson(switchIntentPath(), intent);
   try {
-    await writeJson(chosenPath(), { version: intent.to, over: intent.from });
-    await applyChosen(intent.registered);
+    await applyChosen(intent);
   } catch (error) {
-    await writeJson(chosenPath(), { version: intent.from, over: intent.to });
-    await applyChosen(intent.registered);
+    // Never journal an impossible rollback. A migration may already have
+    // committed; keep the forward intent so a compatible retry can finish.
+    try {
+      // A timed-out startup can still be applying migrations. Settle our
+      // target job before checking whether the source remains safe to run.
+      if (ownedAgent()?.includes(`<key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(intent.to)}</string>`)) await stop(true);
+      assertKeptRuntime(intent.from);
+    }
+    catch (recovery) { throw new Error(`Connect could not activate ${intent.to} and cannot safely restore ${intent.from}. Keep the switch journal and retry with the compatible build.`, { cause: recovery }); }
+    const rollback = { ...intent, reverting: true, running: intent.running && intent.wasRunning !== false };
+    await writeJson(switchIntentPath(), rollback);
+    await applyChosen(rollback);
     removePath(switchIntentPath());
     throw new Error(`Connect could not move to version ${intent.to} and went back to version ${intent.from}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   removePath(switchIntentPath());
+  if (intent.running) retireOlderRuntimes(intent.from);
 };
 /** Finishes a switch a killed run left half done, before any lifecycle command acts. */
-const settlePendingSwitch = async (): Promise<void> => {
-  let intent: Partial<SwitchIntent>;
-  try { intent = JSON.parse(readFileSync(switchIntentPath(), "utf8")); } catch { removePath(switchIntentPath()); return; }
-  if (typeof intent.from === "string" && typeof intent.to === "string" && typeof intent.registered === "boolean") await runSwitch({ from: intent.from, to: intent.to, registered: intent.registered });
-  else removePath(switchIntentPath());
+const settlePendingSwitch = async (stopping = false): Promise<void> => {
+  const journal = lstatSync(switchIntentPath(), { throwIfNoEntry: false });
+  if (!journal) return;
+  if (!journal.isFile() || journal.uid !== process.getuid?.() || journal.nlink !== 1 || journal.size > 4096) throw new Error("Invalid Connect runtime switch journal.");
+  const intent: Partial<SwitchIntent> = JSON.parse(readFileSync(switchIntentPath(), "utf8"));
+  if (linux || !intent || typeof intent.from !== "string" || typeof intent.to !== "string" || intent.from === intent.to || ![intent.from, intent.to].every(name => /^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(name)) || typeof intent.registered !== "boolean" || intent.running !== undefined && typeof intent.running !== "boolean" || intent.reverting !== undefined && typeof intent.reverting !== "boolean") throw new Error("Connect cannot read the pending runtime switch. Keep the runtime directory for recovery.");
+  if (intent.installing !== undefined && typeof intent.installing !== "boolean") throw new Error("Invalid Connect runtime switch type.");
+  if (intent.wasRunning !== undefined && typeof intent.wasRunning !== "boolean") throw new Error("Invalid previous Connect service state.");
+  if (intent.priorOver != null && (typeof intent.priorOver !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(intent.priorOver))) throw new Error("Invalid prior Connect selection.");
+  if (runtimeVersion() !== intent.from && runtimeVersion() !== intent.to) throw new Error("Finish the pending switch with the original or destination build before installing another version.");
+  validateRegistration(launchAgentPlist());
+  await runSwitch({ from: intent.from, to: intent.to, registered: intent.registered, running: !stopping && intent.running === true, reverting: intent.reverting === true, installing: intent.installing === true, priorOver: intent.priorOver, wasRunning: intent.wasRunning });
 };
-const settled = <T>(operation: () => Promise<T>): Promise<T> => withLifecycleLock(async () => { await settlePendingSwitch(); return operation(); });
+const settled = <T>(operation: () => Promise<T>): Promise<T> => withLifecycleLock(async () => { checkControlSocket(); checkAppExchange(); await settlePendingSwitch(); return operation(); });
 
 /** The only host lifecycle interface. */
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
   const command = args[1] ?? "status";
+  if (["install", "start", "restart", "upgrade", "open"].includes(command)) checkAppExchange();
   // A Mac drives its launch agent and Linux its systemd user service. Windows uses enclavis-connect service.
   if (process.platform !== "darwin" && !(linux && ["install", "start", "restart", "stop", "uninstall", "diagnose", "paths"].includes(command)) && command !== "version") throw new Error("This connectd lifecycle command runs only on a Mac. Use enclavis-connect service unit, install, start, stop, status or uninstall.");
   if (command === "schedule") await scheduleLifecycleAction(lifecycleAction(args[2] ?? ""));

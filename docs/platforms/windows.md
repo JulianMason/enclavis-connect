@@ -74,14 +74,14 @@ Windows has no signal one program can send another to end cleanly. `process.kill
 
 macOS uses a LaunchAgent. Linux uses a systemd user service. On Windows:
 
-- `enclavis-connect service install` writes the value `Enclavis Connect` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and then starts Connect. The value is `"<connectd.exe>" "owner" "service" "start"`. No administrator is needed and Connect runs as the user.
+- `enclavis-connect service install` requires a stopped service. It starts the selected build, checks the responding PID and version, writes `Enclavis Connect` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and reads it back. The packaged command is `"<connectd.exe>" "owner" "service" "start" "--registered" "<data>" "<socket>" "<database>" "<key-file>"`. Empty arguments select defaults. These are paths, never key bytes. Keep the entire line below 260 characters. No administrator is needed.
 - `service start` starts the daemon detached with no window, with `ENCLAVIS_CONNECT_HEADLESS=on`, and waits up to 60 seconds for the owner pipe to answer. Output goes to `connectd.log` and `connectd.error.log` in the data folder.
 - `service stop`, `restart`, `status` and `uninstall` do what they say. `uninstall` keeps the data. `service unit` prints the Run key value without writing it.
 - A Scheduled Task would also work but needs more moving parts. A Windows Service runs as a service account, not as the user, so DPAPI CurrentUser would not apply. Neither is used.
 
-`connectd lifecycle` drives the macOS LaunchAgent. On Windows and Linux every lifecycle command but `version` refuses with a plain reason that names the `service` commands.
+`connectd lifecycle` drives the macOS LaunchAgent and Linux desktop service. Windows supports only `lifecycle version`; use `enclavis-connect service` for the Windows service.
 
-Known gaps: the short starter process at sign in can flash a console window for a moment, and a custom `ENCLAVIS_CONNECT_DATA_DIR` is not written into the Run key value.
+Use a separate release folder for upgrades. Stop the running service with the old CLI and install from the new one with identical settings. Before launching a different build, Connect removes the old Run command so it cannot reopen migrated data at sign-in. An interruption may leave sign-in disabled. Check status and compare the actual Run value with `service unit` before signing out. Stop the service and rerun `service install` from the compatible release to repair it. The starter may briefly show a console. A successful direct registered start does not prove the next Windows login will start it. See [recovery limits](../release/install.md#recovery-and-rollback).
 
 ### Approvals
 

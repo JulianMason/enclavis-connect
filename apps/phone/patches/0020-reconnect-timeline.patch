@@ -1,0 +1,54 @@
+--- a/packages/app/src/session/timeline/model.ts
++++ b/packages/app/src/session/timeline/model.ts
+@@ -157,4 +157,9 @@
+   }
+
+-  createEffect(() => dispatch({ type: "target.changed", target: target() }))
++  // Retire interrupted reads and enrichment, not the loaded transcript. On reconnect
++  // join the route's new message and pending reads through the shared sync cache.
++  createEffect(() => {
++    const connected = server.ctx.sdk.connection.status() === "connected"
++    dispatch({ type: "target.changed", target: connected ? target() : undefined })
++  })
+   onCleanup(() => dispatch(DISPOSED_TIMELINE_SYNC_EVENT))
+@@ -195,4 +200,9 @@
+       get error() {
+         return timelineSyncError(syncState(), target())
+       },
++      retry() {
++        if (server.ctx.sdk.connection.status() !== "connected" || !timelineSyncError(syncState(), target())) return
++        dispatch({ type: "target.changed", target: undefined })
++        dispatch({ type: "target.changed", target: target() })
++      },
+     },
+--- a/packages/app/src/session/screen.tsx
++++ b/packages/app/src/session/screen.tsx
+@@ -425,8 +425,11 @@
+       </Show>
+-      {/* Surface query errors without suspending session metadata while messages load. */}
++      {/* A read can fail before the event stream notices the disconnect. Keep the chat mounted. */}
+       <Show when={timeline.resource.error}>
+-        {(error) => {
+-          throw error()
+-        }}
++        <div role="status" class="flex shrink-0 items-center justify-center gap-2 text-v2-text-text-muted">
++          Couldn’t load messages.
++          <button type="button" class="min-h-11 underline" onClick={() => timeline.resource.retry()}>
++            {language.t("common.retry")}
++          </button>
++        </div>
+       </Show>
+       <div data-slot="enclavis-session-viewport" class="relative isolate flex-1 min-h-0 overflow-hidden">
+--- a/packages/client/src/solid/data.ts
++++ b/packages/client/src/solid/data.ts
+@@ -2238,4 +2238,8 @@
+               setStore("session", "message", sessionID, reconcile(messages))
+-              // Kept pages keep the cursor to the page before them.
+-              if (!kept) setStore("session", "messageCursor", sessionID, pages.at(-1)?.cursor.next ?? undefined)
++              // The phone door uses offsets from the newest message. Rebase the cursor
++              // after missed turns, counting only older server rows, never local inputs.
++              const next = pages.at(-1)?.cursor.next
++              if (!kept?.length || !next) setStore("session", "messageCursor", sessionID, next ?? undefined)
++              else if (store.session.messageCursor[sessionID] !== undefined)
++                setStore("session", "messageCursor", sessionID, String(Number(next) + kept.length))
+             })

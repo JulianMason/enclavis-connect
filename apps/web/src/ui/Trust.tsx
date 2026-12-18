@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { durationWords, type TrustChangeV1, type TrustReadV1, type TrustSettingV1, type TrustValueV1 } from "../../../../packages/connect/src/contracts/trust-types";
@@ -157,13 +157,27 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   const [connection, setConnection] = useState<string>();
   const [touchId, flipTouchId] = useTouchId();
   const [loosen, setLoosen] = useState<{ title: string; act: string; run: () => void }>();
-  const reread = useCallback(() => { void control?.read().then(setRead, (error: unknown) => toast(said(error))); }, [control]);
-  useEffect(reread, [reread]);
+  const [problem, setProblem] = useState<string>();
+  const request = useRef(0);
+  const reread = useCallback(() => {
+    const id = ++request.current;
+    void control?.read().then((value) => {
+      if (id === request.current) { setRead(value); setProblem(undefined); }
+    }, (error: unknown) => {
+      if (id === request.current) { setRead(undefined); setProblem(said(error)); }
+    });
+  }, [control]);
+  useEffect(() => {
+    reread();
+    window.addEventListener("focus", reread);
+    window.addEventListener("connect-shown", reread);
+    return () => { request.current++; window.removeEventListener("focus", reread); window.removeEventListener("connect-shown", reread); };
+  }, [reread]);
   /* A search can open this page again on another tab while it is open. */
   useEffect(() => setTab(opens === undefined ? "home" : `harness:${opens}`), [opens]);
-  const change = (next: TrustChangeV1, done: string) => { void control?.change(next).then(() => { toast(done); reread(); }, (error: unknown) => toast(said(error))); };
+  const change = (next: TrustChangeV1, done: string) => { void control?.change(next).then(() => toast(done), (error: unknown) => toast(said(error))).finally(reread); };
   if (control === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none">{onLan() ? ON_HOST_ONLY : "Permissions show when Connect is running."}</p></div>;
-  if (read === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none" role="status">Reading permissions.</p></div>;
+  if (read === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Permissions</h3></div><p className="a-none" role="status">{problem ?? "Reading permissions."}</p>{problem ? <button type="button" className="btn sm" onClick={reread}>Try again</button> : null}</div>;
 
   const agent = read.harnesses.find((item) => `harness:${item.agentId}` === tab);
   const level = tab === "connection" ? "connection" : agent === undefined ? "home" : "harness";
@@ -247,7 +261,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
       {scope === undefined ? null : sections.map(([title, rows]) => (
         <section key={title}><h2>{title}</h2><div className="list">{rows.map(row)}</div></section>
       ))}
-      <p className="line trust-foot">Only this window can turn a protection off. Activity logs each change.</p>
+      <p className="line trust-foot">To turn a protection off, use the Connect app or the command line on a headless Connect. Activity logs each change.</p>
       {loosen ? <Confirm title={loosen.title} say="Harnesses get more room once you confirm. You can change it back here." act={loosen.act} onConfirm={() => { loosen.run(); setLoosen(undefined); }} onClose={() => setLoosen(undefined)} /> : null}
     </div>
   );

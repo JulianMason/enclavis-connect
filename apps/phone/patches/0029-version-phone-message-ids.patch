@@ -1,0 +1,12 @@
+diff --git a/packages/schema/src/session-message.ts b/packages/schema/src/session-message.ts
+--- a/packages/schema/src/session-message.ts
++++ b/packages/schema/src/session-message.ts
+@@ -22,7 +22,7 @@
+   Schema.brand("Session.Message.ID"),
+   Schema.annotate({ identifier: "Session.Message.ID" }),
+   statics((schema) => ({
+-    create: () => schema.make("msg_" + ascending()),
++    create: () => schema.make("msg_" + ascending() + "PhoneV2"),
+     fromEvent: (eventID: string) => schema.make(eventID.replace(/^evt_/, "msg_")),
+   })),
+ )

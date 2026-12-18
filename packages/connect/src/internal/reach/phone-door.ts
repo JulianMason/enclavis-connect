@@ -83,7 +83,7 @@ export const createPhoneDoor = (options: PhoneDoorOptions): PhoneDoor => {
   const others = [createCodexDriver(options.dataDirectory), createClaudeDriver(options.dataDirectory), createPiDriver(options.dataDirectory)];
   const harnesses = [opencode, ...others];
   // A held ask is placed and named from the harnesses, each within its own bound, so a stuck one never holds the asks list.
-  const allProjects = async (signal: AbortSignal): Promise<WireItem[]> => (await Promise.allSettled(harnesses.map((driver) => withinBound(signal, (bounded) => driver.projects(bounded))))).flatMap((result) => result.status === "fulfilled" ? result.value : []);
+  const allProjects = async (signal: AbortSignal): Promise<WireItem[]> => (await Promise.allSettled(harnesses.map((driver) => withinBound(signal, (bounded) => driver.projects(bounded, "display"))))).flatMap((result) => result.status === "fulfilled" ? result.value : []);
   const sessionName = async (wireId: string, signal: AbortSignal): Promise<string | undefined> => {
     const driver = harnesses.find((each) => each.owns(wireId));
     const title = driver === undefined ? undefined : (await withinBound(signal, (bounded) => driver.session(wireId, bounded)))?.title;

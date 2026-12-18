@@ -253,6 +253,7 @@ const runIn = (take: () => ChildProcess): ConductorRuntime["runConductor"] => ({
       try { running.send(message); } catch (error) { running.send({ answer: message.answer, error: { name: "Error", message: errorMessage(error) } }); }
     };
     running.on("message", (message: { readonly result?: Awaited<ReturnType<ConductorRuntime["runConductor"]>>; readonly call?: number; readonly operation?: keyof typeof host; readonly input?: unknown }) => {
+      if (settled) return; // An IPC callback queued before Stop is no longer authorised.
       if (message.result !== undefined) { finish(message.result); return; }
       if (message.call === undefined || message.operation === undefined) return;
       const operation = host[message.operation];

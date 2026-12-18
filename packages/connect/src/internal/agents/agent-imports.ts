@@ -136,7 +136,12 @@ const serverFrom = (name: string, value: unknown): Omit<Found, "item" | "project
 };
 
 /** One preview and one import over the same read of the agents' files. */
-export const createAgentImports = ({ adapters, connections, packages }: { readonly adapters: readonly AgentAdapter[]; readonly connections: Connections; readonly packages?: Packages }): AgentImports => {
+export const createAgentImports = ({ adapters, connections, packages, detect = adapter => adapter.detect() }: {
+  readonly adapters: readonly AgentAdapter[];
+  readonly connections: Connections;
+  readonly packages?: Packages;
+  readonly detect?: (adapter: AgentAdapter) => Promise<AgentInstallationV1 | undefined>;
+}): AgentImports => {
   const discover = async (): Promise<{ readonly found: Map<string, Found>; readonly imported: ReadonlySet<string>; readonly notCovered: AgentImportPreviewV1["notCovered"] }> => {
     const found = new Map<string, Found>();
     const notCovered: Array<{ agent: string; reason: string }> = [];
@@ -151,7 +156,7 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
       return itemId;
     };
     for (const adapter of adapters) {
-      const installation = await adapter.detect().catch(() => undefined);
+      const installation = await detect(adapter).catch(() => undefined);
       if (installation === undefined) continue;
       const agent = installation.displayName;
       if (installation.agentId === "pi" || installation.agentId === "deepseek-harness") notCovered.push({ agent, reason: "It keeps no tool servers Connect can read, so there is nothing to import from it." });

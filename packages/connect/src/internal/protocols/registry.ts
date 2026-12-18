@@ -27,6 +27,8 @@ export interface ProtocolRegistry {
  * Adapters must not invent a second invocation identity for a source call.
  */
 export interface ToolInvocationContextV1 {
+  /** Recheck after a protocol handshake, before releasing the actual operation. */
+  readonly withdrawn?: () => boolean;
   readonly invocationId: string;
   readonly connectionId: string;
   readonly connectionGeneration: number;
@@ -50,7 +52,7 @@ export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ProtocolAdapter>>;
 export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpToolSourceProbe(), calls: ToolCallChannel = createHttpToolCallChannel()): ProtocolAdapter => {
   const ordinary: ProtocolAdapter = {
     discoverTools: (source, secret) => probe.discoverTools(source, secret),
-    callTool: (source, secret, operationKey, _deliveryRecipe, input, budgetMs) => calls.callTool(source, secret, operationKey, input, budgetMs),
+    callTool: (source, secret, operationKey, _deliveryRecipe, input, budgetMs, _audience, context) => calls.callTool(source, secret, operationKey, input, budgetMs, context?.withdrawn),
   };
   const agentCard = createAgentCardProtocolAdapter(probe, calls);
   const logins = createDeadboltAdapter(probe, calls);

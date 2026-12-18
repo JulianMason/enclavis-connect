@@ -1,12 +1,34 @@
 import { spawn } from "node:child_process";
+import { closeSync, fstatSync, readSync } from "node:fs";
 import { holdGrant, PROJECT_SEAT_ENV } from "../control/control-client.js";
 import { memoryModeNamed } from "../agents/memory-mode.js";
 import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "../agents/agent-adapter.js";
 import { CODEX_PROJECT_TOKEN_ENV, codexProjectArguments } from "../agents/adapters/codex.js";
 import { runDroidHosted } from "./droid-host.js";
 
+// A trusted owner launcher keeps a random 32-byte secret per conversation. Never pass it in argv, env or the project.
+function mailboxHeader(mode: string) {
+  if (!fstatSync(3).isFIFO()) throw new Error();
+  const bytes = Buffer.alloc(65);
+  try {
+    let n = 0;
+    while (n < bytes.length) {
+      const count = readSync(3, bytes, n, bytes.length-n, null);
+      if (!count) break;
+      n += count;
+    }
+    const proof = bytes.subarray(0,n).toString("utf8");
+    if (!/^[a-f0-9]{64}$/.test(proof)) throw new Error();
+    // The runtime can allocate its own FIFO at 3. Only close a proven launcher pipe.
+    closeSync(3);
+    return `${mode}.${proof}`;
+  } finally { bytes.fill(0); }
+}
+
 /** `enclavis-connect run <harness> [arguments]`, also served by connectd so Connect can start a harness in a Terminal window. */
-export const runAgentCommand = async (given: readonly string[]): Promise<void> => {
+export const runAgentCommand = async (argv: readonly string[]): Promise<void> => {
+  const mail = argv[0] === "--mailbox-new" ? "new" : argv[0] === "--mailbox-resume" ? "resume" : undefined;
+  const given = mail ? argv.slice(1) : argv;
   // `--memory private|learn-only` before the harness name keeps this session out of Brain.
   const memoryFlag = given[0] === "--memory" ? given[1] : given[0]?.startsWith("--memory=") === true ? given[0].slice("--memory=".length) : undefined;
   const args = given[0] === "--memory" ? given.slice(2) : memoryFlag === undefined ? given : given.slice(1);
@@ -25,7 +47,12 @@ export const runAgentCommand = async (given: readonly string[]): Promise<void> =
       try {
         const supplied = args.slice(1);
         // The folder this runs in names the project the harness works in, when the person registered one that holds it.
-        const held = await holdGrant(agentId, supplied, memoryFlag, undefined, undefined, process.cwd());
+        let mailbox: string | undefined;
+        if (mail) {
+          try { mailbox = mailboxHeader(mail); }
+          catch { console.error("Private mail requires the owner launcher's dedicated capability pipe on descriptor 3."); process.exitCode = 1; return; }
+        }
+        const held = await holdGrant(agentId, supplied, memoryFlag, undefined, undefined, process.cwd(), mailbox);
         if (held.project !== undefined) console.error(`${displayName} works in the project ${held.project.name}.`);
         // A pass this command issued and did not hand over is a pass nobody is
         // using, so it goes back at once rather than sitting live until it runs

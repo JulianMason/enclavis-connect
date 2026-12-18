@@ -49,7 +49,9 @@ export const chatRequestToResponses = (asked: WireObject): WireObject => {
   if (isWireArray(asked.tools)) converted.tools = asked.tools.flatMap((candidate) => {
     if (!isWireObject(candidate) || candidate.type !== "function" || !isWireObject(candidate.function) || !isWireText(candidate.function.name)) return [];
     const fn = candidate.function;
-    const tool: WireObject = { type: "function", name: fn.name, parameters: fn.parameters ?? { type: "object", properties: {} } };
+    // Chat defaults to non-strict. Responses can otherwise require optional fields
+    // such as project_status's wait filters, making an unfiltered {} impossible.
+    const tool: WireObject = { type: "function", name: fn.name, parameters: fn.parameters ?? { type: "object", properties: {} }, strict: isWireBoolean(fn.strict) ? fn.strict : false };
     if (isWireText(fn.description)) tool.description = fn.description;
     return [tool];
   });

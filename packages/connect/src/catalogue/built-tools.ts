@@ -5,7 +5,8 @@ import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { TRUST, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { builtToolRecipe, builtToolRows, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, isBuiltToolsConnection, listBuiltTools, needsOf, ownsKey, recordBuiltToolEvent, saveBuiltToolProposal, toolActions, toolNameOf, toolNeeds } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
-import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
+import { markStepSending } from "../internal/persistence/built-tool-step-store.js";
+import { scheduleWithdrawn } from "../internal/persistence/schedule-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { listToolConnections, type CatalogueToolRow, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
@@ -161,7 +162,9 @@ export const sendsHeld = (database: DatabaseSync, connection: ToolConnectionRow,
  * step is saved, so a run Connect stopped goes on after it, and a change
  * that may have gone out is never sent again.
  */
-export const runBuiltTool = async ({ database, credentials, egress, gate, recheck, invoke, attachmentId, invocationId, recipe, input, budgetMs }: {
+export const runBuiltTool = async ({ database, credentials, egress, gate, recheck, invoke, withdrawn, closing, attachmentId, invocationId, recipe, input, budgetMs }: {
+  readonly closing?: AbortSignal | undefined;
+  readonly withdrawn?: () => boolean;
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly egress: CredentialEgress | undefined;
@@ -205,15 +208,27 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
   const stepped = usesSteps(code);
   const runTime = trustAmount(database, "run_time", trustPlaceFor(database, attachmentId)) ?? TRUST.run_time.value;
   const timeoutMs = stepped ? STEP_RUN_MS : Math.max(100, Math.min(budgetMs ?? runTime, runTime));
+  const steps = builtToolSteps(database, invocationId, closing);
   const http = codeModeEgress({
-    database, credentials, egress, runId: invocationId, deadlineAtMs: Date.now() + timeoutMs, ...(recheck === undefined ? {} : { recheck }),
+    database, credentials, egress, signal: steps.signal, withdrawn: () => ended || withdrawn?.() === true, runId: invocationId, deadlineAtMs: Date.now() + timeoutMs, ...(recheck === undefined ? {} : { recheck }),
     gate: (connection) => uses.has(connection.connectionId) ? gate(attachmentId, reads)(connection) : "this tool did not declare this connection, so it cannot use it",
     limit: (connection, hosts) => ({ hosts: hosts.filter((host) => allowed.has(host)), placements: [uses.get(connection.connectionId)!.placement], readOnly: reads, readOnlyReason: "This is a read tool, so Connect sends only GET or HEAD for it. A tool that changes something must be proposed as write." }),
   });
-  const steps = builtToolSteps(database, invocationId);
   /* A trial of a waiting version keeps its data apart, so it never changes what the live version keeps. */
-  const data = toolData(tool.status === "live" ? tool.name : `${tool.name}.trial`, tool.files, (trustAmount(database, "data_size", { agentId: tool.proposerAgent }) ?? TRUST.data_size.value) * 1024 * 1024);
   let changed = false;
+  let unconfirmed = 0;
+  let ended = false;
+  const pending = new Set<Promise<unknown>>();
+  const check = (): void => {
+    steps.notStopped();
+    if (ended || withdrawn?.()) throw refusal(STOPPED_TEXT);
+  };
+  const effect = (): void => {
+    check();
+    markStepSending(database, invocationId);
+    changed = true;
+  };
+  const data = toolData(tool.status === "live" ? tool.name : `${tool.name}.trial`, tool.files, (trustAmount(database, "data_size", { agentId: tool.proposerAgent }) ?? TRUST.data_size.value) * 1024 * 1024, effect);
   const standIns = async (request: unknown): Promise<unknown> => {
     const named = isObject(request) ? request.connection : undefined;
     steps.notStopped();
@@ -224,34 +239,59 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
     const method = isObject(request) && typeof request.method === "string" ? request.method.toUpperCase() : "GET";
     if (!isObject(request) || typeof request.url !== "string") throw refusal("fetch needs { connection: alias, url, method?, headers?: { name: text }, body?: text }.");
     const { attempt, ...rest } = request;
+    const url = request.url;
     const target = declared(rest);
     if (attempt === undefined) steps.notStopped(); else steps.checkTry(attempt);
-    if (method === "GET" || method === "HEAD") return http.fetch(target);
-    if (attempt !== undefined) { changed = true; return steps.send(attempt, changeFingerprint(method, request.url, request.body), () => http.fetch(target)); }
-    if (steps.open) throw refusal("While a step runs, send a change from inside it with the step's own fetch: catalogue.step(name, async (step) => step.fetch(...)).");
-    markStepSending(database, invocationId);
-    changed = true;
-    return http.fetch(target);
+    if (method === "GET" || method === "HEAD") return http.fetch(target, () => { check(); if (attempt !== undefined) steps.checkTry(attempt); });
+    // Track only released writes: a slow lookup is still revocable when the program ends.
+    const send = async (): Promise<unknown> => {
+      if (attempt !== undefined) return steps.send(attempt, changeFingerprint(method, url, request.body), admit => http.fetch(target, () => { check(); admit(); changed = true; pending.add(write); }));
+      if (steps.open) throw refusal("While a step runs, send a change from inside it with the step's own fetch: catalogue.step(name, async (step) => step.fetch(...)).");
+      const answer = await http.fetch(target, () => { effect(); unconfirmed += 1; pending.add(write); });
+      unconfirmed -= 1;
+      return answer;
+    };
+    // http.fetch always awaits connection resolution before it releases a write.
+    const write = send();
+    try { return await write; } finally { pending.delete(write); }
   };
   const agentId = findAttachedById(database, attachmentId)?.agentId;
   const runCalls = builtToolRuns({ database, tool, attachmentId, invoke });
-  const runs = async (request: unknown): Promise<unknown> => { steps.notStopped(); return runCalls(request); };
+  const runs = async (request: unknown): Promise<unknown> => {
+    steps.notStopped();
+    if (isObject(request) && (request.op === "start" || request.op === "stop")) effect();
+    return runCalls(request);
+  };
   // Events wait for the run to finish; a failed run or a trial sends none.
   const events = eventRecorder(database, tool, invocationId, agentId);
-  recordBuiltToolEvent(database, "ran", tool.name, tool.version, agentId ?? attachmentId, new Date().toISOString(), invocationId);
+  // Continuing the same saved steps is still the same run in Activity.
+  if (!database.prepare("SELECT 1 FROM built_tool_steps WHERE invocation_id = ?").get(invocationId)) recordBuiltToolEvent(database, "ran", tool.name, tool.version, agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     // A runner that cannot start ran nothing, so the call is refused and never left dispatching.
     const runner = await loadConductorRuntime().catch(() => undefined);
+    closing?.throwIfAborted();
+    if (steps.signal.aborted || withdrawn?.()) return { outcome: "refused", message: steps.signal.aborted ? STOPPED_TEXT : scheduleWithdrawn };
     if (runner === undefined) return { outcome: "refused", message: CODE_RUNNER_UNAVAILABLE };
     const result = await runner.runConductor({ code, input, timeoutMs, maxOutputBytes: 256 * 1024, signal: steps.signal }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call, emit: events.emit, runs });
-    if (result.status === "completed") { events.keep(); return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } }; }
+    ended = true;
+    if (pending.size && !closing?.aborted) await Promise.allSettled(pending);
+    closing?.throwIfAborted();
+    // A program can catch an egress failure or return without awaiting a change.
+    // The empty marker protects replay of confirmed local writes, not a pending step.
+    if (unconfirmed || database.prepare("SELECT 1 FROM built_tool_steps WHERE invocation_id = ? AND name <> '' AND sending = 1").get(invocationId)) {
+      return { outcome: "uncertain", message: "A change went out without a saved answer." };
+    }
+    if (result.status === "completed" && (!events.pending() || (!steps.signal.aborted && !withdrawn?.()))) { events.keep(); return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } }; }
     const message = result.status === "failed" ? result.message : "The tool stopped.";
-    if (message.includes(STOPPED_TEXT)) return { outcome: "refused", message: steps.sent === 0 ? STOPPED_TEXT : `${STOPPED_TEXT} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` };
+    if (steps.signal.aborted || withdrawn?.()) {
+      const reason = steps.signal.aborted ? STOPPED_TEXT : scheduleWithdrawn;
+      return { outcome: "refused", message: steps.sent ? `${reason} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` : changed ? `${reason} Earlier changes may remain.` : reason };
+    }
     return changed ? { outcome: "uncertain", message: `The tool sent a change and then stopped: ${message}` } : { outcome: "refused", message };
   } finally {
     data.close();
     steps.close();
-    clearSteps(database, invocationId);
+    // The ledger owns cleanup. A crash before settlement still needs every send barrier.
     egress.end(invocationId);
   }
 };

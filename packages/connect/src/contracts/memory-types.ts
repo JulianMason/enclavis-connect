@@ -33,7 +33,8 @@ export interface MemoryReadV1 {
   readonly spend: { readonly limitCents: number | null; readonly spentTodayCents: number };
   readonly learning: { readonly observer: string | null; readonly reflector: string | null; readonly pausedUntil: string | null; readonly problem: string | null };
   readonly backfill: MemoryBackfillV1;
-  readonly sessionReading: readonly { readonly project: string; readonly label: string; readonly enabled: boolean }[];
+  /** A saved permission without a current folder can only be revoked. */
+  readonly sessionReading: readonly { readonly project: string; readonly label: string; readonly enabled: boolean; readonly folder?: string }[];
 }
 
 /** What the owner picked to learn from past history. Nothing outside these lists is read. */
@@ -94,6 +95,9 @@ export interface MemoryReadQueryV1 { readonly search?: string; readonly backfill
 
 /** Forget one item, forget everything, set one harness's mode, set the daily spend limit in cents, or work the backfill. */
 export type MemoryChangeV1 =
+  | { readonly op: "shared_link"; readonly project: string; readonly folder: string; readonly agent: string; readonly session: string; readonly conversationId?: string }
+  | { readonly op: "shared_read"; readonly project: string; readonly folder: string; readonly conversationId: string; readonly after: number; readonly member?: { readonly agent: string; readonly session: string } }
+  | { readonly op: "shared_unlink"; readonly project: string; readonly folder: string; readonly conversationId: string }
   | { readonly op: "sessions"; readonly project: string; readonly enabled: boolean }
   /** Copy one past session from a project with session reading on into another harness. */
   | { readonly op: "import"; readonly from: "claude-code" | "codex" | "opencode"; readonly session: string; readonly to: "claude-code" | "opencode" | "pi"; readonly project: string }

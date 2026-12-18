@@ -1,0 +1,29 @@
+--- a/packages/app/src/composer/attachments/attachments.ts
++++ b/packages/app/src/composer/attachments/attachments.ts
+@@ -91,2 +91,3 @@
+-    if (native(mime, destination.input) && file.size <= MAX_INLINE_BYTES) return addInline(file, mime, target, options)
++    // Phone screenshots always travel in the sealed prompt, even while the model catalogue loads.
++    if (imageMimes.has(mime) && mime !== "image/gif" && file.size <= 3 * 1024 * 1024) return addInline(file, mime, target, options)
+     const sourcePath = input.getPathForFile?.(file) || undefined
+--- a/packages/app/src/composer/attachments/destination.ts
++++ b/packages/app/src/composer/attachments/destination.ts
+@@ -27,17 +27,3 @@
+-    upload: async (file, report, signal) => {
+-      const info = await sdk.api.server.info({ signal })
+-      const api = createApiForServer({ server: sdk.http, fetch: progressFetch(report) })
+-
+-      // One directory per upload keeps the original filename without collisions; the server
+-      // normalizes the separators and returns the resolved path.
+-      const written = await api.experimental.file.write(
+-        {
+-          location: { directory: location().directory },
+-          path: `${info.paths.tmp}/uploads/${uuid()}/${file.name}`,
+-          payload: file,
+-        },
+-        { signal },
+-      )
+-
+-      return written.data.path
++    upload: async () => {
++      throw new Error("Choose PNG, JPEG or WebP screenshots up to 3 MiB in total.")
+     },

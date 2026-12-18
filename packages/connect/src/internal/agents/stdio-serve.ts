@@ -16,8 +16,41 @@ const retryMs = 60_000;
 
 export type JsonRecord = Record<string, any>;
 
+// Split only on LF (U+2028 can occur inside JSON). Buffer fragments instead of
+// repeatedly flattening and rescanning a large Codex thread on every pipe read.
+export const readJsonLines = (child: ChildProcess, heard: (value: JsonRecord) => void): void => {
+  const fragments: Buffer[] = [];
+  let bytes = 0;
+  const output = child.stdout!;
+  const receive = (chunk: Buffer): void => {
+    for (let start = 0; start < chunk.length;) {
+      const lf = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, lf === -1 ? chunk.length : lf);
+      bytes += part.length;
+      if (bytes > 32 * 1024 * 1024 || fragments.length >= 8192) {
+        // A partial RPC record cannot be dispatched or matched safely.
+        fragments.length = 0;
+        output.off("data", receive);
+        void end(child);
+        return;
+      }
+      if (lf === -1) { fragments.push(part); return; }
+      start = lf + 1;
+      const line = fragments.length ? Buffer.concat([...fragments, part], bytes) : part;
+      fragments.length = 0;
+      bytes = 0;
+      let record: unknown;
+      try { record = JSON.parse(line.toString("utf8")); } catch { continue; }
+      if (typeof record === "object" && record !== null && !Array.isArray(record)) heard(record as JsonRecord);
+    }
+  };
+  output.on("data", receive);
+};
+
 /** One running child: send a record, or ask and wait for the answer that names the same id. */
 export interface StdioLink {
+  /** Keep this child for a running turn, without starting a new one during shutdown. */
+  retain(): () => void;
   send(record: JsonRecord): void;
   ask(record: JsonRecord, signal?: AbortSignal): Promise<JsonRecord>;
 }
@@ -50,7 +83,7 @@ export const sweepLeftOver = async (folder: string, prefix: string): Promise<voi
   await Promise.all(names.filter((name) => name.startsWith(prefix) && name.endsWith(".json")).map((name) => stopLeftOver(join(folder, name))));
 };
 
-const startChild = async (options: StdioOptions): Promise<{ readonly link: StdioLink; readonly child: ChildProcess } | undefined> => {
+const startChild = async (options: StdioOptions, retain: StdioLink["retain"]): Promise<{ readonly link: StdioLink; readonly child: ChildProcess } | undefined> => {
   await stopLeftOver(options.file);
   const launch = await options.launch();
   if (launch === undefined) return undefined;
@@ -58,52 +91,56 @@ const startChild = async (options: StdioOptions): Promise<{ readonly link: Stdio
   const child = spawn(launch.binary, [...launch.args], { cwd: launch.cwd, stdio: ["pipe", "pipe", "ignore"], env: { ...environment, ...launch.env, PATH: [dirname(launch.binary), environment.PATH].join(delimiter) } });
   const started = new Promise<boolean>((resolve) => { child.once("spawn", () => resolve(true)); child.once("error", () => resolve(false)); child.once("exit", () => resolve(false)); });
   const pid = child.pid;
-  const identity = pid === undefined ? undefined : await seen(pid);
-  if (pid !== undefined && identity !== undefined) await writeFile(options.file, JSON.stringify({ pid, ...identity }), { mode: 0o600 });
   const asked = new Map<string, { resolve(record: JsonRecord): void; reject(error: Error): void }>();
   let gone = false;
   const link: StdioLink = {
+    retain,
     send: (record) => { if (!gone) child.stdin!.write(`${JSON.stringify(record)}\n`); },
     ask: (record, signal) => new Promise((resolve, reject) => {
       if (gone) { reject(new Error("ended")); return; }
+      if (signal?.aborted) { reject(new Error("stopped")); return; }
       const id = randomUUID();
-      const stop = (): void => { asked.delete(id); reject(new Error("stopped")); };
+      const release = (): void => { asked.delete(id); signal?.removeEventListener("abort", stop); };
+      const stop = (): void => { release(); reject(new Error("stopped")); };
       signal?.addEventListener("abort", stop, { once: true });
-      asked.set(id, { resolve: (answer) => { signal?.removeEventListener("abort", stop); resolve(answer); }, reject });
-      link.send({ ...record, id });
+      asked.set(id, {
+        resolve: (answer) => { release(); resolve(answer); },
+        reject: (error) => { release(); reject(error); },
+      });
+      try { link.send({ ...record, id }); } catch (error) { release(); reject(error); }
     }),
+  };
+  const forget = (): void => {
+    void readFile(options.file, "utf8").then((text) => (JSON.parse(text) as { pid?: number }).pid === pid ? rm(options.file, { force: true }) : undefined).catch(() => undefined);
   };
   child.once("exit", () => {
     gone = true;
     for (const waiting of asked.values()) waiting.reject(new Error("ended"));
-    asked.clear();
     options.ended(link);
-    void readFile(options.file, "utf8").then((text) => (JSON.parse(text) as { pid?: number }).pid === pid ? rm(options.file, { force: true }) : undefined).catch(() => undefined);
+    forget();
   });
-  child.stdin!.on("error", () => undefined);
-  // Lines end at LF only: a JSON string may hold U+2028, which a line reader would split on.
-  let pending = "";
-  child.stdout!.on("data", (chunk: Buffer) => {
-    pending += chunk.toString("utf8");
-    for (let at = pending.indexOf("\n"); at !== -1; at = pending.indexOf("\n")) {
-      const line = pending.slice(0, at).replace(/\r$/, "");
-      pending = pending.slice(at + 1);
-      let record: JsonRecord;
-      try { record = JSON.parse(line) as JsonRecord; } catch { continue; }
-      const id = typeof record.id === "string" ? record.id : undefined;
-      const waiting = id === undefined ? undefined : asked.get(id);
-      if (id !== undefined && waiting !== undefined && options.answers(record, id)) { asked.delete(id); waiting.resolve(record); continue; }
-      options.heard(record, link);
-    }
+  child.stdin!.on("error", () => { if (!gone && pid !== undefined) void end(child); });
+  readJsonLines(child, (record) => {
+    if (gone) return;
+    const id = typeof record.id === "string" ? record.id : undefined;
+    const waiting = id === undefined ? undefined : asked.get(id);
+    if (id !== undefined && waiting !== undefined && options.answers(record, id)) { waiting.resolve(record); return; }
+    options.heard(record, link);
   });
-  if (!await started) return undefined;
-  try { await options.ready?.(link); } catch { await end(child); return undefined; }
-  return { link, child };
+  // Watch for exit before the asynchronous process inspection and PID file write.
+  if (!await started || gone || pid === undefined) return undefined;
+  try {
+    const identity = await seen(pid);
+    if (gone) return undefined;
+    if (identity !== undefined) await writeFile(options.file, JSON.stringify({ pid, ...identity }), { mode: 0o600 });
+    if (gone) { forget(); return undefined; }
+    await options.ready?.(link);
+  } catch { await end(child); return undefined; }
+  return gone ? undefined : { link, child };
 };
 
 export const createStdioServe = (options: StdioOptions): StdioServe => {
   let running: ReturnType<typeof startChild> | undefined;
-  let holders = 0;
   let idle: NodeJS.Timeout | undefined;
   let failedAt = 0;
   let ending: Promise<unknown> = Promise.resolve();
@@ -111,21 +148,41 @@ export const createStdioServe = (options: StdioOptions): StdioServe => {
     clearTimeout(idle);
     const was = running;
     running = undefined;
-    ending = Promise.all([ending, was?.then((held) => held === undefined ? undefined : end(held.child)).catch(() => undefined)]);
+    ending = Promise.all([ending, was?.then((held) => held === undefined ? undefined : end(held.child)).catch(() => undefined)]).then(() => undefined);
     await ending;
+  };
+  const start = (): ReturnType<typeof startChild> => {
+    let holders = 0;
+    const retain = (): (() => void) => {
+      holders++;
+      if (running === started) clearTimeout(idle);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (--holders || running !== started) return;
+        idle = setTimeout(stop, idleMs);
+        idle.unref();
+      };
+    };
+    const started = ending.then(() => startChild(options, retain)).catch(() => undefined);
+    void started.then(held => held?.child.once("exit", () => {
+      if (running !== started) return;
+      clearTimeout(idle);
+      running = undefined;
+    }));
+    return started;
   };
   return {
     hold: async () => {
       // A harness that would not start is not tried again for a minute, so a phone that listens does not start it every two seconds.
       if (running === undefined && Date.now() - failedAt < retryMs) return undefined;
-      running ??= ending.then(() => startChild(options)).then((held) => { held?.child.once("exit", () => { if (running === started) running = undefined; }); return held; });
+      running ??= start();
       const started = running;
       const held = await started;
-      if (held === undefined) { failedAt = Date.now(); if (running === started) running = undefined; return undefined; }
-      holders += 1;
-      clearTimeout(idle);
-      let released = false;
-      return { link: held.link, release: () => { if (released) return; released = true; holders -= 1; if (holders === 0) { idle = setTimeout(stop, idleMs); idle.unref(); } } };
+      if (running !== started) return undefined;
+      if (held === undefined) { failedAt = Date.now(); running = undefined; return undefined; }
+      return { link: held.link, release: held.link.retain() };
     },
     stop,
   };

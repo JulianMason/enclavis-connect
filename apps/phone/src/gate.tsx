@@ -22,28 +22,66 @@ export function EnclavisGate(props: ParentProps<{ platform: { fetch?: typeof fet
   const [step, setStep] = createSignal<Step>(invite ? { at: "pair" } : { at: "unlock" })
   const [error, setError] = createSignal("")
   const [busy, setBusy] = createSignal(false)
+  const [reconnecting, setReconnecting] = createSignal(false)
+  const plain = globalThis.fetch.bind(globalThis)
+  const off = "Turn on Phone remote in Connect on your Mac, then use your passkey again."
 
   const open = async (keys: PhoneKeys) => {
     setStep({ at: "linking" })
     const link = createLink({ relay, route: keys.route, macKey: keys.macKey, own: keys.own }, (state: LinkState) => {
       if (state === "removed") setStep({ at: "removed" })
+      setReconnecting(state === "offline" || state === "linking")
+      if (state === "linked" && step().at === "open") {
+        // An ordinary disconnect keeps the thread. A confirmed remote-off response locks it.
+        void verify().catch(error => {
+          if (error !== disabled || step().at !== "open") return
+          link.close()
+          setError(off)
+          setStep({ at: "unlock" })
+        })
+      }
     })
-    await link.connect()
-    const fetchOver = relayFetch(link)
+    const disabled = new Error(off)
+    const verify = async (): Promise<void> => {
+      const current = link.isCurrent()
+      const response = await link.fetch("/api/info", { signal: AbortSignal.timeout(10_000) })
+      const body = await response.json()
+      if (!current()) throw new Error()
+      if (response.status === 409 && body?.error?.code === "phone_remote_off") throw disabled
+      if (!response.ok || typeof body?.version !== "string") throw new Error()
+    }
+    try {
+      await link.connect()
+      await verify()
+    } catch (error) {
+      link.close()
+      if (link.state === "removed") {
+        setStep({ at: "removed" })
+        return
+      }
+      if (error === disabled) throw error
+      throw new Error("Check that your Mac is awake and Connect is running, then use your passkey again.")
+    }
+    const fetchOver = relayFetch(link, plain)
     props.platform.fetch = fetchOver
     // The app's few direct fetches of /api paths go over the link too.
     globalThis.fetch = fetchOver
     setStep({ at: "open" })
   }
 
+  let inviteSpent = !invite
   const run = (work: () => Promise<void>, back: Step) => async () => {
+    if (busy()) return
     setBusy(true)
     setError("")
     try {
       await work()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Something went wrong. Try again.")
-      setStep(back)
+      if (step().at === "removed") return
+      setError(failure instanceof DOMException && (failure.name === "NotAllowedError" || failure.name === "AbortError")
+        ? "The passkey check didn’t finish. Try again."
+        : failure instanceof Error ? failure.message : "Something went wrong. Try again.")
+      setStep(inviteSpent ? { at: "unlock" } : back)
     } finally {
       setBusy(false)
     }
@@ -52,16 +90,27 @@ export function EnclavisGate(props: ParentProps<{ platform: { fetch?: typeof fet
   const pair = run(async () => {
     if (!invite) return
     const made = await createPasskey(invite, "Enclavis Connect phone")
-    await pairPhone(relay, invite, made.own, made.passkey, "Phone", (code) => setStep({ at: "code", code }))
-    // The pairing link's secret leaves the address bar, and the app starts at its home, not at /pair.
-    history.replaceState(null, "", "/" + location.search)
+    await pairPhone(relay, invite, made.own, made.passkey, "Phone", (code) => {
+      // The Mac may already have consumed this invitation. A lost confirmation
+      // can leave a valid passkey, so don't offer to reuse the link.
+      inviteSpent = true
+      history.replaceState(null, "", "/" + location.search)
+      setStep({ at: "code", code })
+    })
     await open(made)
   }, { at: "pair" })
 
   const unlock = run(async () => open(await recoverPasskey()), { at: "unlock" })
 
   return (
-    <Show when={step().at !== "open"} fallback={props.children}>
+    <Show when={step().at !== "open"} fallback={<>
+      {props.children}
+      <Show when={reconnecting()}>
+        <div role="status" style={{ position: "fixed", top: "env(safe-area-inset-top)", width: "100%", "z-index": 1000, "text-align": "center", background: "var(--v2-background-bg-base)", color: "var(--v2-text-text-base)" }}>
+          Reconnecting to your Mac…
+        </div>
+      </Show>
+    </>}>
       <main data-component="connect-server" aria-labelledby="enclavis-gate-title">
         <div class="server-connect-content">
           <div class="server-connect-brand" role="img" aria-label="Enclavis Connect">

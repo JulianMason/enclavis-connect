@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { revokeSessionScope } from "../agents/session-settings.js";
 import { type WireValue, isWireArray, isWireObject, isWireText } from "../agents/wire-value.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { ProjectRefusal, addProject, chooseConnection, readProjects, removeProject, renameProject, scopeItem } from "../persistence/project-store.js";
@@ -37,9 +38,14 @@ export const handleProjects = (path: string, raw: string, database: DatabaseSync
     if (path === "/projects/change") {
       const change = JSON.parse(raw) as ProjectChangeV1;
       const at = new Date().toISOString();
-      if (change.op === "add") addProject(database, change.name, change.folder, at);
-      else if (change.op === "rename") renameProject(database, change.project, change.name, at);
-      else if (change.op === "remove") removeProject(database, change.project);
+      if (change.op === "add" || change.op === "remove") {
+        database.exec("SAVEPOINT project_consent");
+        try {
+          const project = change.op === "add" ? addProject(database, change.name, change.folder, at) : removeProject(database, change.project);
+          revokeSessionScope(database, project, change.op === "add");
+          database.exec("RELEASE project_consent");
+        } catch (error) { database.exec("ROLLBACK TO project_consent; RELEASE project_consent"); throw error; }
+      } else if (change.op === "rename") renameProject(database, change.project, change.name, at);
       else if (change.op === "scope") scopeItem(database, change.kind, change.item, change.projects);
       else chooseConnection(database, change.project, change.connectionId, change.clear === true);
       projectionChanged(database);

@@ -3,6 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ModelRouteGenerationRow } from "./model-route-store.js";
 import { currentModelRoute } from "./model-switch-store.js";
 import { durableLifecycle } from "./durable-lifecycle.js";
+import { clearSteps } from "./built-tool-step-store.js";
+import { toolResult } from "./tool-result.js";
 import { flushLoginPages } from "./login-pages-flush.js";
 import { modelRouteTargetIsEligible, noteModelRouteAdmission, selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
@@ -164,6 +166,8 @@ const ended = new Set<LifecycleState>(["succeeded", "failed", "effect_unknown"])
 const move: typeof lifecycle.move = (db, cause, from, to, ...rest) => {
   const moved = lifecycle.move(db, cause, from, to, ...rest);
   if (ended.has(to)) flushLoginPages(db, moved);
+  // Only a winning settlement can retire the step journal and its send barriers.
+  if (cause === "settle") for (const id of moved) clearSteps(db, id);
   return moved;
 };
 /** Resolves when the call's lifecycle next moves, or after `ms`, whichever comes first. */
@@ -464,7 +468,22 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
   try { result = settlement.terminalClass === "success" && settlement.result !== undefined && canonicalJson(JSON.parse(settlement.result.canonicalJson)) === settlement.result.canonicalJson ? settlement.result : undefined; } catch { result = undefined; }
   const resultSize = result === undefined ? undefined : Buffer.byteLength(result.canonicalJson);
   const inline = result !== undefined && resultSize !== undefined && resultSize <= maximumInlineResultBytes ? result : undefined;
-  const artifact = settlement.artifact ?? (result !== undefined && inline === undefined ? artifacts?.putJson(result.canonicalJson, at) : undefined);
+  // A large JSON answer, like a stream, must never commit without its model
+  // invocation. Generic artifact readers rely on that ownership record.
+  if (!settlement.artifact && result && !inline && artifacts) {
+    db.exec("SAVEPOINT model_json");
+    try {
+      const artifact = artifacts.putJson(result.canonicalJson, at);
+      const outcome = settleModelInvocation(db, invocationId, expectedAttemptId, { ...settlement, artifact }, at, artifacts);
+      if (outcome.status !== "completed" || outcome.output.kind !== "artifact" || outcome.output.artifactId !== artifact.artifactId) db.exec("ROLLBACK TO model_json");
+      db.exec("RELEASE model_json");
+      return outcome;
+    } catch (error) {
+      if (db.isTransaction) db.exec("ROLLBACK TO model_json; RELEASE model_json");
+      throw error;
+    }
+  }
+  const artifact = settlement.artifact;
   const replayable = inline !== undefined || artifact !== undefined;
   const outputStarted = attempt.outputStarted || settlement.outputStarted;
   const uncertain = outputStarted || settlement.terminalClass === "partial_stream" || settlement.terminalClass === "effect_unknown" || result !== undefined;
@@ -491,7 +510,12 @@ export const claimInvocation = (db: DatabaseSync, invocationId: string, at: stri
 };
 export const replayInvocation = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined ? undefined : replay(existing); };
 /** A harness reads its own call back; a request id from an approval needs no continuation id. */
-export const replayInvocationForAttachment = (db: DatabaseSync, invocationId: string, continuationId: string | undefined, attachmentId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined || existing.attachment_id !== attachmentId || (continuationId !== undefined && existing.continuation_id !== continuationId) ? undefined : replay(existing); };
+export const replayInvocationForAttachment = (db: DatabaseSync, invocationId: string, continuationId: string | undefined, attachmentId: string): InvocationOutcomeV1 | undefined => {
+  // Only the model endpoint can revalidate the context of a saved answer.
+  const existing = db.prepare(`SELECT ${columns} FROM invocations i WHERE invocation_id = ? AND attachment_id = ? AND ${toolResult}`).get(invocationId, attachmentId) as InvocationRow | undefined;
+  if (!existing || (continuationId !== undefined && existing.continuation_id !== continuationId)) return;
+  return replay(existing);
+};
 
 /** How long an approval request lives now, or undefined when the person chose Never. */
 export const approvalLifetimeMs = (db: DatabaseSync): number | undefined => trustAmount(db, "approval_expiry");
@@ -597,8 +621,8 @@ const settleStrandedLegacyPrograms = (db: DatabaseSync, at: string): number => {
  * Whether it reached the provider is unknown, so it settles as effect unknown
  * with process_crash rather than showing as running forever.
  */
-const settleInterruptedDispatches = (db: DatabaseSync, startedAt: string, at: string): number => {
-  const rows = db.prepare("SELECT invocation_id, model_attempt_format FROM invocations WHERE lifecycle_state = 'dispatching' AND updated_at < ?").all(startedAt) as Array<{ invocation_id: string; model_attempt_format: string }>;
+const settleInterruptedDispatches = (db: DatabaseSync, at: string): number => {
+  const rows = db.prepare("SELECT invocation_id, model_attempt_format FROM invocations WHERE lifecycle_state = 'dispatching'").all() as Array<{ invocation_id: string; model_attempt_format: string }>;
   for (const { invocation_id: invocationId, model_attempt_format: format } of rows) {
     if (format === "legacy") { settle(db, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" }, at); continue; }
     const attempt = currentModelAttempt(db, invocationId);
@@ -609,38 +633,37 @@ const settleInterruptedDispatches = (db: DatabaseSync, startedAt: string, at: st
 
 /** A call a restart left accepted that runs again; `pastHold` when its hold and saved steps are already behind it. */
 export interface RestartRun { readonly invocationId: string; readonly pastHold: boolean }
-const restartSwept = new WeakMap<DatabaseSync, (runs: readonly RestartRun[]) => void>();
-/** The catalogue that runs calls again; the sweep hands it the list once everything else has settled. */
-export const whenRestartSwept = (db: DatabaseSync, run: (runs: readonly RestartRun[]) => void): void => { restartSwept.set(db, run); };
+type PrepareRestart = (runs: readonly RestartRun[]) => () => void;
+const restartSwept = new WeakMap<DatabaseSync, PrepareRestart>();
+/** Capture the previous owner's holds now. Arm their timers only after startup recovery. */
+export const whenRestartSwept = (db: DatabaseSync, prepare: PrepareRestart): void => { restartSwept.set(db, prepare); };
 const savedSteps = "EXISTS (SELECT 1 FROM built_tool_steps s WHERE s.invocation_id = invocations.invocation_id)";
-const leftOver = "updated_at < ? AND NOT EXISTS (SELECT 1 FROM held_calls h WHERE h.invocation_id = invocations.invocation_id)";
+const leftOver = "NOT EXISTS (SELECT 1 FROM held_calls h WHERE h.invocation_id = invocations.invocation_id)";
 const stoppedBeforeRun = "Connect stopped before this run began, so it did not run. The next run starts at its usual time.";
 const stoppedBeforeCall = "Connect stopped before this call ran and cannot run it again, so it did not run. Run it again if it is still needed.";
 
 /**
- * Settles what an earlier daemon left open, once at start and before schedules
- * run. Nothing in accepted has been sent, because only a claim sends. So a
- * harness's own tool call, or a built tool run between saved steps, runs again
- * through the same invoke, where its approval and hold still apply. A schedule
- * run, a program and its steps, an attach check and any other address end
- * failed instead: their caller died with the daemon, and a schedule runs again
- * at its next slot. A held call keeps its own timer. Work dispatching may have
- * reached its provider, so it settles as effect unknown.
+ * Sweep once under the owner lock before admitting calls. All open work then
+ * belongs to the previous owner, even after a clock rollback. A recovered
+ * accepted call can already have receipts from earlier steps.
  */
-export const recoverInvocationsAfterRestart = (db: DatabaseSync, startedAt: string, at: string): { readonly programs: number; readonly interrupted: number } => {
+export const recoverInvocationsAfterRestart = (db: DatabaseSync, at: string): { readonly programs: number; readonly interrupted: number; readonly resume: () => void } => {
+  const prepare = restartSwept.get(db);
+  if (!prepare) throw new Error("Connect needs the catalogue before recovering calls.");
+  restartSwept.delete(db);
   const programs = settleStrandedLegacyPrograms(db, at);
-  move(db, "restart", ["dispatching"], "accepted", "", `updated_at < ? AND ${savedSteps} AND NOT EXISTS (SELECT 1 FROM built_tool_steps o WHERE o.invocation_id = invocations.invocation_id AND o.sending = 1 AND o.result_json IS NULL)`, startedAt);
-  const interrupted = settleInterruptedDispatches(db, startedAt, at);
+  // A saved result cannot cancel a send barrier, including one left by an older daemon.
+  move(db, "restart", ["dispatching"], "accepted", "", `${savedSteps} AND NOT EXISTS (SELECT 1 FROM built_tool_steps o WHERE o.invocation_id = invocations.invocation_id AND o.sending = 1)`);
+  const interrupted = settleInterruptedDispatches(db, at);
   rejectPendingForReleasedAttachments(db, at);
   // A waiting approval belongs to the call that waited for it, and no call outlives the daemon.
   refusePendingApprovals(db, "Connect restarted before anyone answered this approval, so the call did not run.", at);
   const failed = "failure_reason = 'cancelled', failure_message = ?, updated_at = ?";
-  move(db, "restart", ["accepted"], "failed", failed, `${leftOver} AND NOT ${savedSteps} AND client_request_id LIKE 'schedule-%'`, stoppedBeforeRun, at, startedAt);
-  move(db, "restart", ["accepted"], "failed", failed, `${leftOver} AND NOT ${savedSteps} AND (client_request_id LIKE 'code-%' OR parent_invocation_id IS NOT NULL OR connection_check = 1 OR json_extract(resource_address, '$.schema') IS NOT 'ResourceAddressV1' OR json_extract(resource_address, '$.authorityId') IS NOT 'local')`, stoppedBeforeCall, at, startedAt);
-  const runs = (db.prepare(`SELECT invocation_id, ${savedSteps} AS steps FROM invocations WHERE lifecycle_state = 'accepted' AND ${leftOver}`).all(startedAt) as Array<{ invocation_id: string; steps: number }>)
+  move(db, "restart", ["accepted"], "failed", failed, `${leftOver} AND NOT ${savedSteps} AND client_request_id LIKE 'schedule-%'`, stoppedBeforeRun, at);
+  move(db, "restart", ["accepted"], "failed", failed, `${leftOver} AND NOT ${savedSteps} AND (client_request_id LIKE 'code-%' OR parent_invocation_id IS NOT NULL OR connection_check = 1 OR json_extract(resource_address, '$.schema') IS NOT 'ResourceAddressV1' OR json_extract(resource_address, '$.authorityId') IS NOT 'local')`, stoppedBeforeCall, at);
+  const runs = (db.prepare(`SELECT invocation_id, ${savedSteps} AS steps FROM invocations WHERE lifecycle_state = 'accepted' AND ${leftOver}`).all() as Array<{ invocation_id: string; steps: number }>)
     .map((value) => ({ invocationId: value.invocation_id, pastHold: value.steps === 1 }));
-  restartSwept.get(db)?.(runs);
-  return { programs, interrupted };
+  return { programs, interrupted, resume: prepare(runs) };
 };
 
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */

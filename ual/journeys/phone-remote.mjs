@@ -1,6 +1,5 @@
 // Phone remote: the owner pairs a phone with Connect over the real relay, then reads and drives a
-// real OpenCode session from the phone app. The model is the loopback stand in in ual/lib/fixtures.mjs,
-// or the owner's own model with a delegation. The phone and its pairing are in ual/lib/phone.mjs.
+// real OpenCode session from the phone app. UAL_ZEN_MODEL selects a live OpenCode model.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { journeyModel, merged } from "../lib/delegation.mjs";
@@ -15,19 +14,33 @@ const past = "Say hello in one short sentence. Do not use any tools.";
 const followUp = "Use the read tool to read `README.txt`, then tell me in one sentence what it says.";
 const story = "Write a 600 word story about a lighthouse keeper.";
 const shell = "Run the shell command `echo phone-remote-$((6*7))` and tell me what it printed";
-const model = `${journeyModel.provider}/${journeyModel.id}`;
+const zen = process.env.UAL_ZEN_MODEL;
+const model = zen ?? `${journeyModel.provider}/${journeyModel.id}`;
+
+// Share the real seed and thread opener without making other journeys inherit this journey's provider choices.
+export const seedSession = async (ctx, route, configure) => {
+  if (!existsSync(join(dist, "index.html"))) fail("The phone app is not built. Run node apps/phone/build.mjs first.");
+  await ctx.check("project", "git init -q && printf 'The harbour light turns on at dusk.\\n' > README.txt");
+  merged(join(ctx.env.XDG_CONFIG_HOME, "opencode", "opencode.json"), JSON.parse, (held = {}) => ({
+    ...configure(held), autoupdate: false, share: "disabled", model: route, small_model: route, permission: { bash: "ask" },
+  }), JSON.stringify);
+  return (await ctx.check("past-session", `opencode run -m "$MODEL" "${past}"`, [], { env: { MODEL: route } })).path;
+};
 
 export const steps = [
   {
-    setup: "A project folder with a README. OpenCode answers from the loopback stand in model, or the owner's model through a delegation, and asks before any shell command. One past OpenCode session in that folder.",
+    setup: `Seed a project with a README and an OpenCode session on ${model}. Ask before shell commands.`,
     run: async (ctx, state) => {
-      if (!existsSync(join(dist, "index.html"))) fail("The phone app is not built. Run node apps/phone/build.mjs first.");
-      await ctx.check("project", "git init -q && printf 'The harbour light turns on at dusk.\\n' > README.txt");
+      if (zen) {
+        if (!/^opencode\/[a-z0-9.-]+$/.test(zen)) fail("Expected an OpenCode Zen model.");
+        return seedSession(ctx, model, () => ({}));
+      }
+      if (ctx.delegatedModels) return seedSession(ctx, model, (held) => held);
       state.fixtures = await startFixtures();
       ctx.onStop(() => state.fixtures.stop());
-      // Keeps the delegation's provider, when there is one, beside the stand in.
-      merged(join(ctx.env.XDG_CONFIG_HOME, "opencode", "opencode.json"), JSON.parse, (held = {}) => ({ ...held, autoupdate: false, share: "disabled", model, small_model: model, permission: { bash: "ask" }, provider: { ...held.provider, ual: { npm: "@ai-sdk/openai-compatible", name: "UAL echo", options: { baseURL: `${state.fixtures.origin}/v1`, apiKey: "scratch" }, models: { echo: { name: "Echo" } } } } }), JSON.stringify);
-      return (await ctx.check("past-session", `opencode run -m ${model} "${past}"`, [], { timeoutMs: 180_000 })).path;
+      return seedSession(ctx, model, (held) => ({ ...held, provider: { ...held.provider, ual: {
+        npm: "@ai-sdk/openai-compatible", name: "UAL echo", options: { baseURL: `${state.fixtures.origin}/v1`, apiKey: "scratch" }, models: { echo: { name: "Echo" } },
+      } } }));
     },
   },
   ...phoneSteps,
@@ -62,19 +75,23 @@ export const steps = [
     run: async (ctx, state) => {
       const { browser } = state;
       await write(browser, followUp);
+      const rendered = followUp.replaceAll("`", "");
       const seen = []; let busy = false; let busyShot;
       for (const deadline = Date.now() + 240_000; Date.now() < deadline;) {
         const text = await browser.text(); const stop = await stopShown(browser);
         if (stop && !busy) { busy = true; busyShot = await browser.shot("follow-up-streaming-light"); }
-        if (seen.at(-1)?.text !== text) seen.push({ at: new Date().toISOString(), stop, text: text.slice(text.indexOf(followUp)) });
-        if (!stop && /harbou?r|dusk/i.test(text.slice(text.indexOf(followUp) + followUp.length))) break;
+        const start = text.lastIndexOf(rendered);
+        if (start < 0) { await pause(400); continue; }
+        const turn = text.slice(start);
+        if (seen.at(-1)?.text !== turn) seen.push({ at: new Date().toISOString(), stop, text: turn });
+        if (!stop && /harbou?r|dusk/i.test(turn.slice(rendered.length))) break;
         await pause(400);
       }
       const frames = ctx.save("follow-up-frames.txt", seen.map((each) => `--- ${each.at} stop=${each.stop}\n${each.text}`).join("\n"));
       const last = seen.at(-1)?.text ?? "";
       if (!busy) fail("The phone never showed the run as busy, so nothing streamed.", frames);
-      if (!/harbou?r|dusk/i.test(last.slice(followUp.length))) fail("The answer about the README did not show.", frames, await browser.shot("no-answer"));
-      if (!/Read/.test(last.slice(followUp.length))) fail("No Read tool row showed.", frames);
+      if (!/harbou?r|dusk/i.test(last.slice(rendered.length))) fail("The answer about the README did not show.", frames, await browser.shot("no-answer"));
+      if (!/Read/.test(last.slice(rendered.length))) fail("No Read tool row showed.", frames);
       return [frames, busyShot, ...await both(browser, "follow-up-done")];
     },
   },
@@ -111,6 +128,8 @@ export const steps = [
       await browser.see("Allow once", { timeoutMs: 10_000, name: "no-allow-button" });
       await pause(1_000);
       const asked = await both(browser, "permission");
+      const requests = await browser.evaluate(`fetch('/api/permission/request').then(r => r.json()).then(body => body.data ?? body)`);
+      if (requests.length !== 1 || requests[0].action !== "shell" || requests[0].resources?.length !== 1 || requests[0].resources[0] !== "echo phone-remote-$((6*7))") fail("Unexpected shell request; left unanswered.", asked);
       const before = await signs(browser, state);
       await browser.click("Allow once");
       // The session's own record over the same link: a shell tool that completed with the command's output.
@@ -127,7 +146,8 @@ export const steps = [
       const passkey = ctx.save("passkey-signs.txt", `passkey signatures before Allow once: ${before}\nafter: ${after}\n`);
       if (after <= before) fail("The passkey was not asked for the yes.", passkey, page);
       if (!await output()) fail("The command output did not show after Allow once.", page, await browser.shot("no-output"));
-      if (!/phone-remote-42/.test(shown.slice(shown.lastIndexOf(shell) + shell.length))) fail("OpenCode did not say what the command printed.", page);
+      const rendered = shell.replaceAll("`", "");
+      if (!shown.includes(rendered) || !/phone-remote-42/.test(shown.slice(shown.lastIndexOf(rendered) + rendered.length))) fail("OpenCode did not say what the command printed.", page);
       return [...asked, passkey, page, ...await both(browser, "allowed")];
     },
   },

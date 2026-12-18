@@ -131,6 +131,9 @@ const itemLine = (item: AgentImportItemV1, useEnvKeys: boolean): SetUpLineV1 => 
 
 /** What this computer has, as lines to set up. Nothing changes. */
 export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { readonly useEnvKeys?: boolean } = {}): Promise<SetUpResultV1> => {
+  // Preview probes installed apps. Read their settled versions after that scan,
+  // so the first look after installation includes the new app in this plan.
+  const preview = await ask("agents.import_preview", "query", {}) as AgentImportPreviewV1;
   const product = object(object(await ask("product.status", "query", {}))?.product);
   const agents = (object(product?.agentAccess)?.agents ?? []) as readonly AgentSummaryV1[];
   const models = (object(product?.connections)?.models ?? []) as readonly { readonly provider?: unknown }[];
@@ -141,7 +144,6 @@ export const findSetUp = async (ask: ControlAsk, { useEnvKeys = false }: { reado
   const signIns = ((object(product?.connections)?.harnessSignIns ?? []) as readonly HarnessSignInV1[]).filter((item) => !models.some((model) => model.provider === item.provider))
     .map((item): SetUpLineV1 => ({ id: `sign-in:${item.source}`, kind: "model", label: `Use the sign in from ${item.harness}`, signIn: item,
       ...item.expired ? { note: "Sign in ran out.", state: "needs_person", need: "fix", said: borrowedSentence(item.harness, "expired") } : { note: `${item.plan}${item.planLabel ? ` ${item.planLabel[0]!.toUpperCase()}${item.planLabel.slice(1)}` : ""} plan`, detail: foundSignInLine(item), state: "todo", ...(item.ticked ? {} : { off: true as const }) } }));
-  const preview = await ask("agents.import_preview", "query", {}) as AgentImportPreviewV1;
   const items = (preview.items ?? []).filter((item) => !(item.kind === "model" && item.status === "new" && signIns.some((line) => line.signIn!.provider === item.label))).map((item) => itemLine(item, useEnvKeys));
   /* With no model of its own to add, a harness attaches to the Enclavis models, which wait for the owner's Allow. */
   const hostedOnly = models.length === 0 && hosted && ![...signIns, ...items].some((line) => line.kind === "model" && line.state === "todo" && !line.off);

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { wakeSchedule } from "../internal/persistence/schedule-store.js";
+import { scheduleWrite, wakeSchedule } from "../internal/persistence/schedule-store.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
 import { VERIFIERS, type WebhookProvider } from "./webhook-signatures.js";
 
@@ -68,6 +68,7 @@ export const receiveWebhook = async (database: DatabaseSync, credentials: Creden
   let input: unknown;
   try { input = JSON.parse(body); } catch { input = undefined; }
   if (!isObject(input)) return { status: 400, message: "The body must be a JSON object. Its fields go into the tool's input." };
+  if (!isLiveWebhook(database, scheduleId)) return gone;
   const admitted = admitWebhookCall(database, scheduleId, verified.key, input, now);
   if (admitted === 429) return { status: 429, message: "A hundred calls already wait to run. Try again later." };
   if (admitted === 200) return { status: 200, message: "This call was already received, so it does not run again." };
@@ -87,7 +88,7 @@ export const isLiveWebhook = (database: DatabaseSync, scheduleId: string): boole
  * call it held for up to a week. GitHub, Google and Microsoft sign no time, so
  * their keys stay while the trigger lives; a run call keeps only its key.
  */
-export const admitWebhookCall = (database: DatabaseSync, scheduleId: string, key: string, input: Record<string, unknown>, now: number): 202 | 200 | 429 => {
+export const admitWebhookCall = (database: DatabaseSync, scheduleId: string, key: string, input: Record<string, unknown>, now: number): 202 | 200 | 429 => scheduleWrite(database, () => {
   const at = new Date(now).toISOString();
   // ponytail: untimed keys grow by one small row per call; prune them by count if a trigger ever holds millions.
   database.prepare("DELETE FROM webhook_calls WHERE run_id IS NOT NULL AND received_at < ? AND delivery_id NOT LIKE 'github:%' AND delivery_id NOT LIKE 'google:%' AND delivery_id NOT LIKE 'microsoft:%'").run(new Date(now - 8 * 86_400_000).toISOString());
@@ -97,7 +98,7 @@ export const admitWebhookCall = (database: DatabaseSync, scheduleId: string, key
   if (!added) return 200;
   wakeSchedule(database, scheduleId, at);
   return 202;
-};
+});
 
 export type WebhookCall = { readonly deliveryId: string; readonly input: Record<string, unknown>; readonly receivedAt: string };
 /** The oldest call that waits to run, and whether more wait behind it. */
@@ -107,5 +108,6 @@ export const nextWebhookCall = (database: DatabaseSync, scheduleId: string): { r
   return { ...(first === undefined ? {} : { call: { deliveryId: first.delivery_id, input: JSON.parse(first.input_json) as Record<string, unknown>, receivedAt: first.received_at } }), more: rows.length > 1 };
 };
 export const claimWebhookCall = (database: DatabaseSync, scheduleId: string, deliveryId: string, runId: number): void => {
-  database.prepare("UPDATE webhook_calls SET run_id = ?, input_json = '{}' WHERE schedule_id = ? AND delivery_id = ? AND run_id IS NULL").run(runId, scheduleId, deliveryId);
+  const claimed = database.prepare("UPDATE webhook_calls SET run_id = ?, input_json = '{}' WHERE schedule_id = ? AND delivery_id = ? AND run_id IS NULL").run(runId, scheduleId, deliveryId);
+  if (claimed.changes !== 1) throw new Error("The delivery was already claimed.");
 };

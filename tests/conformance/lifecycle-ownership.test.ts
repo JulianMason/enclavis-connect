@@ -171,7 +171,7 @@ describe("lifecycle data-directory ownership", () => {
       mkdirSync(registrations, { recursive: true });
       const canonical = join(registrations, `com.enclavis.connect.test.guard-${suffix}.plist`);
       const temporary = `${canonical}.tmp-12345`;
-      writeFileSync(canonical, "canonical test registration\n");
+      writeFileSync(canonical, `<key>Label</key><string>com.enclavis.connect.test.guard-${suffix}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${data}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${join(data, "connectd.sock")}</string>\n`);
       writeFileSync(temporary, "temporary owned registration\n");
       writeFileSync(join(data, "foreign-sentinel.txt"), "foreign bytes must remain\n");
       const before = snapshotDirectory(data);
@@ -323,7 +323,7 @@ describe("lifecycle data-directory ownership", () => {
       const before = snapshotDirectory(data);
       const result = await runLifecycle(data, ["uninstall", "--preserve"], "no-database-preserve");
       expect(result.code, result.stderr).toBe(0);
-      expect(snapshotDirectory(data)).toEqual(before);
+      expect(snapshotDirectory(data)).toEqual({ ...before, "connectd-lifecycle.sqlite": "" });
       expect(existsSync(join(data, "connect.sqlite"))).toBe(false);
     });
   });

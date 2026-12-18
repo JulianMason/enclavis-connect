@@ -1,0 +1,161 @@
+--- a/packages/app/src/settings/notifications/notifications.tsx
++++ b/packages/app/src/settings/notifications/notifications.tsx
+@@ -1,3 +1,4 @@
+-import { Component } from "solid-js"
++import { Component, createSignal, onCleanup, Show } from "solid-js"
++import { Button } from "@opencode/ui/button"
+ import { Select } from "@opencode/ui/select"
+ import { Switch } from "@opencode/ui/switch"
+@@ -62,5 +63,30 @@
+ export const SettingsNotifications: Component = () => {
+   const language = useLanguage()
+   const settings = useSettings()
+   const sounds = createSoundSettingsController()
++  const supported = "Notification" in window && "serviceWorker" in navigator && "ServiceWorkerRegistration" in window &&
++    typeof Notification.requestPermission === "function" && "showNotification" in ServiceWorkerRegistration.prototype
++  const [permission, setPermission] = createSignal(supported ? Notification.permission : undefined)
++  const [busy, setBusy] = createSignal(false)
++  const [failed, setFailed] = createSignal(false)
++  const refresh = () => { if (supported) setPermission(Notification.permission) }
++  document.addEventListener("visibilitychange", refresh)
++  onCleanup(() => document.removeEventListener("visibilitychange", refresh))
++  const enable = async () => {
++    setBusy(true)
++    setFailed(false)
++    try {
++      setPermission(await Notification.requestPermission())
++    } catch {
++      setFailed(true)
++    } finally {
++      setBusy(false)
++    }
++  }
++  const explanation = () => {
++    if (!supported) return "On iPhone, add Connect to your Home Screen and open it there."
++    if (permission() === "denied") return "Allow notifications for Connect in your device settings."
++    if (failed()) return "Couldn’t request permission. Try again from the Home Screen."
++    return "Keep the session tab open. Alerts need a live connection. If your phone suspends Connect, check for updates when you return."
++  }
+
+@@ -81,5 +107,12 @@
+         <div class="settings-section">
+-          <h3 class="settings-section-title">{language.t("settings.general.section.notifications")}</h3>
++          <h3 class="settings-section-title">{language.t("settings.tab.notifications")}</h3>
+           <SettingsList>
++            <SettingsRow title={permission() === "granted" ? "Notifications allowed" : "Device permission"} description={<span role="status">{explanation()}</span>}>
++              <Show when={permission() === "default"}>
++                <Button variant="neutral" size="large" data-action="phone-allow-alerts" disabled={busy()} onClick={enable}>
++                  Allow
++                </Button>
++              </Show>
++            </SettingsRow>
+             <SettingsRow
+               title={language.t("settings.general.notifications.agent.title")}
+--- a/packages/app/src/runtime/platform/web.ts
++++ b/packages/app/src/runtime/platform/web.ts
+@@ -5,4 +5,21 @@
+ const SETTINGS_WINDOW_NAME = "opencode-settings"
+
++// Never put session titles, request details, server keys or session IDs on the lock screen.
++async function alertTag(key: string) {
++  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
++  return "connect:" + Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("")
++}
++
+ export function createWebPlatform(version: string) {
++  // Preserve show/close order even when reading the thread races with showNotification.
++  let pending = Promise.resolve()
++  const alert = (key: string, run: (reg: ServiceWorkerRegistration, tag: string) => Promise<void>) => {
++    if (!("serviceWorker" in navigator) || !("Notification" in window) || Notification.permission !== "granted") return
++    pending = pending.then(async () => {
++      const registration = await navigator.serviceWorker.getRegistration()
++      if (registration?.active) await run(registration, await alertTag(key))
++    }).catch(() => { /* Unread state still works if the OS declines the alert. */ })
++    return pending
++  }
++
+   const platform: Platform = {
+@@ -28,25 +45,17 @@
+     restart: async () => window.location.reload(),
+-    async notify(title, description, onClick) {
+-      if (!("Notification" in window)) return
+-
+-      const permission =
+-        Notification.permission === "default"
+-          ? await Notification.requestPermission().catch(() => "denied")
+-          : Notification.permission
+-
+-      if (permission !== "granted") return
+-
+-      if (document.visibilityState === "visible" && document.hasFocus()) return
+-
+-      const notification = new Notification(title, {
+-        body: description ?? "",
+-        icon: `${import.meta.env.BASE_URL}icons/web-app-manifest-192x192.png`,
+-      })
+-
+-      notification.onclick = () => {
+-        window.focus()
+-        onClick?.()
+-        notification.close()
+-      }
++    async notify(_title, _description, _onClick, options) {
++      if (!options?.tag || !document.hidden) return
++      await alert(options.tag, async (registration, tag) => {
++        if (!document.hidden) return
++        await registration.showNotification("Enclavis Connect", {
++          body: "Open Connect to check your sessions.", tag,
++          icon: `${import.meta.env.BASE_URL}icons/web-app-manifest-192x192.png`,
++        })
++      })
++    },
++    dismissNotification(key) {
++      void alert(key, async (registration, tag) => {
++        for (const item of await registration.getNotifications({ tag })) if (item.tag === tag) item.close()
++      })
+     },
+   }
+--- a/packages/app/src/session/route.tsx
++++ b/packages/app/src/session/route.tsx
+@@ -253,4 +253,5 @@
+   const notification = useNotification()
+-  const [focus, setFocus] = createStore({ window: document.hasFocus() })
+-  const update = () => setFocus("window", document.hasFocus())
++  const focused = () => !document.hidden && document.hasFocus()
++  const [focus, setFocus] = createStore({ window: focused() })
++  const update = () => setFocus("window", focused())
+   makeEventListener(window, "focus", update)
+--- a/packages/app/src/shell/notifications/coordinator.ts
++++ b/packages/app/src/shell/notifications/coordinator.ts
+@@ -50,3 +50,3 @@
+
+-    const syncFocus = () => dispatch({ type: "focus.changed", focused: document.hasFocus() })
++    const syncFocus = () => dispatch({ type: "focus.changed", focused: !document.hidden && document.hasFocus() })
+
+@@ -120,3 +120,3 @@
+       return once("system", eventID, async () => {
+-        if (typeof document !== "undefined" && document.hasFocus()) return
++        if (typeof document !== "undefined" && !document.hidden && document.hasFocus()) return
+
+--- a/packages/app/vite.pwa.ts
++++ b/packages/app/vite.pwa.ts
+@@ -42,3 +42,4 @@
+       clientsClaim: false,
++      importScripts: ["phone-alerts.js"],
+       // Keep each open tab on its complete build until all old clients close.
+       skipWaiting: false,
+diff --git a/packages/app/public/phone-alerts.js b/packages/app/public/phone-alerts.js
+new file mode 100644
+--- /dev/null
++++ b/packages/app/public/phone-alerts.js
+@@ -0,0 +1,10 @@
++self.addEventListener("notificationclick", event => {
++  if (!event.notification.tag.startsWith("connect:")) return
++  event.notification.close()
++  event.waitUntil((async () => {
++    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true })
++    const app = windows.find(client => client.url.startsWith(self.registration.scope) && new URL(client.url).pathname !== "/pair" && !new URL(client.url).hash.startsWith("#p="))
++    if (app) return app.focus()
++    return self.clients.openWindow(self.registration.scope)
++  })())
++})

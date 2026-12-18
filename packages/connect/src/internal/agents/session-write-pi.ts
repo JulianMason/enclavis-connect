@@ -29,6 +29,7 @@ export const writePiSession = async (record: ImportedSession): Promise<WrittenSe
   add({ type: "session_info", name: `Imported: ${record.title}` }, created);
   await mkdir(folder, { recursive: true });
   const path = join(folder, `${created.replace(/[:.]/g, "-")}_${session}.jsonl`);
+  record.checkAccess();
   await writeFile(path, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, { flag: "wx" });
   return { session, path, resume: `pi --session ${session}` };
 };

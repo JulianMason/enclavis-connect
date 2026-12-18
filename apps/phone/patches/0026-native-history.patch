@@ -1,0 +1,8 @@
+--- a/packages/client/src/solid/data.ts
++++ b/packages/client/src/solid/data.ts
+@@ -2244,3 +2244,4 @@
+               if (!kept?.length || !next) setStore("session", "messageCursor", sessionID, next ?? undefined)
+-              else if (store.session.messageCursor[sessionID] !== undefined)
++              // Kept native pages already point before the oldest loaded row. Only rebase offsets.
++              else if (!next.startsWith("desc:") && store.session.messageCursor[sessionID] !== undefined)
+                 setStore("session", "messageCursor", sessionID, String(Number(next) + kept.length))

@@ -17,7 +17,12 @@ const PRESENCE_STUB_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the presence stub mu
 /// Present while the owner has turned Touch ID for approvals on.
 fn on_marker() -> Result<PathBuf, String> { Ok(crate::data_dir()?.join("touch-id-on")) }
 
-pub(crate) fn on() -> bool { on_marker().is_ok_and(|path| path.is_file()) }
+pub(crate) fn on() -> bool {
+    cfg!(target_os = "macos") && on_marker().map_or(true, |path| match path.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        _ => true,
+    })
+}
 
 /// What macOS shows after "Enclavis Connect is trying to", when this yes needs Touch ID.
 pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
@@ -30,6 +35,16 @@ pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
 /// a trust change that gives no protection away.
 pub(crate) fn yes_of(envelope: &serde_json::Value) -> Option<(String, bool)> {
     let input = envelope.get("input")?;
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("product.update") && input.get("decision").and_then(serde_json::Value::as_str) == Some("approve") {
+        return Some(("install the Connect update".to_string(), true));
+    }
+    match envelope.get("actionId").and_then(serde_json::Value::as_str) {
+        Some("browser_access.change") => return Some(("approve the request shown in Connect".to_string(), true)),
+        Some("browser.setup") => return Some(("set up Browser in Google Chrome".to_string(), true)),
+        Some("browser.open_store") => return Some(("open the Chrome Web Store".to_string(), false)),
+        Some("connections.hold_sends") => return Some(("turn off the hold before sending".to_string(), true)),
+        _ => {}
+    }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.decide") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
         return Some((format!("make {name} live"), true));
@@ -90,14 +105,21 @@ pub(crate) fn yes_of(envelope: &serde_json::Value) -> Option<(String, bool)> {
         return Some((format!("change {label}"), true));
     }
     let always = input.get("remember").and_then(serde_json::Value::as_bool) == Some(true);
+    let session = input.get("remember").and_then(serde_json::Value::as_str) == Some("session");
     let invocation = input.get("invocationId").and_then(serde_json::Value::as_str);
+    let continuation = input.get("continuationId").and_then(serde_json::Value::as_str);
+    let authority = input.get("authorityId").and_then(serde_json::Value::as_str).unwrap_or("local");
     let card = ask_connect("product.status", serde_json::json!({}))
-        .and_then(|status| status.get("pendingApprovals")?.as_array()?.iter().find(|approval| approval.get("invocationId").and_then(serde_json::Value::as_str) == invocation)?.get("card").cloned());
+        .and_then(|status| status.get("pendingApprovals")?.as_array()?.iter().find(|approval|
+            approval.get("invocationId").and_then(serde_json::Value::as_str) == invocation &&
+            approval.get("continuationId").and_then(serde_json::Value::as_str) == continuation &&
+            approval.get("authorityId").and_then(serde_json::Value::as_str).unwrap_or("local") == authority
+        )?.get("card").cloned());
     // A call Connect cannot name counts as one that sends.
     let sends = card.as_ref().and_then(|card| card.get("sends")?.as_bool()).unwrap_or(true);
     let named = card.as_ref().and_then(|card| Some((card.get("harness")?.as_str()?.to_string(), card.get("tool")?.as_str()?.to_string())));
     let use_of = named.map_or_else(|| "a waiting call".to_string(), |(harness, tool)| format!("{harness} to use {tool}"));
-    Some((if always { format!("always allow {use_of}") } else { format!("allow {use_of}") }, always || sends))
+    Some((if always { format!("always allow {use_of}") } else if session { format!("allow {use_of} for this session") } else { format!("allow {use_of}") }, always || session || sends))
 }
 
 /// One query to connectd, or nothing when it cannot answer within ten seconds.
@@ -123,10 +145,20 @@ pub(crate) fn confirm(reason: &str) -> bool {
     let Some(class) = AnyClass::get(c"LAContext") else { return false };
     let context: Retained<AnyObject> = unsafe { objc2::msg_send![class, new] };
     let (sender, answer) = std::sync::mpsc::channel();
-    let reply = RcBlock::new(move |passed: Bool, _error: *mut NSError| { let _ = sender.send(passed.as_bool()); });
+    let reply = RcBlock::new(move |passed: Bool, error: *mut NSError| {
+        // LAErrorUserCancel is different from an unavailable device or a failed check.
+        let cancelled = !passed.as_bool() && unsafe { error.as_ref() }.is_some_and(|error| {
+            let code: isize = unsafe { objc2::msg_send![error, code] };
+            let domain: Retained<NSString> = unsafe { objc2::msg_send![error, domain] };
+            code == -2 && domain.to_string() == "com.apple.LocalAuthentication"
+        });
+        let _ = sender.send((passed.as_bool(), cancelled));
+    });
     let reason = NSString::from_str(reason);
     let () = unsafe { objc2::msg_send![&*context, evaluatePolicy: DEVICE_OWNER, localizedReason: &*reason, reply: &*reply] };
-    answer.recv().unwrap_or(false)
+    let (passed, cancelled) = answer.recv().unwrap_or_default();
+    if cancelled { crate::notify::log_to("press-gate.log", "macOS: user cancelled authentication"); }
+    passed
 }
 
 #[cfg(all(not(target_os = "macos"), not(feature = "presence-stub")))]

@@ -146,6 +146,8 @@ export interface OutboundRequest {
   readonly complete?: (soFar: string) => boolean;
   /** Stops the call from outside, for a caller whose own reader has gone. */
   readonly stop?: AbortSignal;
+  /** A withdrawn operation still wants its answer, but may no longer retry. */
+  readonly withdrawn?: (() => boolean) | undefined;
   /**
    * Connects only to a public address, for a call that goes on to a host the
    * owner did not name. The name is judged by the same resolution the
@@ -190,7 +192,7 @@ export const sendOutbound = (request: OutboundRequest): Promise<OutboundResponse
   return sendOnce(request).catch((error: unknown) => {
     const left = request.overallTimeoutMs === undefined ? undefined : request.overallTimeoutMs - (Date.now() - started);
     const retried = error instanceof OutboundTransportError && error.dispatch === "not_sent" && error.phase !== undefined && retriedCodes.has(error.code ?? "");
-    if (!retried || request.stop?.aborted === true || (left !== undefined && left <= 0)) throw error;
+    if (!retried || request.stop?.aborted === true || request.withdrawn?.() || (left !== undefined && left <= 0)) throw error;
     return sendOnce({ ...request, overallTimeoutMs: left });
   });
 };
@@ -266,9 +268,7 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
             try { value = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); }
             catch { fail(new Error("the answer was not valid text")); return; }
           }
-          settled = true;
-          clearTimeout(deadline);
-          clearTimeout(ceiling);
+          finish();
           steps.noteSlow("answered");
           traced?.({ status: response.statusCode ?? 0 });
           resolve({ status: response.statusCode ?? 0, headers: received, body: value, ...(media === undefined ? {} : { media }) });
@@ -296,7 +296,7 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
           // An upstream that never stops answering must not exhaust memory, so
           // the read stops at the cap and the call fails rather than truncating
           // into something that might still parse.
-          if (read > maximumBytes) { response.destroy(); request.destroy(); fail(new Error("the answer was larger than this call accepts")); return; }
+          if (read > maximumBytes) { fail(coded("the answer was larger than this call accepts", "answer_too_large")); response.destroy(); return; }
           if (incremental !== undefined) {
             if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) > 299) chunks.push(chunk);
             let room: boolean;
@@ -355,11 +355,18 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
       reject(failed);
     }
 
-    function fail(error: Error): void {
-      if (settled) return;
+    // A phone folder scan reuses one signal for many requests. Release each finished
+    // request now, rather than retaining its socket and buffers until the scan aborts.
+    function finish(): void {
       settled = true;
       clearTimeout(deadline);
       clearTimeout(ceiling);
+      clearTimeout(opening);
+      stop?.removeEventListener("abort", stopped);
+    }
+    function fail(error: Error): void {
+      if (settled) return;
+      finish();
       // A failed call never leaves its socket for another call to reuse.
       request.destroy();
       rejectTransport(error);
@@ -383,14 +390,13 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
     request.setTimeout(timeoutMs, () => { abandon(coded("the address did not answer in time", "socket_timeout")); });
     // The quiet clock alone would let one dead TLS handshake hold the call for
     // all of it, which may be a minute; opening gets its own shorter clock.
-    setTimeout(() => { if (steps.phase !== "request_written" && steps.phase !== "response_head") abandon(coded("the address did not open a connection in time", "open_timeout")); }, Math.min(timeoutMs, openAttemptMs)).unref();
+    const opening = setTimeout(() => { if (steps.phase !== "request_written" && steps.phase !== "response_head") abandon(coded("the address did not open a connection in time", "open_timeout")); }, Math.min(timeoutMs, openAttemptMs)).unref();
+    const stopped = (): void => abandon(coded("the call was stopped", "stopped"));
     request.on("error", fail);
     request.once("socket", steps.watch);
     if (upgrade !== undefined) request.once("upgrade", (response, socket: Socket, head: Buffer) => {
       if (settled) { socket.destroy(); return; }
-      settled = true;
-      clearTimeout(deadline);
-      clearTimeout(ceiling);
+      finish();
       socket.setTimeout(0);
       steps.noteSlow("answered");
       traced?.({ status: 101 });
@@ -399,7 +405,7 @@ const sendOnce = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs
       resolve({ status: 101, headers: received, body: "" });
       upgrade(socket, head);
     });
-    stop?.addEventListener("abort", () => { abandon(coded("the call was stopped", "stopped")); }, { once: true });
+    stop?.addEventListener("abort", stopped, { once: true });
 
     try { request.end(body ?? undefined); } catch (error) { fail(error instanceof Error ? error : new Error("the outbound call failed")); }
   });

@@ -15,8 +15,9 @@ const fromUtf8 = (bytes: Bytes): string => new TextDecoder().decode(bytes);
 export const PAIR_PROLOGUE = "enclavis-connect-pair-v1";
 
 export const derive = (secret: Bytes, info: string): Bytes => hkdf(sha256, secret, new Uint8Array(0), utf8(info), 32);
+export const fingerprint = (text: string): string => toBase64url(sha256(utf8(text)));
 /** A relay route: the fingerprint of the Ed25519 key text that claims it (relay.ts routeOf). */
-export const routeOf = (publicKeyText: string): string => toBase64url(sha256(utf8(publicKeyText)));
+export const routeOf = fingerprint;
 /** The route the pairing code meets at and the secret the handshake mixes in, as link.ts pairingKeys. */
 export interface PairingKeys { readonly meet: string; readonly psk: Bytes }
 export const pairingKeys = (code: string): PairingKeys => ({
@@ -75,7 +76,8 @@ export const pairPhone = async (relay: string, invite: Invite, own: KeyPair, pas
         const told = parseJson(fromUtf8(payload));
         if (isRecord(told) && isText(told.deviceId) && told.route === invite.route) done({ deviceId: told.deviceId });
         else fail(new Error("hello"));
-        link.end();
+        // A queued Hello may arrive while sealed() is still assigning link.
+        queueMicrotask(() => link.end());
       }, () => { clearInterval(ping); clearTimeout(limit); fail(new PairingDeclined()); });
     });
   } catch (error) {

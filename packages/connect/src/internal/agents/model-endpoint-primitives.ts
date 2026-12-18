@@ -18,7 +18,7 @@ import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-aut
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
-  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number; readonly isCurrent: () => boolean; readonly projectId?: string | undefined }
+  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number; readonly isCurrent: () => boolean; readonly projectId?: string | undefined; readonly runId?: string | undefined }
   | { readonly kind: "token"; readonly agentId: string; readonly tokenId: string; readonly budgetMs: number; readonly isCurrent: () => boolean }
   /* A model delegation another Connect holds: models only, the listed ones when there is a list. */
   | { readonly kind: "delegation"; readonly agentId: string; readonly tokenId: string; readonly models: readonly string[] | null; readonly budgetMs: number; readonly isCurrent: () => boolean };
@@ -308,6 +308,7 @@ const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count
 
 /** One call an agent asked for, as it goes upstream. */
 interface UpstreamCallV1 {
+  readonly linkedContext?: boolean;
   readonly connection: ModelConnectionRow;
   /** The endpoint path the attached agent requested, before dialect mapping. */
   readonly requestPath: string;
