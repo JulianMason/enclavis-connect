@@ -1,7 +1,8 @@
 import { steps as remote } from "./phone-remote.mjs";
 import { both, pause, phoneSteps, rows, signs } from "../lib/phone.mjs";
 import { fail } from "../lib/scratch.mjs";
-export { beforeStart } from "./phone-files.mjs";
+import { beforeStart as astraBeforeStart, prepareDelegatedOpenCode } from "./phone-live-reconnect.mjs";
+export const beforeStart = (ctx, ...rest) => process.env.UAL_DELEGATION_MODEL === "gpt-6-luna" ? prepareDelegatedOpenCode(ctx, "gpt-6-luna") : astraBeforeStart(ctx, ...rest);
 
 export const title = "Recover the same phone after a failed unlock, then enforce removal";
 export const needs = ["opencode"];
