@@ -1,6 +1,7 @@
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
 import type { MacLink } from "../reach/mac-link.js";
+import type { RunnerBridge } from "../reach/runner-bridge.js";
 import { TEAM_CHANGES, TEAM_READS, TeamRefused, type Team } from "../reach/team.js";
 import { SharedSetRefused, type SharedSets } from "../reach/shared-sets.js";
 import type { TeamSso } from "../reach/team-sso.js";
@@ -8,7 +9,7 @@ import type { CommandResponse } from "./connection-commands.js";
 
 /** A paired device or shared set action and the owner route it runs on. */
 export type ReachActionV1 = { readonly kind: "reach"; readonly path: `/devices/${string}` | `/sets/${string}` | `/team/${string}`; readonly input: WireObject };
-export interface Reach { readonly link: MacLink; readonly team: Team; readonly sets: SharedSets; readonly sso: TeamSso }
+export interface Reach { readonly link: MacLink; readonly team: Team; readonly sets: SharedSets; readonly sso: TeamSso; readonly runner?: RunnerBridge }
 
 const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
 const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
@@ -67,7 +68,11 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
     if (path === "/devices/read") return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
     if (path === "/devices/pair") return answer({ schema: "PairingCodeV1", ...await reach.link.pair(input.name as string | undefined) });
     if (path === "/devices/rename") return reach.link.rename(String(input.deviceId), String(input.name).trim()) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
-    if (path === "/devices/remove") return reach.link.remove(String(input.deviceId)) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
+    if (path === "/devices/remove") {
+      if (!reach.link.remove(String(input.deviceId))) return gone();
+      reach.runner?.end();
+      return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
+    }
     if (path === "/devices/reach") return reach.link.setReach(String(input.deviceId), input.reach === "full" ? "full" : "reads") ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/rotate") { const code = await reach.link.rotate(String(input.deviceId)); return code === undefined ? gone() : answer({ schema: "PairingCodeV1", ...code }); }
     if (path === "/devices/phone") return answer(await phone(reach.link, input));

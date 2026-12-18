@@ -19,6 +19,7 @@ import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, SIGN_IN_HELLO, newPairingCo
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 import type { PhoneDoor } from "./phone-door.js";
 import { coseP256 } from "./phone-presence.js";
+import type { RunnerBridge } from "./runner-bridge.js";
 import { savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
 
 const oneTryEveryMs = 1_000;
@@ -48,6 +49,7 @@ const phoneBodyBytes = 128 * 1024;
 const messageBytes = 100 * 1024 * 1024;
 const lastPart = 0x80;
 const binaryMessage = 2;
+const badSubprotocol = JSON.stringify({ error: { message: "That WebSocket asked for a subprotocol it cannot have.", code: "bad_subprotocol" } });
 const refusedText = JSON.stringify({ error: { message: "This needs the Connect window on your Mac. A paired device reaches tools and models only.", code: "connect_window_required" } });
 
 export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined }
@@ -98,6 +100,8 @@ export interface MacLinkOptions {
   readonly phone?: PhoneDoor;
   /** Loopback WebSocket services a device may open, by name. None by default, so every Upgrade is refused. */
   readonly webSockets?: Readonly<Record<string, WebSocketTarget>>;
+  /** The local Enclavis runner, for a paired phone or web app while the phone remote is on. A team member's device never reaches it. */
+  readonly runner?: RunnerBridge;
 }
 
 /** A WebSocket service on this Mac's loopback: its port, and the only paths a device may open on it. */
@@ -121,8 +125,9 @@ const bytesOf = (data: RawData): Buffer => Buffer.isBuffer(data) ? data : Buffer
  * each message whole in Message frames, and its close as Close. A Close from the device closes the
  * target; a Reset or the end of the link drops it at once. A message is passed on only once all its parts are in.
  */
-const forwardWebSocket = (link: SealedLink, stream: number, url: string, protocols: readonly string[], done: () => void): Stream => {
-  const target = new WebSocket(url, [...protocols], { perMessageDeflate: false, maxPayload: messageBytes });
+export const loopbackSocket = (url: string, protocols: readonly string[]): WebSocket => new WebSocket(url, [...protocols], { perMessageDeflate: false, maxPayload: messageBytes });
+
+const forwardWebSocket = (link: SealedLink, stream: number, target: WebSocket, done: () => void): Stream => {
   let opened = false;
   let over = false;
   const finish = (): boolean => { if (over) return false; over = true; done(); return true; };
@@ -260,6 +265,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const method = typeof head.method === "string" ? head.method.toUpperCase() : "";
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
+      if (method === "GET" && target !== undefined && runnerFor(target.pathname, options.runner?.gets)) { void options.runner!.get(target.pathname).then((answer) => answerWith(stream, answer.status, answer.body)); return; }
       if (device.kind === "phone") { phoneRequest(stream, method, target, typeof asked["x-enclavis-presence"] === "string" ? asked["x-enclavis-presence"] : undefined); return; }
       const keyed = typeof asked["x-connect-client-key"] === "string" ? asked["x-connect-client-key"] : undefined;
       if (target?.pathname === "/team/action" && method === "POST" && keyed === undefined && options.team !== undefined) { teamAction(stream); return; }
@@ -300,11 +306,24 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       } catch { link.end(); return; }
       const path = device.kind !== "phone" || options.phone?.on() === true ? asked?.pathname : undefined;
       const target = path === undefined ? undefined : Object.values(options.webSockets ?? {}).find((each) => each.paths.includes(path));
-      if (target === undefined || asked === undefined) { answerWith(stream, 403, refusedText); return; }
       const protocols = Array.isArray(head.protocols) ? head.protocols.filter((each): each is string => typeof each === "string") : [];
+      if (asked !== undefined && path !== undefined && runnerFor(path, options.runner?.paths)) { toRunner(stream, asked, protocols); return; }
+      if (target === undefined || asked === undefined) { answerWith(stream, 403, refusedText); return; }
       // ws refuses, before it dials, a subprotocol that is not a token or one asked twice.
-      try { requests.set(stream, forwardWebSocket(link, stream, `ws://127.0.0.1:${target.port}${asked.pathname}${asked.search}`, protocols, () => requests.delete(stream))); }
-      catch { answerWith(stream, 400, JSON.stringify({ error: { message: "That WebSocket asked for a subprotocol it cannot have.", code: "bad_subprotocol" } })); }
+      try { requests.set(stream, forwardWebSocket(link, stream, loopbackSocket(`ws://127.0.0.1:${target.port}${asked.pathname}${asked.search}`, protocols), () => requests.delete(stream))); }
+      catch { answerWith(stream, 400, badSubprotocol); }
+    };
+    const runnerFor = (path: string, paths: readonly string[] | undefined): boolean => paths?.includes(path) === true && device.kind === "phone" && options.phone?.on() === true;
+    /** The runner WebSocket waits for Connect's own ticket. A Reset or the end of the link meanwhile drops it. */
+    const toRunner = (stream: number, asked: URL, protocols: readonly string[]): void => {
+      let dropped = false;
+      requests.set(stream, { destroy: () => { dropped = true; } });
+      void options.runner!.open(asked, protocols).then((socket) => {
+        if (dropped) { socket?.terminate(); return; }
+        if (socket !== undefined) { requests.set(stream, forwardWebSocket(link, stream, socket, () => requests.delete(stream))); return; }
+        requests.delete(stream);
+        answerWith(stream, 502, JSON.stringify({ error: { message: "Enclavis is not running on this Mac.", code: "runner_unavailable" } }));
+      }, () => { if (!dropped) { requests.delete(stream); answerWith(stream, 400, badSubprotocol); } });
     };
     /** The body of a team action arrives in frames like any request; the team owner answers it here, never the harness endpoint. */
     const teamAction = (stream: number): void => {

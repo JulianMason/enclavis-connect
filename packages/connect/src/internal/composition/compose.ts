@@ -29,6 +29,7 @@ import { removeStaleControlSocket, startControlServer, type ControlServer } from
 import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { createMacLink } from "../reach/mac-link.js";
+import { createRunnerBridge } from "../reach/runner-bridge.js";
 import { createPhoneDoor } from "../reach/phone-door.js";
 import { createPhonePresence } from "../reach/phone-presence.js";
 import { createOpenCodeServe } from "../agents/opencode-serve.js";
@@ -371,11 +372,12 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let browser: BrowserServer | undefined;
     const phone = createPhoneDoor({ database: database.database, serve: createOpenCodeServe(dataDirectory()), dataDirectory: dataDirectory(), presence: createPhonePresence(database.database, dataDirectory()), control: async (raw) => await browser?.phoneAction(raw) ?? { status: 503, body: JSON.stringify({ error: "connect_starting" }) } });
     lifetime.own("phone door", () => phone.close());
-    const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body), webSockets: connectEnvironment.scratchWebSockets() });
+    const runner = createRunnerBridge({ paused: () => connectPaused(database.database) });
+    const macLink = createMacLink({ database: database.database, credentials, grants, phone, origin: () => startedAgent.origin, team: (deviceId, body) => team!.answer(deviceId, body), signIn: (linkKey, body) => sso!.signIn(linkKey, body), webSockets: connectEnvironment.scratchWebSockets(), runner });
     lifetime.own("reach", () => macLink.close());
     team = createTeam({ database: database.database, link: macLink, connections, grants, resume: (request) => catalogue.resume(request), dataDirectory: dataDirectory() });
     sso = createTeamSso({ database: database.database, credentials, link: macLink });
-    const reach = { link: macLink, team, sso, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
+    const reach = { link: macLink, team, sso, runner, sets: createSharedSets({ database: database.database, root: () => macLink.root(), connections, packages, toolkits, dataDirectory: dataDirectory() }) };
     // Only saves the first call a keychain read, so a stop never waits for it: the exit ends a read in flight.
     void warmModelCredentials(database.database, credentials).catch((error: unknown) => console.error(JSON.stringify({ event: "credential_warm_up_failed", message: error instanceof Error ? error.message : String(error) })));
     // An agent holds this address in its own configuration file. If another

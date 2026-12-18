@@ -1,0 +1,173 @@
+/*
+ * The local Enclavis runner, reached over the sealed link. Connect finds the runner's installed
+ * command and home, checks that it answers as a runner before it sends any pass,
+ * and holds one runner session for every device, in memory only: never on disk, in a log or in a
+ * record. Each WebSocket gets a fresh ticket from that session. A device reaches the runner's /ws
+ * and its public description, and nothing else.
+ */
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type WebSocket from "ws";
+import { connectEnvironment } from "../lifecycle/connect-environment.js";
+import { loopbackSocket } from "./mac-link.js";
+import { sendOutbound, type OutboundResponse } from "../upstream/http-request.js";
+
+/** What the runner lets Connect do for a device. Nothing that manages access or settings. */
+const scopes = ["orchestration:read", "orchestration:operate", "filesystem:read", "filesystem:write", "terminal:read", "terminal:operate", "source-control:write", "providers:manage", "preview:operate"];
+const subject = "connect";
+const describePath = "/.well-known/t3/environment";
+/** A session this close to its end is made again before the next WebSocket. */
+const renewMs = 60 * 60_000;
+const notRunning = JSON.stringify({ error: { message: "Enclavis is not running on this Mac.", code: "runner_unavailable" } });
+
+/** The runner's command and its home folder, the T3CODE_HOME its service runs with. */
+interface RunnerPlace { readonly command: string; readonly baseDir: string }
+
+/** What a device may reach on the runner, and the end of it all. */
+export interface RunnerBridge {
+  readonly paths: readonly string[];
+  readonly gets: readonly string[];
+  /** A loopback WebSocket to the runner with a fresh ticket, or undefined when the runner is not there. */
+  open(asked: URL, protocols: readonly string[]): Promise<WebSocket | undefined>;
+  get(path: string): Promise<{ readonly status: number; readonly body: string }>;
+  /** Revokes Connect's runner session and closes every runner WebSocket at once. */
+  end(): void;
+}
+
+/** The enclavis command the runner installs, and the home it runs in when none is named (cli/install.ts and os-jank.ts in the runner). */
+// ponytail: default install only; read the runner's service unit for a custom bin folder or T3CODE_HOME, through the lifecycle owner, when one ships.
+const installedRunner = (): RunnerPlace | undefined => {
+  const command = join(homedir(), ".local", "bin", "enclavis");
+  return existsSync(command) ? { command, baseDir: join(homedir(), ".enclavis") } : undefined;
+};
+
+/** A scratch Connect reaches only the runner its scratch setting names, never the one installed here. */
+const findRunner = (): RunnerPlace | undefined => {
+  const scratch = connectEnvironment.scratchRunner();
+  return scratch === undefined ? installedRunner() : scratch ?? undefined;
+};
+
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+
+/**
+ * The port the runner records in its home while it runs, once a live process holds it and that
+ * port answers its description as a runner does. The description comes back too.
+ */
+const running = async (place: RunnerPlace): Promise<{ readonly port: number; readonly described: string } | undefined> => {
+  let state: { pid?: unknown; port?: unknown };
+  try { state = JSON.parse(await readFile(join(place.baseDir, "userdata", "server-runtime.json"), "utf8")) as typeof state; } catch { return undefined; }
+  const { pid, port } = state;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || !alive(pid) || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return undefined;
+  const described = await loopback(port, describePath, "GET", 5_000).then((answer) => answer.status === 200 ? answer.body : undefined, () => undefined);
+  let said: { environmentId?: unknown; serverVersion?: unknown; capabilities?: unknown } | undefined;
+  try { said = described === undefined ? undefined : JSON.parse(described) as typeof said; } catch { return undefined; }
+  return typeof said?.environmentId === "string" && typeof said.serverVersion === "string" && typeof said.capabilities === "object" && said.capabilities !== null ? { port, described: described! } : undefined;
+};
+
+/** One runner command, with no shell. Any exit but 0 is a failure, and its output is never read. */
+const runner = (place: RunnerPlace, args: readonly string[]): Promise<string | undefined> => new Promise((resolve) => {
+  execFile(place.command, [...args, "--base-dir", place.baseDir], { timeout: 60_000, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout) => resolve(error === null ? stdout : undefined));
+});
+
+const ownSessions = async (place: RunnerPlace): Promise<readonly string[] | undefined> => {
+  const listed = await runner(place, ["auth", "session", "list", "--json"]);
+  try {
+    const all = listed === undefined ? undefined : JSON.parse(listed) as unknown;
+    return Array.isArray(all) ? all.flatMap((each: { subject?: unknown; sessionId?: unknown }) => each?.subject === subject && typeof each.sessionId === "string" ? [each.sessionId] : []) : undefined;
+  } catch { return undefined; }
+};
+
+/** Revoke always exits 0, so only the list after it says the sessions are gone. */
+const revokeOwn = async (place: RunnerPlace): Promise<boolean> => {
+  const before = await ownSessions(place);
+  if (before === undefined) return false;
+  for (const sessionId of before) await runner(place, ["auth", "session", "revoke", sessionId]);
+  return before.length === 0 || (await ownSessions(place))?.length === 0;
+};
+
+const issue = async (place: RunnerPlace): Promise<{ readonly token: string; readonly expiresAt: number } | undefined> => {
+  const issued = await runner(place, ["auth", "session", "issue", "--json", "--label", "Enclavis Connect", "--subject", subject, "--ttl", "24h", ...scopes.flatMap((scope) => ["--scope", scope])]);
+  try {
+    const said = issued === undefined ? undefined : JSON.parse(issued) as { token?: unknown; expiresAt?: unknown };
+    const expiresAt = typeof said?.expiresAt === "string" ? Date.parse(said.expiresAt) : Number.NaN;
+    return typeof said?.token === "string" && said.token.length > 0 && Number.isFinite(expiresAt) ? { token: said.token, expiresAt } : undefined;
+  } catch { return undefined; }
+};
+
+// The core client, not fetch: the packaged daemon runs --jitless, where fetch has no WebAssembly to parse with.
+const loopback = (port: number, path: string, method: "GET" | "POST", timeoutMs: number, headers: Record<string, string> = {}): Promise<OutboundResponse> =>
+  sendOutbound({ url: `http://127.0.0.1:${port}${path}`, method, headers, timeoutMs, maximumBytes: 1024 * 1024, proxy: "direct", quiet: true });
+
+const ticketFor = async (port: number, token: string): Promise<string | 401 | undefined> => {
+  const answer = await loopback(port, "/api/auth/websocket-ticket", "POST", 10_000, { authorization: `Bearer ${token}` }).catch(() => undefined);
+  if (answer?.status === 401) return 401;
+  let said: { ticket?: unknown } | undefined;
+  try { said = answer?.status === 200 ? JSON.parse(answer.body) as typeof said : undefined; } catch { said = undefined; }
+  return typeof said?.ticket === "string" && said.ticket.length > 0 ? said.ticket : undefined;
+};
+
+export const createRunnerBridge = (options: { readonly paused: () => boolean; readonly log?: (line: Record<string, string>) => void }): RunnerBridge => {
+  const log = options.log ?? ((line) => console.error(JSON.stringify(line)));
+  const sockets = new Set<WebSocket>();
+  let held: { readonly place: RunnerPlace; readonly token: string; readonly expiresAt: number } | undefined;
+  // Each end starts a new generation, so a session or socket made while it ran is not kept.
+  let generation = 0;
+  // Runner commands run one at a time, so a list, revoke and issue never cross.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(work: () => Promise<T>): Promise<T> => { const next = queue.then(work, work); queue = next.catch(() => undefined); return next; };
+
+  /** The session's token, made again when it is near its end, when the runner moved, or when the runner refused stale. */
+  const session = (place: RunnerPlace, stale?: string): Promise<string | undefined> => serial(async () => {
+    if (held !== undefined && held.place.command === place.command && held.place.baseDir === place.baseDir && held.token !== stale && held.expiresAt - Date.now() > renewMs) return held.token;
+    const mine = generation;
+    held = undefined;
+    const made = await revokeOwn(place) ? await issue(place) : undefined;
+    if (made === undefined) { log({ event: "runner_session_failed" }); return undefined; }
+    if (mine !== generation) { await revokeOwn(place); return undefined; }
+    held = { place, ...made };
+    log({ event: "runner_session_issued" });
+    return made.token;
+  });
+
+  return {
+    paths: ["/ws"],
+    gets: [describePath],
+    open: async (asked, protocols) => {
+      const mine = generation;
+      const place = options.paused() ? undefined : findRunner();
+      const at = place === undefined ? undefined : await running(place);
+      if (place === undefined || at === undefined) return undefined;
+      let token = await session(place);
+      let ticket = token === undefined ? undefined : await ticketFor(at.port, token);
+      if (ticket === 401) { token = await session(place, token); ticket = token === undefined ? undefined : await ticketFor(at.port, token); }
+      if (typeof ticket !== "string" || mine !== generation || options.paused()) return undefined;
+      // The ticket is Connect's own: set replaces every one the device put in its path.
+      const query = new URLSearchParams(asked.search);
+      query.set("wsTicket", ticket);
+      const socket = loopbackSocket(`ws://127.0.0.1:${at.port}${asked.pathname}?${query}`, protocols);
+      sockets.add(socket);
+      socket.on("error", () => undefined);
+      socket.on("close", () => sockets.delete(socket));
+      return socket;
+    },
+    get: async () => {
+      const place = options.paused() ? undefined : findRunner();
+      const at = place === undefined ? undefined : await running(place);
+      return at === undefined ? { status: 502, body: notRunning } : { status: 200, body: at.described };
+    },
+    end: () => {
+      generation += 1;
+      const was = held;
+      held = undefined;
+      for (const socket of sockets) socket.terminate();
+      sockets.clear();
+      void serial(async () => {
+        const place = was?.place ?? findRunner();
+        if (place !== undefined && !(await revokeOwn(place))) log({ event: "runner_revoke_failed" });
+      });
+    },
+  };
+};

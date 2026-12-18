@@ -24,6 +24,7 @@ const NAMES = {
   scratchKeychain: "ENCLAVIS_CONNECT_SCRATCH_KEYCHAIN",
   scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
   scratchWebSockets: "ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS",
+  scratchRunner: "ENCLAVIS_CONNECT_SCRATCH_RUNNER",
 } as const;
 type Setting = keyof typeof NAMES;
 const read = (setting: Setting): string | undefined => process.env[NAMES[setting]];
@@ -77,6 +78,17 @@ export const connectEnvironment = {
       if (at !== undefined && paths.length > 0) targets[name] = { port: at, paths };
     }
     return targets;
+  },
+  /**
+   * The Enclavis runner a scratch Connect reaches, as JSON: {"command":"/path/enclavis","baseDir":"/path/home"}.
+   * Undefined on the default data folder, which finds the installed runner. Null for a scratch
+   * Connect with none named, so a scratch Connect never reaches the runner installed on this Mac.
+   */
+  scratchRunner: (): { readonly command: string; readonly baseDir: string } | null | undefined => {
+    if (read("dataDirectory") === undefined || read("dataDirectory") === defaultDataDirectory()) return undefined;
+    let asked: { command?: unknown; baseDir?: unknown } | undefined;
+    try { asked = JSON.parse(read("scratchRunner") ?? "null") as typeof asked; } catch { return null; }
+    return typeof asked?.command === "string" && typeof asked.baseDir === "string" ? { command: asked.command, baseDir: asked.baseDir } : null;
   },
 };
 
