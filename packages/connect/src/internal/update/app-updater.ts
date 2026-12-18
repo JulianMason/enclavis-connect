@@ -23,6 +23,8 @@ const bundleIdentifier = "com.enclavis.connect";
 const platform = process.arch === "x64" ? "darwin-x86_64" : "darwin-aarch64";
 const planLifetimeMs = 10 * 60_000;
 const backupsKept = 3;
+/** The refusal shown when the update server answers without the update list. Expected, so not reported as a fault. */
+const updateListUnavailable = "The update list is not available right now. Connect was not changed. Check for updates again later.";
 /** Servers other than the update list's own that an update may come from. None today: a release puts its download beside its list. */
 const downloadHosts: readonly string[] = [];
 
@@ -424,7 +426,7 @@ export const createAppUpdater = ({ database, verifyIdentity, dataDirectory }: { 
         writeFileSync(join(work, "staging-id"), workId, { flag: "wx", mode: 0o600 });
         if (statSync(work).dev !== statSync(dirname(config.installPath)).dev) refuse("Connect's data and the app are on different disks, so the update cannot be swapped in safely.");
         const answer = await sendOutbound({ url: config.manifestUrl, method: "GET", timeoutMs: 15_000, overallTimeoutMs: 30_000, maximumBytes: 64 * 1024 });
-        if (answer.status !== 200) refuse("The update server did not answer.");
+        if (answer.status !== 200) refuse(updateListUnavailable);
         const manifest = parseManifest(answer.body);
         const releaseManifest = config.releaseMode ? createHash("sha256").update(answer.body).digest("hex") : undefined;
         if (compareVersions(manifest.version, installed.version) <= 0) { cleanup(work, workId); return { schema: "ConnectUpdatePlanV1", status: "current", reason: "Connect is up to date.", installedVersion: installed.version }; }
@@ -463,7 +465,7 @@ export const createAppUpdater = ({ database, verifyIdentity, dataDirectory }: { 
         return plan;
       } catch (error) {
         cleanup(work, workId);
-        if (!(error instanceof OutboundTransportError) && !(error instanceof UpdateRefusal && error.message === "The update server did not answer.")) noteFault("update", "updater", error, { reproduce: ["Check for updates from the Connect window."] });
+        if (!(error instanceof OutboundTransportError) && !(error instanceof UpdateRefusal && error.message === updateListUnavailable)) noteFault("update", "updater", error, { reproduce: ["Check for updates from the Connect window."] });
         return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: error instanceof UpdateRefusal ? error.message : "Connect could not check for an update.", ...(error instanceof UpdateRefusal && error.reasonCode !== undefined ? { reasonCode: error.reasonCode } : {}), installedVersion: installed.version };
       } finally { preparing.delete(planId); }
     },
