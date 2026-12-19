@@ -302,7 +302,11 @@ export interface RepairStepEventV1 {
   readonly atMs: number;
   readonly say?: string;
   readonly files?: readonly RepairFileV1[];
+  /** A cause Connect knows. The say names it and the next action, so the window adds no hint and no model is asked. */
+  readonly cause?: RepairCauseV1;
 }
+/** The owner's settings changed while Connect tested them. */
+export type RepairCauseV1 = "settings_changed";
 /** The steps of one repair so far, read with agents.progress. */
 export interface RepairProgressV1 {
   readonly schema: "RepairProgressV1";

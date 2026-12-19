@@ -39,10 +39,10 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
     const name = adapter.displayName;
     // Connect gives a harness its pass only while the file still sends it to Connect. An edit that moved Connect's
     // lines while a test ran ends that pass, so the step names that edit rather than a model or tool that failed.
-    const failSay = async (say: string): Promise<string> => {
-      if (written === undefined) return say;
-      const now = await adapter.readSource(installation).catch(() => undefined);
-      return sourceDigest(now) !== written.digest && !adapter.holdsConnect(now, surface.modelOrigin, written.generation) ? repairSay.changedInTest(name) : say;
+    const failStep = async (step: "model" | "tool", say: string): Promise<void> => {
+      const now = written === undefined ? undefined : await adapter.readSource(installation).catch(() => undefined);
+      if (written !== undefined && sourceDigest(now) !== written.digest && !adapter.holdsConnect(now, surface.modelOrigin, written.generation)) steps?.fail(step, repairSay.changedInTest(name), "settings_changed");
+      else steps?.fail(step, say);
     };
     // One pass for each check, never one pass for both.
     //
@@ -78,7 +78,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
     if (givesConnectModel(capabilities(adapter).model, surface)) {
       const proof = await prove("model", surface.modelKey);
       tally.model = proof.outcome;
-      if (proof.outcome === "pass") steps?.done("model", repairSay.model(name, true)); else steps?.fail("model", await failSay(repairSay.model(name, false)));
+      if (proof.outcome === "pass") steps?.done("model", repairSay.model(name, true)); else await failStep("model", repairSay.model(name, false));
       if (proof.detail !== undefined) tally.detail.model = proof.detail;
       if (proof.stop !== undefined) tally.stop.model = proof.stop;
     }
@@ -109,7 +109,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
         return proof.outcome;
       };
       tally.tool = await proveToolCanary(proveCurrentTool, current.toolCanaryRetrySafe === true);
-      if (tally.tool === "pass") steps?.done("tool", repairSay.tool(name, true)); else steps?.fail("tool", await failSay(repairSay.tool(name, false)));
+      if (tally.tool === "pass") steps?.done("tool", repairSay.tool(name, true)); else await failStep("tool", repairSay.tool(name, false));
     }
     else if (surface.toolKey !== undefined) tally.tool = "skipped";
     else steps?.skip("tool");

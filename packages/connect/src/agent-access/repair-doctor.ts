@@ -76,15 +76,18 @@ export const startRepairDoctor = (database: DatabaseSync, adapters: readonly Age
     const cause = adapter === undefined || row === undefined ? undefined : await harnessFailing(adapter, { agentId: row.agentId, displayName: name, binaryPath: row.binaryPath, binaryVersion: row.binaryVersion, configPath: row.configPath, supported: true }).catch(() => undefined);
     const bundle = doctorBundle(repair, name, row?.binaryVersion ?? "unknown", cause);
     const model = doctorModel(database);
-    let answer: RepairDoctorV1;
-    if (model === undefined) answer = { state: "unavailable", why: "Connect has no model to ask. Add a model in Models, then try again." };
+    // A cause Connect knows already names its fix, so the owner's model is not asked and the report names the cause.
+    const known = repair.events.find((event) => event.cause !== undefined)?.cause;
+    let answer: RepairDoctorV1 | undefined;
+    if (known !== undefined) answer = undefined;
+    else if (model === undefined) answer = { state: "unavailable", why: "Connect has no model to ask. Add a model in Models, then try again." };
     else {
       try { answer = readProposal(await ask(model, doctorSkill(), bundle, 400)); }
       catch { answer = { state: "unavailable", why: "Your model did not answer. Try again later." }; }
     }
     const failed = [...lastStates(repair)].find(([, state]) => state === "failed")?.[0] ?? "unknown";
-    const proposed = answer.state === "proposed" ? answer.fix : answer.state;
-    noteFault("harness", `doctor:${repair.agentId}`, Object.assign(new Error(`A repair of ${name} failed at the ${failed} step. The doctor answered ${proposed}.`), { name: `Doctor_${proposed}` }), {
+    const proposed = known ?? (answer?.state === "proposed" ? answer.fix : answer?.state);
+    noteFault("harness", `doctor:${repair.agentId}`, Object.assign(new Error(`A repair of ${name} failed at the ${failed} step. ${known === undefined ? "The doctor answered" : "Connect knew the cause and asked no model:"} ${proposed}.`), { name: `Doctor_${proposed}` }), {
       reproduce: [`Repair ${name} ${row?.binaryVersion ?? ""} from the Connect window.`, ...bundle.split("\n").filter((line) => !line.startsWith("+ ") && !line.startsWith("- ") && !line.startsWith("  "))].slice(0, 30),
       key: `${failed}>${proposed}`,
     });

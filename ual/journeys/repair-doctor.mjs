@@ -1,8 +1,8 @@
 // Repair doctor: when a Repair's own steps fail, Connect asks the owner's model for one fix from a short list.
 // The model reads a bundle with every key, email and home folder path taken out. The owner sees the proposal in the
 // Repair window, presses Apply, and Connect repairs and tests again. The same failure becomes a problem report.
-// A repair that passes asks no model. Without a delegation the model is the loopback stand in with a scripted doctor
-// answer. With UAL_DELEGATION_FILE set, Connect's model is the owner's own, through a relay that keeps what it is sent,
+// A repair that passes asks no model, nor does one whose cause Connect already knows. Without a delegation the model
+// is the loopback stand in with a scripted doctor answer. With UAL_DELEGATION_FILE set, Connect's model is the owner's own, through a relay that keeps what it is sent,
 // nothing scripts it, and the repair fails for a real cause: the owner's hand edit lands while the tests run.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request as forward } from "node:http";
@@ -225,6 +225,38 @@ const scripted = [
       const { path } = await answered(ctx, repair.result.planId, "progress-edited");
       const typed = await ctx.check("progress-edited-text", `enclavis-connect control agents.progress query '${JSON.stringify({ planId: repair.result.planId })}'`, "Your OpenCode settings changed while Connect tested them. Run Repair again.");
       return [...repair.paths, edited, path, typed.path];
+    },
+  },
+  {
+    user: "In the Connect window: opens Harnesses, clicks Repair, then Repair OpenCode. A second after Connect writes the settings, while the tests run, the owner saves the hand edit again.",
+    see: "\"Stopped at step N.\" with \"Your OpenCode settings changed while Connect tested them. Run Repair again.\", and no hint to check Models or Connections. No model call carries the doctor skill, and the problem report still records the failure with its known cause.",
+    run: async (ctx, state) => {
+      const before = doctorCalls(state).length;
+      await state.browser.click("Harnesses");
+      await state.browser.see("Needs attention", { name: "no-needs-attention-edited" });
+      await state.browser.click("Repair");
+      await state.browser.see("Repair OpenCode", { name: "no-repair-dialog-edited" });
+      const hand = editDuringTests(ctx, state, "drift-during-window-tests");
+      try {
+        await state.browser.click("Repair OpenCode");
+        await state.browser.see(/Stopped at step \d\.|Repaired\./, { timeoutMs: 300_000, name: "not-stopped-edited" });
+      } finally { hand.stop(); }
+      const edited = hand.edited();
+      if (edited === undefined) fail("The hand edit never landed during the tests.");
+      const shown = await state.browser.see("Your OpenCode settings changed while Connect tested them. Run Repair again.", { name: "no-cause-in-window" });
+      const shot = await state.browser.shot("repair-edited-window");
+      const hints = ["Check that the model answers in Models", "Check that your tools answer in Connections"].filter((hint) => shown.includes(hint));
+      /* The doctor's work is over once it asked the model, or once the report names the known cause. */
+      let known = false;
+      for (const until = Date.now() + 60_000; !known && doctorCalls(state).length === before && Date.now() < until; await pause(1000)) {
+        const listed = await ctx.type("enclavis-connect report list");
+        try { known = JSON.parse(listed.out).reports.some((each) => each.component === "doctor:opencode" && each.errorClass === "Doctor_settings_changed"); } catch { known = false; }
+      }
+      const asked = doctorCalls(state).length - before;
+      const said = ctx.save("repair-edited-window.txt", `generic hints shown: ${hints.length ? hints.join("; ") : "none"}\nmodel calls with the doctor skill during this repair: ${asked}\nreport names the known cause: ${known}\n\nthe window:\n${shown}\n`);
+      if (hints.length > 0 || asked > 0) fail(`The window ${hints.length ? "added a generic hint" : "showed no generic hint"} and Connect ${asked > 0 ? "asked" : "did not ask"} the doctor.`, shot, said);
+      const listed = await ctx.check("reports-edited", "enclavis-connect report list", "Doctor_settings_changed");
+      return [edited, shot, said, listed.path];
     },
   },
 ];

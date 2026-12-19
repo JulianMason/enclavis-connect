@@ -6,14 +6,14 @@
  * steps live in memory for the length of this start, which is as long as a
  * window can be waiting on one.
  */
-import type { AgentResultV1, CanaryStopV1, RepairDoctorV1, RepairFileV1, RepairProgressV1, RepairStepEventV1, RepairStepStateV1, RepairStepV1 } from "../contracts/types.js";
+import type { AgentResultV1, CanaryStopV1, RepairCauseV1, RepairDoctorV1, RepairFileV1, RepairProgressV1, RepairStepEventV1, RepairStepStateV1, RepairStepV1 } from "../contracts/types.js";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { changedFiles } from "./repair-diff.js";
 
 export interface RepairSteps {
   start(step: RepairStepV1): void;
   done(step: RepairStepV1, say?: string, files?: readonly RepairFileV1[]): void;
-  fail(step: RepairStepV1, say?: string): void;
+  fail(step: RepairStepV1, say?: string, cause?: RepairCauseV1): void;
   skip(step: RepairStepV1): void;
   /** Fails every step still working, as when the work under them threw. */
   stop(): void;
@@ -25,8 +25,8 @@ interface Repair { readonly beganMs: number; readonly events: RepairStepEventV1[
 
 /** One repair whose own steps failed, as the doctor reads it. */
 export interface FailedRepair { readonly agentId: string; readonly events: readonly RepairStepEventV1[]; readonly result: AgentResultV1 | undefined }
-let doctor: ((repair: FailedRepair) => Promise<RepairDoctorV1>) | undefined;
-/** Who asks the owner's model about a repair whose own steps failed. With none, a failed repair just ends. */
+let doctor: ((repair: FailedRepair) => Promise<RepairDoctorV1 | undefined>) | undefined;
+/** Who asks the owner's model about a repair whose own steps failed, or answers nothing for a cause Connect knows. With none, a failed repair just ends. */
 export const setRepairDoctor = (next: typeof doctor): void => { doctor = next; };
 
 const repairs = new Map<string, Repair>();
@@ -42,18 +42,18 @@ export const repairSteps = (planId: string, agentId: string): RepairSteps => {
   repairs.delete(planId);
   repairs.set(planId, repair);
   for (const [id, old] of repairs) if (repairs.size > keptRepairs && old.ended) repairs.delete(id);
-  const add = (step: RepairStepV1, state: RepairStepStateV1, say?: string, files?: readonly RepairFileV1[]): void => {
+  const add = (step: RepairStepV1, state: RepairStepStateV1, say?: string, files?: readonly RepairFileV1[], cause?: RepairCauseV1): void => {
     const now = repair.states.get(step);
     if (repair.ended || (state === "started" || state === "skipped" ? now !== undefined : now !== "started")) return;
     repair.states.set(step, state);
-    repair.events.push({ step, state, atMs: Date.now() - repair.beganMs, ...(say === undefined ? {} : { say }), ...(files === undefined ? {} : { files }) });
+    repair.events.push({ step, state, atMs: Date.now() - repair.beganMs, ...(say === undefined ? {} : { say }), ...(files === undefined ? {} : { files }), ...(cause === undefined ? {} : { cause }) });
     changed();
   };
   const stop = (): void => { for (const [step, state] of repair.states) if (state === "started") add(step, "failed"); };
   return {
     start: (step) => add(step, "started"),
     done: (step, say, files) => add(step, "done", say, files),
-    fail: (step, say) => add(step, "failed", say),
+    fail: (step, say, cause) => add(step, "failed", say, undefined, cause),
     skip: (step) => add(step, "skipped"),
     stop,
     end: (result) => {
@@ -62,8 +62,9 @@ export const repairSteps = (planId: string, agentId: string): RepairSteps => {
       repair.ended = true;
       const ask = doctor;
       if (ask !== undefined && result?.status !== "applied" && repair.events.some((event) => event.state === "failed")) {
-        repair.doctor = { state: "thinking" };
-        const said = (answer: RepairDoctorV1): void => { repair.doctor = answer; changed(); };
+        // A cause Connect knows asks no model, so the window does not wait on one.
+        if (!repair.events.some((event) => event.cause !== undefined)) repair.doctor = { state: "thinking" };
+        const said = (answer: RepairDoctorV1 | undefined): void => { if (answer === undefined) return; repair.doctor = answer; changed(); };
         void ask({ agentId, events: [...repair.events], result }).then(said, () => said({ state: "unavailable", why: "Connect could not ask your model." }));
       }
       changed();

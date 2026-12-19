@@ -68,7 +68,7 @@ const stopped = (step: RepairStepV1, name: string): readonly [string, string] =>
   restore: ["Connect could not put your settings back.", "Try again. If it happens again, restart Connect."],
 } as const)[step];
 
-type Row = { readonly step: RepairStepV1; readonly state: "wait" | "run" | "done" | "fail" | "back"; readonly say?: string; readonly startMs?: number; readonly endMs?: number };
+type Row = { readonly step: RepairStepV1; readonly state: "wait" | "run" | "done" | "fail" | "back"; readonly say?: string; readonly known?: boolean; readonly startMs?: number; readonly endMs?: number };
 
 const rowsOf = (events: readonly RepairStepEventV1[]): Map<RepairStepV1, Row> => {
   const rows = new Map<RepairStepV1, Row>();
@@ -76,7 +76,7 @@ const rowsOf = (events: readonly RepairStepEventV1[]): Map<RepairStepV1, Row> =>
     const was = rows.get(event.step);
     if (event.state === "skipped") { rows.delete(event.step); continue; }
     const state = event.state === "started" ? "run" : event.state === "failed" ? "fail" : event.step === "restore" ? "back" : "done";
-    rows.set(event.step, { step: event.step, state, ...(event.say ?? was?.say ? { say: event.say ?? was?.say } : {}), startMs: was?.startMs ?? event.atMs, ...(event.state === "started" ? {} : { endMs: event.atMs }) });
+    rows.set(event.step, { step: event.step, state, ...(event.say ?? was?.say ? { say: event.say ?? was?.say } : {}), ...(event.cause ? { known: true } : {}), startMs: was?.startMs ?? event.atMs, ...(event.state === "started" ? {} : { endMs: event.atMs }) });
   }
   return rows;
 };
@@ -115,7 +115,7 @@ export function RepairProgress({ name, seen, end, onTryAgain, onApplyFix, onClos
   const lead = state === "working" ? <p className="ask" role="status">{`Connect is putting its settings back, then testing that ${name} still reaches them. This can take up to a minute.`}</p>
     : state === "done" ? <p className="acct-note ok" role="status">{ICONS["done"]}<span><strong>{`${name} is repaired.`}</strong> {[reached.length ? `It reached your ${reached.map((step) => step === "model" ? "models" : "tools").join(" and ")} through Connect.` : "Connect wrote its settings.", end?.ok ? end.after : undefined].filter(Boolean).join(" ")}</span></p>
     : failed === undefined ? <WarnNote role="alert">{end?.ok === false ? end.message : "Connect stopped the repair."}</WarnNote>
-    : <WarnNote role="alert"><strong>{stopped(failed, name)[0]}</strong> {[rows.get(failed)?.say, back ? `Connect put ${files(written.length)} back, so ${name} works as it did before.` : restore?.say, stopped(failed, name)[1]].filter(Boolean).join(" ")}</WarnNote>;
+    : <WarnNote role="alert"><strong>{stopped(failed, name)[0]}</strong> {[rows.get(failed)?.say, back ? `Connect put ${files(written.length)} back, so ${name} works as it did before.` : restore?.say, rows.get(failed)?.known ? undefined : stopped(failed, name)[1]].filter(Boolean).join(" ")}</WarnNote>;
   const doctor = state === "failed" ? progress.doctor : undefined;
   const proposed = doctor?.state === "proposed" ? doctor.fix : undefined;
   const failedRow = failed === undefined ? undefined : rows.get(failed);
