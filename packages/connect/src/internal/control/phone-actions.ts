@@ -27,6 +27,9 @@ const phoneActions: Readonly<Record<string, Asks>> = {
   "trust.read": always,
   "trust.preview": always,
   "agent_approvals.read": always,
+  // Brain from the member's web: read it, forget, pick models, and set a mode. A looser mode goes to the owner as an ask.
+  "memory.read": (operation) => operation === "query",
+  "memory.change": (operation, input) => operation === "commit" && ["forget", "forget_all", "model", "mode"].includes(String(input.op)),
   "remote_change.read": (operation, input) => operation === "query" && only(input, ["askId"]) && typeof input.askId === "string",
   ...CHANGES,
 };

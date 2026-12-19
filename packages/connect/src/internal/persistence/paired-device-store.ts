@@ -13,8 +13,8 @@ import { memberOfAgent } from "./team-store.js";
  */
 export interface PairedDevice { readonly deviceId: string; readonly name: string; readonly publicKey: string; readonly pairedAt: string; readonly removedAt: string | undefined; readonly reach: DeviceReach; readonly kind: DeviceKind }
 
-/** A device reaches tools and models as a caller. A phone reaches only the phone door, so it gets no attachment. */
-export type DeviceKind = "device" | "phone";
+/** A device reaches tools and models as a caller. A phone reaches only the phone door, and the Enclavis team cloud only Brain sync, so neither gets an attachment. */
+export type DeviceKind = "device" | "phone" | "cloud";
 
 /** What a paired device may reach: read tools only, or what any harness on its Toolkit may. */
 export type DeviceReach = "reads" | "full";
@@ -26,7 +26,7 @@ const absent = sha256("absent");
 
 export const isPairedDevice = (agentId: string | undefined): boolean => agentId !== undefined && /^device-[0-9a-f-]{36}$/.test(agentId);
 
-const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at), reach: row.reach === "full" ? "full" : "reads", kind: row.kind === "phone" ? "phone" : "device" });
+const rowOf = (row: Record<string, unknown>): PairedDevice => ({ deviceId: String(row.device_id), name: String(row.name), publicKey: String(row.public_key), pairedAt: String(row.paired_at), removedAt: row.removed_at === null ? undefined : String(row.removed_at), reach: row.reach === "full" ? "full" : "reads", kind: row.kind === "phone" || row.kind === "cloud" ? row.kind : "device" });
 
 export const listPairedDevices = (db: DatabaseSync): PairedDevice[] => db.prepare("SELECT * FROM paired_devices ORDER BY paired_at").all().map(rowOf);
 
@@ -35,6 +35,9 @@ export const pairedDeviceByKey = (db: DatabaseSync, publicKey: string): PairedDe
   const row = db.prepare("SELECT * FROM paired_devices WHERE public_key = ? AND removed_at IS NULL").get(publicKey);
   return row === undefined ? undefined : rowOf(row);
 };
+
+/** The kind of a device still paired. */
+export const pairedDeviceKind = (db: DatabaseSync, deviceId: string): DeviceKind | undefined => (db.prepare("SELECT kind FROM paired_devices WHERE device_id = ? AND removed_at IS NULL").get(deviceId) as { kind: DeviceKind } | undefined)?.kind;
 
 /** The name history shows, also once the device is removed. */
 export const pairedDeviceName = (db: DatabaseSync, agentId: string): string | undefined => {

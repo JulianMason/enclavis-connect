@@ -259,9 +259,9 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
 
   /** One finished link from a paired device: its pass, its requests, and the end of both. */
   const serve = (socket: WebSocket, device: PairedDevice, finished: ReturnType<Handshake["finish"]>, early: Buffer[]): void => {
-    // A phone is no harness caller: it holds no pass and reaches only the phone door.
+    // A phone or the cloud is no harness caller: it holds no pass and reaches only the phone door.
     let held: ReturnType<GrantRegister["issueHeld"]> | undefined;
-    try { held = device.kind === "phone" ? undefined : grants.issueHeld(device.deviceId); } catch { socket.close(1013, "busy"); return; }
+    try { held = device.kind !== "device" ? undefined : grants.issueHeld(device.deviceId); } catch { socket.close(1013, "busy"); return; }
     const requests = new Map<number, Stream>();
     let idle: NodeJS.Timeout | undefined;
     const link: SealedLink = sealedLink(socket, finished, early, (type, stream, payload) => {
@@ -289,6 +289,8 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const method = typeof head.method === "string" ? head.method.toUpperCase() : "";
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
+      // The Enclavis team cloud reaches Brain sync on the phone door, and nothing else.
+      if (device.kind === "cloud") { if (method === "POST" && target?.pathname === "/phone/control") phoneRequest(stream, method, target, undefined); else answerWith(stream, 403, refusedText); return; }
       if (method === "POST" && target?.pathname === "/device/forget") { forget(stream); return; }
       if (method === "GET" && target !== undefined && runnerFor(target.pathname, options.runner?.gets)) {
         if (options.phone?.on() === true) void options.runner!.get(target.pathname).then((answer) => answerWith(stream, answer.status, answer.body));
@@ -337,7 +339,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         head = JSON.parse(payload.toString("utf8")) as typeof head;
         asked = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       } catch { link.end(); return; }
-      const path = device.kind !== "phone" || options.phone?.on() === true ? asked?.pathname : undefined;
+      const path = device.kind === "device" || device.kind === "phone" && options.phone?.on() === true ? asked?.pathname : undefined;
       const target = path === undefined ? undefined : Object.values(options.webSockets ?? {}).find((each) => each.paths.includes(path));
       const protocols = Array.isArray(head.protocols) ? head.protocols.filter((each): each is string => typeof each === "string") : [];
       if (asked !== undefined && runnerFor(asked.pathname, options.runner?.paths)) { if (path === undefined) answerWith(stream, 409, remoteOffText); else toRunner(stream, asked, protocols); return; }
@@ -669,7 +671,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         return;
       }
       const at = new Date().toISOString();
-      const deviceId = rekeying ?? addPairedDevice(database, name ?? plain(offered.name) ?? "Paired device", key, at, role);
+      const deviceId = rekeying ?? addPairedDevice(database, name ?? plain(offered.name) ?? "Paired device", key, at, role, kind);
       if (rekeying !== undefined && !rekeyPairedDevice(database, rekeying, key, at)) throw new Error("removed");
       paired();
       const told = sealedLink(socket, finished, [], () => undefined, () => undefined);

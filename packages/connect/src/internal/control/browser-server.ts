@@ -26,7 +26,9 @@ import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceCallerV1, type SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { Reach } from "./reach-commands.js";
 import { browserProof, linkRedeemed, notePlan, recordBrowserChange, refusedSetup, remoteChangeAnswer, sessionEnded } from "./browser-access.js";
-import { pairedDeviceName } from "../persistence/paired-device-store.js";
+import { pairedDeviceKind, pairedDeviceName } from "../persistence/paired-device-store.js";
+import { brainSync } from "./brain-sync.js";
+import { loosensMemoryMode } from "./memory-commands.js";
 import { phoneAllows, phoneAnswersOneCall, phoneAsksChange } from "./phone-actions.js";
 import { lanAllows, lanDevice, pairLanDevice, startLanDashboard, stopLanDashboard } from "./lan-dashboard.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
@@ -363,10 +365,12 @@ export const startBrowserServer = async (projection: ProductProjection, database
     openMcpApp,
     readMcpAppArtifact: readAppArtifact,
     phoneAction: async (raw, deviceId) => {
+      // The Enclavis team cloud reaches only Brain sync, never the phone's list.
+      if (pairedDeviceKind(database.database, deviceId) === "cloud") return brainSync(database.database, raw);
       if (!phoneAllows(raw)) return { status: 403, body: JSON.stringify({ error: "connect_local_only" }) };
-      const sent = JSON.parse(raw) as { actionId: string; input: { askId?: unknown } };
+      const sent = JSON.parse(raw) as { actionId: string; input: { askId?: unknown } & Readonly<Record<string, unknown>> };
       if (sent.actionId === "remote_change.read") return remoteChangeAnswer(sent.input.askId);
-      if (phoneAsksChange(raw)) return await commands.askRemoteChange(raw, pairedDeviceName(database.database, deviceId) ?? "A paired device");
+      if (phoneAsksChange(raw) || sent.actionId === "memory.change" && loosensMemoryMode(database.database, sent.input)) return await commands.askRemoteChange(raw, pairedDeviceName(database.database, deviceId) ?? "A paired device");
       if (phoneAnswersOneCall(raw)) return await commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", window: true });
       phoneSurface ??= presentation.register();
       return await commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: phoneSurface.surfaceSessionId, generation: phoneSurface.generation, identity: phoneSurface.surfaceSessionId }) ?? { status: 404, body: JSON.stringify({ error: "not_found" }) };

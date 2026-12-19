@@ -87,7 +87,7 @@ export const HoldProvider = HoldContext.Provider;
 export const useHolds = (): Holds | null => useContext(HoldContext);
 
 export type LanStatus = { readonly on: boolean; readonly addresses: readonly string[]; readonly fingerprint?: string; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly lastSeenAt: string }[] };
-export type PhoneStatus = { readonly relayUrl?: string; readonly phone: boolean; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly removedAt?: string; readonly kind: "device" | "phone" }[] };
+export type PhoneStatus = { readonly relayUrl?: string; readonly phone: boolean; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly removedAt?: string; readonly kind: "device" | "phone" | "cloud" }[] };
 export type PhoneChange = { readonly op: "on" | "off" | "pair" | "cancel" } | { readonly op: "confirm"; readonly code: string } | { readonly op: "remove"; readonly deviceId: string } | { readonly op: "relay"; readonly url: string };
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 

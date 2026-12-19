@@ -18,6 +18,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Import a past session into another harness | `brain import` | session-import | covered |
 | Refuse a session from another project, or with reading off | `brain import` | session-import | covered |
 | Pick the models Brain writes and shortens notes with, in Brain settings or the terminal, go back to the default, and a model Connect cannot serve is refused with a plain line | Brain settings, `control memory.change` | brain-sync | covered |
+| Pair the Enclavis team cloud as a cloud device: it pulls Brain's changes by cursor (pages, resume, reset, forget, forget all), sends the PA's turns once each, moves a member's items in once with no duplicates, never sees a private agent's or a Personal note, reaches nothing else, and stops on Remove. A phone reads Brain and forgets with no ask; a looser mode takes the window's yes. Brain says when it last synced | `devices pair --kind cloud`, Brain, `control memory.change` | brain-sync | covered |
 | Read Activity | `log` | session-import, harness-asks-connect | covered |
 | Open the window with a one time link | `link` | repair-progress, harness-asks-connect | covered |
 | See what waits for approval | `status` | harness-asks-connect | covered |

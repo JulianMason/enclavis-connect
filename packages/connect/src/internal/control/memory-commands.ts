@@ -21,7 +21,11 @@ type Row = { id: number; text: string; topic: string; priority: MemoryItemV1["pr
 
 const two = (value: number): string => String(value).padStart(2, "0");
 const localDay = (iso: string): string => { const at = new Date(iso); return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`; };
-const modeOf = (database: DatabaseSync, agentId: string): MemoryModeV1 => !trustOn(database, "memory_learn", { agentId }) ? "private" : trustOn(database, "memory_use", { agentId }) ? "on" : "learn_only";
+export const modeOf = (database: DatabaseSync, agentId: string): MemoryModeV1 => !trustOn(database, "memory_learn", { agentId }) ? "private" : trustOn(database, "memory_use", { agentId }) ? "on" : "learn_only";
+const looseness: Readonly<Record<string, number>> = { private: 0, learn_only: 1, on: 2 };
+/** Whether a memory.change sets a mode looser than the agent has now (private, then learn only, then on). */
+export const loosensMemoryMode = (database: DatabaseSync, input: Readonly<Record<string, unknown>>): boolean =>
+  input.op === "mode" && typeof input.agentId === "string" && (looseness[String(input.mode)] ?? 0) > looseness[modeOf(database, input.agentId)]!;
 const counted = (keys: readonly string[]): { key: string; count: number }[] => {
   const counts = new Map<string, number>();
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -78,6 +82,7 @@ const readMemory = async (database: DatabaseSync, agents: AgentAccess, search: s
       problem: state.last_error_kind === null ? null : problemOf(state.last_error_kind, pausedUntil !== null),
     },
     backfill: readBackfill(database, (agentId) => agentLabelFor(snapshot, agentId), reflectTokens, backfill),
+    cloudSyncedAt: (database.prepare("SELECT max(a.at) AS at FROM phone_actions a JOIN paired_devices d ON d.device_id = a.device_id WHERE d.kind = 'cloud' AND d.removed_at IS NULL AND a.operation = 'control:brain.changes' AND a.stage = 'answered' AND a.status = 200").get() as { at: string | null }).at,
   };
 };
 
@@ -104,6 +109,9 @@ const forget = (database: DatabaseSync, itemId: number | undefined): number => {
       changed++;
     }
     if (itemId === undefined) {
+      // One forget_all change replaces every change before it, so a cloud copy erases all it holds.
+      const marker = database.prepare("INSERT INTO memory_changes (item_id) VALUES (NULL)").run().lastInsertRowid;
+      database.prepare("DELETE FROM memory_changes WHERE seq < ?").run(marker);
       database.prepare("DELETE FROM memory_turns").run();
       // An existing selection must not refill Brain after an explicit reset.
       database.prepare("UPDATE memory_backfill SET state = 'ready', finished_at = ? WHERE state IN ('running', 'paused')").run(new Date().toISOString());
@@ -163,6 +171,8 @@ export const handleMemory = async (path: string, raw: string, database: Database
     setTrust(database, `harness:${change.agentId}`, "memory_use", change.mode === "on", at);
     if (change.mode !== "on") database.prepare("UPDATE memory_sessions SET snapshot_text = NULL WHERE agent_id = ?").run(change.agentId);
     if (change.mode === "private") database.prepare("DELETE FROM memory_turns WHERE agent_id = ?").run(change.agentId);
+    // A mode to or from private changes whether the agent's items sync, so each one counts as changed.
+    database.prepare("UPDATE memory_items SET id = id WHERE EXISTS (SELECT 1 FROM json_each(agent_ids_json) WHERE value = ?)").run(change.agentId);
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "MemoryChangedV1" }) };
   }

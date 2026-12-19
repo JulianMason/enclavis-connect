@@ -18,7 +18,7 @@ const signIns = (value: WireValue | undefined): boolean => value === undefined |
 
 const routes: Record<string, { readonly operation: string; readonly path: ReachActionV1["path"]; readonly valid: (input: WireObject) => boolean }> = {
   "devices.read": { operation: "query", path: "/devices/read", valid: (input) => keys(input, []) },
-  "devices.pair": { operation: "commit", path: "/devices/pair", valid: (input) => keys(input, ["name"], []) && (input.name === undefined || name(input.name)) },
+  "devices.pair": { operation: "commit", path: "/devices/pair", valid: (input) => keys(input, ["name", "kind"], []) && (input.name === undefined || name(input.name)) && (input.kind === undefined || input.kind === "cloud") },
   "devices.rename": { operation: "commit", path: "/devices/rename", valid: (input) => keys(input, ["deviceId", "name"]) && text(input.deviceId, 64) && name(input.name) },
   "devices.remove": { operation: "commit", path: "/devices/remove", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "devices.reach": { operation: "commit", path: "/devices/reach", valid: (input) => keys(input, ["deviceId", "reach"]) && text(input.deviceId, 64) && (input.reach === "reads" || input.reach === "full") },
@@ -69,7 +69,7 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
   if (!isWireObject(input)) return { status: 400, body: JSON.stringify({ error: "invalid_reach_command" }) };
   try {
     if (path === "/devices/read") return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
-    if (path === "/devices/pair") return answer({ schema: "PairingCodeV1", ...await reach.link.pair(input.name as string | undefined) });
+    if (path === "/devices/pair") return answer({ schema: "PairingCodeV1", ...await reach.link.pair(input.name as string | undefined, undefined, input.kind === "cloud" ? "cloud" : undefined) });
     if (path === "/devices/rename") return reach.link.rename(String(input.deviceId), String(input.name).trim()) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/remove") return reach.link.remove(String(input.deviceId)) ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/reach") return reach.link.setReach(String(input.deviceId), input.reach === "full" ? "full" : "reads") ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();

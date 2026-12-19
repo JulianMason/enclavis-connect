@@ -42,6 +42,8 @@ export interface MemoryReadV1 {
     readonly pausedUntil: string | null; readonly problem: string | null;
   };
   readonly backfill: MemoryBackfillV1;
+  /** When the Enclavis team cloud, a paired device, last pulled Brain's changes. Null while none is paired or none has pulled. */
+  readonly cloudSyncedAt: string | null;
   /** A saved permission without a current folder can only be revoked. */
   readonly sessionReading: readonly { readonly project: string; readonly label: string; readonly enabled: boolean; readonly folder?: string }[];
 }

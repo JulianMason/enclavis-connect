@@ -101,6 +101,8 @@ export const plannedTableNames = [
   "memory_state",
   "memory_backfill",
   "memory_backfill_sources",
+  "memory_changes",
+  "brain_observed",
   "model_holds",
   "skill_sources",
   "skill_library",

@@ -23,6 +23,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "models.set_enabled": "Turn a model on or off",
   "trust.change": "Change a trust setting",
   "agent_approvals.change": "Change agent approvals",
+  "memory.change": "Change Brain's mode",
 };
 const body = (answer: CommandResponse): Record<string, unknown> => { try { return JSON.parse(answer.body) as Record<string, unknown>; } catch { return {}; } };
 
@@ -45,6 +46,10 @@ export const createRemoteChangeAsk = (database: DatabaseSync, asWindow: AsWindow
       if (preview.status !== 200 || typeof label !== "string") return { refused: "Connect has no such trust setting." };
       const where = typeof input.scope === "string" && input.scope !== "home" ? ` for ${input.scope}` : "";
       return "preset" in input ? `Use ${label}` : typeof input.value === "boolean" ? `Turn ${input.value ? "on" : "off"} “${label}”${where}` : `Set “${label}” to ${JSON.stringify(input.value)}${where}`;
+    }
+    if (actionId === "memory.change") {
+      const mode = ({ on: "On", learn_only: "Learn only" } as Readonly<Record<string, string>>)[String(input.mode)];
+      return input.op === "mode" && typeof input.agentId === "string" && mode !== undefined ? `Set Brain for ${input.agentId} to ${mode}` : { refused: "Name an agent and a looser Brain mode." };
     }
     if (typeof input.toolkitId !== "string" || typeof input.on !== "boolean") return { refused: "Name a Toolkit and say on or off." };
     const label = toolkitLabel(database, input.toolkitId);

@@ -59,6 +59,7 @@ import { migrationV130 } from "./migration-v130-program-code-forget.js";
 import { migrationV132 } from "./migration-v132-press-answers.js";
 import { migrationV133 } from "./migration-v133-phone-remote.js";
 import { migrationV134 } from "./migration-v134-allowed-by-setting.js";
+import { migrationV140 } from "./migration-v140-brain-sync.js";
 
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -171,6 +172,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     ...mailboxTriggers.map(trigger => trigger.statement),
   ] },
   { version: 139, statements: ["ALTER TABLE memory_state ADD COLUMN chosen_observer TEXT", "ALTER TABLE memory_state ADD COLUMN chosen_reflector TEXT"] },
+  migrationV140,
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

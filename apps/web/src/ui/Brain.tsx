@@ -159,7 +159,7 @@ export function Brain({ control, modelName }: { control?: MemoryControl; modelNa
     <div className="panel brain" key="brain">
       <div className="body-top"><h3 tabIndex={-1}>Brain</h3></div>
       <p className="line brain-says">
-        Brain knows {count(known, "thing")} · <span className="num">{dollars(spentTodayCents)} of {limitCents === null ? "no limit" : dollars(limitCents)}</span> spent today{full ? ", so learning waits for tomorrow" : ""}
+        Brain knows {count(known, "thing")} · <span className="num">{dollars(spentTodayCents)} of {limitCents === null ? "no limit" : dollars(limitCents)}</span> spent today{full ? ", so learning waits for tomorrow" : ""}{all.cloudSyncedAt ? ` · Synced to Enclavis team cloud, last at ${clock(Date.parse(all.cloudSyncedAt))}` : ""}
       </p>
       {pastSaid ? (
         <p className={`line brain-past-line${past.state === "done" ? " done" : ""}`} role="status">
