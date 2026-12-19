@@ -19,7 +19,7 @@ import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, SIGN_IN_HELLO, newPairingCo
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
 import type { PhoneDoor } from "./phone-door.js";
 import { coseP256 } from "./phone-presence.js";
-import type { RunnerBridge } from "./runner-bridge.js";
+import { runnerBytesRoute, type BytesRequest, type RunnerBridge } from "./runner-bridge.js";
 import { recordPhoneAction, savePhonePasskey, type PhonePasskeyV1 } from "../persistence/phone-action-store.js";
 
 const oneTryEveryMs = 1_000;
@@ -295,6 +295,10 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
         else answerWith(stream, 409, remoteOffText);
         return;
       }
+      // A path off the byte routes' list is refused here, so its token is written nowhere, Activity included.
+      const bytesRoute = device.kind === "phone" && target !== undefined ? runnerBytesRoute(method, target.pathname) : undefined;
+      if (bytesRoute === true && options.runner !== undefined) { runnerBytes(stream, method, target!, asked); return; }
+      if (bytesRoute !== undefined) { answerWith(stream, 403, refusedText); return; }
       if (device.kind === "phone") { phoneRequest(stream, method, target, typeof asked["x-enclavis-presence"] === "string" ? asked["x-enclavis-presence"] : undefined); return; }
       const keyed = typeof asked["x-connect-client-key"] === "string" ? asked["x-connect-client-key"] : undefined;
       if (target?.pathname === "/team/action" && method === "POST" && keyed === undefined && options.team !== undefined) { teamAction(stream); return; }
@@ -402,67 +406,8 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       };
       let ended = false;
       let stop: (() => void) | undefined;
-      const chunks: Buffer[] = [];
-      let offset = 0;
-      let finished = false;
-      let cancelled = false;
-      let retry: NodeJS.Timeout | undefined;
-      let blockedSince: number | undefined;
-      const cancel = (): void => {
-        if (cancelled) return;
-        cancelled = true;
-        clearTimeout(retry);
-        waitingBodies.delete(sendBody);
-        releaseInput();
-        for (const chunk of chunks) buffered -= chunk.length + 64;
-        chunks.length = 0;
-        stop?.();
-      };
-      const finish = (): void => { requests.delete(stream); link.send(Frame.ResponseEnd, stream); };
-      const sendBody = (): void => {
-        // A slow path to the relay must not move the entire queue into ws. Other
-        // links keep their turn. Break a stuck socket so Safari can reconnect.
-        if (socket.bufferedAmount > 512 * 1024) {
-          blockedSince ??= performance.now();
-          if (performance.now() - blockedSince > 10_000) { socket.terminate(); link.end(); return; }
-          retry = setTimeout(() => { retry = undefined; waitingBodies.add(sendBody); flush(); }, 50);
-          return;
-        }
-        blockedSince = undefined;
-        const chunk = chunks[0]!;
-        const part = chunk.subarray(offset, offset + CHUNK);
-        credit -= part.length + 32;
-        if (!link.send(Frame.ResponseBody, stream, part)) { link.end(); return; }
-        offset += part.length;
-        if (offset === chunk.length) {
-          chunks.shift();
-          buffered -= chunk.length + 64;
-          offset = 0;
-        }
-        if (chunks.length) waitingBodies.add(sendBody);
-        else if (finished) finish();
-      };
-      const reset = (): void => {
-        if (cancelled) return;
-        cancel();
-        requests.delete(stream);
-        link.send(Frame.Reset, stream);
-      };
-      const reply = {
-        head: (status: number, contentType: string) => { if (!cancelled) link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers: { "content-type": contentType } }))); },
-        body: (chunk: Buffer) => {
-          if (cancelled || finished || !chunk.length) return;
-          // Bound retained plaintext across slow readers. Never publish a truncated success.
-          if (buffered + chunk.length + 64 > 32 * 1024 * 1024 || chunks.length >= 4096) { reset(); return; }
-          buffered += chunk.length + 64;
-          chunks.push(chunk);
-          if (retry) return;
-          waitingBodies.add(sendBody);
-          flush();
-        },
-        end: () => { releaseInput(); finished = true; if (!cancelled && !chunks.length) finish(); },
-        reset,
-      };
+      const paced = pacedReply(stream, () => { releaseInput(); stop?.(); });
+      const reply = { ...paced.reply, head: (status: number, contentType: string) => paced.reply.head(status, { "content-type": contentType }), end: () => { releaseInput(); paced.reply.end(); } };
       requests.set(stream, {
         write: (chunk: Buffer) => {
           if (ended || busy || size > phoneBodyBytes || !chunk.length) return;
@@ -486,11 +431,88 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
           if (size > phoneBodyBytes) { requests.delete(stream); answerWith(stream, 413, JSON.stringify({ error: { message: "That request is too large.", code: "too_large" } })); return; }
           if (busy) { requests.delete(stream); answerWith(stream, 409, JSON.stringify({ error: { code: "phone_busy" }, message: "Your Mac is receiving other requests. Wait a moment and try again." })); return; }
           stop = door.request(device.deviceId, method, target, Buffer.concat(parts), reply, presence);
-          if (cancelled) stop();
+          if (paced.cancelled()) stop();
           parts.length = 0;
         },
-        destroy: cancel,
+        destroy: paced.cancel,
       });
+    };
+    /**
+     * An answer paced to the relay: every link on this route shares its rate, so each body chunk
+     * waits its turn. A chunk's sent runs once it is on its way. stopped runs once, when the answer is dropped.
+     */
+    const pacedReply = (stream: number, stopped: () => void) => {
+      const chunks: { readonly chunk: Buffer; readonly sent: (() => void) | undefined }[] = [];
+      let offset = 0;
+      let finished = false;
+      let cancelled = false;
+      let retry: NodeJS.Timeout | undefined;
+      let blockedSince: number | undefined;
+      const cancel = (): void => {
+        if (cancelled) return;
+        cancelled = true;
+        clearTimeout(retry);
+        waitingBodies.delete(sendBody);
+        for (const { chunk } of chunks) buffered -= chunk.length + 64;
+        chunks.length = 0;
+        stopped();
+      };
+      const finish = (): void => { requests.delete(stream); link.send(Frame.ResponseEnd, stream); };
+      const sendBody = (): void => {
+        // A slow path to the relay must not move the entire queue into ws. Other
+        // links keep their turn. Break a stuck socket so Safari can reconnect.
+        if (socket.bufferedAmount > 512 * 1024) {
+          blockedSince ??= performance.now();
+          if (performance.now() - blockedSince > 10_000) { socket.terminate(); link.end(); return; }
+          retry = setTimeout(() => { retry = undefined; waitingBodies.add(sendBody); flush(); }, 50);
+          return;
+        }
+        blockedSince = undefined;
+        const { chunk, sent } = chunks[0]!;
+        const part = chunk.subarray(offset, offset + CHUNK);
+        credit -= part.length + 32;
+        if (!link.send(Frame.ResponseBody, stream, part)) { link.end(); return; }
+        offset += part.length;
+        if (offset === chunk.length) {
+          chunks.shift();
+          buffered -= chunk.length + 64;
+          offset = 0;
+          sent?.();
+        }
+        if (chunks.length) waitingBodies.add(sendBody);
+        else if (finished) finish();
+      };
+      const reset = (): void => {
+        if (cancelled) return;
+        cancel();
+        requests.delete(stream);
+        link.send(Frame.Reset, stream);
+      };
+      const reply = {
+        head: (status: number, headers: Record<string, string>) => { if (!cancelled) link.send(Frame.ResponseHead, stream, Buffer.from(JSON.stringify({ status, headers }))); },
+        body: (chunk: Buffer, sent?: () => void) => {
+          if (cancelled || finished || !chunk.length) return;
+          // Bound retained plaintext across slow readers. Never publish a truncated success.
+          if (buffered + chunk.length + 64 > 32 * 1024 * 1024 || chunks.length >= 4096) { reset(); return; }
+          buffered += chunk.length + 64;
+          chunks.push({ chunk, sent });
+          if (retry) return;
+          waitingBodies.add(sendBody);
+          flush();
+        },
+        end: () => { finished = true; if (!cancelled && !chunks.length) finish(); },
+        reset,
+      };
+      return { reply, cancel, cancelled: () => cancelled };
+    };
+    /** A runner byte route, for a phone kind device while the phone remote is on. Its body streams in and its answer streams out. */
+    const runnerBytes = (stream: number, method: string, target: URL, asked: Record<string, unknown>): void => {
+      if (options.phone?.on() !== true) { answerWith(stream, 409, remoteOffText); return; }
+      if (requests.has(stream) || requests.size >= 64) { link.end(); return; }
+      let forwarded: BytesRequest | undefined;
+      const paced = pacedReply(stream, () => forwarded?.destroy());
+      requests.set(stream, { write: (chunk: Buffer) => forwarded?.write(chunk), end: () => forwarded?.end(), destroy: paced.cancel });
+      forwarded = options.runner!.bytes(method, target, asked, paced.reply);
     };
     const set = sessions.get(device.deviceId) ?? new Set<SealedLink>();
     set.add(link);

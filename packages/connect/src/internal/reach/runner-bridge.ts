@@ -2,11 +2,12 @@
  * The local Enclavis runner, reached over the sealed link. Connect finds the runner's installed
  * command and home, checks that it answers as a runner before it sends any pass,
  * and holds one runner session for every device, in memory only: never on disk, in a log or in a
- * record. Each WebSocket gets a fresh ticket from that session. A device reaches the runner's /ws
- * and its public description, and nothing else.
+ * record. Each WebSocket gets a fresh ticket from that session. A device reaches the runner's /ws,
+ * its public description and its two byte routes, attachment upload and asset read, and nothing else.
  */
 import { execFile } from "node:child_process";
 import { readFile, realpath, stat } from "node:fs/promises";
+import { request as httpRequest, type ClientRequest } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type WebSocket from "ws";
@@ -25,6 +26,30 @@ const renewMs = 60 * 60_000;
 const closeMs = 5_000;
 const notRunning = JSON.stringify({ error: { message: "Enclavis is not running on this Mac.", code: "runner_unavailable" } });
 
+/** The largest body a device sends on a byte route, and the largest answer: RUNNER_BYTES_CAP in sealed-link-web. */
+export const runnerBytesCap = 25 * 1024 * 1024;
+// The signed token is one segment, <base64url>.<signature>, and the path is the authority: no runner session goes with it.
+const token = "[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+";
+const uploadPath = new RegExp(`^/api/attachments/upload/${token}$`);
+const assetPath = new RegExp(`^/api/assets/${token}/[^/]+$`);
+/**
+ * The runner's byte routes: true for POST of an attachment upload and GET or HEAD of an asset by
+ * its token and name, false for anything else under their prefixes, undefined for any other path.
+ */
+export const runnerBytesRoute = (method: string, path: string): boolean | undefined => !/^\/api\/(assets|attachments)(\/|$)/.test(path) ? undefined
+  : (method === "POST" && uploadPath.test(path)) || ((method === "GET" || method === "HEAD") && assetPath.test(path));
+const bytesAsked = new Set(["content-type", "range", "if-range", "if-none-match", "if-modified-since"]);
+const bytesAnswered = ["content-type", "content-length", "content-range", "etag", "cache-control", "last-modified", "accept-ranges"];
+const tooLarge = JSON.stringify({ error: { message: "That is larger than 25 MB.", code: "too_large", limit: runnerBytesCap } });
+const lengthRequired = JSON.stringify({ error: { message: "An upload says its size in Content-Length.", code: "length_required" } });
+const lengthWrong = JSON.stringify({ error: { message: "The upload was not the size its Content-Length said.", code: "length_mismatch" } });
+const runnerFailed = JSON.stringify({ error: { message: "Enclavis on this Mac did not answer that.", code: "runner_unavailable" } });
+
+/** How a byte answer goes back to the device. sent runs once the chunk is on its way, so the next is read only then. */
+export interface BytesReply { head(status: number, headers: Record<string, string>): void; body(chunk: Buffer, sent: () => void): void; end(): void; reset(): void }
+/** The device's body as it arrives, and the drop of the whole request. */
+export interface BytesRequest { write(chunk: Buffer): void; end(): void; destroy(): void }
+
 /** The runner's command and its home folder, the T3CODE_HOME its service runs with. */
 interface RunnerPlace { readonly command: string; readonly baseDir: string }
 
@@ -35,6 +60,11 @@ export interface RunnerBridge {
   /** A loopback WebSocket to the runner with a fresh ticket, or undefined when the runner is not there. */
   open(asked: URL, protocols: readonly string[]): Promise<WebSocket | undefined>;
   get(path: string): Promise<{ readonly status: number; readonly body: string }>;
+  /**
+   * One request on a byte route, its body streamed to the runner and its answer streamed back, each
+   * at most runnerBytesCap. Only the listed headers pass either way. The path is never logged.
+   */
+  bytes(method: string, target: URL, asked: Readonly<Record<string, unknown>>, reply: BytesReply): BytesRequest;
   /** Revokes Connect's runner session and closes every runner WebSocket at once. */
   end(): void;
   /** As end, for Connect's stop: no runner WebSocket after it, and the revoke waits a few seconds at most. */
@@ -211,6 +241,72 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       const place = off() ? undefined : await findRunner();
       const at = place === undefined ? undefined : await running(place);
       return at === undefined ? { status: 502, body: notRunning } : { status: 200, body: at.described };
+    },
+    bytes: (method, target, asked, reply) => {
+      const route = method === "POST" ? "upload" : "asset";
+      const answered = (status: number): void => log({ event: "runner_bytes", route, status: String(status) });
+      const json = (status: number, body: string): void => { answered(status); reply.head(status, { "content-type": "application/json" }); reply.body(Buffer.from(body), () => undefined); reply.end(); };
+      const headers: Record<string, string> = {};
+      for (const [name, value] of Object.entries(asked)) if (bytesAsked.has(name.toLowerCase()) && typeof value === "string") headers[name.toLowerCase()] = value;
+      const length = Object.entries(asked).find(([name]) => name.toLowerCase() === "content-length")?.[1];
+      const declared = route === "upload" && typeof length === "string" && /^\d{1,12}$/.test(length) ? Number(length) : route === "upload" ? undefined : 0;
+      const ignored: BytesRequest = { write: () => undefined, end: () => undefined, destroy: () => undefined };
+      // Refused before the runner is reached, so not one byte of a body too large is passed on.
+      if (declared === undefined) { json(411, lengthRequired); return ignored; }
+      if (declared > runnerBytesCap) { json(413, tooLarge); return ignored; }
+      if (route === "upload") headers["content-length"] = String(declared);
+      let done = false;
+      let headed = false;
+      let out: ClientRequest | undefined;
+      // Body chunks that come while the runner is looked up; at most the declared size, so never past the cap.
+      const early: Buffer[] = [];
+      let received = 0;
+      let ended = false;
+      const stop = (): void => { done = true; out?.destroy(); };
+      const refuse = (status: number, body: string): void => { if (done) return; stop(); if (headed) reply.reset(); else json(status, body); };
+      void (async () => {
+        const place = off() ? undefined : await findRunner();
+        const at = place === undefined ? undefined : await running(place);
+        if (done) return;
+        if (at === undefined || off()) { refuse(502, notRunning); return; }
+        const forwarded = out = httpRequest({ host: "127.0.0.1", port: at.port, method, path: `${target.pathname}${target.search}`, headers }, (response) => {
+          const size = Number(response.headers["content-length"] ?? 0);
+          if (done) { response.destroy(); return; }
+          if (size > runnerBytesCap) { refuse(502, tooLarge); return; }
+          headed = true;
+          const said: Record<string, string> = {};
+          for (const name of bytesAnswered) { const value = response.headers[name]; if (typeof value === "string") said[name] = value; }
+          answered(response.statusCode ?? 502);
+          reply.head(response.statusCode ?? 502, said);
+          let sent = 0;
+          response.on("data", (chunk: Buffer) => {
+            sent += chunk.length;
+            if (sent > runnerBytesCap) { refuse(502, tooLarge); return; }
+            response.pause();
+            reply.body(chunk, () => response.resume());
+          });
+          response.on("end", () => { if (!done) { done = true; reply.end(); } });
+          response.on("error", () => refuse(502, runnerFailed));
+        });
+        forwarded.on("error", () => refuse(502, runnerFailed));
+        for (const chunk of early.splice(0)) forwarded.write(chunk);
+        if (ended) forwarded.end();
+      })();
+      return {
+        write: (chunk) => {
+          if (done) return;
+          received += chunk.length;
+          if (received > declared) { refuse(400, lengthWrong); return; }
+          if (out === undefined) early.push(chunk); else out.write(chunk);
+        },
+        end: () => {
+          if (done || ended) return;
+          ended = true;
+          if (received !== declared) { refuse(400, lengthWrong); return; }
+          out?.end();
+        },
+        destroy: stop,
+      };
     },
     end: () => void end(),
     state,

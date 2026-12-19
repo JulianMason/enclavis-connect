@@ -1,0 +1,365 @@
+// Runner bytes: a web app paired with Connect uploads a file to the runner's attachment route and
+// reads an asset from its asset route, over the real relay, through link.request in
+// @enclavis/sealed-link-web. The runner is a loopback stand in this journey starts: it serves both
+// routes, with Range and If-None-Match, and keeps what each request carried. Connect learns of it only
+// from the scratch setting ENCLAVIS_CONNECT_SCRATCH_RUNNER, which a Connect on its default data
+// folder ignores. Tokens are made fresh here and written to no evidence file.
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { build } from "esbuild";
+import { openBrowser } from "../lib/browser.mjs";
+import { csp, pause, phoneSteps, relay } from "../lib/phone.mjs";
+import { fail, freePort, repo } from "../lib/scratch.mjs";
+
+export const title = "Runner bytes";
+export const needs = [];
+
+const page = `https://${relay}/runner-bytes-check`;
+const setting = "ENCLAVIS_CONNECT_SCRATCH_RUNNER";
+const cap = 25 * 1024 * 1024;
+const token = () => `${randomBytes(48).toString("base64url")}.${randomBytes(32).toString("base64url")}`;
+/** The same bytes the page makes: byte at is (at * 31 + seed) & 255. */
+const pattern = (size, seed) => { const bytes = Buffer.alloc(size); for (let at = 0; at < size; at += 1) bytes[at] = (at * 31 + seed) & 0xff; return bytes; };
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * The stand in runner. It answers its description as a runner does, takes an upload whose token it
+ * signed for a size, and serves assets by token and name. Each request it sees is kept, its token
+ * as a label only.
+ */
+const stubRunner = (state) => {
+  const seen = [];
+  const label = (value) => Object.entries(state.tokens).find(([, each]) => each === value)?.[0] ?? (value === undefined ? "none" : "unknown");
+  const json = (response, status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, "http://runner");
+    const parts = url.pathname.split("/");
+    const entry = { method: request.method, route: "other", token: "none", headers: Object.keys(request.headers).sort(), authorization: request.headers.authorization !== undefined, cookie: request.headers.cookie !== undefined, bodyBytes: 0 };
+    if (url.pathname !== "/.well-known/t3/environment") seen.push(entry);
+    const body = [];
+    request.on("data", (chunk) => { entry.bodyBytes += chunk.length; if (entry.route === "upload") body.push(chunk); });
+    if (url.pathname === "/.well-known/t3/environment") { json(response, 200, { environmentId: "stub-runner", serverVersion: "0.0.0-stub", capabilities: {} }); return; }
+    if (parts[1] === "api" && parts[2] === "attachments" && parts[3] === "upload" && parts.length === 5) {
+      entry.route = "upload"; entry.token = label(parts[4]); entry.contentType = request.headers["content-type"]; entry.contentLength = request.headers["content-length"];
+      const size = state.signed[entry.token];
+      if (size === undefined) { request.resume(); json(response, 404, { error: { code: "upload_not_found" } }); return; }
+      request.on("end", () => {
+        const bytes = Buffer.concat(body);
+        entry.stored = { size: bytes.length, sha256: sha(bytes) };
+        if (Number(entry.contentLength) !== size || bytes.length !== size) { json(response, 400, { error: { code: "size_mismatch" } }); return; }
+        state.stored.push({ token: entry.token, ...entry.stored });
+        json(response, 200, { stored: true, size: bytes.length, sha256: entry.stored.sha256 });
+      });
+      return;
+    }
+    if (parts[1] === "api" && parts[2] === "assets" && parts.length === 5) {
+      entry.route = "asset"; entry.token = label(parts[3]); entry.name = decodeURIComponent(parts[4]);
+      for (const name of ["range", "if-range", "if-none-match", "if-modified-since"]) if (request.headers[name] !== undefined) entry[name] = request.headers[name];
+      const asset = state.assets[entry.token];
+      request.resume();
+      if (asset === undefined || (request.method !== "GET" && request.method !== "HEAD")) { json(response, 404, { error: { code: "asset_not_found" } }); return; }
+      const common = { etag: asset.etag, "cache-control": "private, max-age=60", "last-modified": "Tue, 15 Dec 2026 09:00:00 GMT", "accept-ranges": "bytes", "set-cookie": "runner=stub", "x-runner-extra": "kept back", "access-control-allow-origin": "*" };
+      if (request.headers["if-none-match"] === asset.etag) { response.writeHead(304, common); response.end(); return; }
+      const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? "");
+      if (range) {
+        const [from, to] = [Number(range[1]), Math.min(Number(range[2]), asset.bytes.length - 1)];
+        response.writeHead(206, { ...common, "content-type": asset.type, "content-length": String(to - from + 1), "content-range": `bytes ${from}-${to}/${asset.bytes.length}` });
+        response.end(request.method === "HEAD" ? undefined : asset.bytes.subarray(from, to + 1));
+        return;
+      }
+      response.writeHead(200, { ...common, "content-type": asset.type, "content-length": String(asset.bytes.length) });
+      response.end(request.method === "HEAD" ? undefined : asset.bytes);
+      return;
+    }
+    request.resume();
+    json(response, 404, { error: { code: "not_found" } });
+  });
+  return { seen, server };
+};
+
+// The page the web app runs: it pairs with the invite after #, links, and asks on that link.
+const pageScript = `
+import { createLink, newKeyPair, pairDevice, readInvite, relayOf, RUNNER_BYTES_CAP } from "@enclavis/sealed-link-web";
+
+const invite = readInvite(location.hash);
+const own = newKeyPair();
+const relay = relayOf(location.host);
+let link;
+window.cap = RUNNER_BYTES_CAP;
+window.paired = pairDevice(relay, invite, own, "Enclavis web", (code) => { window.code = code; }).then(({ deviceId }) => { window.deviceId = deviceId; return "paired"; }, (error) => "not paired: " + error.message);
+window.connect = () => { link = createLink({ relay, route: invite.route, macKey: invite.macKey, own }); return link.connect().then(() => "linked"); };
+const pattern = (size, seed) => { const bytes = new Uint8Array(size); for (let at = 0; at < size; at += 1) bytes[at] = (at * 31 + seed) & 0xff; return bytes; };
+const hex = (buffer) => Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
+/** One request on the link. body is { size, seed } for bytes, or JSON. The answer comes back as status, headers, size, hash and short text. */
+window.ask = async (method, path, { body, contentType, headers } = {}) => {
+  const sent = body && typeof body.size === "number" ? pattern(body.size, body.seed) : body;
+  const started = performance.now();
+  try {
+    const answer = await link.request(method, path, sent, { contentType, headers });
+    return { status: answer.status, headers: answer.headers, size: answer.body.length, sha256: hex(await crypto.subtle.digest("SHA-256", answer.body)), text: answer.body.length <= 2000 ? new TextDecoder().decode(answer.body) : "", ms: Math.round(performance.now() - started) };
+  } catch (error) { return { status: -1, error: error.message }; }
+};
+`;
+
+export const steps = [
+  {
+    setup: "A loopback stand in runner with its home in the run folder: an upload token signed for 3,000,001 bytes, one signed for exactly 25 MB, and two assets (3 MB and exactly 25 MB) plus one a byte over 25 MB. Connect restarts with only the scratch runner setting. The runner command it names only notes that it ran.",
+    run: async (ctx, state) => {
+      state.tokens = { "upload token": token(), "cap upload token": token(), "unsigned upload token": token(), "asset token": token(), "cap asset token": token(), "over cap asset token": token(), "unknown asset token": token() };
+      state.signed = { "upload token": 3_000_001, "cap upload token": cap };
+      state.assets = {
+        "asset token": { bytes: pattern(3 * 1024 * 1024 + 7, 11), type: "image/png", etag: "\"stub-v1\"" },
+        "cap asset token": { bytes: pattern(cap, 13), type: "application/octet-stream", etag: "\"stub-cap\"" },
+        "over cap asset token": { bytes: pattern(cap + 1, 17), type: "application/octet-stream", etag: "\"stub-over\"" },
+      };
+      state.stored = [];
+      state.runner = stubRunner(state);
+      const port = state.port = await freePort();
+      await new Promise((resolve) => state.runner.server.listen(port, "127.0.0.1", resolve));
+      ctx.onStop(() => { state.runner.server.closeAllConnections(); return new Promise((resolve) => state.runner.server.close(resolve)); });
+      const folder = join(ctx.dir, "rby"); const base = join(folder, "base");
+      mkdirSync(join(base, "userdata"), { recursive: true, mode: 0o700 });
+      writeFileSync(join(base, "userdata", "server-runtime.json"), JSON.stringify({ pid: process.pid, port }));
+      state.calls = join(folder, "command-calls.txt");
+      writeFileSync(state.calls, "");
+      const command = join(folder, "enclavis");
+      writeFileSync(command, `#!/bin/sh\necho "$1 $2 $3" >> "${state.calls}"\nexit 1\n`, { mode: 0o755 });
+      ctx.env[setting] = JSON.stringify({ command, baseDir: base });
+      await ctx.stopConnect();
+      const started = await ctx.start();
+      const bundled = await build({ stdin: { contents: pageScript, resolveDir: join(repo, "apps/phone"), loader: "js" }, bundle: true, format: "esm", write: false, target: "es2022" });
+      state.script = bundled.outputFiles[0].text;
+      return [started, ctx.save("scratch-setting.txt", `${setting} names the stand in runner at 127.0.0.1:${port}\nsigned sizes: ${JSON.stringify(state.signed)}\n`)];
+    },
+  },
+  phoneSteps[1],
+  {
+    user: "Opens the pairing link in the web app, then types the six digits it shows on the Mac: enclavis-connect devices phone confirm <code>.",
+    see: "The web app shows six digits, Connect says it is paired, and the web app links to the Mac over the relay. The web app reads the cap sealed-link-web gives: 26,214,400 bytes.",
+    run: async (ctx, state) => {
+      const browser = state.browser = await openBrowser(ctx);
+      browser.root.on("Fetch.requestPaused", ({ requestId, request }) => {
+        const script = new URL(request.url).pathname.endsWith(".js");
+        const body = script ? state.script : "<!doctype html><title>Runner bytes check</title><script type=module src=/runner-bytes-check.js></script>";
+        browser.root.send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "content-type", value: script ? "text/javascript" : "text/html" }, { name: "content-security-policy", value: csp }], body: Buffer.from(body).toString("base64") }).catch(() => {});
+      });
+      await browser.root.send("Fetch.enable", { patterns: [{ urlPattern: `${page}*`, requestStage: "Request" }] });
+      await browser.go(`${page}${new URL(state.link).hash}`);
+      let code;
+      for (let tries = 0; tries < 100 && !code; tries += 1) { await pause(300); code = await browser.evaluate("window.code"); }
+      if (!/^\d{6}$/.test(code ?? "")) fail("The web app did not show six digits.", ctx.save("pair-page.txt", String(await browser.evaluate("String(window.code)"))));
+      const confirmed = await ctx.check("phone-confirm", `enclavis-connect devices phone confirm ${code} --confirm`, "The phone is paired");
+      const paired = await browser.evaluate("window.paired");
+      const linked = await browser.evaluate("window.connect()");
+      const pageCap = await browser.evaluate("window.cap");
+      const saved = ctx.save("pair.txt", `web app: ${paired}, ${linked}\nRUNNER_BYTES_CAP: ${pageCap}\n`);
+      if (paired !== "paired" || linked !== "linked") fail("The web app did not pair and link.", confirmed.path, saved);
+      if (pageCap !== cap) fail("sealed-link-web does not give the 25 MB cap.", saved);
+      return [confirmed.path, saved];
+    },
+  },
+  ...uploadSteps(),
+  ...assetSteps(),
+  ...gateSteps(),
+];
+
+// An evaluate waits 30 seconds at most, and a 25 MB upload takes longer, so the page keeps each answer until it is read.
+let asked = 0;
+const ask = async (state, method, label, rest, options = {}) => {
+  const id = asked += 1;
+  await state.browser.evaluate(`(window.answers ??= {}, ask(${JSON.stringify(method)}, ${JSON.stringify(rest(label === undefined ? undefined : state.tokens[label]))}, ${JSON.stringify(options)}).then((answer) => { window.answers[${id}] = answer; }), true)`);
+  for (let tries = 0; tries < 600; tries += 1) {
+    const answer = await state.browser.evaluate(`window.answers[${id}]`);
+    if (answer !== undefined) return answer;
+    await pause(250);
+  }
+  fail(`The web app had no answer to a ${method} in 150 seconds.`);
+};
+const upload = (suffix = "") => (value) => `/api/attachments/upload/${value}${suffix}`;
+const asset = (name = "harbour%20plan.png") => (value) => `/api/assets/${value}/${name}`;
+const errorOf = (answer) => { try { return JSON.parse(answer.text).error ?? {}; } catch { return {}; } };
+const since = (state, from) => state.runner.seen.slice(from);
+
+function uploadSteps() {
+  return [
+    {
+      user: "The web app uploads a 3,000,001 byte file as image/png to its upload token, with an Authorization and a Cookie header of its own. It then uploads to a token the runner never signed.",
+      see: "The runner stores the file: the same size and the same SHA-256 as the web app sent, with Content-Type image/png and Content-Length 3000001, and answers small JSON. Authorization and Cookie never reach it. The unsigned token gets the runner's own 404, which shows the answer is the runner's.",
+      run: async (ctx, state) => {
+        const from = state.runner.seen.length;
+        const sent = sha(pattern(3_000_001, 5));
+        const good = await ask(state, "POST", "upload token", upload(), { body: { size: 3_000_001, seed: 5 }, contentType: "image/png", headers: { authorization: "Bearer page-pass", cookie: "session=page" } });
+        const unsigned = await ask(state, "POST", "unsigned upload token", upload(), { body: { size: 1000, seed: 5 }, contentType: "image/png" });
+        const seen = since(state, from);
+        const evidence = ctx.save("upload.json", JSON.stringify({ sentSha256: sent, good, unsigned, runnerSaw: seen, stored: state.stored }, null, 2));
+        const at = seen.find((each) => each.token === "upload token");
+        if (good.status !== 200 || JSON.parse(good.text).size !== 3_000_001 || JSON.parse(good.text).sha256 !== sent) fail("The upload was not stored whole.", evidence);
+        if (at?.stored?.size !== 3_000_001 || at.stored.sha256 !== sent || at.contentType !== "image/png" || at.contentLength !== "3000001") fail("The runner did not get the file with its type and size.", evidence);
+        if (at.authorization || at.cookie) fail("Authorization or Cookie reached the runner.", evidence);
+        if (unsigned.status !== 404 || errorOf(unsigned).code !== "upload_not_found") fail("An unsigned token did not get the runner's 404.", evidence);
+        return evidence;
+      },
+    },
+    {
+      user: "Control for the header check: the journey itself sends the stand in runner a request with Authorization and Cookie, not through Connect.",
+      see: "The runner notes both headers, so its record would show them had Connect passed them on.",
+      run: async (ctx, state) => {
+        const from = state.runner.seen.length;
+        await fetch(`http://127.0.0.1:${state.port}/api/assets/${state.tokens["asset token"]}/x`, { headers: { authorization: "Bearer page-pass", cookie: "session=page" } }).then((answer) => answer.arrayBuffer());
+        const seen = since(state, from);
+        const evidence = ctx.save("header-control.json", JSON.stringify(seen, null, 2));
+        if (!seen[0]?.authorization || !seen[0]?.cookie) fail("The runner record does not show headers it was sent.", evidence);
+        return evidence;
+      },
+    },
+    {
+      user: "The web app uploads exactly 25 MB (26,214,400 bytes) to the token signed for that size, then 26,214,401 bytes to the same token.",
+      see: "The 25 MB file is stored whole. The larger one gets 413 too_large with the limit 26214400 before any byte goes on: the runner sees no request for it.",
+      run: async (ctx, state) => {
+        const from = state.runner.seen.length;
+        const atCap = await ask(state, "POST", "cap upload token", upload(), { body: { size: cap, seed: 9 } });
+        const middle = state.runner.seen.length;
+        const over = await ask(state, "POST", "cap upload token", upload(), { body: { size: cap + 1, seed: 9 } });
+        await pause(2_000);
+        const evidence = ctx.save("upload-cap.json", JSON.stringify({ atCap: { ...atCap, text: undefined, answer: atCap.text }, over, runnerSaw: since(state, from), runnerSawForOver: since(state, middle) }, null, 2));
+        if (atCap.status !== 200 || JSON.parse(atCap.text).size !== cap || JSON.parse(atCap.text).sha256 !== sha(pattern(cap, 9))) fail("A file of exactly 25 MB was not stored whole.", evidence);
+        if (over.status !== 413 || errorOf(over).code !== "too_large" || errorOf(over).limit !== cap) fail("A file over 25 MB did not get 413 too_large with the limit.", evidence);
+        if (since(state, middle).length !== 0) fail("The runner saw a request for a file over 25 MB.", evidence);
+        return evidence;
+      },
+    },
+  ];
+}
+
+const keptBack = ["set-cookie", "x-runner-extra", "access-control-allow-origin"];
+function assetSteps() {
+  return [
+    {
+      user: "The web app reads a 3 MB asset by its token and name with GET, then with HEAD.",
+      see: "GET gives 200 and the same bytes the runner holds, with Content-Type, Content-Length, ETag, Cache-Control, Last-Modified and Accept-Ranges, and none of the runner's other headers. HEAD gives the same headers and no body.",
+      run: async (ctx, state) => {
+        const held = state.assets["asset token"];
+        const full = await ask(state, "GET", "asset token", asset());
+        const head = await ask(state, "HEAD", "asset token", asset());
+        const evidence = ctx.save("asset.json", JSON.stringify({ heldSha256: sha(held.bytes), heldSize: held.bytes.length, full, head, runnerSaw: state.runner.seen.slice(-2) }, null, 2));
+        if (full.status !== 200 || full.size !== held.bytes.length || full.sha256 !== sha(held.bytes)) fail("GET did not give the asset whole.", evidence);
+        const wanted = { "content-type": "image/png", "content-length": String(held.bytes.length), etag: held.etag, "cache-control": "private, max-age=60", "last-modified": "Tue, 15 Dec 2026 09:00:00 GMT", "accept-ranges": "bytes" };
+        for (const answer of [full, head]) {
+          if (Object.entries(wanted).some(([name, value]) => answer.headers[name] !== value)) fail("An answer lacks a header the asset route passes on.", evidence);
+          if (keptBack.some((name) => name in answer.headers)) fail("An answer carries a runner header that is not on the list.", evidence);
+        }
+        if (head.status !== 200 || head.size !== 0) fail("HEAD did not answer 200 with no body.", evidence);
+        if (state.runner.seen.at(-1)?.name !== "harbour plan.png") fail("The runner did not get the asset's name.", evidence);
+        return evidence;
+      },
+    },
+    {
+      user: "The web app reads bytes 1000 to 70999 with Range, then the asset with If-None-Match set to its ETag, then with an ETag the runner does not have.",
+      see: "Range gives 206 with Content-Range bytes 1000-70999/3145735 and exactly those bytes. The matching ETag gives 304 and no body. The other ETag gives 200 and the whole asset, so 304 is the runner's answer to a match and nothing else.",
+      run: async (ctx, state) => {
+        const held = state.assets["asset token"];
+        const from = state.runner.seen.length;
+        const ranged = await ask(state, "GET", "asset token", asset(), { headers: { range: "bytes=1000-70999" } });
+        const matched = await ask(state, "GET", "asset token", asset(), { headers: { "if-none-match": held.etag } });
+        const other = await ask(state, "GET", "asset token", asset(), { headers: { "if-none-match": "\"stub-old\"" } });
+        const evidence = ctx.save("asset-range.json", JSON.stringify({ wantedRangeSha256: sha(held.bytes.subarray(1000, 71000)), ranged, matched, other, runnerSaw: since(state, from) }, null, 2));
+        if (ranged.status !== 206 || ranged.headers["content-range"] !== `bytes 1000-70999/${held.bytes.length}` || ranged.size !== 70000 || ranged.sha256 !== sha(held.bytes.subarray(1000, 71000))) fail("Range did not give 206 with exactly the bytes asked.", evidence);
+        if (matched.status !== 304 || matched.size !== 0 || matched.headers.etag !== held.etag) fail("A matching If-None-Match did not give 304.", evidence);
+        if (other.status !== 200 || other.sha256 !== sha(held.bytes)) fail("An ETag the runner does not have did not give the whole asset.", evidence);
+        if (since(state, from)[0]?.range !== "bytes=1000-70999" || since(state, from)[1]?.["if-none-match"] !== held.etag) fail("The runner did not get Range or If-None-Match.", evidence);
+        return evidence;
+      },
+    },
+    {
+      user: "The web app reads an asset of exactly 25 MB, then one of 26,214,401 bytes.",
+      see: "The 25 MB asset comes back whole. The larger one gets 502 too_large with the limit, and no byte of it.",
+      run: async (ctx, state) => {
+        const atCap = await ask(state, "GET", "cap asset token", asset("big.bin"));
+        const over = await ask(state, "GET", "over cap asset token", asset("big.bin"));
+        const evidence = ctx.save("asset-cap.json", JSON.stringify({ atCap, over }, null, 2));
+        if (atCap.status !== 200 || atCap.size !== cap || atCap.sha256 !== sha(state.assets["cap asset token"].bytes)) fail("An asset of exactly 25 MB did not come back whole.", evidence);
+        if (over.status !== 502 || errorOf(over).code !== "too_large" || errorOf(over).limit !== cap) fail("An asset over 25 MB was not refused with too_large.", evidence);
+        return evidence;
+      },
+    },
+  ];
+}
+
+const offList = [
+  ["GET", "asset token", (value) => `/api/assets/${value}`, "an asset with no name"],
+  ["GET", "asset token", (value) => `/api/assets/${value}/harbour/extra`, "an asset with three segments"],
+  ["POST", "asset token", asset(), "POST to an asset"],
+  ["PUT", "upload token", upload(), "PUT to an upload"],
+  ["GET", "upload token", upload(), "GET of an upload"],
+  ["POST", "upload token", upload("/extra"), "an upload with a second segment"],
+  ["POST", "upload token", (value) => `/api/attachments/upload/${value.replace(".", "")}`, "an upload token with no signature"],
+  ["GET", undefined, () => "/api/attachments", "the bare attachments prefix"],
+  ["GET", undefined, () => "/api/assets/", "the bare assets prefix"],
+];
+
+function gateSteps() {
+  return [
+    {
+      user: "The web app asks for nine paths near the two routes but not on the list, then the listed asset path.",
+      see: "Each of the nine gets 403 and the runner sees none of them. The listed path right after gets 200.",
+      run: async (ctx, state) => {
+        const from = state.runner.seen.length;
+        const answers = [];
+        for (const [method, label, rest, what] of offList) answers.push({ what, method, ...(await ask(state, method, label, rest, method === "GET" ? {} : { body: { size: 10, seed: 1 } })) });
+        const seenOff = since(state, from);
+        const listed = await ask(state, "GET", "asset token", asset());
+        const evidence = ctx.save("off-list.json", JSON.stringify({ answers: answers.map(({ what, method, status, text }) => ({ what, method, status, text })), runnerSawOffList: seenOff, listed: { status: listed.status, size: listed.size } }, null, 2));
+        if (answers.some((each) => each.status !== 403)) fail("A path off the list was not refused with 403.", evidence);
+        if (seenOff.length !== 0) fail("The runner saw a path off the list.", evidence);
+        if (listed.status !== 200) fail("The listed path did not get 200, so the 403s prove nothing.", evidence);
+        return evidence;
+      },
+    },
+    {
+      user: "Turns the phone remote off: enclavis-connect devices phone off --confirm. The web app links again, reads the asset and uploads a small file. Then the phone remote goes back on and it reads the asset again.",
+      see: "With the remote off, both get 409 phone_remote_off and the runner sees neither. With it on again, the asset read gets 200.",
+      run: async (ctx, state) => {
+        const off = await ctx.check("phone-off", "enclavis-connect devices phone off --confirm", "\"phone\": false");
+        const relink = async () => { let linked; for (let tries = 0; tries < 10 && linked !== "linked"; tries += 1) { linked = await state.browser.evaluate("window.connect().catch((error) => error.message)"); if (linked !== "linked") await pause(1_000); } return linked; };
+        const linkedOff = await relink();
+        const from = state.runner.seen.length;
+        const read = await ask(state, "GET", "asset token", asset());
+        const sent = await ask(state, "POST", "upload token", upload(), { body: { size: 1000, seed: 3 } });
+        const seenOff = since(state, from);
+        const on = await ctx.check("phone-on-again", "enclavis-connect devices phone on --confirm", "\"phone\": true");
+        const linkedOn = await relink();
+        const again = await ask(state, "GET", "asset token", asset());
+        const evidence = ctx.save("remote-off.json", JSON.stringify({ linkedOff, read, sent, runnerSawWhileOff: seenOff, linkedOn, again: { status: again.status, size: again.size } }, null, 2));
+        if (read.status !== 409 || errorOf(read).code !== "phone_remote_off" || sent.status !== 409 || errorOf(sent).code !== "phone_remote_off") fail("With the phone remote off a byte route did not get 409 phone_remote_off.", evidence, off.path);
+        if (seenOff.length !== 0) fail("The runner saw a request while the phone remote was off.", evidence);
+        if (again.status !== 200) fail("With the phone remote on again the asset read did not get 200.", evidence, on.path);
+        return [off.path, on.path, evidence];
+      },
+    },
+    {
+      user: "Reads the daemon log, Connect's data folder (its database and Activity included) and every other file in the run folder except the browser's own profile, looking for each token.",
+      see: "No token is anywhere. The control: the same search finds a token placed in memory, and the daemon log holds one runner_bytes line for each request that reached the byte routes, with route and status only. The runner command was never asked for a session.",
+      run: async (ctx, state) => {
+        const files = [];
+        const walk = (dir) => { for (const name of readdirSync(dir)) { const path = join(dir, name); if (path === join(ctx.dir, "browser-profile")) continue; const info = statSync(path, { throwIfNoEntry: false }); if (info?.isDirectory()) walk(path); else if (info?.isFile()) files.push(path); } };
+        walk(ctx.dir);
+        const tokens = Object.entries(state.tokens);
+        const found = (bytes) => tokens.filter(([, value]) => bytes.includes(Buffer.from(value)) || bytes.includes(Buffer.from(value.split(".")[0]))).map(([label]) => label);
+        const hits = files.flatMap((path) => found(readFileSync(path)).map((label) => ({ file: path.slice(ctx.dir.length + 1), label })));
+        const control = found(Buffer.from(`noise ${state.tokens["asset token"]} noise`));
+        const log = readFileSync(join(ctx.dir, "daemon.log"), "utf8");
+        const lines = log.split("\n").filter((line) => line.includes("\"runner_bytes\""));
+        const calls = readFileSync(state.calls, "utf8");
+        const evidence = ctx.save("token-search.json", JSON.stringify({ filesSearched: files.length, hits, control, runnerBytesLines: lines, commandCalls: calls.split("\n").filter(Boolean) }, null, 2));
+        if (!files.includes(join(ctx.dir, "daemon.log")) || !files.some((path) => path.endsWith("connect.sqlite"))) fail("The search missed the daemon log or Connect's database.", evidence);
+        if (hits.length) fail("A token is written in the run folder.", evidence);
+        if (control.join() !== "asset token") fail("The search does not find a token it was given, so finding none proves nothing.", evidence);
+        if (lines.length < 12 || lines.some((line) => !/"route":"(upload|asset)"/.test(line) || !/"status":"\d{3}"/.test(line) || line.includes("/api/"))) fail("The daemon log lacks the runner_bytes lines, or one names a path.", evidence);
+        if (/auth session issue/.test(calls)) fail("Connect asked the runner for a session for a byte route.", evidence);
+        return evidence;
+      },
+    },
+  ];
+}

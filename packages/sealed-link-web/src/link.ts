@@ -18,6 +18,8 @@ export const LINK_PROLOGUE = "enclavis-connect-link-v1";
 export const Frame = { RequestHead: 1, RequestBody: 2, RequestEnd: 3, ResponseHead: 4, ResponseBody: 5, ResponseEnd: 6, Reset: 7, Ping: 8, Pong: 9, Hello: 10, Removed: 11, Upgrade: 12, Accepted: 13, Message: 14, Close: 15 } as const;
 export type Frame = (typeof Frame)[keyof typeof Frame];
 export const CHUNK = 60_000;
+/** The largest file a runner byte route takes, and the largest answer it gives: 25 MB. Refuse a bigger file before it uploads. */
+export const RUNNER_BYTES_CAP = 25 * 1024 * 1024;
 
 const utf8 = (text: string): Bytes => new TextEncoder().encode(text);
 const fromUtf8 = (bytes: Bytes): string => new TextDecoder().decode(bytes);
@@ -326,16 +328,25 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     };
   };
 
-  const request = (method: string, path: string, body?: Json): Promise<Answer> => new Promise((resolve, reject) => {
+  /**
+   * One request, answered whole with its status, headers and bytes. A JSON body goes as JSON. A
+   * Uint8Array body goes as bytes, with contentType (application/octet-stream if none) and its
+   * Content-Length; the runner's byte routes take at most RUNNER_BYTES_CAP. headers adds request
+   * headers, such as Range or If-None-Match; the Mac passes on only the ones each route allows.
+   */
+  const request = (method: string, path: string, body?: Json | Uint8Array, options: { readonly contentType?: string; readonly headers?: Readonly<Record<string, string>> } = {}): Promise<Answer> => new Promise((resolve, reject) => {
     let status = 0;
     let headers: JsonRecord = {};
     const parts: Bytes[] = [];
-    send(method, path, body === undefined ? undefined : utf8(JSON.stringify(body)), {
+    const bytes = body instanceof Uint8Array;
+    const sent = body === undefined ? undefined : bytes ? body : utf8(JSON.stringify(body));
+    const asked: Record<string, string> = sent === undefined ? {} : bytes ? { "content-type": options.contentType ?? "application/octet-stream", "content-length": String(sent.length) } : { "content-type": "application/json" };
+    send(method, path, sent, {
       head: (code, said) => { status = code; headers = said; },
       body: (chunk) => parts.push(chunk.slice()),
       end: () => resolve({ status, headers, body: concatBytes(...parts) }),
       fail: reject,
-    }).catch(reject);
+    }, { ...asked, ...options.headers }).catch(reject);
   });
 
   /**
