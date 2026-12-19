@@ -295,9 +295,9 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const method = typeof head.method === "string" ? head.method.toUpperCase() : "";
       const target = typeof head.path === "string" && head.path.startsWith("/") ? new URL(head.path, "http://device") : undefined;
       const asked = typeof head.headers === "object" && head.headers !== null ? head.headers as Record<string, unknown> : {};
-      // The Enclavis team cloud reaches Brain sync on the phone door, and nothing else.
-      if (device.kind === "cloud") { if (method === "POST" && target?.pathname === "/phone/control") phoneRequest(stream, method, target, undefined); else answerWith(stream, 403, refusedText); return; }
       if (method === "POST" && target?.pathname === "/device/forget") { forget(stream); return; }
+      // The Enclavis team cloud reaches Brain sync on the phone door and removes itself, and nothing else.
+      if (device.kind === "cloud") { if (method === "POST" && target?.pathname === "/phone/control") phoneRequest(stream, method, target, undefined); else answerWith(stream, 403, refusedText); return; }
       if (method === "POST" && target?.pathname === "/team/trust" && device.kind === "phone" && options.members !== undefined) { teamAction(stream, (body) => options.members!.offer(device, finished.remoteStatic.toString("base64url"), body)); return; }
       if (method === "GET" && target !== undefined && runnerFor(target.pathname, options.runner?.gets)) {
         if (options.phone?.on() === true) void options.runner!.get(target.pathname).then((answer) => answerWith(stream, answer.status, answer.body));

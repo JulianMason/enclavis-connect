@@ -80,7 +80,7 @@ const inTransaction = <T>(db: DatabaseSync, work: () => T): T => {
 };
 
 /** A new device reaches reads whatever its team role: the role governs team actions, the owner widens reach. */
-/** A phone paired, removed, or that removed itself is a row in Activity, named by the phone (trust-activity.ts). */
+/** A phone paired, removed, or that removed itself, or a cloud that removed itself, is a row in Activity, named by it (trust-activity.ts). */
 const notePhone = (db: DatabaseSync, label: "Paired a phone" | "Removed a phone" | "Removed itself" | typeof CLOUD_PAIRED, name: string, at: string): void => {
   db.prepare("INSERT INTO trust_changes (scope, key, value_json, origin, note, at) VALUES ('device', 'phone_change', ?, 'person', ?, ?)").run(JSON.stringify(label), name.slice(0, 300), at);
 };
@@ -137,9 +137,10 @@ export const rekeyPairedDevice = (db: DatabaseSync, deviceId: string, publicKey:
 
 /** The owner removes a device, or the device removes itself over its own link. */
 export const removePairedDevice = (db: DatabaseSync, deviceId: string, at: string, by: "owner" | "itself" = "owner"): boolean => {
-  const phone = db.prepare("SELECT name FROM paired_devices WHERE device_id = ? AND removed_at IS NULL AND kind = 'phone'").get(deviceId) as { name: string } | undefined;
+  const phone = db.prepare("SELECT name, kind FROM paired_devices WHERE device_id = ? AND removed_at IS NULL AND kind IN ('phone', 'cloud')").get(deviceId) as { name: string; kind: "phone" | "cloud" } | undefined;
   if (db.prepare("UPDATE paired_devices SET removed_at = ? WHERE device_id = ? AND removed_at IS NULL").run(at, deviceId).changes !== 1) return false;
-  if (phone !== undefined) notePhone(db, by === "itself" ? "Removed itself" : "Removed a phone", phone.name, at);
+  // A cloud that removed itself is named in Activity as a phone is; the owner's removal of a cloud is not a phone change.
+  if (phone !== undefined && (phone.kind === "phone" || by === "itself")) notePhone(db, by === "itself" ? "Removed itself" : "Removed a phone", phone.kind === "cloud" ? "Enclavis team cloud" : phone.name, at);
   const live = findLiveAttachment(db, deviceId);
   if (live !== undefined) releaseLiveAttachment(db, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at);
   endClientKeys(db, deviceId, at);

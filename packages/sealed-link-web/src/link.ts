@@ -139,6 +139,8 @@ const visible = (): boolean => globalThis.document?.visibilityState !== "hidden"
 /** One sealed link to the Mac that comes back by itself while the page is in view, with requests as streams over it. */
 export const createLink = (target: LinkTarget, onState: (state: LinkState) => void = () => undefined) => {
   let link: Sealed | undefined;
+  /** No link has opened yet, so a write may open the first one. */
+  let fresh = true;
   let linking: Promise<Sealed> | undefined;
   let removed = false;
   let endedFor: string | undefined;
@@ -238,6 +240,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       if (endedFor !== undefined) { opened.end(); throw new LinkEnded(endedFor); }
       if (opened.ended) throw new Error(unreachable);
       link = opened;
+      fresh = false;
       waitMs = firstBackoffMs;
       lastPong = Date.now();
       ping = setInterval(() => {
@@ -291,9 +294,9 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
 
   /** Sends one request on its own stream; the answer arrives through open as the Mac streams it. */
   const send = async (method: string, path: string, body: Bytes | undefined, answer: Open, headers: JsonRecord = body === undefined ? {} : { "content-type": "application/json" }, signal?: AbortSignal): Promise<() => void> => {
-    // Writes (including decisions) go straight to the original link or fail.
+    // A read opens the link. A write opens only a fresh one; once a link opened, a write goes on the live link or fails.
     const read = method === "GET" || method === "HEAD";
-    const current = read ? await connect() : link;
+    const current = read || fresh ? await connect() : link;
     signal?.throwIfAborted();
     if (!current || current.ended || current !== link) throw lost();
     const limited = read && !/^\/api\/event(?:\?|$)/.test(path);
@@ -412,7 +415,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     const started = link;
     const body = read ? undefined : new Uint8Array(await asked.arrayBuffer());
     // A write belongs to the link on which the person acted. Never queue it behind a reconnect.
-    if (!read && (!started || started.ended || started !== link)) return refusal(lost());
+    if (!read && !fresh && (!started || started.ended || started !== link)) return refusal(lost());
     const headers: Record<string, string> = {};
     for (const name of ["content-type", "x-enclavis-presence"]) { const value = asked.headers.get(name); if (value !== null) headers[name] = value; }
     const aborted = (): DOMException => new DOMException("The request was stopped.", "AbortError");

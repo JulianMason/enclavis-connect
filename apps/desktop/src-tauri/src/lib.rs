@@ -533,7 +533,7 @@ pub fn run() {
                 if let Some(action) = c0_action {
                     if let Err(error) = service_state::run_lifecycle(&handle, action) { eprintln!("Connect lifecycle failed; showing the diagnostic window: {error}"); }
                 }
-                if let (true, Ok(socket)) = (starts, socket_path()) { health_watch::watch(&socket, || service_state::restart_silent_service(&handle)); }
+                if let (true, Ok(socket)) = (starts, socket_path()) { health_watch::watch(&socket, |why| service_state::restart_silent_service(&handle, why)); }
             });
             Ok(())
         })

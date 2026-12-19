@@ -2,11 +2,11 @@
 // Enclavis web, paired as a phone, passes only the public key to devices.pair_cloud and hands the
 // answer back. The cloud's own transport, Node 24 with sealed-link-web and no browser
 // (ual/lib/cloud-client.mjs), links with its private key over the real relay and pulls Brain's changes. A second pair replaces the first, the cloud itself and an
-// unpaired key cannot pair a cloud, Remove in the window stops it, and Activity names who paired it.
+// unpaired key cannot pair a cloud, the cloud can remove itself, Remove in the window stops it, and Activity names who paired it and that it removed itself.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { openWindow } from "../lib/browser.mjs";
+import { openBrowser, openWindow } from "../lib/browser.mjs";
 import { csp, pause, relay } from "../lib/phone.mjs";
 import { fail, repo } from "../lib/scratch.mjs";
 
@@ -56,6 +56,12 @@ const cloudCalls = async (ctx, name, dir, actionId, operation, input) => {
   return { ...JSON.parse(typed.out.trim().split("\n").at(-1)), path: typed.path };
 };
 const removedText = "This phone was removed from Connect on your Mac. Pair it again to use it.";
+const cloudForgets = async (ctx, name, dir) => {
+  const typed = await ctx.check(name, `node '${client}' forget '${dir}'`, [], { code: "any" });
+  return { ...JSON.parse(typed.out.trim().split("\n").at(-1)), path: typed.path };
+};
+/** The Phone section of Settings in the Connect window, scrolled into view, as its words. */
+const phoneSection = (browser) => browser.evaluate(`(() => { const section = document.querySelector("[data-find=set-phone]"); section?.scrollIntoView({ block: "start" }); return section?.innerText ?? ""; })()`);
 const liveClouds = async (ctx, name) => {
   const listed = await ctx.check(name, "enclavis-connect devices list");
   return { clouds: JSON.parse(listed.out).devices.filter((each) => each.kind === "cloud" && !each.removedAt), path: listed.path };
@@ -171,11 +177,39 @@ export const steps = [
     },
   },
   {
+    user: "The member turns Brain sync off in the web, so the live cloud removes itself: its server sends POST /device/forget with no body on its own link. It then asks brain.changes again. The owner opens Settings in the Connect window. Then the member turns Brain sync on again, and a new cloud pairs.",
+    see: "The cloud gets 200 DeviceForgottenV1 with its own device id, and its next brain.changes is refused as removed. Connect lists no live cloud, and the Phone section lists Enclavis web but no Enclavis team cloud. The new cloud gets Brain's changes. Before the fix the forget was refused with 403 connect_window_required.",
+    run: async (ctx, state) => {
+      const forgot = await cloudForgets(ctx, "cloud-forgets-itself", state.second.dir);
+      if (forgot.status !== 200 || forgot.body?.schema !== "DeviceForgottenV1" || forgot.body?.deviceId !== state.material.deviceId) fail("The cloud could not remove itself.", forgot.path);
+      const after = await cloudCalls(ctx, "cloud-after-forget", state.second.dir, "brain.changes", "query", { after: null, limit: 10 });
+      if (after.state !== "removed" || after.error !== removedText) fail("The cloud that removed itself still reaches Brain.", after.path);
+      const { clouds, path } = await liveClouds(ctx, "devices-after-forget");
+      if (clouds.length !== 0) fail("Connect still lists a cloud after it removed itself.", path);
+      state.win = { browser: await openBrowser(ctx, { profile: join(ctx.dir, "window-profile"), log: join(ctx.dir, "window-browser.log") }) };
+      const link = await openWindow(ctx, state.win);
+      const { browser } = state.win;
+      await browser.click("Settings");
+      await browser.see("Phone remote", { name: "win-no-phone-section" });
+      let shown = await phoneSection(browser);
+      for (let tries = 0; tries < 50 && !shown.includes("Enclavis web"); tries += 1) { await pause(300); shown = await phoneSection(browser); }
+      const listed = ctx.save("settings-after-forget.txt", shown);
+      const shot = await browser.shot("win-settings-after-forget");
+      if (!shown.includes("Enclavis web") || shown.includes(CLOUD)) fail("The Phone section still lists the cloud that removed itself, or lists nothing.", listed, shot);
+      state.second = await cloudKey(ctx, "c4");
+      const again = await pairCloud(ctx, state, "pair-cloud-again", state.second);
+      state.material = again.material;
+      const read = await cloudCalls(ctx, "cloud-four-changes", state.second.dir, "brain.changes", "query", { after: null, limit: 10 });
+      if (read.status !== 200 || read.body?.schema !== "BrainChangesV1") fail("The cloud paired again did not get Brain's changes.", read.path);
+      return [forgot.path, after.path, path, link, listed, shot, state.second.path, again.path, read.path];
+    },
+  },
+  {
     user: "The owner opens Settings in the Connect window, finds Enclavis team cloud in the Phone section, clicks its Remove and Remove again to confirm.",
     see: "The line reads Enclavis team cloud, Syncs Brain, with Remove. The sheet says Brain stops syncing to it at once. After Remove the line is gone, the cloud is refused as removed, and Connect lists no cloud.",
     run: async (ctx, state) => {
-      const link = await openWindow(ctx, state);
-      const { browser } = state;
+      const { browser } = state.win;
+      await browser.click("Home");
       await browser.click("Settings");
       await browser.see("Phone remote", { name: "no-phone-section" });
       await browser.evaluate(`document.querySelector("[data-find=set-phone]").scrollIntoView({ block: "start" })`);
@@ -192,18 +226,26 @@ export const steps = [
       if (gone.state !== "removed" || gone.error !== removedText) fail("The removed cloud still reaches Brain.", gone.path);
       const { clouds, path } = await liveClouds(ctx, "devices-after-remove");
       if (clouds.length !== 0) fail("Connect still lists a cloud after Remove.", path);
-      return [link, listed, asked, gone.path, path, await browser.shot("settings-removed")];
+      return [listed, asked, gone.path, path, await browser.shot("settings-removed")];
     },
   },
   {
     user: "Clicks Activity.",
-    see: "Activity says Enclavis web paired the Enclavis team cloud.",
+    see: "Activity says Enclavis web paired the Enclavis team cloud, and that the Enclavis team cloud removed itself.",
     run: async (ctx, state) => {
-      const { browser } = state;
+      const { browser } = state.win;
       await browser.click("Activity");
       const shown = await browser.see("Paired Enclavis team cloud", { name: "no-cloud-row" });
-      if (!shown.includes("Enclavis web")) fail("Activity does not say who paired the cloud.", ctx.save("activity-page.txt", shown));
-      return [ctx.save("activity-page.txt", shown), await browser.shot("activity")];
+      const page = ctx.save("activity-page.txt", shown);
+      if (!shown.includes("Enclavis web")) fail("Activity does not say who paired the cloud.", page);
+      const row = await browser.evaluate(`(() => {
+        const rows = [...document.querySelectorAll("main *")].filter((each) => each.innerText?.includes("Removed itself") && each.innerText.includes(${JSON.stringify(CLOUD)}));
+        rows.sort((one, other) => one.innerText.length - other.innerText.length);
+        return rows[0]?.innerText ?? "";
+      })()`);
+      const said = ctx.save("activity-removed-itself.txt", row);
+      if (row === "" || row.includes("Paired")) fail("Activity does not say the Enclavis team cloud removed itself.", said, page);
+      return [page, said, await browser.shot("activity")];
     },
   },
 ];

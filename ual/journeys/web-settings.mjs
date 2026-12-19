@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { build } from "esbuild";
-import { openBrowser } from "../lib/browser.mjs";
+import { openBrowser, openWindow } from "../lib/browser.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
 import { csp, pause, phoneSteps, relay } from "../lib/phone.mjs";
 import { fail, repo } from "../lib/scratch.mjs";
@@ -151,6 +151,29 @@ const readsAll = async (ctx, state, tag) => {
   if (!record.some((row) => row.operation === "control:trust.read" && row.stage === "answered" && row.status === 200) || !record.some((row) => row.operation === "control:tokens.read" && row.stage === "answered" && row.status === 403)) fail("Connect's phone record lacks the read or the refusal.", kept);
   return [trust.path, connections.path, catalogue.path, preview.path, approvals.path, notices.path, refused.path, kept];
 };
+
+/** Presses the button with these words in the Settings row that names the device. */
+const pressInRow = async (browser, row, words) => {
+  const box = await browser.evaluate(`(() => {
+    const line = [...document.querySelectorAll("[data-find=set-phone] .changed")].find((each) => each.innerText.includes(${JSON.stringify(row)}));
+    const button = line && [...line.querySelectorAll("button")].find((each) => each.innerText.trim() === ${JSON.stringify(words)});
+    if (!button) return null; button.scrollIntoView({ block: "center" });
+    const box = button.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  })()`);
+  if (!box) fail(`Settings has no ${words} on the ${row} line.`, await browser.shot("no-row-button"));
+  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await browser.send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
+  await pause(300);
+};
+/** Where a sheet's title sits: its box, the page header's bottom, the viewport, and whether the title is what shows at its centre. */
+const sheetPlace = (browser, title) => browser.evaluate(`(() => {
+  const dialog = [...document.querySelectorAll("[role=dialog]")].find((each) => each.getAttribute("aria-label") === ${JSON.stringify(title)});
+  const heading = dialog && [...dialog.querySelectorAll("h3")].find((each) => each.innerText.trim() === ${JSON.stringify(title)});
+  const head = document.querySelector(".page-head");
+  if (!heading || !head) return null;
+  const box = heading.getBoundingClientRect();
+  const atCentre = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  return { title: [box.top, box.bottom, box.left, box.right].map(Math.round), header: Math.round(head.getBoundingClientRect().bottom), viewport: [innerWidth, innerHeight], onTop: heading.contains(atCentre) };
+})()`);
 
 export const steps = [
   {
@@ -403,6 +426,34 @@ export const steps = [
       const on = await ctx.check("j6-on", "enclavis-connect devices phone on --confirm");
       const again = await readsAll(ctx, state, "j6-j1");
       return [off.path, dropPath, read.path, on.path, ...again];
+    },
+  },
+  {
+    user: "The owner opens Settings in the Connect window, scrolls to the Phone section, clicks Remove on the Enclavis web line, then Keep it. Then clicks the Phone remote switch, then Keep it.",
+    see: "Each sheet opens over the page with its title, Remove Enclavis web? and Turn off the phone remote?, fully on screen, below the page header and not covered. Keep it changes nothing. Before the fix both sheets opened under the header with the title cut off.",
+    run: async (ctx, state) => {
+      state.win = { browser: await openBrowser(ctx, { profile: join(ctx.dir, "window-profile"), log: join(ctx.dir, "window-browser.log") }) };
+      const link = await openWindow(ctx, state.win);
+      const { browser } = state.win;
+      await browser.click("Settings");
+      await browser.see("Phone remote", { name: "win-no-phone-section" });
+      await browser.see("Enclavis web", { name: "win-no-web-line" });
+      const paths = [link];
+      for (const [title, open] of [["Remove Enclavis web?", () => pressInRow(browser, "Enclavis web", "Remove")], ["Turn off the phone remote?", () => browser.click("Phone remote")]]) {
+        await browser.evaluate(`document.querySelector("[data-find=set-phone]").scrollIntoView({ block: "end" })`);
+        await open();
+        await browser.see(title, { name: "win-no-sheet" });
+        await pause(800);
+        const place = await sheetPlace(browser, title);
+        const shot = await browser.shot(`sheet-${title.split(" ")[0].toLowerCase()}`);
+        const said = ctx.save(`sheet-${title.split(" ")[0].toLowerCase()}.json`, JSON.stringify({ title, ...place }, null, 2));
+        paths.push(shot, said);
+        const [top, bottom, left, right] = place?.title ?? [];
+        if (!place || !place.onTop || top < place.header || bottom > place.viewport[1] || left < 0 || right > place.viewport[0]) fail(`The ${title} sheet's title is not fully on screen below the header.`, said, shot);
+        await browser.click("Keep it");
+        await pause(400);
+      }
+      return paths;
     },
   },
   {

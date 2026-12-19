@@ -38,10 +38,13 @@ pub(crate) fn run_lifecycle(app: &AppHandle, action: &str) -> Result<(), String>
 
 /// Restarts a service that runs but does not answer, through the same restart as the window's. A start, stop or
 /// restart already under way owns the service, so the watch leaves it be.
-pub(crate) fn restart_silent_service(app: &AppHandle) {
+/// Why it restarted, how it ended and how long it took go to the app's log, since stderr is lost from Finder.
+pub(crate) fn restart_silent_service(app: &AppHandle, why: &str) {
     let _turn = match TURN.try_lock() { Ok(turn) => turn, Err(TryLockError::Poisoned(turn)) => turn.into_inner(), Err(TryLockError::WouldBlock) => return };
-    eprintln!("Connect did not answer for {} seconds while it ran; restarting it.", super::health_watch::SILENT_LIMIT.as_secs());
-    if let Err(error) = change(app, "restart", None) { eprintln!("Connect restart after silence failed: {error}"); }
+    app_log(&format!("Connect ran but did not answer for {} s, so it restarts: {why}", super::health_watch::SILENT_LIMIT.as_secs()));
+    let began = Instant::now();
+    let ended = if change(app, "restart", None).is_ok() { "finished" } else { "failed" };
+    app_log(&format!("The restart after silence {ended} in {:.1} s", began.elapsed().as_secs_f64()));
 }
 
 fn change(app: &AppHandle, action: &str, version: Option<&str>) -> Result<(), String> {
@@ -60,8 +63,10 @@ fn change(app: &AppHandle, action: &str, version: Option<&str>) -> Result<(), St
 fn log_failure(action: &str, error: &str) {
     let Ok(data) = super::data_dir() else { return };
     let why: String = error.lines().next().unwrap_or_default().replace(&data.display().to_string(), "the data folder").chars().take(400).collect();
-    crate::notify::log_to(if crate::companion::on() { "companion.log" } else { "notify.log" }, &format!("{action} failed: {why}"));
+    app_log(&format!("{action} failed: {why}"));
 }
+
+fn app_log(line: &str) { crate::notify::log_to(if crate::companion::on() { "companion.log" } else { "notify.log" }, line); }
 
 /// A lifecycle change from the window. It runs off the main thread, so the window keeps drawing.
 #[tauri::command]
