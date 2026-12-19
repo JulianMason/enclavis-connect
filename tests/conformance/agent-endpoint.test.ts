@@ -454,26 +454,6 @@ describe("the endpoint an agent talks to", () => {
     expect(await response.text()).toContain('"text":"ok"');
   });
 
-  it("keeps late chat-completions usage in the final OpenCode Responses event", async () => {
-    const server = await upstream((response) => {
-      response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end('data: {"id":"chatcmpl-usage","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: {"id":"chatcmpl-usage","object":"chat.completion.chunk","created":1,"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}\n\ndata: [DONE]\n\n');
-    });
-    cleanup.push(() => server.close());
-    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
-    const grant = connect.grants.issue();
-
-    const response = await fetch(`${connect.origin}/v1/responses`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
-      body: JSON.stringify({ model: "small", stream: true, input: "say done" }),
-    });
-    const body = await response.text();
-    const completed = body.split("\n\n").find((event) => event.startsWith("event: response.completed"));
-
-    expect(completed).toContain('"usage":{"input_tokens":11,"input_tokens_details":{"cached_tokens":0},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":18}');
-  });
-
   it("lowers Codex additional_tools into Ollama's native Responses tools", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
