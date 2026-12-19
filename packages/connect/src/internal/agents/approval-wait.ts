@@ -10,10 +10,19 @@ export const UNANSWERED_TEXT = "Nobody answered this approval in Connect in time
 
 /**
  * How long one harness request waits for the owner before it answers that the
- * call still waits. OpenCode gives up on a tool call after 60 seconds unless its
- * owner set a longer time; Codex, Claude Code and Pi wait longer.
+ * call still waits, so a harness that stops a tool call after 60 seconds asks
+ * again with resume. Each answer lets a model end its turn, so a harness that
+ * waits longer is held longer.
  */
 export const HARNESS_HOLD_MS = 45_000;
+
+/**
+ * OpenCode 2 waits 12 hours on a tool call to a server in its config and 10
+ * minutes on one it shares; OpenCode 1 waits 60 seconds from the last progress
+ * message, which Connect sends every KEEPALIVE_MS while it holds the call.
+ */
+export const OPENCODE_HOLD_MS = 9 * 60_000;
+export const KEEPALIVE_MS = 20_000;
 
 /**
  * Holds a call that waits for the owner until they answer its card in

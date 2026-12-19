@@ -81,6 +81,14 @@ export const createElicitationBroker = () => {
           begin();
           response.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", logger: "connect", data: text } })}\n\n`);
         },
+        /** True when this answer can carry messages before its result. */
+        streams: acceptsStream,
+        /** Tells the caller its call is still open, on the progress token it sent, so a client that times out a quiet call keeps waiting. */
+        progress(token: string | number, progress: number, message: string): void {
+          if (!acceptsStream || response.writableEnded || response.destroyed) return;
+          begin();
+          response.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress, message } })}\n\n`);
+        },
         /** Ends a streamed answer with its final message; false when the answer was never streamed. */
         finish(value: unknown): boolean {
           if (!streaming) return false;

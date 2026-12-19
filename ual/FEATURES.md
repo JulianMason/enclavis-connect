@@ -26,7 +26,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Repair a harness and read its progress as plain text, or as JSON with `--json` | `control agents.attach`, `control agents.progress` | repair-progress | covered |
 | A failed Repair says what the owner's model proposes, and a fix that is not on the list is refused | `control agents.progress` | repair-doctor | covered |
 | Read the problem report a failed Repair filed | `report list` | repair-doctor | covered |
-| Deny a waiting call, also after the harness has waited 90 seconds | `control invocations.resume` | harness-asks-connect | covered |
+| Deny a waiting call, also after the harness has waited two and a half minutes | `control invocations.resume` | harness-asks-connect | covered |
 | Always allow a waiting call from the waiting list, so the same call runs with no card next time | `waiting reply always` | harness-asks-connect | covered |
 | Add a model provider | `control connections.add` | none | missing |
 | Add a tool source (OpenAPI, MCP, A2A card) | `control connections.add` | none | missing |
@@ -80,7 +80,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Feature | Surface | Journey | Status |
 | --- | --- | --- | --- |
 | A harness asks Connect in plain words and uses a connected tool | OpenCode on its own free model | harness-asks-connect | covered |
-| A tool that changes things waits for the owner and runs once when allowed, also after 90 seconds | OpenCode, owner terminal | harness-asks-connect | covered |
+| A tool that changes things waits for the owner and runs once when allowed, also after two and a half minutes, with OpenCode on its one call the whole time | OpenCode, owner terminal | harness-asks-connect | covered |
 | A harness with its own model uses Connect's tools while Connect has no model | OpenCode on its own free model | attach-own-model | covered |
 | An imported session shows in the harness's own list and resumes | OpenCode, Pi | session-import | covered |
 | Connect sees a harness's own tools, and Activity lists each call with its result | OpenCode on its own free model | harness-own-tools | covered |

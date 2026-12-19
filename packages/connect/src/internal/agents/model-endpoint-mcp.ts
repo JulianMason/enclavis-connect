@@ -15,7 +15,7 @@ import { answerMcpMessage, mcpSessionOf, negotiatedVersion, newMcpSession, type 
 import { showsApps } from "./mcp-app-screen.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
 import { DEVICE_READS_ONLY, deviceReadsOnly, isPairedDevice } from "../persistence/paired-device-store.js";
-import { HARNESS_HOLD_MS, HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
+import { HARNESS_HOLD_MS, HARNESS_STOPPED_TEXT, KEEPALIVE_MS, OPENCODE_HOLD_MS, waitForOwner } from "./approval-wait.js";
 import { agentMayAnswer, answerAsAgent } from "./agent-approval.js";
 import { externalMcpDisplayName, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { isWireArray, isWireObject, type WireObject, type WireValue } from "./wire-value.js";
@@ -179,7 +179,10 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
       ? `${principalKey}\n${JSON.stringify((message as { id?: unknown }).id ?? null)}`
       : undefined;
     const open = { attachmentId: "", since: new Date().toISOString(), stopped: false, controller, projectRead: ["project_status", "project_inbox", "wait_project_status", "wait_project_inbox"].includes(toolNamed(message) ?? "") };
-    const holdUntil = Date.now() + HARNESS_HOLD_MS;
+    // OpenCode waits on a held call that sends progress, so it holds until the owner answers; any other harness hears back at HARNESS_HOLD_MS.
+    const progressToken = (message as { params?: { _meta?: { progressToken?: unknown } } } | null)?.params?._meta?.progressToken;
+    const keepalive = principal.agentId === "opencode" && stream.streams && (typeof progressToken === "string" || typeof progressToken === "number") ? progressToken : undefined;
+    const holdUntil = Date.now() + (keepalive === undefined ? HARNESS_HOLD_MS : OPENCODE_HOLD_MS);
     let answer: McpAnswer;
     let completedInvocation = false;
     let invocationOutcome: string | undefined;
@@ -232,7 +235,10 @@ export const createMcpDoor = ({ database, catalogue: everywhere, artifacts, witn
                 : false)
               .catch(() => false);
           }
-          return await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped, holdUntil);
+          let beats = 0;
+          const beat = keepalive === undefined ? undefined : setInterval(() => stream.progress(keepalive, beats += 1, "Waiting for the owner's answer in Connect."), KEEPALIVE_MS);
+          try { return await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped, holdUntil); }
+          finally { clearInterval(beat); }
         },
         mcpSessionOf(request.headers["mcp-session-id"]),
         codeOnly(call) ? "code" : "full",

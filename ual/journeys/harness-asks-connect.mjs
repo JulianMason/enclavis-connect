@@ -1,6 +1,7 @@
 // Harness asks Connect: the owner asks real OpenCode, in plain words, to use a connected tool.
-// OpenCode runs on one of its own free models. The call waits for the owner longer than OpenCode waits
-// on one tool call (60 seconds), then the owner allows it once. A second call waits as long and is denied.
+// OpenCode runs on one of its own free models. The call waits two and a half minutes for the owner, as a
+// real owner away from the desk might, then the owner allows it once. A second call waits as long and is denied.
+// OpenCode stays on its one call the whole time: Connect never hands it back to the model to ask again.
 // A third call is listed with enclavis-connect waiting and answered always, so a fourth goes through with no card.
 import { fail } from "../lib/scratch.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
@@ -42,9 +43,9 @@ const listedAsWaiting = async (ctx, asking, name) => {
   fail("No approval for the note showed in four minutes.", ctx.save(`${name}-none.txt`, (await ctx.type("enclavis-connect status")).out));
 };
 
-/** Waits until the call has waited 95 seconds, then proves it still waits, once, and OpenCode is still on it. */
-const stillWaitingAfter90 = async (ctx, asking, held, name) => {
-  await pause(Math.max(0, 95_000 - (Date.now() - held.since)));
+/** Waits until the call has waited 150 seconds, then proves it still waits, once, and OpenCode is still on it. */
+const stillWaitingLong = async (ctx, asking, held, name) => {
+  await pause(Math.max(0, 150_000 - (Date.now() - held.since)));
   const { status, waiting } = await waitingNow(ctx);
   const path = ctx.save(`${name}.txt`, `waited ${Math.round((Date.now() - held.since) / 1000)} s since Connect listed the call\n$ enclavis-connect status\n${status.out}`);
   const ended = await Promise.race([asking, pause(0)]);
@@ -52,6 +53,11 @@ const stillWaitingAfter90 = async (ctx, asking, held, name) => {
   if (!waiting.some((each) => each.invocationId === held.waiting.invocationId)) fail("The call stopped waiting before the owner answered.", path);
   if (waiting.length !== 1) fail(`Connect lists ${waiting.length} waiting note calls, not one: the harness sent the call again.`, path);
   return path;
+};
+
+/** A call Connect handed back still waiting leaves the model to call resume, or to give up; OpenCode prints each call it makes. */
+const askedAgain = (done, path) => {
+  if (/enclavis-connect_resume|name:\s*\\?"resume\\?"/.test(`${done.out}\n${done.err}`)) fail("Connect handed the call back while it waited, and OpenCode had to ask again with resume.", path);
 };
 
 export const steps = [
@@ -94,10 +100,10 @@ export const steps = [
     },
   },
   {
-    user: "Leaves the call waiting for more than 90 seconds, longer than OpenCode waits on one tool call. Then allows it once from the owner terminal: invocations.resume with --confirm.",
-    see: "After 90 seconds the call still waits, once, and OpenCode is still working on it. Then the call completes, and Team notes answers that the note is saved.",
+    user: "Leaves the call waiting for two and a half minutes. Then allows it once from the owner terminal: invocations.resume with --confirm.",
+    see: "After two and a half minutes the call still waits, once, and OpenCode is still working on it. Then the call completes, and Team notes answers that the note is saved.",
     run: async (ctx, state) => {
-      const waited = await stillWaitingAfter90(ctx, state.asking, state.held, "approval-waiting-after-90s");
+      const waited = await stillWaitingLong(ctx, state.asking, state.held, "approval-waiting-after-150s");
       const { invocationId, continuationId } = state.waiting;
       const typed = await ctx.check("allow-once", `enclavis-connect control invocations.resume resume '${JSON.stringify({ invocationId, continuationId, decision: "approve" })}' --confirm`, ["\"completed\"", note]);
       return [waited, typed.path];
@@ -105,10 +111,11 @@ export const steps = [
   },
   {
     user: "Reads OpenCode's answer.",
-    see: "OpenCode says the note was saved. Team notes served the call exactly once.",
+    see: "OpenCode says the note was saved. Team notes served the call exactly once. OpenCode never had to ask Connect again whether the owner had answered.",
     run: async (ctx, state) => {
       const done = await state.asking;
       const path = ctx.save("opencode-answer.txt", `$ opencode run -m ${model} "${ask}"\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
+      askedAgain(done, path);
       const served = ctx.save("team-notes-served.txt", `${JSON.stringify(state.fixtures.notes.saved, null, 2)}\n`);
       if (done.code !== 0) fail(`OpenCode ended with exit ${done.code}.`, path);
       if (!/saved/i.test(done.out)) fail("OpenCode did not say the note was saved.", path);
@@ -131,10 +138,10 @@ export const steps = [
     },
   },
   {
-    user: "Leaves it waiting for more than 90 seconds, then denies it from the owner terminal: invocations.resume with decision deny and --confirm.",
-    see: "After 90 seconds the call still waits, once. The deny is taken, and nothing waits any more.",
+    user: "Leaves it waiting for two and a half minutes, then denies it from the owner terminal: invocations.resume with decision deny and --confirm.",
+    see: "After two and a half minutes the call still waits, once. The deny is taken, and nothing waits any more.",
     run: async (ctx, state) => {
-      const waited = await stillWaitingAfter90(ctx, state.askingDenied, state.heldDenied, "deny-waiting-after-90s");
+      const waited = await stillWaitingLong(ctx, state.askingDenied, state.heldDenied, "deny-waiting-after-150s");
       const { invocationId, continuationId } = state.heldDenied.waiting;
       const typed = await ctx.check("deny", `enclavis-connect control invocations.resume resume '${JSON.stringify({ invocationId, continuationId, decision: "deny" })}' --confirm`, []);
       const after = await waitingNow(ctx);
@@ -145,10 +152,11 @@ export const steps = [
   },
   {
     user: "Reads OpenCode's answer.",
-    see: "OpenCode says the note was not saved. Team notes never served the denied note, and still holds only the first one.",
+    see: "OpenCode says the note was not saved. Team notes never served the denied note, and still holds only the first one. OpenCode never had to ask Connect again.",
     run: async (ctx, state) => {
       const done = await state.askingDenied;
       const path = ctx.save("opencode-answer-denied.txt", `$ opencode run -m ${model} "${askDenied}"\nexit ${done.code}\n--- stdout\n${done.out}\n--- stderr\n${done.err}`);
+      askedAgain(done, path);
       const served = ctx.save("team-notes-served-after-deny.txt", `${JSON.stringify(state.fixtures.notes.saved, null, 2)}\n`);
       if (done.code !== 0) fail(`OpenCode ended with exit ${done.code}.`, path);
       if (!/(not|n't|wasn.t|denied|declined|rejected)/i.test(done.out)) fail("OpenCode did not say the note was not saved.", path);
