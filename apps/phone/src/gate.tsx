@@ -34,7 +34,7 @@ export function EnclavisGate(props: ParentProps<{ platform: { fetch?: typeof fet
         // An ordinary disconnect keeps the thread. A confirmed remote-off response locks it.
         void verify().catch(error => {
           if (error !== disabled || step().at !== "open") return
-          link.close()
+          link.close("phone_remote_off")
           setError(off)
           setStep({ at: "unlock" })
         })

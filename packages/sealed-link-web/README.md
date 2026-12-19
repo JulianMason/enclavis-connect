@@ -6,7 +6,7 @@ The Connect phone app uses this package, and other web apps can use it the same 
 
 ## What it gives you
 
-- `createLink(target, onState)`: one sealed link to the Mac. It comes back by itself while the page is in view. The link gives `connect`, `open`, `request`, `events`, `fetch`, `state` and `close`.
+- `createLink(target, onState)`: one sealed link to the Mac. It comes back by itself while the page is in view. The link gives `connect`, `open`, `request`, `events`, `fetch`, `state` and `close`. `close(reason)` ends the link for good; requests still in flight then answer 409 with that code, as the phone door does when the remote is off.
 - `SealedLink`: the type of what `createLink` returns.
 - `createSealedWebSocket(link, path, protocols)` and `SealedWebSocket`: a WebSocket to a service on the Mac, carried over the link. It acts as the browser's own WebSocket.
 - `KeyPair`, `newKeyPair()` and `keyPairFrom(privateKey)`: X25519 static keys.

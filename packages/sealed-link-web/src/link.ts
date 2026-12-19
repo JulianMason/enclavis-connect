@@ -243,7 +243,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
   /** The live link, or one being made. A failed try schedules the next while the page is in view. */
   const connect = (): Promise<Sealed> => {
     if (removed) return Promise.reject(new Error(removedText));
-    if (stopped || offline) return Promise.reject(new Error(unreachable));
+    if (stopped || offline) return Promise.reject(stopped ? lost() : new Error(unreachable));
     if (link !== undefined && !link.ended) return Promise.resolve(link);
     if (linking !== undefined) return linking;
     clearTimeout(retry);
@@ -389,9 +389,10 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
     return Response.json({ error: { code: error.code, message: error.message }, message: error.message }, { status: 409 });
   };
   /**
-   * fetch over the link, for the OpenCode app's /api calls. The body streams as the Mac sends it, so
-   * an event stream reads as it would from a server. Aborting the request resets its stream. Only the
-   * content type and the passkey answer go to the Mac; the phone door ignores every other header.
+   * fetch over the link, for the OpenCode app's /api calls. A 2xx body streams as the Mac sends it, so
+   * an event stream reads as it would from a server. Any other answer arrives whole, so a link that
+   * ends during it gives a refusal, not a body that breaks. Aborting the request resets its stream.
+   * Only the content type and the passkey answer go to the Mac; the phone door ignores every other header.
    */
   const fetchOver = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const asked = new Request(input, init);
@@ -412,6 +413,7 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       let flow: ReadableStreamDefaultController<Bytes> | undefined;
       let stop: (() => void) | undefined;
       let done = false;
+      let whole: { readonly status: number; readonly headers: [string, string][]; readonly parts: Bytes[] } | undefined;
       const fail = (error: Error): void => {
         asked.signal.removeEventListener("abort", abort);
         if (!done) { done = true; refusal(error).then(resolve, reject); } else flow?.error(error);
@@ -424,14 +426,17 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       });
       void send(asked.method, url.pathname + url.search, body, {
         head: (status, said) => {
-          done = true;
+          const headers = Object.entries(said).flatMap(([name, value]) => isText(value) ? [[name, value] as [string, string]] : []);
           const empty = status === 101 || status === 204 || status === 205 || status === 304 || asked.method === "HEAD";
+          if (!empty && (status < 200 || status > 299)) { whole = { status, headers, parts: [] }; return; }
+          done = true;
           if (empty) flow?.close();
-          resolve(new Response(empty ? null : answer, { status, headers: Object.entries(said).flatMap(([name, value]) => isText(value) ? [[name, value] as [string, string]] : []) }));
+          resolve(new Response(empty ? null : answer, { status, headers }));
         },
-        body: (chunk) => flow?.enqueue(chunk.slice()),
+        body: (chunk) => { if (whole) whole.parts.push(chunk.slice()); else flow?.enqueue(chunk.slice()); },
         end: () => {
           asked.signal.removeEventListener("abort", abort);
+          if (whole && !done) { done = true; resolve(new Response(concatBytes(...whole.parts), { status: whole.status, headers: whole.headers })); return; }
           try { flow?.close(); } catch { /* already closed */ }
         },
         fail,
@@ -450,8 +455,10 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       const started = link;
       return () => started !== undefined && !started.ended && started === link;
     },
-    close: (): void => {
+    /** Ends the link for good. A reason makes requests still in flight answer 409 with that code. */
+    close: (reason?: string): void => {
       stopped = true;
+      if (reason !== undefined) endedFor = reason;
       clearTimeout(retry);
       clearInterval(ping);
       globalThis.window?.removeEventListener("offline", onOffline);
