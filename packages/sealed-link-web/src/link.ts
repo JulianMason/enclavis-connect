@@ -231,12 +231,13 @@ export const createLink = (target: LinkTarget, onState: (state: LinkState) => vo
       pipe.send(noise.write());
       noise.read(await pipe.next());
       if (stopped || offline) throw new Error(unreachable);
+      endedFor = undefined;
       const opened = sealed(pipe, noise.finish(), onFrame, dropped);
-      // hand() may have drained a sealed removal before link was assigned.
+      // hand() may have drained a sealed removal or a close with its reason before link was assigned.
       if (removed) { opened.end(); throw new Error(removedText); }
+      if (endedFor !== undefined) { opened.end(); throw new LinkEnded(endedFor); }
       if (opened.ended) throw new Error(unreachable);
       link = opened;
-      endedFor = undefined;
       waitMs = firstBackoffMs;
       lastPong = Date.now();
       ping = setInterval(() => {

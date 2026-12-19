@@ -162,6 +162,15 @@ pub(crate) fn set_up() {
     crate::tray::set_up_said(match state.as_deref() { Ok("ready") => None, Ok("missing") => Some("Enclavis runner not found. Try again"), _ => Some("Computer not ready. Try again") });
 }
 
+/// The team row's press: lets the member key that waits link to this computer, with the window seat.
+pub(crate) fn allow_key() {
+    let read = action("devices.read", "query", serde_json::json!({})).ok();
+    if let Some((_, Some(key))) = crate::tray::team_row(read.as_ref()) {
+        match action("devices.team", "commit", serde_json::json!({ "op": "allow", "keyId": key })) { Ok(_) => log("member key allowed"), Err(error) => log(&format!("member key not allowed: {error}")) }
+    }
+    crate::tray::refresh();
+}
+
 /// Pause and Resume in the companion menu: the phone remote off and on.
 pub(crate) fn phone(on: bool) {
     if let Err(error) = action("devices.phone", "commit", serde_json::json!({ "op": if on { "on" } else { "off" } })) { log(&format!("phone remote not changed: {error}")); }
@@ -213,10 +222,14 @@ static ASKED: std::sync::Mutex<Asked> = std::sync::Mutex::new(Asked::Not);
 /// Watches for a browser that waits for its code, every two seconds, and asks for the code once for each.
 fn watch<R: Runtime>(app: &AppHandle<R>) {
     let mut waiting: Option<String> = None;
+    let mut team: Option<String> = None;
     loop {
         if let Ok(read) = action("devices.read", "query", serde_json::json!({})) {
             let pending = read.get("phonePending").filter(|pending| pending.is_object());
             let now = pending.map(|pending| pending.to_string());
+            // The team row comes and goes with what connectd says, not only on a hover.
+            let team_now = crate::tray::team_row(Some(&read)).map(|(text, _)| text);
+            if team_now != team { team = team_now; crate::tray::refresh(); }
             let mut asked = ASKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if now != waiting {
                 if waiting.is_some() { crate::notify::remove_phone_code(); }

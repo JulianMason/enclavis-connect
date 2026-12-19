@@ -13,10 +13,12 @@ const LINK: &str = "companion-link";
 const PHONE: &str = "companion-phone";
 const ENCLAVIS: &str = "companion-enclavis";
 const COMPUTER: &str = "companion-computer";
+const TEAM: &str = "companion-team";
 pub(crate) const SETTING_UP: &str = "Setting up this computer";
 
-/// The companion menu's rows that change: who it is linked as, the computer, Link, Pause and Open Enclavis.
-struct Rows { linked: MenuItem<Wry>, computer: MenuItem<Wry>, link: MenuItem<Wry>, phone: MenuItem<Wry>, enclavis: MenuItem<Wry> }
+/// The companion menu's rows that change: who it is linked as, the computer, Link, Pause and Open Enclavis,
+/// and the team row, in the menu only while it has something to say.
+struct Rows { linked: MenuItem<Wry>, computer: MenuItem<Wry>, link: MenuItem<Wry>, phone: MenuItem<Wry>, enclavis: MenuItem<Wry>, team: MenuItem<Wry>, menu: Menu<Wry>, shown: bool }
 static ROWS: OnceLock<Mutex<Rows>> = OnceLock::new();
 /// What the last Set up this computer press found, shown on the computer row until the computer is ready.
 static SET_UP: Mutex<Option<&'static str>> = Mutex::new(None);
@@ -44,6 +46,18 @@ fn show(status: &MenuItem<Wry>, item: &MenuItem<Wry>, paused: Option<bool>) {
     let _ = item.set_enabled(paused.is_some());
 }
 
+/// What the team row says, and the member key a press allows: a key that waits for one press, else a
+/// team list the cloud has not renewed for an hour. Nothing while neither.
+pub(crate) fn team_row(read: Option<&serde_json::Value>) -> Option<(String, Option<String>)> {
+    let team = read?.get("team").filter(|team| team.get("state").and_then(serde_json::Value::as_str) == Some("trusted"))?;
+    if let Some(key) = team.get("waiting").and_then(serde_json::Value::as_array).and_then(|waiting| waiting.first()) {
+        return Some((format!("Allow {} on this computer", key.get("name")?.as_str()?), Some(key.get("keyId")?.as_str()?.to_string())));
+    }
+    if team.get("stale").and_then(serde_json::Value::as_bool) != Some(true) { return None; }
+    let at = team.get("updatedAt")?.as_str()?;
+    Some((format!("Team list not updated since {} {} UTC", at.get(..10)?, at.get(11..16)?), None))
+}
+
 /// Reads the companion rows again from connectd: the linked browser or phone, or how many there are,
 /// whether the computer's runner answers or what setting it up found, whether Enclavis is set up
 /// here, and whether the phone remote is on.
@@ -51,7 +65,13 @@ pub(crate) fn refresh() {
     let Some(rows) = ROWS.get() else { return };
     let read = super::companion::action("devices.read", "query", serde_json::json!({})).ok();
     let runner = super::companion::action("devices.runner", "query", serde_json::json!({})).ok();
-    let rows = rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut rows = rows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let team = team_row(read.as_ref());
+    if let Some((text, key)) = &team { let _ = rows.team.set_text(text); let _ = rows.team.set_enabled(key.is_some()); }
+    if team.is_some() != rows.shown {
+        let _ = if team.is_some() { rows.menu.insert(&rows.team, 2) } else { rows.menu.remove(&rows.team) };
+        rows.shown = team.is_some();
+    }
     let linked: Vec<&str> = read.as_ref().and_then(|read| read.get("devices")?.as_array()).into_iter().flatten()
         .filter(|device| device.get("kind").and_then(serde_json::Value::as_str) == Some("phone") && device.get("removedAt").is_none_or(serde_json::Value::is_null))
         .filter_map(|device| device.get("name")?.as_str()).collect();
@@ -73,7 +93,7 @@ pub(crate) fn refresh() {
     let _ = rows.phone.set_enabled(phone.is_some());
     let _ = rows.enclavis.set_enabled(set_up);
     #[cfg(feature = "presence-stub")]
-    super::companion::log(&format!("menu: {} | Open Connect", texts.join(" | ")));
+    super::companion::log(&format!("menu: {}{} | Open Connect", team.map(|(text, _)| format!("{text} | ")).unwrap_or_default(), texts.join(" | ")));
 }
 
 /// A press on a companion item, or on Open Connect. Work that waits on connectd runs off the menu's thread.
@@ -83,6 +103,7 @@ pub(crate) fn pressed<R: Runtime>(app: &AppHandle<R>, id: &str) {
         LINK => { std::thread::spawn(super::companion::link); }
         ENCLAVIS => { std::thread::spawn(super::companion::open_enclavis); }
         COMPUTER => { std::thread::spawn(super::companion::set_up); }
+        TEAM => { std::thread::spawn(super::companion::allow_key); }
         PHONE => { std::thread::spawn(|| super::companion::phone(action("devices.read", "query", serde_json::json!({})).ok().and_then(|read| read.get("phone")?.as_bool()) == Some(false))); }
         _ => {}
     }
@@ -92,10 +113,10 @@ pub(crate) fn pressed<R: Runtime>(app: &AppHandle<R>, id: &str) {
 /// Pause phone remote, Open Enclavis, then Open Connect for the full window. No Pause Connect.
 fn install_companion(app: &AppHandle) -> tauri::Result<()> {
     let row = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
-    let rows = Rows { linked: row("companion-linked", "Not linked yet", false)?, computer: row(COMPUTER, "Computer", false)?, link: row(LINK, "Link to Enclavis", false)?, phone: row(PHONE, "Pause phone remote", false)?, enclavis: row(ENCLAVIS, "Open Enclavis", false)? };
+    let (linked, computer, link, phone, enclavis) = (row("companion-linked", "Not linked yet", false)?, row(COMPUTER, "Computer", false)?, row(LINK, "Link to Enclavis", false)?, row(PHONE, "Pause phone remote", false)?, row(ENCLAVIS, "Open Enclavis", false)?);
     let open = row(OPEN, "Open Connect", true)?;
-    let menu = Menu::with_items(app, &[&rows.linked, &rows.computer, &PredefinedMenuItem::separator(app)?, &rows.link, &rows.phone, &rows.enclavis, &PredefinedMenuItem::separator(app)?, &open])?;
-    let _ = ROWS.set(Mutex::new(rows));
+    let menu = Menu::with_items(app, &[&linked, &computer, &PredefinedMenuItem::separator(app)?, &link, &phone, &enclavis, &PredefinedMenuItem::separator(app)?, &open])?;
+    let _ = ROWS.set(Mutex::new(Rows { linked, computer, link, phone, enclavis, team: row(TEAM, "Team", false)?, menu: menu.clone(), shown: false }));
     let tray = TrayIconBuilder::with_id("connect")
         .menu(&menu)
         .show_menu_on_left_click(true)

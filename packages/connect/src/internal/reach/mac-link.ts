@@ -17,6 +17,7 @@ import { clientKeyOn, type TeamRole } from "../persistence/team-store.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { CHUNK, derive, Frame, inbox, LINK_PROLOGUE, SIGN_IN_HELLO, newPairingCode, openRelay, PAIR_PROLOGUE, pairingKeys, phoneMatchingCode, routeKey, type RouteKey, sealedLink, showCode, type SealedLink } from "./link.js";
 import { Handshake, keyPairFrom, type KeyPair } from "./noise.js";
+import type { MemberKeys, TeamStateV1 } from "./member-keys.js";
 import type { PhoneDoor } from "./phone-door.js";
 import { coseP256 } from "./phone-presence.js";
 import { runnerBytesRoute, type BytesRequest, type RunnerBridge } from "./runner-bridge.js";
@@ -53,7 +54,7 @@ const refusedText = JSON.stringify({ error: { message: "This needs the Connect w
 // As the phone door answers (phone-door.ts), so a device can tell the remote is off from a runner that does not answer.
 const remoteOffText = JSON.stringify({ error: { code: "phone_remote_off", message: "The phone remote is off on this Mac." }, message: "The phone remote is off on this Mac." });
 
-export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined }
+export interface MacLinkStatus { readonly relayUrl: string | undefined; readonly listening: boolean; readonly pairingUntil: string | undefined; readonly devices: readonly PairedDevice[]; readonly phone: boolean; readonly phoneAwake: boolean; readonly phonePending: { readonly name: string; readonly until: string } | undefined; readonly team?: TeamStateV1 }
 
 export interface MacLink {
   status(): MacLinkStatus;
@@ -84,6 +85,9 @@ export interface MacLink {
   address(): Promise<string | undefined>;
   /** The root every reach key derives from. Made on first use, kept in the keychain. */
   root(): Promise<Buffer>;
+  /** Removes the device and closes its links, telling it why. */
+  end(deviceId: string, code: string): void;
+  linked(deviceId: string): boolean;
   close(): Promise<void>;
 }
 
@@ -103,6 +107,8 @@ export interface MacLinkOptions {
   readonly webSockets?: Readonly<Record<string, WebSocketTarget>>;
   /** The local Enclavis runner, for a paired phone or web app while the phone remote is on. A team member's device never reaches it. */
   readonly runner?: RunnerBridge;
+  /** Member keys the trusted team cloud signs: who may link, and who each link is. */
+  readonly members?: MemberKeys;
 }
 
 /** A WebSocket service on this Mac's loopback: its port, and the only paths a device may open on it. */
@@ -126,7 +132,7 @@ const bytesOf = (data: RawData): Buffer => Buffer.isBuffer(data) ? data : Buffer
  * each message whole in Message frames, and its close as Close. A Close from the device closes the
  * target; a Reset or the end of the link drops it at once. A message is passed on only once all its parts are in.
  */
-export const loopbackSocket = (url: string, protocols: readonly string[]): WebSocket => new WebSocket(url, [...protocols], { perMessageDeflate: false, maxPayload: messageBytes });
+export const loopbackSocket = (url: string, protocols: readonly string[], headers?: Record<string, string>): WebSocket => new WebSocket(url, [...protocols], { perMessageDeflate: false, maxPayload: messageBytes, headers });
 
 const forwardWebSocket = (link: SealedLink, stream: number, target: WebSocket, done: () => void): Stream => {
   let opened = false;
@@ -292,6 +298,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       // The Enclavis team cloud reaches Brain sync on the phone door, and nothing else.
       if (device.kind === "cloud") { if (method === "POST" && target?.pathname === "/phone/control") phoneRequest(stream, method, target, undefined); else answerWith(stream, 403, refusedText); return; }
       if (method === "POST" && target?.pathname === "/device/forget") { forget(stream); return; }
+      if (method === "POST" && target?.pathname === "/team/trust" && device.kind === "phone" && options.members !== undefined) { teamAction(stream, (body) => options.members!.offer(device, finished.remoteStatic.toString("base64url"), body)); return; }
       if (method === "GET" && target !== undefined && runnerFor(target.pathname, options.runner?.gets)) {
         if (options.phone?.on() === true) void options.runner!.get(target.pathname).then((answer) => answerWith(stream, answer.status, answer.body));
         else answerWith(stream, 409, remoteOffText);
@@ -303,7 +310,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       if (bytesRoute !== undefined) { answerWith(stream, 403, refusedText); return; }
       if (device.kind === "phone") { phoneRequest(stream, method, target, typeof asked["x-enclavis-presence"] === "string" ? asked["x-enclavis-presence"] : undefined); return; }
       const keyed = typeof asked["x-connect-client-key"] === "string" ? asked["x-connect-client-key"] : undefined;
-      if (target?.pathname === "/team/action" && method === "POST" && keyed === undefined && options.team !== undefined) { teamAction(stream); return; }
+      if (target?.pathname === "/team/action" && method === "POST" && keyed === undefined && options.team !== undefined) { teamAction(stream, (body) => options.team!(device.deviceId, body)); return; }
       if (target === undefined || !reachable(method, target.pathname)) { answerWith(stream, 403, refusedText); return; }
       // A member's client key is its own caller, checked on every request, so a revoked key stops at once.
       const key = keyed === undefined ? undefined : clientKeyOn(database, device.deviceId, keyed);
@@ -353,7 +360,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
     const toRunner = (stream: number, asked: URL, protocols: readonly string[]): void => {
       let dropped = false;
       requests.set(stream, { destroy: () => { dropped = true; } });
-      void options.runner!.open(asked, protocols).then((socket) => {
+      void options.runner!.open(asked, protocols, options.members?.who(device.deviceId)).then((socket) => {
         if (dropped) { socket?.terminate(); return; }
         if (socket !== undefined) { requests.set(stream, forwardWebSocket(link, stream, socket, () => requests.delete(stream))); return; }
         requests.delete(stream);
@@ -380,13 +387,13 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       }, destroy: () => undefined });
     };
     /** The body of a team action arrives in frames like any request; the team owner answers it here, never the harness endpoint. */
-    const teamAction = (stream: number): void => {
+    const teamAction = (stream: number, answer: (body: Buffer) => Promise<{ readonly status: number; readonly body: string }>): void => {
       const parts: Buffer[] = [];
       let size = 0;
       const collector = { write: (chunk: Buffer) => { size += chunk.length; if (size <= teamBodyBytes) parts.push(chunk); }, end: () => {
         requests.delete(stream);
         if (size > teamBodyBytes) { answerWith(stream, 413, JSON.stringify({ error: { message: "That team action is too large.", code: "too_large" } })); return; }
-        void options.team!(device.deviceId, Buffer.concat(parts)).then((answer) => answerWith(stream, answer.status, answer.body), () => answerWith(stream, 500, JSON.stringify({ error: { message: "Connect could not do that team action.", code: "team_failed" } })));
+        void answer(Buffer.concat(parts)).then((answer) => answerWith(stream, answer.status, answer.body), () => answerWith(stream, 500, JSON.stringify({ error: { message: "Connect could not do that team action.", code: "team_failed" } })));
       }, destroy: () => undefined };
       requests.set(stream, collector);
     };
@@ -515,7 +522,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       let forwarded: BytesRequest | undefined;
       const paced = pacedReply(stream, () => forwarded?.destroy());
       requests.set(stream, { write: (chunk: Buffer) => forwarded?.write(chunk), end: () => forwarded?.end(), destroy: paced.cancel });
-      forwarded = options.runner!.bytes(method, target, asked, paced.reply);
+      forwarded = options.runner!.bytes(method, target, asked, paced.reply, options.members?.who(device.deviceId));
     };
     const set = sessions.get(device.deviceId) ?? new Set<SealedLink>();
     set.add(link);
@@ -557,13 +564,19 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       const hello = handshake.read(await messages.next());
       socket.send(handshake.write(), { binary: true });
       const finished = handshake.finish();
-      const device = pairedDeviceByKey(database, finished.remoteStatic.toString("base64url"));
+      const linkKey = finished.remoteStatic.toString("base64url");
+      let device = pairedDeviceByKey(database, linkKey);
+      const signing = device === undefined && options.signIn !== undefined && hello.toString("utf8") === SIGN_IN_HELLO;
+      // A trusted team's list decides a member key; the inbox holds what the device sends meanwhile.
+      const said = signing ? undefined : await options.members?.decide(linkKey, device);
+      if (said !== undefined && typeof said !== "string") device = said;
       const early = messages.stop();
-      if (device === undefined && options.signIn !== undefined && hello.toString("utf8") === SIGN_IN_HELLO) { signInLink(socket, finished, early, finished.remoteStatic.toString("base64url")); return; }
-      if (device === undefined) {
-        // A removed or unknown key learns only that, sealed, and the link closes.
+      if (socket.readyState !== WebSocket.OPEN) return;
+      if (signing) { signInLink(socket, finished, early, linkKey); return; }
+      if (device === undefined || typeof said === "string") {
+        // A removed or unknown key learns only that, sealed, and the link closes. A member key learns why.
         const told = sealedLink(socket, finished, [], () => undefined, () => undefined);
-        told.send(Frame.Removed, 0);
+        if (typeof said === "string") told.send(Frame.Close, 0, Buffer.from(said)); else told.send(Frame.Removed, 0);
         told.end();
         log({ event: "reach_link_refused" });
         return;
@@ -583,16 +596,16 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
 
   const endPairing = (): void => { pairing?.stop(); pairing = undefined; };
   /** Ends the device's pass and links, and the pass of every key the member made, whose rows the store has ended. */
-  const cut = (deviceId: string): void => {
+  const cut = (deviceId: string, code?: string): void => {
     grants.revokeFor(deviceId);
     for (const { key_id } of database.prepare("SELECT key_id FROM team_client_keys WHERE device_id = ?").all(deviceId) as { key_id: string }[]) grants.revokeFor(`key-${key_id}`);
-    for (const link of sessions.get(deviceId) ?? []) { link.send(Frame.Removed, 0); link.end(); }
+    for (const link of sessions.get(deviceId) ?? []) { if (code === undefined) link.send(Frame.Removed, 0); else link.send(Frame.Close, 0, Buffer.from(code)); link.end(); }
     sessions.delete(deviceId);
   };
 
-  const removeDevice = (deviceId: string, by: "owner" | "itself"): boolean => {
+  const removeDevice = (deviceId: string, by: "owner" | "itself", code?: string): boolean => {
     const removed = removePairedDevice(database, deviceId, new Date().toISOString(), by);
-    cut(deviceId);
+    cut(deviceId, code);
     if (removed) options.runner?.end();
     return removed;
   };
@@ -684,7 +697,7 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
   void startListening().catch(() => undefined);
 
   return {
-    status: () => ({ relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database), phone: options.phone?.on() ?? false, phoneAwake: options.phone?.awake() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() } }),
+    status: () => ({ relayUrl: identity()?.relay_url ?? undefined, listening: listener?.listening ?? false, pairingUntil: pairing === undefined || pairing.until < Date.now() ? undefined : new Date(pairing.until).toISOString(), devices: listPairedDevices(database), phone: options.phone?.on() ?? false, phoneAwake: options.phone?.awake() ?? false, phonePending: waiting === undefined ? undefined : { name: waiting.name, until: new Date(waiting.until).toISOString() }, team: options.members?.status() }),
     setRelay: async (url) => {
       if (url !== undefined && !/^wss:\/\/[^\s]{1,2040}$/.test(url)) throw new Error("The relay address must start with wss://.");
       await root();
@@ -748,6 +761,8 @@ export const createMacLink = (options: MacLinkOptions): MacLink => {
       return Buffer.from(JSON.stringify({ relay, route, key: link.publicKey.toString("base64url") })).toString("base64url");
     },
     root,
+    end: (deviceId, code) => void removeDevice(deviceId, "owner", code),
+    linked: (deviceId) => (sessions.get(deviceId)?.size ?? 0) > 0,
     close: async () => {
       closed = true;
       endPairing();

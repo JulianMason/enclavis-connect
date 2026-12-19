@@ -478,6 +478,9 @@
                     "$ref": "#/components/schemas/devices.phone.commit"
                   },
                   {
+                    "$ref": "#/components/schemas/devices.team.commit"
+                  },
+                  {
                     "$ref": "#/components/schemas/devices.runner.query"
                   },
                   {
@@ -10271,6 +10274,76 @@
         "x-connect-owner": "Reach",
         "x-connect-window-only": "For on, pair and confirm, or --confirm on a headless Connect. Off and cancel work from any caller on this Mac."
       },
+      "devices.team.commit": {
+        "type": "object",
+        "title": "devices.team commit",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "operation",
+          "actionId",
+          "input"
+        ],
+        "properties": {
+          "schema": {
+            "const": "connect.control.v1"
+          },
+          "operation": {
+            "const": "commit"
+          },
+          "actionId": {
+            "const": "devices.team"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op"
+                ],
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "trust",
+                      "untrust"
+                    ],
+                    "description": "Trust pins the team a linked browser offered; Untrust forgets the team and closes every link its member keys made."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "op",
+                  "keyId"
+                ],
+                "properties": {
+                  "op": {
+                    "const": "allow"
+                  },
+                  "keyId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "A member key the team lists but no other key of that member vouched for."
+                  }
+                }
+              }
+            ],
+            "title": "ReachActionV1",
+            "examples": [
+              {
+                "op": "untrust"
+              }
+            ]
+          }
+        },
+        "x-connect-effect": "owner.command",
+        "x-connect-owner": "Reach",
+        "x-connect-window-only": "For trust and allow, or --confirm on a headless Connect. Untrust works from any caller on this Mac."
+      },
       "devices.runner.query": {
         "type": "object",
         "title": "devices.runner query",
@@ -11951,6 +12024,7 @@
               "devices.reach",
               "devices.rotate",
               "devices.phone",
+              "devices.team",
               "devices.runner",
               "devices.runner_repair",
               "sets.rotate_owner",

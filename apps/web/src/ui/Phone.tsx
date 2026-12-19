@@ -122,7 +122,7 @@ export function PhoneSettings() {
   const holds = useHolds();
   const [status, reread] = usePhones();
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState<"off" | PhoneStatus["devices"][number]>();
+  const [asking, setAsking] = useState<"off" | "trust" | "untrust" | PhoneStatus["devices"][number]>();
   const [refused, setRefused] = useState<string>();
   if (!holds || status === undefined) return null;
   const change = async (input: Parameters<typeof holds.changePhone>[0]) => {
@@ -146,11 +146,29 @@ export function PhoneSettings() {
             </span>
           ))}
         </div>
+        {status.team ? <TeamRow team={status.team} seen={seen} ask={setAsking} allow={(keyId) => void change({ op: "team", team: "allow", keyId })} /> : null}
       </div>
       {open ? <PairPhone onClose={() => { setOpen(false); reread(); }} onPaired={reread} /> : null}
       {asking === "off" ? <Confirm title="Turn off the phone remote?" say="Paired phones lose the remote at once. They stay paired for next time." act="Turn off" onConfirm={() => change({ op: "off" })} onClose={() => setAsking(undefined)} /> : null}
-      {asking !== undefined && asking !== "off" ? <Confirm title={`Remove ${shown(asking)}?`} say={asking.kind === "cloud" ? "Brain stops syncing to it at once. To sync again, pair it again from Enclavis." : "It loses the phone remote at once. To use it again, pair it again."} act="Remove" onConfirm={() => change({ op: "remove", deviceId: asking.deviceId })} onClose={() => setAsking(undefined)} /> : null}
+      {typeof asking === "object" ? <Confirm title={`Remove ${shown(asking)}?`} say={asking.kind === "cloud" ? "Brain stops syncing to it at once. To sync again, pair it again from Enclavis." : "It loses the phone remote at once. To use it again, pair it again."} act="Remove" onConfirm={() => change({ op: "remove", deviceId: asking.deviceId })} onClose={() => setAsking(undefined)} /> : null}
+      {asking === "trust" && status.team ? createPortal(<Confirm title={`Trust ${status.team.teamName}?`} say={`Members of ${status.team.teamName} can then link their browsers to ${THIS_MAC}. Trust it only if Settings, Team in your browser shows ${status.team.fingerprint}.`} act="Trust" onConfirm={() => change({ op: "team", team: "trust" })} onClose={() => setAsking(undefined)} />, document.body) : null}
+      {asking === "untrust" && status.team ? createPortal(<Confirm title={`Untrust ${status.team.teamName}?`} say="Every member key this Mac took from the team loses its link at once. Phones you paired here stay paired." act="Untrust" onConfirm={() => change({ op: "team", team: "untrust" })} onClose={() => setAsking(undefined)} />, document.body) : null}
     </section>
+  );
+}
+
+/** The team cloud a browser offered or this Mac trusts: its name and fingerprint, Trust or Untrust, and each member key that waits for Allow. */
+function TeamRow({ team, seen, ask, allow }: { team: NonNullable<PhoneStatus["team"]>; seen: (at: string) => string; ask: (what: "trust" | "untrust") => void; allow: (keyId: string) => void }) {
+  return (
+    <div className="set wrap" data-find="set-team">{ICONS.who}<span id="set-team">Team {team.teamName}<small>Fingerprint {team.fingerprint}</small></span>
+      <span className="act-row"><button type="button" className="btn" onClick={() => ask(team.state === "offer" ? "trust" : "untrust")}>{team.state === "offer" ? "Trust" : "Untrust"}</button></span>
+      <span className="changed quiet"><span className="grow">{team.state === "offer" ? `${team.memberName} offered this team from their browser.` : team.stale ? `Team list not updated since ${seen(team.updatedAt)}.` : `Members link their browsers with keys the team signs.`}</span></span>
+      {team.state === "trusted" ? team.waiting.map((key) => (
+        <span key={key.keyId} className="changed quiet"><span className="grow">{key.name}<small>{key.label} waits to link.</small></span>
+          <span className="act-row"><button type="button" className="btn" onClick={() => allow(key.keyId)}>Allow</button></span>
+        </span>
+      )) : null}
+    </div>
   );
 }
 

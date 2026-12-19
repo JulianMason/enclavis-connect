@@ -25,6 +25,7 @@ const NAMES = {
   scratchPairing: "ENCLAVIS_CONNECT_SCRATCH_PAIRING_MS",
   scratchWebSockets: "ENCLAVIS_CONNECT_SCRATCH_WEBSOCKETS",
   scratchRunner: "ENCLAVIS_CONNECT_SCRATCH_RUNNER",
+  testTeamListStale: "ENCLAVIS_CONNECT_TEST_TEAM_LIST_STALE_MS",
 } as const;
 type Setting = keyof typeof NAMES;
 const read = (setting: Setting): string | undefined => process.env[NAMES[setting]];
@@ -62,6 +63,11 @@ export const connectEnvironment = {
   pairingMs: (): number => {
     const asked = read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory() ? Number(read("scratchPairing")) : 0;
     return Number.isInteger(asked) && asked > 0 ? Math.min(asked, 5 * 60_000) : 5 * 60_000;
+  },
+  /** How old the team's member list may grow before the tray says so: an hour, shorter only for a scratch Connect, so a test sees it. */
+  teamListStaleMs: (): number => {
+    const asked = read("dataDirectory") !== undefined && read("dataDirectory") !== defaultDataDirectory() ? Number(read("testTeamListStale")) : 0;
+    return Number.isInteger(asked) && asked > 0 ? Math.min(asked, 60 * 60_000) : 60 * 60_000;
   },
   /**
    * Loopback WebSocket services a paired device may open, for a scratch Connect only, as JSON:

@@ -87,8 +87,11 @@ export const HoldProvider = HoldContext.Provider;
 export const useHolds = (): Holds | null => useContext(HoldContext);
 
 export type LanStatus = { readonly on: boolean; readonly addresses: readonly string[]; readonly fingerprint?: string; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly lastSeenAt: string }[] };
-export type PhoneStatus = { readonly relayUrl?: string; readonly phone: boolean; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly removedAt?: string; readonly kind: "device" | "phone" | "cloud" }[] };
-export type PhoneChange = { readonly op: "on" | "off" | "pair" | "cancel" } | { readonly op: "confirm"; readonly code: string } | { readonly op: "remove"; readonly deviceId: string } | { readonly op: "relay"; readonly url: string };
+export type PhoneStatus = { readonly relayUrl?: string; readonly phone: boolean; readonly devices: readonly { readonly deviceId: string; readonly name: string; readonly pairedAt: string; readonly removedAt?: string; readonly kind: "device" | "phone" | "cloud" }[]; readonly team?: TeamStatus };
+/** The team cloud a browser offered, or the one this Mac trusts, with the member keys that wait for a press. */
+export type TeamStatus = { readonly state: "offer"; readonly teamName: string; readonly fingerprint: string; readonly memberName: string }
+  | { readonly state: "trusted"; readonly teamName: string; readonly fingerprint: string; readonly updatedAt: string; readonly stale: boolean; readonly waiting: readonly { readonly keyId: string; readonly name: string; readonly label: string }[] };
+export type PhoneChange = { readonly op: "on" | "off" | "pair" | "cancel" } | { readonly op: "team"; readonly team: "trust" | "untrust" } | { readonly op: "team"; readonly team: "allow"; readonly keyId: string } | { readonly op: "confirm"; readonly code: string } | { readonly op: "remove"; readonly deviceId: string } | { readonly op: "relay"; readonly url: string };
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 
 /* Each held removal has one toast with its Undo, for as long as its window
@@ -209,7 +212,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       catch (error) { return { refused: said(error) }; }
     },
     phones: async () => transport.action({ schema: "connect.control.v1", actionId: "devices.read", operation: "query", input: {} }),
-    changePhone: async (change) => transport.action({ schema: "connect.control.v1", operation: "commit", ...change.op === "remove" ? { actionId: "devices.remove", input: { deviceId: change.deviceId } } : change.op === "relay" ? { actionId: "devices.relay", input: { url: change.url } } : { actionId: "devices.phone", input: { ...change } } }),
+    changePhone: async (change) => transport.action({ schema: "connect.control.v1", operation: "commit", ...change.op === "team" ? { actionId: "devices.team", input: change.team === "allow" ? { op: "allow", keyId: change.keyId } : { op: change.team } } : change.op === "remove" ? { actionId: "devices.remove", input: { deviceId: change.deviceId } } : change.op === "relay" ? { actionId: "devices.relay", input: { url: change.url } } : { actionId: "devices.phone", input: { ...change } } }),
     updates: async () => transport.action({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} }),
     harnessUpdates: async () => (await transport.action<{ on: boolean }>({ schema: "connect.control.v1", actionId: "product.harness_updates", operation: "query", input: {} })).on,
     setHarnessUpdates: async (on) => {

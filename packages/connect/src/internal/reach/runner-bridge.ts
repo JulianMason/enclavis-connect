@@ -14,6 +14,7 @@ import type WebSocket from "ws";
 import { onPath } from "../agents/adapters/agent-binary.js";
 import { connectEnvironment } from "../lifecycle/connect-environment.js";
 import { loopbackSocket } from "./mac-link.js";
+import type { LinkMember } from "./member-keys.js";
 import { sendOutbound, type OutboundResponse } from "../upstream/http-request.js";
 
 /** What the runner lets Connect do for a device. Nothing that manages access or settings. */
@@ -27,6 +28,9 @@ const closeMs = 5_000;
 const notRunning = JSON.stringify({ error: { message: "Enclavis is not running on this Mac.", code: "runner_unavailable" } });
 
 /** The largest body a device sends on a byte route, and the largest answer: RUNNER_BYTES_CAP in sealed-link-web. */
+/** The team member a link's key belongs to, for the runner's Activity: set by Connect, never by the device. */
+const memberHeaders = (who: LinkMember | undefined): Record<string, string> => who === undefined ? {} : { "x-enclavis-member-id": who.memberId, "x-enclavis-member-name": encodeURIComponent(who.name) };
+
 export const runnerBytesCap = 25 * 1024 * 1024;
 // The signed token is one segment, <base64url>.<signature>, and the path is the authority: no runner session goes with it.
 const token = "[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+";
@@ -61,13 +65,13 @@ export interface RunnerBridge {
   readonly paths: readonly string[];
   readonly gets: readonly string[];
   /** A loopback WebSocket to the runner with a fresh ticket, or undefined when the runner is not there. */
-  open(asked: URL, protocols: readonly string[]): Promise<WebSocket | undefined>;
+  open(asked: URL, protocols: readonly string[], who?: LinkMember): Promise<WebSocket | undefined>;
   get(path: string): Promise<{ readonly status: number; readonly body: string }>;
   /**
    * One request on a byte route, its body streamed to the runner and its answer streamed back, each
    * at most runnerBytesCap. Only the listed headers pass either way. The path is never logged.
    */
-  bytes(method: string, target: URL, asked: Readonly<Record<string, unknown>>, reply: BytesReply): BytesRequest;
+  bytes(method: string, target: URL, asked: Readonly<Record<string, unknown>>, reply: BytesReply, who?: LinkMember): BytesRequest;
   /** Revokes Connect's runner session and closes every runner WebSocket at once. */
   end(): void;
   /** As end, for Connect's stop: no runner WebSocket after it, and the revoke waits a few seconds at most. */
@@ -222,7 +226,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
   return {
     paths: ["/ws"],
     gets: [describePath],
-    open: async (asked, protocols) => {
+    open: async (asked, protocols, who) => {
       const mine = generation;
       const place = off() ? undefined : await findRunner();
       const at = place === undefined ? undefined : await running(place);
@@ -234,7 +238,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       // The ticket is Connect's own: set replaces every one the device put in its path.
       const query = new URLSearchParams(asked.search);
       query.set("wsTicket", ticket);
-      const socket = loopbackSocket(`ws://127.0.0.1:${at.port}${asked.pathname}?${query}`, protocols);
+      const socket = loopbackSocket(`ws://127.0.0.1:${at.port}${asked.pathname}?${query}`, protocols, memberHeaders(who));
       sockets.add(socket);
       socket.on("error", () => undefined);
       socket.on("close", () => sockets.delete(socket));
@@ -245,7 +249,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       const at = place === undefined ? undefined : await running(place);
       return at === undefined ? { status: 502, body: notRunning } : { status: 200, body: at.described };
     },
-    bytes: (method, target, asked, reply) => {
+    bytes: (method, target, asked, reply, who) => {
       const route = method === "POST" ? "upload" : "asset";
       const answered = (status: number): void => log({ event: "runner_bytes", route, status: String(status) });
       const json = (status: number, body: string): void => { answered(status); reply.head(status, { "content-type": "application/json" }); reply.body(Buffer.from(body), () => undefined); reply.end(); };
@@ -258,6 +262,7 @@ export const createRunnerBridge = (options: { readonly paused: () => boolean; re
       if (declared === undefined) { json(411, lengthRequired); return ignored; }
       if (declared > runnerBytesCap) { json(413, tooLarge); return ignored; }
       if (route === "upload") headers["content-length"] = String(declared);
+      Object.assign(headers, memberHeaders(who));
       let done = false;
       let headed = false;
       let out: ClientRequest | undefined;

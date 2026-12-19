@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
 import type { MacLink } from "../reach/mac-link.js";
+import type { MemberKeys } from "../reach/member-keys.js";
 import type { RunnerBridge } from "../reach/runner-bridge.js";
 import { TEAM_CHANGES, TEAM_READS, TeamRefused, type Team } from "../reach/team.js";
 import { SharedSetRefused, type SharedSets } from "../reach/shared-sets.js";
@@ -11,7 +12,7 @@ import type { CommandResponse } from "./connection-commands.js";
 
 /** A paired device or shared set action and the owner route it runs on. */
 export type ReachActionV1 = { readonly kind: "reach"; readonly path: `/devices/${string}` | `/sets/${string}` | `/team/${string}`; readonly input: WireObject };
-export interface Reach { readonly link: MacLink; readonly team: Team; readonly sets: SharedSets; readonly sso: TeamSso; readonly runner?: RunnerBridge }
+export interface Reach { readonly link: MacLink; readonly team: Team; readonly sets: SharedSets; readonly sso: TeamSso; readonly runner?: RunnerBridge; readonly members?: MemberKeys }
 
 const keys = (value: WireObject, allowed: readonly string[], required: readonly string[] = allowed): boolean => Object.keys(value).every((key) => allowed.includes(key)) && required.every((key) => value[key] !== undefined);
 const text = (value: WireValue | undefined, maximum = 256): value is string => isWireText(value) && value.length >= 1 && value.length <= maximum;
@@ -26,6 +27,7 @@ const routes: Record<string, { readonly operation: string; readonly path: ReachA
   "devices.reach": { operation: "commit", path: "/devices/reach", valid: (input) => keys(input, ["deviceId", "reach"]) && text(input.deviceId, 64) && (input.reach === "reads" || input.reach === "full") },
   "devices.rotate": { operation: "commit", path: "/devices/rotate", valid: (input) => keys(input, ["deviceId"]) && text(input.deviceId, 64) },
   "devices.phone": { operation: "commit", path: "/devices/phone", valid: (input) => keys(input, ["op", "code", "name"], ["op"]) && ["on", "off", "pair", "confirm", "cancel", "awake-on", "awake-off"].includes(String(input.op)) && (input.op === "confirm" ? isWireText(input.code) && /^\d{6}$/.test(input.code) : input.code === undefined) && (input.name === undefined || input.op === "pair" && name(input.name)) },
+  "devices.team": { operation: "commit", path: "/devices/team", valid: (input) => keys(input, ["op", "keyId"], ["op"]) && ["trust", "untrust", "allow"].includes(String(input.op)) && (input.op === "allow" ? text(input.keyId, 64) : input.keyId === undefined) },
   "devices.runner": { operation: "query", path: "/devices/runner", valid: (input) => keys(input, []) },
   "devices.runner_repair": { operation: "commit", path: "/devices/runner-repair", valid: (input) => keys(input, []) },
   "sets.rotate_owner": { operation: "commit", path: "/sets/rotate-owner", valid: (input) => keys(input, []) },
@@ -96,6 +98,11 @@ export const handleReach = async (reach: Reach, path: string, raw: string, confi
     if (path === "/devices/reach") return reach.link.setReach(String(input.deviceId), input.reach === "full" ? "full" : "reads") ? answer({ schema: "PairedDevicesV1", ...reach.link.status() }) : gone();
     if (path === "/devices/rotate") { const code = await reach.link.rotate(String(input.deviceId)); return code === undefined ? gone() : answer({ schema: "PairingCodeV1", ...code }); }
     if (path === "/devices/phone") return answer(await phone(reach.link, input));
+    if (path === "/devices/team") {
+      if (reach.members === undefined) return refused("This Connect has no team trust.");
+      if (input.op === "trust") await reach.members.trust(); else if (input.op === "untrust") await reach.members.untrust(); else reach.members.allow(String(input.keyId));
+      return answer({ schema: "PairedDevicesV1", ...reach.link.status() });
+    }
     if (path === "/devices/runner") return answer({ schema: "RunnerStateV1", state: await reach.runner?.state() ?? "missing" });
     if (path === "/devices/runner-repair") return answer({ schema: "RunnerStateV1", state: await reach.runner?.installOnce() ?? "missing" });
     if (path === "/sets/rotate-owner") return answer({ schema: "SharedSetOwnerV1", ...await reach.sets.rotateOwner() });
