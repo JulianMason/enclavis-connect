@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 101 covered, 65 missing, 6 pending live evidence.
+Totals: 102 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -156,6 +156,7 @@ The earlier run e5 found the full list cheaper. That run was skewed. OpenCode 2.
 | See each model delegation, when it ends and its calls, and revoke it | Models | delegation-ask | covered |
 | A waiting call shows on Home, and the browser tab says to answer in the app | Home, review sheet | harness-asks-connect | covered |
 | Repair a harness, watch each step and the changed file | Harnesses | repair-progress | covered |
+| Every sheet and confirm covers the whole window, centred with its title on top, wherever the page that opens it sits. Close and Keep it shut it and change nothing, and each safe confirm has its effect | Settings, Permissions, Models, Harnesses, Built tools, Activity, Brain | web-sheets | covered |
 | A failed repair puts the file back | Harnesses | repair-progress | covered |
 | A harness that stopped using Connect shows a Fix card on Home with the cause, and Needs attention on Harnesses. Fix runs Repair, which stops the harness's background service, and the next chat answers with no restart by hand | Home, Harnesses | opencode-fix | covered |
 | A harness window that Connect keeps refusing shows the same Fix card. One refusal shows no card, and the card goes when the harness works again by itself | Home | harness-refusals | covered |

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import type { FeedbackCategoryV1, FeedbackPreviewV1 } from "../../../../packages/connect/src/contracts/hosted-types";
@@ -86,7 +85,7 @@ export function Feedback() {
   return (
     <div className="set" data-find="set-feedback">{ICONS.doctor}<span>Send feedback<small>Tell Enclavis what works and what to change.</small></span>
       <span className="act-row"><button type="button" className="btn" onClick={() => setOpen(true)}>Write a note</button></span>
-      {open ? createPortal(<FeedbackSheet onClose={() => setOpen(false)} />, document.body) : null}
+      {open ? <FeedbackSheet onClose={() => setOpen(false)} /> : null}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { FocusScope } from "@radix-ui/react-focus-scope";
 import { type ReactNode, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 
 import { ICONS } from "./icons";
 
@@ -24,7 +25,11 @@ interface SheetProps {
    It arrives the way everything else in Connect does, by settling rather than
    sliding: the scrim thickens, and the panel comes up out of focus and finds
    its edges. That last part is the liquid, done in a filter rather than in
-   the goo, because the goo draws bodies and this is a sheet of paper. */
+   the goo, because the goo draws bodies and this is a sheet of paper.
+
+   It opens on the page body, never inside the page that asked for it: a page
+   panel keeps its rise animation's translate, and that would hold the scrim
+   inside the panel's box and under the page header. */
 export function Sheet({ label, onBack, onClose, children }: SheetProps) {
   const card = useRef<HTMLDivElement>(null);
 
@@ -42,7 +47,7 @@ export function Sheet({ label, onBack, onClose, children }: SheetProps) {
     return () => document.removeEventListener("keydown", key, true);
   }, [onBack, onClose]);
 
-  return (
+  return createPortal(
     <div
       className="sheet-scrim"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
@@ -63,6 +68,7 @@ export function Sheet({ label, onBack, onClose, children }: SheetProps) {
           {children}
         </div>
       </FocusScope>
-    </div>
+    </div>,
+    document.body,
   );
 }

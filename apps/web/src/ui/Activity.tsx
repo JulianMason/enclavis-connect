@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import { HARNESS_LEFT_TEXT, HARNESS_STOPPED_TEXT, refusalForPerson, STOPPED_TEXT, toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
@@ -186,7 +185,7 @@ export function Activity({ read, events, onStop, onGo }: { read?: ToolCallReader
         {events ? <button type="button" className="btn sm" data-find="send-events" onClick={() => setSending(true)}>Send events</button> : null}
       </div>
       {shown ? <CallDetail entry={shown} onClose={() => setShown(null)} onGo={onGo} /> : null}
-      {events && sending ? createPortal(<EventHooks control={events} onClose={() => setSending(false)} />, document.body) : null}
+      {events && sending ? <EventHooks control={events} onClose={() => setSending(false)} /> : null}
     </div>
   );
 }
@@ -209,7 +208,7 @@ function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => voi
     ["Waiting on the tool", entry.upstreamMs === undefined ? undefined : secs(entry.upstreamMs)],
     ["Connect's own time", entry.upstreamMs === undefined || entry.durationMs === undefined || entry.approval ? undefined : secs(entry.durationMs - entry.upstreamMs)],
   ];
-  return createPortal(
+  return (
     <Sheet label={name} onClose={onClose}>
       <div className="panel acct-sheet">
         <div className="body-top"><h3>{name}</h3></div>
@@ -224,7 +223,6 @@ function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => voi
             : to && onGo ? <button type="button" className="btn main" onClick={() => { onClose(); onGo(to[0], to[1]); }}>Open {to[2]}</button> : null}
         </div></div>
       </div>
-    </Sheet>,
-    document.body,
+    </Sheet>
   );
 }

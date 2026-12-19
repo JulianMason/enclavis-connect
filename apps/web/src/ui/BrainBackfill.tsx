@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 
 import type { MemoryBackfillChoicesV1, MemoryBackfillGroupV1, MemoryBackfillTotalsV1, MemoryBackfillV1 } from "../../../../packages/connect/src/contracts/memory-types";
 import { count, dayName, listed } from "../data/say";
@@ -135,7 +134,7 @@ export function BrainBackfill({ control, modelName, limitCents, onStarted, onClo
   const scanning = past === undefined || past.state === "scanning";
   const busy = past?.state === "running" || past?.state === "paused";
 
-  return createPortal(
+  return (
     <Sheet label="Learn from past work" onClose={onClose}>
       <div className="panel acct-sheet brain-sheet brain-past">
         <div className="body-top"><h3>Learn from past work</h3></div>
@@ -196,7 +195,6 @@ export function BrainBackfill({ control, modelName, limitCents, onStarted, onClo
           </div>
         </div>
       </div>
-    </Sheet>,
-    document.body,
+    </Sheet>
   );
 }

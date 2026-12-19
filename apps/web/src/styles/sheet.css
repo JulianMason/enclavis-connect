@@ -51,8 +51,10 @@
 /* The panel inside was written for a page, where the way out stands in the
    gutter. In here there is no gutter, so the two ways out stand on the two
    top corners of the paper itself. */
+/* Above the panel inside: the panel keeps its rise animation's translate, which
+   paints it over an earlier sibling, and its header would take the press. */
 .sheet-shut, .sheet-back {
-  position: absolute; top: var(--space-16);
+  position: absolute; top: var(--space-16); z-index: 1;
   width: var(--h-control-sm); height: var(--h-control-sm); padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center;
   background: none; color: var(--ink3); cursor: pointer;

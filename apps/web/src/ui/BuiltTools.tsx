@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolFilesV1, BuiltToolNeedV1, BuiltToolDecisionV1, BuiltToolScreenV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
@@ -204,12 +203,11 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
           {control ? <button type="button" className="a-more" onClick={() => setSharing(true)}>Community tools</button> : null}
         </div> : null}
       </div>
-      {/* The dialog sits over the whole window, as the Approval dialog does. Inside the panel its scrim and blur stop at the panel edge. */}
-      {control && read && opened.length > 0 ? createPortal(<ToolSheet key={open} versions={opened} read={read} control={control} {...(calls ? { calls } : {})} onDone={() => setTick((value) => value + 1)} onRenamed={(name) => { setOpen(name); setTick((value) => value + 1); }} onClose={() => setOpen(null)} />, document.body) : null}
-      {bringing && control && read ? createPortal(<BringIn harnesses={read.harnesses} control={control} onDone={(name) => { setBringing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setBringing(false)} />, document.body) : null}
-      {sharing && control && read ? createPortal(<Community harnesses={read.harnesses} control={control} onDone={(name) => { setSharing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setSharing(false)} />, document.body) : null}
-      {control && scripted ? createPortal(<ScriptSheet key={scripted.scheduleId} script={scripted} onChange={async (change) => { const changed = await control.schedule(change); setTick((value) => value + 1); return changed; }} onTrust={async (change) => { await control.trust(change); setTick((value) => value + 1); }} onClose={() => { setScript(null); setOpen(null); }} />, document.body) : null}
-      {past && read ? createPortal(<PastRuns runs={read.pastRuns} onClose={() => setPast(false)} />, document.body) : null}
+      {control && read && opened.length > 0 ? <ToolSheet key={open} versions={opened} read={read} control={control} {...(calls ? { calls } : {})} onDone={() => setTick((value) => value + 1)} onRenamed={(name) => { setOpen(name); setTick((value) => value + 1); }} onClose={() => setOpen(null)} /> : null}
+      {bringing && control && read ? <BringIn harnesses={read.harnesses} control={control} onDone={(name) => { setBringing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setBringing(false)} /> : null}
+      {sharing && control && read ? <Community harnesses={read.harnesses} control={control} onDone={(name) => { setSharing(false); setOpen(name); setTick((value) => value + 1); }} onClose={() => setSharing(false)} /> : null}
+      {control && scripted ? <ScriptSheet key={scripted.scheduleId} script={scripted} onChange={async (change) => { const changed = await control.schedule(change); setTick((value) => value + 1); return changed; }} onTrust={async (change) => { await control.trust(change); setTick((value) => value + 1); }} onClose={() => { setScript(null); setOpen(null); }} /> : null}
+      {past && read ? <PastRuns runs={read.pastRuns} onClose={() => setPast(false)} /> : null}
     </div>
   );
 }

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { encode } from "uqr";
 
 import { THIS_MAC } from "../data/platform";
@@ -75,8 +74,7 @@ export function PairPhone({ onClose, onPaired, waiting = false }: { onClose: () 
   };
   const close = () => { if (holds && (pairing || waiting) && !paired) void holds.changePhone({ op: "cancel" }).catch(() => undefined); onClose(); };
   const expired = pairing !== undefined && pairing.until <= now;
-  // Over the whole window, not inside the page that opened it, so the code always shows in full.
-  return createPortal(
+  return (
     <Sheet label="Pair your phone" onClose={close}>
       <div className="panel phone-pair">
         <div className="body-top"><h3>{paired ? "Paired" : "Pair your phone"}</h3></div>
@@ -108,8 +106,7 @@ export function PairPhone({ onClose, onPaired, waiting = false }: { onClose: () 
           </form>
         )}
       </div>
-    </Sheet>,
-    document.body,
+    </Sheet>
   );
 }
 

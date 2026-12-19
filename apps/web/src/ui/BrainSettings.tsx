@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import type { MemoryChangeV1, MemoryModeV1, MemoryReadV1 } from "../../../../packages/connect/src/contracts/memory-types";
@@ -53,7 +52,7 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
   };
 
   if (wiping) return <Confirm title="Forget everything" say={`Brain forgets ${read.items.length === 1 ? "the one thing" : `all ${read.items.length.toLocaleString("en-GB")} things`} it knows. Your agents' sessions stay as they are, and Brain starts learning again from new work.`} act="Forget everything" keep="Keep it" onConfirm={wipe} onClose={() => setWiping(false)} />;
-  return createPortal(
+  return (
     <Sheet label="Brain settings" onClose={onClose}>
       <div className="panel acct-sheet brain-sheet">
         <div className="body-top"><h3>Brain settings</h3></div>
@@ -143,7 +142,6 @@ export function BrainSettings({ read, change, onPast, onClose }: { read: MemoryR
         </div>
         <div className="acct-foot"><div className="note-acts"><button type="button" className="btn" onClick={onClose}>Done</button></div></div>
       </div>
-    </Sheet>,
-    document.body,
+    </Sheet>
   );
 }
