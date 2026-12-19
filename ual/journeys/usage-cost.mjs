@@ -1,11 +1,11 @@
 // Each model answer Connect serves carries what Connect charged for it in usage.enclavis, so a client shows
 // that number and never prices the call again. The number is the one Connect records for spend and in the
 // ledger. A model with no known price answers cost_usd null and a reason, never 0. The credential is never
-// saved as evidence: every transcript here shows it as [delegation].
+// saved as evidence: every transcript here shows it as [delegation], or [pass] for OpenCode's.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { fail } from "../lib/scratch.mjs";
+import { fail, repo } from "../lib/scratch.mjs";
 
 export const title = "Each model answer carries the cost Connect recorded for it";
 export const needs = ["opencode"];
@@ -13,14 +13,24 @@ export const needs = ["opencode"];
 const secrets = [];
 const hide = (text) => secrets.reduce((shown, [secret, name]) => shown.split(secret).join(name), String(text));
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A delegation reaches the OpenAI and Anthropic doors only, so a Gemini call carries the pass Connect gives its attached OpenCode, as a harness asks for it.
+const passFor = async (ctx) => {
+  const read = await ctx.type("enclavis-connect token opencode");
+  const pass = read.out.trim();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(pass)) fail(`Connect gave no pass for OpenCode: ${read.err.trim()}`);
+  secrets.push([pass, "[pass]"]);
+  return pass;
+};
 
 // A scripted upstream on loopback: OpenAI Chat and Responses at /openai/v1, Anthropic Messages at
-// /anthropic/v1. Every answer says ok with the same token counts, so each price is known and not zero.
+// /anthropic/v1, Gemini at /gemini/v1beta. Every answer says ok with the same token counts, so each price is known and not zero.
 const openaiModels = ["gpt-4o-mini", "ual-unpriced", "ual-late"];
 const anthropicModels = ["claude-haiku-4-5"];
+const geminiModel = "gemini-2.5-flash";
 const chatUsage = { prompt_tokens: 1200, completion_tokens: 340, total_tokens: 1540, prompt_tokens_details: { cached_tokens: 200 } };
 const responsesUsage = { input_tokens: 1200, input_tokens_details: { cached_tokens: 200 }, output_tokens: 340, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 1540 };
 const messagesUsage = { input_tokens: 1000, cache_read_input_tokens: 200, cache_creation_input_tokens: 0, output_tokens: 340 };
+const geminiUsage = { promptTokenCount: 1200, candidatesTokenCount: 340, totalTokenCount: 1540, cachedContentTokenCount: 200 };
 const sse = (name, body) => `${name ? `event: ${name}\n` : ""}data: ${typeof body === "string" ? body : JSON.stringify(name ? { type: name, ...body } : body)}\n\n`;
 
 const chat = (sent) => {
@@ -51,6 +61,14 @@ const messages = (sent) => {
     + sse("message_stop", {}) };
 };
 
+// Gemini reports usageMetadata on every stream chunk; the last one holds the whole count.
+const gemini = (stream) => {
+  const answer = (parts, finishReason, usageMetadata) => ({ candidates: [{ content: { role: "model", parts }, ...(finishReason ? { finishReason } : {}), index: 0 }], usageMetadata, modelVersion: geminiModel });
+  if (!stream) return { json: answer([{ text: "ok" }], "STOP", geminiUsage) };
+  return { stream: sse(undefined, answer([{ text: "ok" }], undefined, { promptTokenCount: 1200, candidatesTokenCount: 1, totalTokenCount: 1201, cachedContentTokenCount: 200 }))
+    + sse(undefined, answer([{ text: "" }], "STOP", geminiUsage)) };
+};
+
 // A streamed ual-late answer stops after its usage chunk until the journey lets it end, or 20 seconds pass.
 const startUpstream = () => new Promise((resolve) => {
   const calls = []; const held = { release: () => {} };
@@ -61,8 +79,12 @@ const startUpstream = () => new Promise((resolve) => {
       const sent = raw ? JSON.parse(raw) : {};
       const path = request.url.split("?")[0];
       const json = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
+      if (request.method === "GET" && path === "/gemini/v1beta/models") return json(200, { models: [{ name: `models/${geminiModel}` }] });
       if (request.method === "GET" && path.endsWith("/models")) return json(200, { object: "list", data: (path.startsWith("/anthropic/") ? anthropicModels : openaiModels).map((id) => ({ id, object: "model", type: "model" })) });
-      const answer = path === "/openai/v1/chat/completions" ? chat(sent) : path === "/openai/v1/responses" ? responses(sent) : path === "/anthropic/v1/messages" ? messages(sent) : undefined;
+      const geminiMethod = /^\/gemini\/v1beta\/models\/([^/:]+):(generateContent|streamGenerateContent)$/.exec(path);
+      if (geminiMethod) sent.model = decodeURIComponent(geminiMethod[1]);
+      if (geminiMethod) sent.stream = geminiMethod[2] === "streamGenerateContent";
+      const answer = path === "/openai/v1/chat/completions" ? chat(sent) : path === "/openai/v1/responses" ? responses(sent) : path === "/anthropic/v1/messages" ? messages(sent) : geminiMethod ? gemini(sent.stream) : undefined;
       if (answer === undefined) return json(404, { error: { message: "not found" } });
       calls.push({ path, model: sent.model, stream: sent.stream === true });
       if (answer.json) return json(200, answer.json);
@@ -90,16 +112,17 @@ const call = async (ctx, name, url, { token, body, key }) => {
 /** The usage objects an answer carries where its protocol puts them: the body's usage, or each event's. */
 const usagesOf = (answer) => {
   const values = answer.stream
-    ? answer.text.split("\n\n").map((frame) => frame.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim()).filter((data) => data && data !== "[DONE]").map((data) => JSON.parse(data))
+    ? answer.text.split(/\r?\n\r?\n/).map((frame) => frame.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim()).filter((data) => data && data !== "[DONE]").map((data) => JSON.parse(data))
     : [JSON.parse(answer.text)];
-  return values.map((value) => value.usage ?? value.response?.usage).filter((usage) => usage && typeof usage === "object");
+  return values.map((value) => value.usage ?? value.response?.usage ?? value.usageMetadata).filter((usage) => usage && typeof usage === "object");
 };
 
 /** The text an answer says, read the way its protocol writes it. */
 const saidIn = (answer) => {
-  if (!answer.stream) { const value = JSON.parse(answer.text); return value.choices?.[0]?.message?.content ?? value.content?.[0]?.text ?? value.output?.[0]?.content?.[0]?.text; }
-  return answer.text.split("\n\n").map((frame) => frame.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim()).filter((data) => data && data !== "[DONE]")
-    .map((data) => JSON.parse(data)).map((value) => value.choices?.[0]?.delta?.content ?? (value.type === "content_block_delta" ? value.delta?.text : undefined) ?? (value.type === "response.output_text.delta" ? value.delta : undefined) ?? "").join("");
+  const geminiText = (value) => value.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("");
+  if (!answer.stream) { const value = JSON.parse(answer.text); return value.choices?.[0]?.message?.content ?? value.content?.[0]?.text ?? value.output?.[0]?.content?.[0]?.text ?? geminiText(value); }
+  return answer.text.split(/\r?\n\r?\n/).map((frame) => frame.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim()).filter((data) => data && data !== "[DONE]")
+    .map((data) => JSON.parse(data)).map((value) => value.choices?.[0]?.delta?.content ?? (value.type === "content_block_delta" ? value.delta?.text : undefined) ?? (value.type === "response.output_text.delta" ? value.delta : undefined) ?? geminiText(value) ?? "").join("");
 };
 
 // What each call asks: the path, the model, the shape it answers in, and whether it is relayed as asked or carried between dialects.
@@ -109,8 +132,18 @@ const asks = [
   { name: "messages", path: "/v1/messages", model: "claude-haiku-4-5", body: { max_tokens: 64, messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "Anthropic Messages, relayed as asked" },
   { name: "messages-from-chat", path: "/v1/messages", model: "gpt-4o-mini", body: { max_tokens: 64, messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "Anthropic Messages, carried from an OpenAI Chat upstream" },
   { name: "chat-from-messages", path: "/v1/chat/completions", model: "claude-haiku-4-5", body: { messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "OpenAI Chat, carried from an Anthropic Messages upstream" },
+  { name: "gemini", gemini: true, model: geminiModel, body: { contents: [{ role: "user", parts: [{ text: "Reply with the single word ok" }] }] }, way: "Gemini, relayed as asked" },
+  { name: "chat-from-gemini", path: "/v1/chat/completions", model: geminiModel, body: { messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "OpenAI Chat, carried from a Gemini upstream" },
+  { name: "gemini-from-chat", gemini: true, model: "gpt-4o-mini", body: { contents: [{ role: "user", parts: [{ text: "Reply with the single word ok" }] }] }, way: "Gemini, carried from an OpenAI Chat upstream" },
 ];
-const streamed = (ask) => ({ ...ask.body, model: ask.model, stream: true, ...(ask.path === "/v1/chat/completions" ? { stream_options: { include_usage: true } } : {}) });
+// A Gemini call names its model and whether it streams in the address, as Gemini CLI and the Google SDKs write it.
+const pathOf = (ask, stream) => ask.gemini ? `/v1beta/models/${ask.model}:${stream ? "streamGenerateContent?alt=sse" : "generateContent"}` : ask.path;
+const bodyOf = (ask, stream) => ask.gemini ? ask.body : stream ? { ...ask.body, model: ask.model, stream: true, ...(ask.path === "/v1/chat/completions" ? { stream_options: { include_usage: true } } : {}) } : { ...ask.body, model: ask.model };
+const streamed = (ask) => bodyOf(ask, true);
+
+// What gemini-2.5-flash's usage costs at the price Connect builds in: fresh input, cache reads and output, each at its rate per million.
+const geminiPrice = JSON.parse(readFileSync(join(repo, "packages/connect/src/internal/persistence/model-prices-snapshot.json"), "utf8")).providers.google.models[geminiModel].cost;
+const geminiExpected = ((geminiUsage.promptTokenCount - geminiUsage.cachedContentTokenCount) * geminiPrice.input + geminiUsage.cachedContentTokenCount * geminiPrice.cache_read + geminiUsage.candidatesTokenCount * geminiPrice.output) / 1_000_000;
 
 /** The ledger's final attempt for each journey call, with the cost spend counts it at, written so a double reads back exactly. */
 const ledger = async (ctx, name, keys) => {
@@ -136,7 +169,7 @@ const spendView = async (ctx, name) => {
 
 export const steps = [
   {
-    setup: "A scripted upstream serves gpt-4o-mini and an unpriced model in OpenAI Chat and Responses, and claude-haiku-4-5 in Anthropic Messages. Connect has both as connections and has issued a delegation to call them.",
+    setup: "A scripted upstream serves gpt-4o-mini and an unpriced model in OpenAI Chat and Responses, and claude-haiku-4-5 in Anthropic Messages. Connect has them as connections, OpenCode attached, and has issued a delegation to call them.",
     run: async (ctx, state) => {
       state.upstream = await startUpstream();
       ctx.onStop(() => state.upstream.stop());
@@ -145,11 +178,16 @@ export const steps = [
       for (const [name, input] of [
         ["add-openai", { kind: "add_model", provider: "openai-compatible", endpoint: `${state.upstream.origin}/openai/v1`, label: "UAL OpenAI", credential: { kind: "none" } }],
         ["add-anthropic", { kind: "add_model", provider: "anthropic", endpoint: `${state.upstream.origin}/anthropic/v1`, label: "UAL Anthropic", wireProfile: "anthropic_api", credential: { kind: "none" } }],
+        ["add-gemini", { kind: "add_model", provider: "google", endpoint: `${state.upstream.origin}/gemini/v1beta`, label: "UAL Gemini", wireProfile: "gemini_api", credential: { kind: "none" } }],
       ]) {
         const change = await ctx.change(name, "connections.add", input);
         paths.push(...change.paths);
         if (change.result.status !== "applied") fail(`${name} was not applied: ${change.result.reason ?? change.result.status}.`, change.paths);
       }
+      // Connect has models and no tools, so OpenCode attaches for its models, as Connect's own set up does then.
+      const attached = await ctx.change("attach-opencode", "agents.attach", { kind: "attach_model", agentId: "opencode" }, { timeoutMs: 300_000 });
+      paths.push(...attached.paths);
+      if (attached.result.status !== "applied") fail(`OpenCode was not attached: ${attached.result.reason ?? attached.result.status}.`, attached.paths);
       const line = `enclavis-connect control tokens.change commit '${JSON.stringify({ op: "delegate", agentId: "delegation", name: "Usage cost" })}' --confirm`;
       const issued = await ctx.type(line);
       try { const token = JSON.parse(issued.out).token; if (/^ecd_[A-Za-z0-9_-]{43}$/.test(token)) { state.token = token; secrets.push([token, "[delegation]"]); } } catch { /* checked below */ }
@@ -160,15 +198,16 @@ export const steps = [
     },
   },
   {
-    user: "From another program: asks gpt-4o-mini and claude-haiku-4-5 in OpenAI Chat, OpenAI Responses and Anthropic Messages, relayed as asked and carried between dialects, and a model Connect has no price for. Each whole and streamed.",
-    see: "Each answer says ok in its own shape. Its usage keeps the provider's figures and adds usage.enclavis: a cost above 0, priced_by connect, and the price source and revision. The unpriced model's says cost_usd null with the reason no_price, never 0.",
+    user: "From another program: asks gpt-4o-mini, claude-haiku-4-5 and gemini-2.5-flash in OpenAI Chat, OpenAI Responses, Anthropic Messages and Gemini, relayed as asked and carried between dialects, and a model Connect has no price for. Each whole and streamed.",
+    see: "Each answer says ok in its own shape. Its usage, or Gemini's usageMetadata, keeps the provider's figures and adds usage.enclavis: a cost above 0, priced_by connect, and the price source and revision. A gemini-2.5-flash answer costs its tokens times that model's price. The unpriced model's says cost_usd null with the reason no_price, never 0.",
     run: async (ctx, state) => {
       const paths = []; const problems = [];
       state.answered = [];
+      const pass = await passFor(ctx);
       for (const ask of [...asks, { ...asks[0], name: "unpriced", model: "ual-unpriced", way: "OpenAI Chat, a model with no price" }]) for (const stream of [false, true]) {
         const name = `${ask.name}-${stream ? "stream" : "whole"}`;
         const key = `uc-${state.run}-${name}`;
-        const answer = await call(ctx, name, `${state.door}${ask.path}`, { token: state.token, key, body: stream ? streamed(ask) : { ...ask.body, model: ask.model } });
+        const answer = await call(ctx, name, `${state.door}${pathOf(ask, stream)}`, { token: ask.gemini ? pass : state.token, key, body: bodyOf(ask, stream) });
         paths.push(answer.path);
         if (answer.stream !== stream) fail(`${name} did not answer ${stream ? "as a stream" : "whole"}.`, answer.path);
         if (saidIn(answer).trim() !== "ok") fail(`${name} did not say ok in its own shape.`, answer.path);
@@ -179,7 +218,9 @@ export const steps = [
         else if (unpriced ? cost.cost_usd !== null || cost.reason !== "no_price" || cost.priced_by !== "connect"
           : !(typeof cost.cost_usd === "number" && cost.cost_usd > 0) || cost.priced_by !== "connect" || typeof cost.price_revision !== "string" || typeof cost.price_source !== "string")
           problems.push(`${name} (${ask.way}) carries ${JSON.stringify(cost)}`);
-        else if (!["prompt_tokens", "input_tokens", "output_tokens"].some((field) => typeof figures[field] === "number")) problems.push(`${name} lost the provider's own usage figures`);
+        else if (!["prompt_tokens", "input_tokens", "output_tokens", "promptTokenCount"].some((field) => typeof figures[field] === "number")) problems.push(`${name} lost the provider's own usage figures`);
+        // Every Gemini upstream reports the same usage, so its answer costs the tokens times gemini-2.5-flash's price.
+        else if (ask.model === geminiModel && Math.abs(cost.cost_usd - geminiExpected) > geminiExpected * 1e-12) problems.push(`${name} (${ask.way}) costs ${cost.cost_usd}, not the tokens times the price, ${geminiExpected}`);
         state.answered.push({ name, key, way: ask.way, unpriced, cost });
       }
       const summary = ctx.save("answers.txt", [...state.answered.map((each) => `${each.name}\t${each.way}\t${JSON.stringify(each.cost ?? "no usage.enclavis")}`), "", ...problems].join("\n"));
@@ -244,20 +285,24 @@ export const steps = [
     },
   },
   {
-    user: "OpenCode, a standard client built on the AI SDK, asks gpt-4o-mini through Connect as an OpenAI compatible provider and claude-haiku-4-5 as an Anthropic provider.",
-    see: "Both answer ok, and OpenCode counts the tokens it read from the same usage that carries usage.enclavis. The ledger holds both calls under the delegation, priced.",
+    user: "OpenCode, a standard client built on the AI SDK, asks gpt-4o-mini through Connect as an OpenAI compatible provider, claude-haiku-4-5 as an Anthropic provider and gemini-2.5-flash as a Google provider.",
+    see: "Each answers ok, and OpenCode counts the tokens it read from the same usage that carries usage.enclavis. The ledger holds the calls, priced.",
     run: async (ctx, state) => {
+      const since = new Date().toISOString();
       const file = join(ctx.dir, "delegation");
       writeFileSync(file, `${state.token}\n`, { mode: 0o600 });
+      const passFile = join(ctx.dir, "pass");
+      writeFileSync(passFile, `${await passFor(ctx)}\n`, { mode: 0o600 });
       const config = join(ctx.home, ".config/opencode/opencode.json");
       const held = JSON.parse((() => { try { return readFileSync(config, "utf8"); } catch { return "{}"; } })());
       writeFileSync(config, `${JSON.stringify({ $schema: "https://opencode.ai/config.json", ...held, provider: { ...held.provider,
         "ual-openai": { name: "Connect OpenAI", npm: "@ai-sdk/openai-compatible", options: { baseURL: `${state.door}/v1`, apiKey: `{file:${file}}`, includeUsage: true }, models: { "gpt-4o-mini": { name: "gpt-4o-mini" } } },
         "ual-anthropic": { name: "Connect Anthropic", npm: "@ai-sdk/anthropic", options: { baseURL: `${state.door}/v1`, apiKey: "unused", headers: { authorization: `Bearer {file:${file}}` } }, models: { "claude-haiku-4-5": { name: "claude-haiku-4-5" } } },
+        "ual-google": { name: "Connect Google", npm: "@ai-sdk/google", options: { baseURL: `${state.door}/v1beta`, apiKey: "unused", headers: { authorization: `Bearer {file:${passFile}}` } }, models: { [geminiModel]: { name: geminiModel } } },
       } }, null, 2)}\n`, { mode: 0o600 });
       const before = state.upstream.calls.length;
       const paths = [];
-      for (const model of ["ual-openai/gpt-4o-mini", "ual-anthropic/claude-haiku-4-5"]) {
+      for (const model of ["ual-openai/gpt-4o-mini", "ual-anthropic/claude-haiku-4-5", `ual-google/${geminiModel}`]) {
         const ran = await ctx.check(`opencode-${model.split("/")[0]}`, `opencode run --format json -m ${model} "Reply with the single word ok"`, [/"text":"ok"/], { timeoutMs: 180_000 });
         const tokens = ran.out.split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return undefined; } })
           .map((event) => event?.part?.tokens).filter(Boolean).at(-1);
@@ -265,7 +310,7 @@ export const steps = [
         paths.push(ran.path);
       }
       const db = join(ctx.data, "connect.sqlite");
-      const rows = await ctx.check("ledger-opencode", `sqlite3 "${db}" "SELECT a.upstream_model_id, coalesce(a.cost_usd, a.estimated_cost_usd) > 0 FROM invocation_attempts AS a JOIN invocations AS i USING (invocation_id) WHERE i.attachment_id LIKE 'grant:delegation:%' AND i.client_request_id NOT LIKE 'uc-%' AND a.final = 1"`, ["gpt-4o-mini|1", "claude-haiku-4-5|1"]);
+      const rows = await ctx.check("ledger-opencode", `sqlite3 "${db}" "SELECT a.upstream_model_id, coalesce(a.cost_usd, a.estimated_cost_usd) > 0 FROM invocation_attempts AS a JOIN invocations AS i USING (invocation_id) WHERE i.created_at >= '${since}' AND a.final = 1"`, ["gpt-4o-mini|1", "claude-haiku-4-5|1", `${geminiModel}|1`]);
       if (state.upstream.calls.length <= before) fail("OpenCode's calls did not reach the upstream through Connect.", paths);
       state.file = file;
       return [...paths, rows.path];

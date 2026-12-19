@@ -250,10 +250,12 @@ const answerCost = (usage: ModelUsageV1 | undefined, price: AttemptPriceV1 | und
   return { cost_usd: cost, priced_by: "connect", price_source: usage?.costUsd !== undefined ? "provider" : price!.source, ...(price === undefined ? {} : { price_revision: price.revision }) };
 };
 
-/** The payload with the cost in the usage its protocol ends on: Chat, Responses and Messages whole, a Chat chunk, Messages' message_delta, or Responses' completed event. */
+/** The payload with the cost in the usage its protocol ends on: Chat, Responses and Messages whole, a Chat chunk, Messages' message_delta,
+ *  Responses' completed event, or Gemini's usageMetadata, whole or on each stream chunk that reports it, the last holding the whole count. */
 const withCost = (payload: WireObject, cost: WireObject): WireObject | undefined => {
   const type = payload.type;
   if ((type === undefined || type === "message" || type === "message_delta") && isWireObject(payload.usage)) return { ...payload, usage: { ...payload.usage, enclavis: cost } };
+  if (type === undefined && isWireObject(payload.usageMetadata)) return { ...payload, usageMetadata: { ...payload.usageMetadata, enclavis: cost } };
   const response = payload.response;
   if ((type === "response.completed" || type === "response.incomplete") && isWireObject(response) && isWireObject(response.usage)) return { ...payload, response: { ...response, usage: { ...response.usage, enclavis: cost } } };
   return undefined;
@@ -266,10 +268,10 @@ const pricedJson = (json: string, cost: WireObject): string => {
   return (priced === undefined ? undefined : canonicalJson(priced)) ?? json;
 };
 
-/** Whole stream events with the cost added to each one that ends on usage. `cost` is read only for those. */
+/** Whole stream events, ended by a blank line in LF or CRLF, with the cost added to each one that ends on usage. `cost` is read only for those. */
 const pricedFrames = (bytes: Buffer, cost: () => WireObject): Buffer => {
-  if (!bytes.includes('"usage"')) return bytes;
-  return Buffer.from(bytes.toString("utf8").split("\n\n").map((frame) => {
+  if (!bytes.includes('"usage')) return bytes;
+  return Buffer.from(bytes.toString("utf8").split(/(\r?\n\r?\n)/).map((frame) => {
     const lines = frame.split("\n");
     const data = lines.findIndex((line) => line.startsWith("data:"));
     if (data < 0 || lines.filter((line) => line.startsWith("data:")).length !== 1) return frame;
@@ -279,7 +281,7 @@ const pricedFrames = (bytes: Buffer, cost: () => WireObject): Buffer => {
     if (priced === undefined) return frame;
     lines[data] = `data: ${JSON.stringify(priced)}`;
     return lines.join("\n");
-  }).join("\n\n"), "utf8");
+  }).join(""), "utf8");
 };
 
 export {

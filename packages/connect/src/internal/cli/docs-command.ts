@@ -38,7 +38,8 @@ export const runDocsCommand = async (args: readonly string[]): Promise<number> =
       `  MCP over streamable HTTP: ${origin}/mcp, one address for each Toolkit. Connect shows the full address when you attach a client.`,
       "",
       "Every request needs the pass Connect issues to that harness. A request without one is refused.",
-      "Each answer's usage carries usage.enclavis: what Connect charged for the answer in cost_usd, or null and a reason when Connect has no price for the model.",
+      "Each answer's usage carries usage.enclavis: what Connect charged for the answer in cost_usd, or null and a reason when Connect has no price for the model. A Gemini answer carries it in usageMetadata.",
+      "An enclavis/ model runs on your Enclavis account, which sets its cost, so Connect adds no usage.enclavis to its answers.",
     ];
   lines.push(
     "",
