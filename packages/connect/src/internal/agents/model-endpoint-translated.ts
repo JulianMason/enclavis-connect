@@ -7,8 +7,9 @@ import { modelDialects, type DialectCallV1, type DialectPlanV1, type ModelDialec
 import { noteAnswerShape } from "../reports/report-faults.js";
 import { relayModelAnswer, type ModelForward } from "./model-endpoint-relay.js";
 import type { AuthenticatedPrincipal, UpstreamCallV1 } from "./model-endpoint-primitives.js";
-import { codexFailureEvidence, codexFailureStatus, limitsAccount, providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
+import { codexFailureEvidence, codexFailureStatus, limitsAccount, pricedJson, providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody } from "./model-usage.js";
 import { composeRewriters, type ModelConversionFailure, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import type { WireObject } from "./wire-value.js";
 
 /** One model call Connect answers in a dialect other than the one its upstream speaks. */
 export interface TranslatedCallV1 {
@@ -30,6 +31,8 @@ export interface TranslatedCallV1 {
   readonly refuse: (text: string | undefined) => void;
   /** What the provider said when it refused, for the agent to read. */
   readonly observeFailure: (failure: ModelConversionFailure | undefined) => void;
+  /** What Connect charges for this answer, put in the usage it carries. */
+  readonly cost: (usage: ModelUsageV1 | undefined) => WireObject;
 }
 
 interface AnswerFactsV1 {
@@ -99,11 +102,11 @@ const refusedBeforeOutput = (c: TranslatedCallV1, failure: ModelConversionFailur
 const answerStreaming = async (c: TranslatedCallV1): Promise<ModelPhysicalResultV1> => {
   const { forward, response, call, token, principal, stop, output, assertDispatchable } = c;
   let rewrite = rewriterFor(c);
-  let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, output, assertDispatchable);
+  let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, output, assertDispatchable, false, c.cost);
   const retry = relayed.outputStarted ? undefined : c.withoutStreamUsage(relayed.status, relayed.body);
   if (retry !== undefined) {
     rewrite = rewriterFor(c);
-    relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, output, assertDispatchable);
+    relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, output, assertDispatchable, false, c.cost);
     c.usageRetried();
   }
   const facts: AnswerFactsV1 = { providerRequestId: relayed.providerRequestId, usage: relayed.usage, retryAfterMs: relayed.retryAfterMs };
@@ -153,7 +156,7 @@ const answerWhole = async (c: TranslatedCallV1): Promise<ModelPhysicalResultV1> 
   if (whole.kind === "lost") { unreadable(c, answer.body); return lost; }
   const written = plan.answeredIn.encodeWhole(whole, dialect);
   if (written.kind === "failed") { unreadable(c, answer.body); return { ...lost, reason: written.reason }; }
-  output.completeJson(written.json);
+  output.completeJson(pricedJson(written.json, c.cost(facts.usage)));
   c.witness?.saw(token, "model", dialect.model);
   c.rememberRefusal();
   return { outcome: "completed", completion: "json", providerRequestId: facts.providerRequestId, usage: facts.usage };

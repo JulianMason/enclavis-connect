@@ -12,7 +12,7 @@ import { DialectRefusal, takesCacheMarks, type ModelConversionFailure } from "./
 import type { WireObject } from "./wire-value.js";
 import { GeminiDialectRefusal, geminiNativeUpstream, geminiTokenCount, type GeminiNativeCallV1 } from "./gemini-native.js";
 import { canonicalJson } from "../canonical-json.js";
-import { ModelDispatchabilityError, plainWait, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
+import { ModelDispatchabilityError, plainWait, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt, markConnectionCheck, settleModelInvocation } from "../persistence/invocation-store.js";
 import { answerTranslated } from "./model-endpoint-translated.js";
 import { dialectCallFor, modelDialects, passthroughFor, translateRequest, translationFor } from "./model-dialects.js";
@@ -37,7 +37,7 @@ import {
   type RealtimeBridgeV1,
   type UpstreamCallV1,
 } from "./model-endpoint-primitives.js";
-import { providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody, withoutSecrets } from "./model-usage.js";
+import { answerCost, pricedJson, providerErrorCode, providerRefusal, providerRequestId, retryAfterMs, usageFromBody, withoutSecrets } from "./model-usage.js";
 import { anthropicDialect, carriedFrom, openCodeSessionHeaders, type createUpstreamForward } from "./model-upstream.js";
 import { modelSessionFor } from "./model-session.js";
 import { answerOf, captureMemoryTurn } from "./memory-capture.js";
@@ -366,6 +366,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             dispatched = true;
           };
           const upstreamModelId = lease.target.upstreamModelId;
+          const cost = (usage: ModelUsageV1 | undefined): WireObject => answerCost(database, lease.target.connectionId, upstreamModelId, usage);
           // A route may mix Gemini and other connections: a Gemini connection takes the native call, any other takes it as Chat.
           const native = geminiCall === undefined || targetConnection.wireProfile === "gemini_api";
           let targetAsked = asked;
@@ -479,6 +480,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
                 rememberRefusal,
                 refuse: (text) => { refusedDialect = text; },
                 observeFailure: (seen) => { observedFailure = seen; },
+                cost,
               });
             }
             const through = passthrough!;
@@ -488,7 +490,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
               const hideUsage = through.asksStreamUsage && !harnessAsksUsage;
               const watched = interacting ? noteMadeStreamed(database, principal, targetConnection.connectionId, targetConnection.generation, output) : output;
               const relay = (sent: UpstreamCallV1) =>
-                relayModelAnswer(forward, response, sent, token, principal, stop, rewrite, watched, assertDispatchable, hideUsage);
+                relayModelAnswer(forward, response, sent, token, principal, stop, rewrite, watched, assertDispatchable, hideUsage, cost);
               let relayed = await relay(call);
               const retry = relayed.outputStarted ? undefined : withoutStreamUsage(relayed.status, relayed.body);
               if (retry !== undefined) {
@@ -549,7 +551,7 @@ export const createModelCall = ({ database, grants, modelDelivery, artifacts, wi
             }
             const canonical = canonicalJson(value);
             if (canonical === undefined) return { outcome: "effect_unknown", reason: "process_crash", outputStarted: false, ...answered };
-            output.completeJson(canonical);
+            output.completeJson(pricedJson(canonical, cost(answered.usage)));
             witness?.saw(token, "model", model);
             return { outcome: "completed", completion: "json", ...answered };
           } catch (error) {

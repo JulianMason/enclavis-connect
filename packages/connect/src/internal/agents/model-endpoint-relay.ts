@@ -3,7 +3,7 @@ import { ModelDispatchabilityError, type ModelOutputObserverV1, type ModelUsageV
 import { OutboundTransportError } from "../upstream/http-request.js";
 import { createIncrementalModelEventParser, type IncrementalModelEventV1 } from "./model-contract.js";
 import { EndpointRefusal, waitForRoom, type AuthenticatedPrincipal, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
-import { bodyRefuses, mergeUsage, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue } from "./model-usage.js";
+import { bodyRefuses, mergeUsage, pricedFrames, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue } from "./model-usage.js";
 import { classifyStreamEvent, streamFailureOf, type StreamEventClass, type StreamFailureClass, type StreamSettlementClass } from "./model-stream-settlement.js";
 import type { ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, isWireText, type WireObject } from "./wire-value.js";
@@ -52,6 +52,7 @@ export const relayModelAnswer = async (
   output: ModelOutputObserverV1,
   assertDispatchable?: () => void,
   hideUsage = false,
+  cost?: (usage: ModelUsageV1 | undefined) => WireObject,
 ): Promise<RelayAnswer> => {
   // The status the upstream gave, and nothing else, is what this reports. A
   // model that refuses in a tidy stream of events is still a model that
@@ -103,8 +104,9 @@ export const relayModelAnswer = async (
       else framed.push(shown.raw);
     }
   });
-  const write = (bytes: Buffer): boolean => {
-    if (bytes.byteLength === 0) return true;
+  const write = (frames: Buffer): boolean => {
+    if (frames.byteLength === 0) return true;
+    const bytes = cost === undefined ? frames : pricedFrames(frames, () => cost(usage));
     const commit = (): void => {
       if (!committed) {
         response.writeHead(given ?? 200, { "content-type": contentType ?? "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });

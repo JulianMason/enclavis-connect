@@ -1,4 +1,7 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { priceAttempt, type AttemptPriceV1 } from "../persistence/model-prices.js";
+import { canonicalJson } from "../canonical-json.js";
 import type { ModelUsageV1, ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
 import { createIncrementalModelEventParser } from "./model-contract.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
@@ -236,7 +239,56 @@ const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConv
   return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
 };
 
+/**
+ * What Connect charges for one answer, as the answer's usage.enclavis says it: the cost the provider
+ * reported, else Connect's estimate from priceAttempt, the price the ledger records the attempt at and
+ * spend counts. An answer with no known price says null and why, never 0.
+ */
+const answerCost = (database: DatabaseSync, connectionId: string, model: string, usage: ModelUsageV1 | undefined): WireObject => {
+  // ponytail: settling prices the same usage again; a price feed stored in between could differ. Keep this price on the attempt if that ever matters.
+  let price: AttemptPriceV1 | undefined;
+  try { price = priceAttempt(database, connectionId, model, usage); } catch { price = undefined; }
+  const cost = usage?.costUsd ?? price?.estimatedCostUsd;
+  if (cost === undefined) return { cost_usd: null, priced_by: "connect", reason: usage === undefined ? "no_usage" : "no_price" };
+  return { cost_usd: cost, priced_by: "connect", price_source: usage?.costUsd !== undefined ? "provider" : price!.source, ...(price === undefined ? {} : { price_revision: price.revision }) };
+};
+
+/** The payload with the cost in the usage its protocol ends on: Chat, Responses and Messages whole, a Chat chunk, Messages' message_delta, or Responses' completed event. */
+const withCost = (payload: WireObject, cost: WireObject): WireObject | undefined => {
+  const type = payload.type;
+  if ((type === undefined || type === "message" || type === "message_delta") && isWireObject(payload.usage)) return { ...payload, usage: { ...payload.usage, enclavis: cost } };
+  const response = payload.response;
+  if ((type === "response.completed" || type === "response.incomplete") && isWireObject(response) && isWireObject(response.usage)) return { ...payload, response: { ...response, usage: { ...response.usage, enclavis: cost } } };
+  return undefined;
+};
+
+/** A whole answer's canonical JSON with its cost added, or as it was when its shape has no usage. */
+const pricedJson = (json: string, cost: WireObject): string => {
+  const value = parseWireObject(JSON.parse(json));
+  const priced = value === undefined ? undefined : withCost(value, cost);
+  return (priced === undefined ? undefined : canonicalJson(priced)) ?? json;
+};
+
+/** Whole stream events with the cost added to each one that ends on usage. `cost` is read only for those. */
+const pricedFrames = (bytes: Buffer, cost: () => WireObject): Buffer => {
+  if (!bytes.includes('"usage"')) return bytes;
+  return Buffer.from(bytes.toString("utf8").split("\n\n").map((frame) => {
+    const lines = frame.split("\n");
+    const data = lines.findIndex((line) => line.startsWith("data:"));
+    if (data < 0 || lines.filter((line) => line.startsWith("data:")).length !== 1) return frame;
+    let payload: WireObject | undefined;
+    try { payload = parseWireObject(JSON.parse(lines[data]!.slice(5))); } catch { return frame; }
+    const priced = payload === undefined ? undefined : withCost(payload, cost());
+    if (priced === undefined) return frame;
+    lines[data] = `data: ${JSON.stringify(priced)}`;
+    return lines.join("\n");
+  }).join("\n\n"), "utf8");
+};
+
 export {
+  answerCost,
+  pricedJson,
+  pricedFrames,
   bodyRefuses,
   providerErrorCode,
   providerRequestId,

@@ -1,0 +1,251 @@
+// Each model answer Connect serves carries what Connect charged for it in usage.enclavis, so a client shows
+// that number and never prices the call again. The number is the one Connect records for spend and in the
+// ledger. A model with no known price answers cost_usd null and a reason, never 0. The credential is never
+// saved as evidence: every transcript here shows it as [delegation].
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { fail } from "../lib/scratch.mjs";
+
+export const title = "Each model answer carries the cost Connect recorded for it";
+export const needs = ["opencode"];
+
+const secrets = [];
+const hide = (text) => secrets.reduce((shown, [secret, name]) => shown.split(secret).join(name), String(text));
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A scripted upstream on loopback: OpenAI Chat and Responses at /openai/v1, Anthropic Messages at
+// /anthropic/v1. Every answer says ok with the same token counts, so each price is known and not zero.
+const openaiModels = ["gpt-4o-mini", "ual-unpriced"];
+const anthropicModels = ["claude-haiku-4-5"];
+const chatUsage = { prompt_tokens: 1200, completion_tokens: 340, total_tokens: 1540, prompt_tokens_details: { cached_tokens: 200 } };
+const responsesUsage = { input_tokens: 1200, input_tokens_details: { cached_tokens: 200 }, output_tokens: 340, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 1540 };
+const messagesUsage = { input_tokens: 1000, cache_read_input_tokens: 200, cache_creation_input_tokens: 0, output_tokens: 340 };
+const sse = (name, body) => `${name ? `event: ${name}\n` : ""}data: ${typeof body === "string" ? body : JSON.stringify(name ? { type: name, ...body } : body)}\n\n`;
+
+const chat = (sent) => {
+  const base = { id: "chatcmpl-ual", created: 0, model: sent.model };
+  if (!sent.stream) return { json: { ...base, object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: chatUsage } };
+  const chunk = (choices, extra = {}) => sse(undefined, { ...base, object: "chat.completion.chunk", choices, ...extra });
+  return { stream: chunk([{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }]) + chunk([{ index: 0, delta: {}, finish_reason: "stop" }])
+    + (sent.stream_options?.include_usage ? chunk([], { usage: chatUsage }) : "") + sse(undefined, "[DONE]") };
+};
+const responses = (sent) => {
+  const item = { type: "message", id: "msg_ual", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] };
+  const done = { id: "resp_ual", object: "response", created_at: 0, status: "completed", model: sent.model, output: [item], usage: responsesUsage };
+  if (!sent.stream) return { json: done };
+  return { stream: sse("response.created", { response: { ...done, status: "in_progress", output: [], usage: null } })
+    + sse("response.output_item.added", { output_index: 0, item: { ...item, content: [] } })
+    + sse("response.output_text.delta", { output_index: 0, item_id: item.id, content_index: 0, delta: "ok" })
+    + sse("response.output_text.done", { output_index: 0, item_id: item.id, content_index: 0, text: "ok" })
+    + sse("response.output_item.done", { output_index: 0, item }) + sse("response.completed", { response: done }) };
+};
+const messages = (sent) => {
+  const message = { id: "msg_ual", type: "message", role: "assistant", model: sent.model, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: messagesUsage };
+  if (!sent.stream) return { json: message };
+  return { stream: sse("message_start", { message: { ...message, content: [], stop_reason: null, usage: { ...messagesUsage, output_tokens: 1 } } })
+    + sse("content_block_start", { index: 0, content_block: { type: "text", text: "" } })
+    + sse("content_block_delta", { index: 0, delta: { type: "text_delta", text: "ok" } })
+    + sse("content_block_stop", { index: 0 })
+    + sse("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 340 } })
+    + sse("message_stop", {}) };
+};
+
+const startUpstream = () => new Promise((resolve) => {
+  const calls = [];
+  const server = createServer((request, response) => {
+    let raw = "";
+    request.on("data", (chunk) => { raw += chunk; });
+    request.on("end", () => {
+      const sent = raw ? JSON.parse(raw) : {};
+      const path = request.url.split("?")[0];
+      const json = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
+      if (request.method === "GET" && path.endsWith("/models")) return json(200, { object: "list", data: (path.startsWith("/anthropic/") ? anthropicModels : openaiModels).map((id) => ({ id, object: "model", type: "model" })) });
+      const answer = path === "/openai/v1/chat/completions" ? chat(sent) : path === "/openai/v1/responses" ? responses(sent) : path === "/anthropic/v1/messages" ? messages(sent) : undefined;
+      if (answer === undefined) return json(404, { error: { message: "not found" } });
+      calls.push({ path, model: sent.model, stream: sent.stream === true });
+      if (answer.json) return json(200, answer.json);
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(answer.stream);
+    });
+  });
+  server.listen(0, "127.0.0.1", () => resolve({ origin: `http://127.0.0.1:${server.address().port}`, calls, stop: () => new Promise((done) => server.close(done)) }));
+});
+
+/** One HTTP call to Connect, kept as evidence with the credential hidden. */
+const call = async (ctx, name, url, { token, body, key }) => {
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": key, "anthropic-version": "2023-06-01" };
+  const answer = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  const text = await answer.text();
+  const path = ctx.save(`${name}.txt`, hide(`POST ${url}\nauthorization: Bearer ${token}\nidempotency-key: ${key}\n${JSON.stringify(body)}\n--- answered ${answer.status} ${answer.headers.get("content-type")}\n${text}`));
+  if (answer.status !== 200) fail(`${name} answered ${answer.status}.`, path);
+  return { text, path, stream: (answer.headers.get("content-type") ?? "").startsWith("text/event-stream") };
+};
+
+/** The usage objects an answer carries where its protocol puts them: the body's usage, or each event's. */
+const usagesOf = (answer) => {
+  const values = answer.stream
+    ? answer.text.split("\n\n").map((frame) => frame.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim()).filter((data) => data && data !== "[DONE]").map((data) => JSON.parse(data))
+    : [JSON.parse(answer.text)];
+  return values.map((value) => value.usage ?? value.response?.usage).filter((usage) => usage && typeof usage === "object");
+};
+
+/** The text an answer says, read the way its protocol writes it. */
+const saidIn = (answer) => {
+  if (!answer.stream) { const value = JSON.parse(answer.text); return value.choices?.[0]?.message?.content ?? value.content?.[0]?.text ?? value.output?.[0]?.content?.[0]?.text; }
+  return answer.text.split("\n\n").map((frame) => frame.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim()).filter((data) => data && data !== "[DONE]")
+    .map((data) => JSON.parse(data)).map((value) => value.choices?.[0]?.delta?.content ?? (value.type === "content_block_delta" ? value.delta?.text : undefined) ?? (value.type === "response.output_text.delta" ? value.delta : undefined) ?? "").join("");
+};
+
+// What each call asks: the path, the model, the shape it answers in, and whether it is relayed as asked or carried between dialects.
+const asks = [
+  { name: "chat", path: "/v1/chat/completions", model: "gpt-4o-mini", body: { messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "OpenAI Chat, relayed as asked" },
+  { name: "responses", path: "/v1/responses", model: "gpt-4o-mini", body: { input: "Reply with the single word ok" }, way: "OpenAI Responses, relayed as asked" },
+  { name: "messages", path: "/v1/messages", model: "claude-haiku-4-5", body: { max_tokens: 64, messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "Anthropic Messages, relayed as asked" },
+  { name: "messages-from-chat", path: "/v1/messages", model: "gpt-4o-mini", body: { max_tokens: 64, messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "Anthropic Messages, carried from an OpenAI Chat upstream" },
+  { name: "chat-from-messages", path: "/v1/chat/completions", model: "claude-haiku-4-5", body: { messages: [{ role: "user", content: "Reply with the single word ok" }] }, way: "OpenAI Chat, carried from an Anthropic Messages upstream" },
+];
+const streamed = (ask) => ({ ...ask.body, model: ask.model, stream: true, ...(ask.path === "/v1/chat/completions" ? { stream_options: { include_usage: true } } : {}) });
+
+/** The ledger's final attempt for each journey call, with the cost spend counts it at, written so a double reads back exactly. */
+const ledger = async (ctx, name, keys) => {
+  const db = join(ctx.data, "connect.sqlite");
+  const line = `sqlite3 -json "${db}" "SELECT i.client_request_id AS key, i.invocation_id AS id, CASE WHEN coalesce(a.cost_usd, a.estimated_cost_usd) IS NULL THEN NULL ELSE printf('%.17g', coalesce(a.cost_usd, a.estimated_cost_usd)) END AS spent, a.price_source AS source, a.price_revision AS revision, a.input_tokens AS input, a.output_tokens AS output FROM invocation_attempts AS a JOIN invocations AS i USING (invocation_id) WHERE a.final = 1 AND a.status = 'settled' AND i.client_request_id IN (${keys.map((key) => `'${key}'`).join(", ")}) ORDER BY key"`;
+  for (let tries = 0; ; tries += 1) {
+    const read = await ctx.check(name, line);
+    const rows = read.out.trim() ? JSON.parse(read.out) : [];
+    if (rows.length === keys.length || tries >= 10) return { rows, path: read.path };
+    await pause(500);
+  }
+};
+
+/** Connect's own spend view, read by the owner: each call's cost as recorded, by invocation. */
+const spendView = async (ctx, name) => {
+  const to = new Date(Date.now() + 60_000).toISOString(); const from = new Date(Date.now() - 3_600_000).toISOString();
+  const read = await ctx.check(name, `enclavis-connect control invocations.usage query '${JSON.stringify({ from, to, groupBy: "model", calls: 50 })}'`, ["UsageReportV1"]);
+  const found = new Map();
+  const walk = (value) => { if (Array.isArray(value)) value.forEach(walk); else if (value && typeof value === "object") { if (value.kind === "model" && typeof value.invocationId === "string") found.set(value.invocationId, value); Object.values(value).forEach(walk); } };
+  walk(JSON.parse(read.out));
+  return { calls: found, path: read.path };
+};
+
+export const steps = [
+  {
+    setup: "A scripted upstream serves gpt-4o-mini and an unpriced model in OpenAI Chat and Responses, and claude-haiku-4-5 in Anthropic Messages. Connect has both as connections and has issued a delegation to call them.",
+    run: async (ctx, state) => {
+      state.upstream = await startUpstream();
+      ctx.onStop(() => state.upstream.stop());
+      state.door = `http://127.0.0.1:${ctx.env.ENCLAVIS_CONNECT_HARNESS_PORT}`;
+      const paths = [];
+      for (const [name, input] of [
+        ["add-openai", { kind: "add_model", provider: "openai-compatible", endpoint: `${state.upstream.origin}/openai/v1`, label: "UAL OpenAI", credential: { kind: "none" } }],
+        ["add-anthropic", { kind: "add_model", provider: "anthropic", endpoint: `${state.upstream.origin}/anthropic/v1`, label: "UAL Anthropic", wireProfile: "anthropic_api", credential: { kind: "none" } }],
+      ]) {
+        const change = await ctx.change(name, "connections.add", input);
+        paths.push(...change.paths);
+        if (change.result.status !== "applied") fail(`${name} was not applied: ${change.result.reason ?? change.result.status}.`, change.paths);
+      }
+      const line = `enclavis-connect control tokens.change commit '${JSON.stringify({ op: "delegate", agentId: "delegation", name: "Usage cost" })}' --confirm`;
+      const issued = await ctx.type(line);
+      try { const token = JSON.parse(issued.out).token; if (/^ecd_[A-Za-z0-9_-]{43}$/.test(token)) { state.token = token; secrets.push([token, "[delegation]"]); } } catch { /* checked below */ }
+      const shown = ctx.save("issue-delegation.txt", hide(`$ ${line}\nexit ${issued.code}\n--- stdout\n${issued.out}\n--- stderr\n${issued.err}`));
+      if (!state.token) fail("The delegation was not issued.", shown);
+      state.run = Date.now().toString(36);
+      return [...paths, shown];
+    },
+  },
+  {
+    user: "From another program: asks gpt-4o-mini and claude-haiku-4-5 in OpenAI Chat, OpenAI Responses and Anthropic Messages, relayed as asked and carried between dialects, and a model Connect has no price for. Each whole and streamed.",
+    see: "Each answer says ok in its own shape. Its usage keeps the provider's figures and adds usage.enclavis: a cost above 0, priced_by connect, and the price source and revision. The unpriced model's says cost_usd null with the reason no_price, never 0.",
+    run: async (ctx, state) => {
+      const paths = []; const problems = [];
+      state.answered = [];
+      for (const ask of [...asks, { ...asks[0], name: "unpriced", model: "ual-unpriced", way: "OpenAI Chat, a model with no price" }]) for (const stream of [false, true]) {
+        const name = `${ask.name}-${stream ? "stream" : "whole"}`;
+        const key = `uc-${state.run}-${name}`;
+        const answer = await call(ctx, name, `${state.door}${ask.path}`, { token: state.token, key, body: stream ? streamed(ask) : { ...ask.body, model: ask.model } });
+        paths.push(answer.path);
+        if (answer.stream !== stream) fail(`${name} did not answer ${stream ? "as a stream" : "whole"}.`, answer.path);
+        if (saidIn(answer).trim() !== "ok") fail(`${name} did not say ok in its own shape.`, answer.path);
+        const figures = usagesOf(answer).filter((usage) => usage.enclavis !== undefined).at(-1);
+        const cost = figures?.enclavis;
+        const unpriced = ask.model === "ual-unpriced";
+        if (cost === undefined) problems.push(`${name} (${ask.way}) carries no usage.enclavis`);
+        else if (unpriced ? cost.cost_usd !== null || cost.reason !== "no_price" || cost.priced_by !== "connect"
+          : !(typeof cost.cost_usd === "number" && cost.cost_usd > 0) || cost.priced_by !== "connect" || typeof cost.price_revision !== "string" || typeof cost.price_source !== "string")
+          problems.push(`${name} (${ask.way}) carries ${JSON.stringify(cost)}`);
+        else if (!["prompt_tokens", "input_tokens", "output_tokens"].some((field) => typeof figures[field] === "number")) problems.push(`${name} lost the provider's own usage figures`);
+        state.answered.push({ name, key, way: ask.way, unpriced, cost });
+      }
+      const summary = ctx.save("answers.txt", [...state.answered.map((each) => `${each.name}\t${each.way}\t${JSON.stringify(each.cost ?? "no usage.enclavis")}`), "", ...problems].join("\n"));
+      if (problems.length > 0) fail(`${problems.length} of ${state.answered.length} answers do not carry the right usage.enclavis: ${problems.join("; ")}.`, summary, paths);
+      if (state.upstream.calls.length < state.answered.length) fail("The upstream did not get every call.", summary);
+      return [...paths, summary];
+    },
+  },
+  {
+    user: "From the terminal: reads the ledger and Connect's usage for those calls, then enclavis-connect docs.",
+    see: "For every priced call, the ledger's recorded spend, cost_usd or else the estimate, is exactly usage.enclavis.cost_usd, with the same price source and revision, and Connect's usage view counts the same number. The unpriced calls hold their tokens and no cost. The docs say what usage.enclavis holds.",
+    run: async (ctx, state) => {
+      const { rows, path } = await ledger(ctx, "ledger", state.answered.map((each) => each.key));
+      const view = await spendView(ctx, "usage-view");
+      const lines = []; const wrong = [];
+      for (const each of state.answered) {
+        const row = rows.find((candidate) => candidate.key === each.key);
+        const recorded = view.calls.get(row?.id);
+        const viewed = recorded?.costUsd?.value ?? recorded?.estimatedCostUsd?.value;
+        const same = row !== undefined && (each.unpriced
+          ? row.spent === null && row.input > 0 && recorded !== undefined && viewed === undefined
+          : row.spent !== null && Number(row.spent) === each.cost.cost_usd && row.revision === each.cost.price_revision && row.source === each.cost.price_source && viewed === each.cost.cost_usd);
+        lines.push(`${same ? "same" : "DIFFERENT"}\t${each.name}\tanswer ${each.cost.cost_usd}\tledger ${row?.spent ?? "none"} ${row?.source ?? ""} ${row?.revision ?? ""} input ${row?.input ?? "none"}\tusage view ${viewed ?? "none"}`);
+        if (!same) wrong.push(each.name);
+      }
+      const compared = ctx.save("answer-vs-ledger.txt", lines.join("\n"));
+      if (wrong.length > 0) fail(`The answer's cost differs from what Connect recorded for: ${wrong.join(", ")}.`, compared, path, view.path);
+      const docs = await ctx.check("docs", "enclavis-connect docs", ["usage.enclavis"]);
+      return [path, view.path, compared, docs.path];
+    },
+  },
+  {
+    user: "OpenCode, a standard client built on the AI SDK, asks gpt-4o-mini through Connect as an OpenAI compatible provider and claude-haiku-4-5 as an Anthropic provider.",
+    see: "Both answer ok, and OpenCode counts the tokens it read from the same usage that carries usage.enclavis. The ledger holds both calls under the delegation, priced.",
+    run: async (ctx, state) => {
+      const file = join(ctx.dir, "delegation");
+      writeFileSync(file, `${state.token}\n`, { mode: 0o600 });
+      const config = join(ctx.home, ".config/opencode/opencode.json");
+      const held = JSON.parse((() => { try { return readFileSync(config, "utf8"); } catch { return "{}"; } })());
+      writeFileSync(config, `${JSON.stringify({ $schema: "https://opencode.ai/config.json", ...held, provider: { ...held.provider,
+        "ual-openai": { name: "Connect OpenAI", npm: "@ai-sdk/openai-compatible", options: { baseURL: `${state.door}/v1`, apiKey: `{file:${file}}`, includeUsage: true }, models: { "gpt-4o-mini": { name: "gpt-4o-mini" } } },
+        "ual-anthropic": { name: "Connect Anthropic", npm: "@ai-sdk/anthropic", options: { baseURL: `${state.door}/v1`, apiKey: "unused", headers: { authorization: `Bearer {file:${file}}` } }, models: { "claude-haiku-4-5": { name: "claude-haiku-4-5" } } },
+      } }, null, 2)}\n`, { mode: 0o600 });
+      const before = state.upstream.calls.length;
+      const paths = [];
+      for (const model of ["ual-openai/gpt-4o-mini", "ual-anthropic/claude-haiku-4-5"]) {
+        const ran = await ctx.check(`opencode-${model.split("/")[0]}`, `opencode run --format json -m ${model} "Reply with the single word ok"`, [/"text":"ok"/], { timeoutMs: 180_000 });
+        const tokens = ran.out.split("\n").filter(Boolean).map((line) => { try { return JSON.parse(line); } catch { return undefined; } })
+          .map((event) => event?.part?.tokens).filter(Boolean).at(-1);
+        if (!(tokens?.output > 0)) fail(`OpenCode did not count the tokens from ${model}'s usage.`, ran.path);
+        paths.push(ran.path);
+      }
+      const db = join(ctx.data, "connect.sqlite");
+      const rows = await ctx.check("ledger-opencode", `sqlite3 "${db}" "SELECT a.upstream_model_id, coalesce(a.cost_usd, a.estimated_cost_usd) > 0 FROM invocation_attempts AS a JOIN invocations AS i USING (invocation_id) WHERE i.attachment_id LIKE 'grant:delegation:%' AND i.client_request_id NOT LIKE 'uc-%' AND a.final = 1"`, ["gpt-4o-mini|1", "claude-haiku-4-5|1"]);
+      if (state.upstream.calls.length <= before) fail("OpenCode's calls did not reach the upstream through Connect.", paths);
+      state.file = file;
+      return [...paths, rows.path];
+    },
+  },
+  {
+    user: "Looks through the run folder's evidence and Connect's log for the credential.",
+    see: "The credential shows nowhere. The same search finds the label, so it reads those files.",
+    run: async (ctx) => {
+      const files = [...readdirSync(ctx.evidence).map((name) => join(ctx.evidence, name)), join(ctx.dir, "daemon.log")];
+      const texts = files.map((path) => { try { return [path, readFileSync(path, "utf8")]; } catch { return [path, ""]; } });
+      const leaks = texts.filter(([, text]) => secrets.some(([secret]) => text.includes(secret))).map(([path]) => path);
+      const found = texts.filter(([, text]) => text.includes("Usage cost")).length;
+      const report = ctx.save("credential-search.txt", `searched ${texts.length} files\nfiles holding the credential: ${leaks.length}\n${leaks.join("\n")}\nfiles holding the label: ${found}\n`);
+      if (leaks.length > 0) fail("The credential shows in the run folder.", report, leaks);
+      if (found === 0) fail("The search did not find the label, so it did not read the files.", report);
+      return report;
+    },
+  },
+];
