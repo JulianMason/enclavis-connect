@@ -72,10 +72,16 @@ export const openBrowser = async (ctx, { width = 1280, height = 860, profile = j
     /** The words on the page, as a person reads them. */
     text: () => evaluate("document.body.innerText"),
     go: async (url) => {
-      const loaded = new Promise((resolve) => { onLoad = resolve; });
-      // A link that differs from the open page only after # does not load the page; open it fresh.
-      if (!(await send("Page.navigate", { url })).loaderId) await send("Page.reload");
-      if (!await Promise.race([loaded.then(() => true), pause(30_000).then(() => false)])) fail(`The page did not load in 30 seconds: ${new URL(url).origin}`, log);
+      const open = async (target) => {
+        const loaded = new Promise((resolve) => { onLoad = resolve; });
+        await send("Page.navigate", { url: target });
+        if (!await Promise.race([loaded.then(() => true), pause(30_000).then(() => false)])) fail(`The page did not load in 30 seconds: ${new URL(target).origin}`, log);
+      };
+      // A link that differs from the open page only after # does not load the page, and a reload can drop
+      // the part after #. Leave the page first, so the link always loads fresh and whole.
+      const base = (href) => new URL(href).href.split("#")[0];
+      if (base(url) === base(await evaluate("location.href"))) await open("about:blank");
+      await open(url);
     },
     /** Saves what the screen shows now and returns the file path. */
     shot: async (name) => {

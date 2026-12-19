@@ -288,7 +288,8 @@ export const steps = [
       if (relayed.status !== 200 || on.status !== 200) fail("The relay or the phone remote was not set.", relayed.path, on.path);
       const pair = await pairLink(ctx, state, "j6-pair");
       await openPair(ctx, state, pair.body.link, "Companion check");
-      const before = await win(ctx, state, "j6-before", "devices.read", "query");
+      // Connect holds the web client a moment after it shows its digits, as in Journey 5.
+      const before = await until(async () => { const read = await win(ctx, state, "j6-before", "devices.read", "query"); return read.body?.phonePending ? read : undefined; }) ?? await win(ctx, state, "j6-before", "devices.read", "query");
       const cancel = await win(ctx, state, "j6-cancel", "devices.phone", "commit", { op: "cancel" });
       const after = await win(ctx, state, "j6-after", "devices.read", "query");
       const paired = await state.browser.evaluate("settled(10000)");

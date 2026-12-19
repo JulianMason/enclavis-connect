@@ -35,8 +35,6 @@ const scan = async (mac, ctx, name) => {
 /** The phone opens the link and makes its passkey, then shows six digits. */
 const phoneShowsDigits = async (state, link) => {
   const { browser } = state;
-  // The camera opens the link as a new page, never as a change after # on the page already open.
-  await browser.go("about:blank");
   await browser.go(link);
   const opened = await browser.evaluate("location.href");
   if (opened !== link) fail(`The phone opened ${opened.slice(0, 60)}, not the scanned link.`, await browser.shot("wrong-link"));
