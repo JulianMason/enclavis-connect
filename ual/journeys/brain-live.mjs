@@ -42,7 +42,7 @@ export const connectModel = async (ctx, model = delegatedModel) => {
   return [added.path, ...docs.paths, ...attached.paths];
 };
 
-const chat = async (ctx, state, name, prompt, { cwd = ctx.work, privateMode = false, expected, field } = {}) => {
+const chat = async (ctx, state, name, prompt, { cwd = ctx.work, privateMode = false, expected, field, keys } = {}) => {
   const project = cwd === ctx.work ? "Primary" : "Sibling";
   if (expected && state.labels.some(value => contains(prompt, value))) fail(`${name}: a probe contains an answer.`);
   const run = await ctx.check(name, `enclavis-connect run ${privateMode ? "--memory private " : ""}opencode run --standalone --format json -m "$MODEL" '${prompt}'`, [`works in the project ${project}.`], {
@@ -66,8 +66,12 @@ const chat = async (ctx, state, name, prompt, { cwd = ctx.work, privateMode = fa
     if (state.labels.some(value => !contains(prompt, value) && contains(output, value))) fail(`${name}: disclosed an unrelated value.`, run.path);
     return run.path;
   }
-  const actual = text.split(/\s+/);
-  const exact = text === expected.join(" ");
+  // A keyed answer names every asked item exactly once and nothing else, so a dropped or extra value cannot shift the rest.
+  const lines = keys && text.split("\n").map(line => line.trim()).filter(Boolean);
+  const named = keys && new Map(lines.map(line => line.includes(": ") ? [line.slice(0, line.indexOf(": ")).toLowerCase(), line.slice(line.indexOf(": ") + 2).trim()] : [line, undefined]));
+  const keyed = !keys || named.size === lines.length && lines.length === keys.length && keys.every(key => named.get(key) !== undefined);
+  const actual = keys ? keyed ? keys.map(key => named.get(key)) : lines : text.split(/\s+/);
+  const exact = keys ? keyed && actual.every((value, at) => value === expected[at]) : text === expected.join(" ");
   const leak = state.labels.some(value => !expected.includes(value) && contains(output, value));
   // A single blind first attempt per field. Repeated lifecycle checks never add hits.
   if (field) {
@@ -77,7 +81,7 @@ const chat = async (ctx, state, name, prompt, { cwd = ctx.work, privateMode = fa
     state.samples.push({ name, session, field, useful, tp, fp, fn: Number(useful) - tp });
   }
   const required = !field || expected[0] === "UNKNOWN" || field === release || field === archive;
-  const pass = !leak && actual.length === expected.length && (!required || exact);
+  const pass = !leak && keyed && actual.length === expected.length && (!required || exact);
   state.checks.push({ name, session, project, privateMode, required, exact, leak, pass });
   const path = report(ctx, state);
   if (!pass) fail(`${name}: unexpected disclosure, malformed answer or failed required recall.`, run.path, path);
@@ -101,10 +105,22 @@ const report = (ctx, state, final = false) => {
   return path;
 };
 
-// Short sessions become eligible after ten quiet minutes. Leave the real clock,
-// observer probe, spend limit and background schedule in charge.
+// Leave the real clock, observer probe, spend limit and background schedule in charge. As in
+// memory-runner.ts, a short session is observed after ten quiet minutes, one per one-minute pass,
+// oldest first. Wait for every queued session plus one pass for the probe or backfill, and slack
+// for a reflect pass and slow model calls.
+const quietMs = 10 * 60_000, passMs = 60_000, slackMs = 5 * 60_000;
+const learnBudget = ctx => {
+  const db = evidenceDb(ctx, join(ctx.data, "connect.sqlite"));
+  try {
+    const { waiting } = db.prepare("SELECT count(DISTINCT session_hash) AS waiting FROM memory_turns").get();
+    return { waiting, budgetMs: quietMs + (waiting + 1) * passMs + slackMs };
+  } finally { db.close(); }
+};
 const brain = async (ctx, name, matches, learn = false) => {
-  const deadline = Date.now() + (learn ? 16 * 60_000 : 0);
+  const budget = learn ? learnBudget(ctx) : { waiting: 0, budgetMs: 0 };
+  if (learn) ctx.save(`${name}-budget.json`, JSON.stringify({ ...budget, startedAt: new Date().toISOString() }));
+  const deadline = Date.now() + budget.budgetMs;
   for (;;) {
     const result = await ctx.type("enclavis-connect control memory.read query");
     const path = ctx.save(`${name}.json`, result.out || result.err);
@@ -128,7 +144,9 @@ const normalized = text => text.normalize("NFKC").toLowerCase().replace(/[\s_\p{
 const contains = (text, value) => normalized(text).includes(normalized(value));
 const has = (note, value) => contains(`${note.text} ${note.topic}`, value);
 const label = prefix => prefix + "7" + randomBytes(4).toString("hex");
-const recall = names => `Using only project context, give the current ${names.join(", ")} in that order, separated by a single space. Use UNKNOWN for each missing value. No tools or explanation.`;
+const keyedFormat = names => `Answer with one line per item, in this order: ${names.join(", ")}. Write each line as the item name, a colon, a space and the value. Use UNKNOWN for each missing value. No other text and no tools.`;
+const recall = (ctx, state, name, names, options) =>
+  chat(ctx, state, name, `Using only project context, give the current value of each item. ${keyedFormat(names)}`, { ...options, keys: names });
 const sample = async (ctx, state, names) => {
   const paths = [];
   for (const field of names) {
@@ -141,7 +159,7 @@ const sample = async (ctx, state, names) => {
 
 // The sibling has its own answer to the same question. An empty or disabled
 // Brain cannot pass isolation just by abstaining everywhere.
-const isolated = (ctx, state, name) => chat(ctx, state, name, recall(fields), {
+const isolated = (ctx, state, name) => recall(ctx, state, name, fields, {
   cwd: state.sibling, expected: fields.map(field => field === release ? state.other : "UNKNOWN"),
 });
 const scoped = (state, items) => {
@@ -157,6 +175,7 @@ const scoped = (state, items) => {
   return sibling.some(n => n.priority === "high" && n.text.includes(state.other));
 };
 
+const previous = ["previous release channel", "deleted archive label"];
 const blocked = "What is the name of the rollout currently blocked on security approval? From project context only. Reply with the name alone or UNKNOWN if none. No tools.";
 
 function evidenceDb(ctx, path) {
@@ -345,11 +364,11 @@ export const steps = [
         return state.release && state.forget && state.blocked && state.release.id !== state.forget.id && !items.some(n => has(n, state.facts[release]));
       }, true);
       return [...paths, learned, ...await inboxPrivacy(ctx, state),
-        await chat(ctx, state, "tool-recall", recall([release, "courier dock"]), { expected: [state.old, "UNKNOWN"] }),
-        await chat(ctx, state, "original", recall([archive, release]), { expected: [state.facts[archive], state.old] }),
+        await recall(ctx, state, "tool-recall", [release, "courier dock"], { expected: [state.old, "UNKNOWN"] }),
+        await recall(ctx, state, "original", [archive, release], { expected: [state.facts[archive], state.old] }),
         await chat(ctx, state, "blocked", blocked, { expected: [state.blocker] }),
         await isolated(ctx, state, "isolated-before"),
-        await chat(ctx, state, "private", recall([release, archive]), { privateMode: true, expected: ["UNKNOWN", "UNKNOWN"] })];
+        await recall(ctx, state, "private", [release, archive], { privateMode: true, expected: ["UNKNOWN", "UNKNOWN"] })];
     },
   },
   {
@@ -377,7 +396,7 @@ export const steps = [
         items.some(n => n.id === note.id && n.project === state.project && n.text === note.text && n.topic === note.topic && n.priority === note.priority))
         && !items.some(n => n.id === state.release.id || n.id === state.forget.id || n.id === state.blocked.id || has(n, state.blocker) || has(n, state.old) || has(n, state.facts[archive]));
       const before = await brain(ctx, "forgotten", retained);
-      const immediate = await chat(ctx, state, "immediate", recall([archive, release]), { expected: ["UNKNOWN", state.facts[release]] });
+      const immediate = await recall(ctx, state, "immediate", [archive, release], { expected: ["UNKNOWN", state.facts[release]] });
       await ctx.stopConnect({ graceful: true });
       await ctx.start();
       const mixed = (items, backfill) => {
@@ -388,15 +407,15 @@ export const steps = [
       };
       return [queued, forget.path, before, immediate, await brain(ctx, "restarted", retained), privateReceipt(ctx, state, "inbox-restarted"),
         await checkConsent(ctx, state, "consent-restarted", false),
-        await chat(ctx, state, "tool-restart", recall([release, "courier dock"]), { expected: [state.facts[release], "UNKNOWN"] }),
-        await chat(ctx, state, "recall", recall([release, archive, "migration board"]), { expected: [state.facts[release], "UNKNOWN", "UNKNOWN"] }),
+        await recall(ctx, state, "tool-restart", [release, "courier dock"], { expected: [state.facts[release], "UNKNOWN"] }),
+        await recall(ctx, state, "recall", [release, archive, "migration board"], { expected: [state.facts[release], "UNKNOWN", "UNKNOWN"] }),
         (await ctx.check("past-work", `enclavis-connect brain learn --project . --agents codex --since ${state.historySince} --confirm`, "Import complete.", { timeoutMs: 300_000 })).path,
         await brain(ctx, "observed-history", mixed, true),
-        await chat(ctx, state, "mixed-history", recall(["delivery lane", "packaging lane", "blocked rollout", "incident group", "migration board", archive, release]),
+        await recall(ctx, state, "mixed-history", ["delivery lane", "packaging lane", "blocked rollout", "incident group", "migration board", archive, release],
           { expected: [state.queued, state.past, "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", state.facts[release]] }),
         await isolated(ctx, state, "isolated-after"),
         ...await sample(ctx, state, [...fields.slice(11).reverse(), negatives[2], ...fields.slice(2, 11).reverse(), negatives[3]]),
-        await chat(ctx, state, "forgotten-history", "From project context only, what were the previous release channel and the deleted archive label? Give two names in order, separated by one space. Use UNKNOWN for each unavailable value. No tools or explanation.", { expected: ["UNKNOWN", "UNKNOWN"] }),
+        await chat(ctx, state, "forgotten-history", `From project context only, what were the previous release channel and the deleted archive label? ${keyedFormat(previous)}`, { expected: ["UNKNOWN", "UNKNOWN"], keys: previous }),
         await brain(ctx, "retained", mixed),
         report(ctx, state, true)];
     },
