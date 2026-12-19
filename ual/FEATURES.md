@@ -6,7 +6,7 @@ A feature is not done until its journey is listed here as covered and passes in 
 Status: **covered** means a journey drives the feature through a real surface and checks what the
 person sees. **missing** means no journey does yet. Setup steps do not count as coverage.
 
-Totals: 99 covered, 65 missing, 6 pending live evidence.
+Totals: 100 covered, 65 missing, 6 pending live evidence.
 
 Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in fresh private directories with the approved packaged daemon digest, isolated credential namespace and delegated Astra. They are excluded from the default suite. Reset, service install and signed desktop install rows need `production-live.mjs`, run standalone on a disposable VM only. A skipped journey or unsupported native transcript shape leaves the feature pending.
 
@@ -69,6 +69,7 @@ Run `brain-live`, `shared-codex-multipart` and `live-handoffs` individually in f
 | Rotate the device key | `rotate-key` | none | missing |
 | Reset | `reset` | `production-live.mjs` (unsafe database and backup path refusals, opt-in CLI reset after preserving removal) | pending live evidence |
 | Install, start, stop, upgrade, roll back, uninstall the service | `install`, `start`, `stop`, `upgrade`, `uninstall`, `service` | `production-live.mjs` (standalone, disposable VM only) | pending live evidence |
+| First start claims a new data folder, also when the local folder check is slow, and a failed check names its cause | connectd start | data-folder-check | covered |
 | Signed desktop install and upgrade, Mac app recovery | `scripts/install.sh`, `product.update` | `production-live.mjs` (standalone, disposable VM only) | pending live evidence |
 
 ## Harnesses
