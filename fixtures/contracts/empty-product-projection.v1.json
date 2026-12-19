@@ -154,6 +154,10 @@
             "provenance": "unavailable"
           },
           "unpricedCalls": 0,
+          "unpricedByReason": {
+            "no_price": 0,
+            "no_usage": 0
+          },
           "cacheSavingsUsd": {
             "provenance": "unavailable"
           },
@@ -237,6 +241,10 @@
             "provenance": "unavailable"
           },
           "unpricedCalls": 0,
+          "unpricedByReason": {
+            "no_price": 0,
+            "no_usage": 0
+          },
           "cacheSavingsUsd": {
             "provenance": "unavailable"
           },
@@ -320,6 +328,10 @@
             "provenance": "unavailable"
           },
           "unpricedCalls": 0,
+          "unpricedByReason": {
+            "no_price": 0,
+            "no_usage": 0
+          },
           "cacheSavingsUsd": {
             "provenance": "unavailable"
           },
