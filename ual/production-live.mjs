@@ -47,7 +47,7 @@ const record = (name, facts = {}) => {
 async function main() {
   check(process.argv.length === 5 && process.execArgv.length === 0 && !process.env.NODE_OPTIONS && !process.env.NODE_PATH && ["service", "desktop", "observe-update"].includes(mode) && /^[0-9a-f]{32}$/.test(nonce) && hex.test(pin) && process.env.UAL_M9_DISPOSABLE === nonce,
     "REFUSED: requires an explicitly scoped offline disposable VM run");
-  check(process.version === "v24.19.0" && ["darwin", "linux", "win32"].includes(platform) && (arch === "x64" || !win && arch === "arm64") && (!win || mode === "service") && (mode !== "observe-update" || mac && arch === "arm64"), "Wrong runtime or platform");
+  check(process.version === "v24.24.0" && ["darwin", "linux", "win32"].includes(platform) && (arch === "x64" || !win && arch === "arm64") && (!win || mode === "service") && (mode !== "observe-update" || mac && arch === "arm64"), "Wrong runtime or platform");
   const user = userInfo();
   check(user.username === "m9ual" && user.uid !== 0 && user.homedir === join(win ? "C:\\Users" : mac ? "/Users" : "/home", "m9ual"), "Not the disposable test account");
   const offline = () => {

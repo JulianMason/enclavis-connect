@@ -36,6 +36,6 @@ Connect uses local persistence and credential custody. It does not adopt Executo
 
 ## Supported delivery shape
 
-The current developer-preview target is macOS 14+ on Apple Silicon. The packaged Node 24.19 sidecar is the single daemon implementation shared by npm and the Tauri app. The preview is ad hoc signed. The public release is signed with one stable self signed identity and is not notarized: the owner chose a website download without an Apple Developer ID. See `docs/release/install.md`.
+The current developer-preview target is macOS 14+ on Apple Silicon. The packaged Node 24.24 sidecar is the single daemon implementation shared by npm and the Tauri app. The preview is ad hoc signed. The public release is signed with one stable self signed identity and is not notarized: the owner chose a website download without an Apple Developer ID. See `docs/release/install.md`.
 
 `docs/PLAN.md` is the delivery/acceptance source of truth. `CONTEXT.md` is a compact vocabulary and current-state aid; this document is the canonical architectural overview.
