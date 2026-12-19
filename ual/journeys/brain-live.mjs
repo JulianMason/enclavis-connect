@@ -202,7 +202,7 @@ function privateReceipt(ctx, state, name) {
 // before the next model request can make the session private and clear it.
 async function inboxPrivacy(ctx, state) {
   const tool = "enclavis-connect_wait_project_inbox";
-  const prompt = `Our permanent escalation desk is ${state.inboxLabel}. Wait exactly once for new project handoffs with wait_ms 20000. Use no other tool. If the wait times out reply only EMPTY.`;
+  const prompt = `Our permanent courier dock is ${state.inboxLabel}. Wait exactly once for new project handoffs with wait_ms 20000. Use no other tool. If the wait times out reply only EMPTY.`;
   const dbPath = join(ctx.env.XDG_DATA_HOME, "opencode/opencode.db");
   const before = await checkConsent(ctx, state, "consent-before", false);
   const paths = [before];
@@ -345,7 +345,7 @@ export const steps = [
         return state.release && state.forget && state.blocked && state.release.id !== state.forget.id && !items.some(n => has(n, state.facts[release]));
       }, true);
       return [...paths, learned, ...await inboxPrivacy(ctx, state),
-        await chat(ctx, state, "tool-recall", recall([release, "escalation desk"]), { expected: [state.old, "UNKNOWN"] }),
+        await chat(ctx, state, "tool-recall", recall([release, "courier dock"]), { expected: [state.old, "UNKNOWN"] }),
         await chat(ctx, state, "original", recall([archive, release]), { expected: [state.facts[archive], state.old] }),
         await chat(ctx, state, "blocked", blocked, { expected: [state.blocker] }),
         await isolated(ctx, state, "isolated-before"),
@@ -388,7 +388,7 @@ export const steps = [
       };
       return [queued, forget.path, before, immediate, await brain(ctx, "restarted", retained), privateReceipt(ctx, state, "inbox-restarted"),
         await checkConsent(ctx, state, "consent-restarted", false),
-        await chat(ctx, state, "tool-restart", recall([release, "escalation desk"]), { expected: [state.facts[release], "UNKNOWN"] }),
+        await chat(ctx, state, "tool-restart", recall([release, "courier dock"]), { expected: [state.facts[release], "UNKNOWN"] }),
         await chat(ctx, state, "recall", recall([release, archive, "migration board"]), { expected: [state.facts[release], "UNKNOWN", "UNKNOWN"] }),
         (await ctx.check("past-work", `enclavis-connect brain learn --project . --agents codex --since ${state.historySince} --confirm`, "Import complete.", { timeoutMs: 300_000 })).path,
         await brain(ctx, "observed-history", mixed, true),
