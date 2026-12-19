@@ -35,8 +35,15 @@ interface AttachmentCanaryOptions {
  * the attachment's pass or, for an agent with none, a pass for each check.
  */
 export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs, checking }: AttachmentCanaryOptions) =>
-  async (adapter: AgentAdapter, agentId: string, installation: AgentInstallationV1, surface: ConnectSurfaceV1, attachmentSecret: string | undefined, tally: CanaryTally, allowed = false, steps?: RepairSteps): Promise<void> => {
+  async (adapter: AgentAdapter, agentId: string, installation: AgentInstallationV1, surface: ConnectSurfaceV1, attachmentSecret: string | undefined, tally: CanaryTally, allowed = false, steps?: RepairSteps, written?: { readonly digest: string; readonly generation: number }): Promise<void> => {
     const name = adapter.displayName;
+    // Connect gives a harness its pass only while the file still sends it to Connect. An edit that moved Connect's
+    // lines while a test ran ends that pass, so the step names that edit rather than a model or tool that failed.
+    const failSay = async (say: string): Promise<string> => {
+      if (written === undefined) return say;
+      const now = await adapter.readSource(installation).catch(() => undefined);
+      return sourceDigest(now) !== written.digest && !adapter.holdsConnect(now, surface.modelOrigin, written.generation) ? repairSay.changedInTest(name) : say;
+    };
     // One pass for each check, never one pass for both.
     //
     // A pass is minted here and never written to a file: the agent reads
@@ -71,7 +78,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
     if (givesConnectModel(capabilities(adapter).model, surface)) {
       const proof = await prove("model", surface.modelKey);
       tally.model = proof.outcome;
-      if (proof.outcome === "pass") steps?.done("model", repairSay.model(name, true)); else steps?.fail("model", repairSay.model(name, false));
+      if (proof.outcome === "pass") steps?.done("model", repairSay.model(name, true)); else steps?.fail("model", await failSay(repairSay.model(name, false)));
       if (proof.detail !== undefined) tally.detail.model = proof.detail;
       if (proof.stop !== undefined) tally.stop.model = proof.stop;
     }
@@ -102,7 +109,7 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
         return proof.outcome;
       };
       tally.tool = await proveToolCanary(proveCurrentTool, current.toolCanaryRetrySafe === true);
-      if (tally.tool === "pass") steps?.done("tool", repairSay.tool(name, true)); else steps?.fail("tool", repairSay.tool(name, false));
+      if (tally.tool === "pass") steps?.done("tool", repairSay.tool(name, true)); else steps?.fail("tool", await failSay(repairSay.tool(name, false)));
     }
     else if (surface.toolKey !== undefined) tally.tool = "skipped";
     else steps?.skip("tool");

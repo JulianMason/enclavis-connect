@@ -605,7 +605,7 @@ export const createLocalAgentAccess = ({
               await adapter.applyManagedFragment(installation, plan.bytes, source);
               wrote = true;
               reportWrite(steps, adapter, installation, source, plan.bytes);
-              await runCanaries(adapter, plan.command.agentId, installation, surface, attachmentSecret, tally, false, steps);
+              await runCanaries(adapter, plan.command.agentId, installation, surface, attachmentSecret, tally, false, steps, { digest: row.managedDigest, generation: row.generation });
             } catch (error) {
               if (!wrote) steps?.fail("write", repairSay.notWritten);
               steps?.stop();

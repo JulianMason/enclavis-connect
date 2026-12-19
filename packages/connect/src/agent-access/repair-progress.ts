@@ -120,5 +120,6 @@ export const repairSay = {
   stillOff: (name: string): string => `${name} still has Connect turned off.`,
   back: "Your files are as they were before the repair.",
   notBack: "The file changed while Connect checked, so Connect left it as it is.",
+  changedInTest: (name: string): string => `Your ${name} settings changed while Connect tested them. Run Repair again.`,
   keptNew: (name: string): string => `${name} may have signed out with its old settings, so Connect kept the new ones.`,
 } as const;

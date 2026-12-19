@@ -49,6 +49,15 @@ const drift = (ctx, state, name) => {
   return ctx.save(`${name}.txt`, `${settings(ctx)}\ntool test broken: ${Boolean(state.breakTools)}\ndoctor answer: ${state.doctorSays ?? "none"}\n`);
 };
 
+/** Once Connect's write lands, the hand edit comes back a second later, while the tests run. `edited()` names its evidence. */
+const editDuringTests = (ctx, state, name) => {
+  let edited;
+  const watch = setInterval(() => {
+    try { if (edited === undefined && !toolsAt(ctx).includes(plantedKey)) { edited = "pending"; setTimeout(() => { edited = drift(ctx, state, name); }, 1000); } } catch { /* Connect is writing the file */ }
+  }, 100);
+  return { stop: () => clearInterval(watch), edited: () => edited === "pending" ? undefined : edited };
+};
+
 /** The progress of one plan, asked again until the doctor has answered. */
 const answered = async (ctx, planId, name) => {
   for (let i = 0; i < 60; i += 1) {
@@ -199,6 +208,25 @@ const scripted = [
       return [...repair.paths, path, typed.path];
     },
   },
+  {
+    setup: "The model passes the tool test again. The settings still hold the hand edit.",
+    run: async (ctx, state) => { state.breakTools = false; return ctx.save("tools-fixed-again.txt", "tool test broken: false\n"); },
+  },
+  {
+    user: "From the terminal: repairs OpenCode. A second after Connect writes the settings, while the tests run, the owner saves the hand edit again. Then reads the progress as plain text.",
+    see: "The repair is rolled back. The failed step says \"Your OpenCode settings changed while Connect tested them. Run Repair again.\", not that a model or tool failed.",
+    run: async (ctx, state) => {
+      const hand = editDuringTests(ctx, state, "drift-during-tests");
+      let repair;
+      try { repair = await ctx.change("repair-edited", "agents.attach", { kind: "repair", agentId: "opencode" }, { timeoutMs: 300_000 }); } finally { hand.stop(); }
+      const edited = hand.edited();
+      if (edited === undefined) fail("The hand edit never landed during the tests.", repair.paths);
+      if (repair.result.status !== "rolled_back") fail(`The repair with an edit during its tests was not rolled back: ${repair.result.status}.`, repair.paths, edited);
+      const { path } = await answered(ctx, repair.result.planId, "progress-edited");
+      const typed = await ctx.check("progress-edited-text", `enclavis-connect control agents.progress query '${JSON.stringify({ planId: repair.result.planId })}'`, "Your OpenCode settings changed while Connect tested them. Run Repair again.");
+      return [...repair.paths, edited, path, typed.path];
+    },
+  },
 ];
 
 /**
@@ -265,16 +293,13 @@ const delegated = [
       await state.browser.click("Repair");
       await state.browser.see("Repair OpenCode", { name: "no-repair-dialog" });
       const before = state.model.calls.length;
-      let edited;
-      /* Once Connect's write lands, the hand edit comes back a second later, while the tests run on the owner's model. */
-      const watch = setInterval(() => {
-        try { if (edited === undefined && !toolsAt(ctx).includes(plantedKey)) { edited = "pending"; setTimeout(() => { edited = drift(ctx, state, "drift-during-tests"); }, 1000); } } catch { /* Connect is writing the file */ }
-      }, 100);
+      const hand = editDuringTests(ctx, state, "drift-during-tests");
       try {
         await state.browser.click("Repair OpenCode");
         state.stopped = /Stopped at step \d\./.exec(await state.browser.see(/Stopped at step \d\.|Repaired\./, { timeoutMs: 300_000, name: "not-stopped" }))?.[0];
-      } finally { clearInterval(watch); }
-      if (edited === undefined || edited === "pending") fail("The hand edit never landed during the tests.");
+      } finally { hand.stop(); }
+      const edited = hand.edited();
+      if (edited === undefined) fail("The hand edit never landed during the tests.");
       if (state.stopped === undefined) fail("The repair passed although the hand edit landed during the tests.", edited);
       const answered = () => state.model.calls.slice(before).filter(isDoctor).some((sent) => { try { return Boolean(JSON.parse(state.model.answers.get(sent))); } catch { return false; } });
       for (const until = Date.now() + 180_000; !answered() && Date.now() < until;) await pause(500);

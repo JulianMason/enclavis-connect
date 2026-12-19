@@ -147,7 +147,7 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
       // The harness starts again on these settings, so what Connect refused before does not count after this.
       if (failing !== undefined) forgetRefusals(adapter.agentId);
       reportWrite(steps, adapter, installation, source, plan.bytes, failing === undefined ? undefined : repairSay.service(name, stopped));
-      await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally, false, steps);
+      await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally, false, steps, { digest: written.managedDigest, generation: live.generation });
     } catch (error) {
       if (!wrote) steps?.fail("write", repairSay.notWritten);
       steps?.stop();
