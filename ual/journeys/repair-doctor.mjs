@@ -1,13 +1,18 @@
 // Repair doctor: when a Repair's own steps fail, Connect asks the owner's model for one fix from a short list.
 // The model reads a bundle with every key, email and home folder path taken out. The owner sees the proposal in the
 // Repair window, presses Apply, and Connect repairs and tests again. The same failure becomes a problem report.
-// A repair that passes asks no model. The model is the loopback stand in with a scripted doctor answer.
-import { readFileSync, writeFileSync } from "node:fs";
+// A repair that passes asks no model. Without a delegation the model is the loopback stand in with a scripted doctor
+// answer. With UAL_DELEGATION_FILE set, Connect's model is the owner's own, through a relay that keeps what it is sent,
+// nothing scripts it, and the repair fails for a real cause: the owner's hand edit lands while the tests run.
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, request as forward } from "node:http";
 import { join } from "node:path";
 import { fail } from "../lib/scratch.mjs";
 import { startFixtures } from "../lib/fixtures.mjs";
-import { attach, connectModelAndNotes } from "../lib/setup.mjs";
+import { attach, connectModelAndNotes, connectNotes } from "../lib/setup.mjs";
 import { openWindow } from "../lib/browser.mjs";
+import { connectPrivateSource } from "../lib/private-source.mjs";
+import { delegatedModel, readDelegation } from "../lib/delegation.mjs";
 
 export const title = "Repair doctor";
 export const needs = ["opencode"];
@@ -15,12 +20,14 @@ export const needs = ["opencode"];
 const plantedKey = "sk-ual-planted-9f3a7c2e5b1d4a6f8e0c7b2d";
 const plantedEmail = "owner.planted@example.com";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const settings = (ctx) => join(ctx.home, ".config/opencode/opencode.jsonc");
+const live = Boolean(process.env.UAL_DELEGATION_FILE);
+/* A delegated scratch HOME already has opencode.json, so Connect writes its lines there. */
+const settings = (ctx) => join(ctx.home, ".config/opencode", existsSync(join(ctx.home, ".config/opencode/opencode.jsonc")) || !live ? "opencode.jsonc" : "opencode.json");
 const toolsAt = (ctx) => JSON.parse(readFileSync(settings(ctx), "utf8")).mcp?.["enclavis-connect"]?.url;
 const words = (content) => typeof content === "string" ? content : Array.isArray(content) ? content.map((part) => part?.text ?? "").join("") : "";
 const toolCheck = / with (?:these exact JSON arguments|exactly th(?:is|ese) JSON(?: arguments)?|this exact JSON): \{/;
 const isDoctor = (sent) => (sent.messages ?? []).some((message) => words(message.content).includes("# /connect-doctor"));
-const doctorCalls = (state) => state.fixtures.model.calls.filter(isDoctor);
+const doctorCalls = (state) => state.model.calls.filter(isDoctor);
 
 /** The stand in model: the doctor's answer is scripted, and a broken tool test is answered without the tool. */
 const script = (state) => (sent) => {
@@ -73,20 +80,11 @@ const grepBundle = (ctx, state) => {
   if (Object.values(found).some(Boolean)) fail("The doctor request still holds a planted value, a home folder path or a Connect pass.", path, saved);
   if (!control["the planted key"] || !control["the planted email"] || !control["the scratch home path"]) fail("The grep did not find the planted values in what Connect read, so it proves nothing.", saved);
   if (marks.length < 3) fail("The bundle lacks a mark for the key, the email or the path, so a planted value never reached it.", path, saved);
-  for (const part of ["HARNESS: OpenCode", "CANARIES:", "tool: failed", "SETTINGS_DIFF:", "ERRORS:"]) if (!bundle.includes(part)) fail(`The doctor bundle has no "${part}".`, path);
+  for (const part of ["HARNESS: OpenCode", "CANARIES:", ...live ? ["model: done", "tool: done", "check: failed"] : ["tool: failed"], "SETTINGS_DIFF:", "ERRORS:"]) if (!bundle.includes(part)) fail(`The doctor bundle has no "${part}".`, path);
   return [path, saved];
 };
 
-export const steps = [
-  {
-    setup: "Connect has a model and the Team notes tool service. OpenCode is attached to Connect. The stand in model answers the doctor as the script says.",
-    run: async (ctx, state) => {
-      state.fixtures = await startFixtures();
-      state.fixtures.model.reply = script(state);
-      ctx.onStop(() => state.fixtures.stop());
-      return [...await connectModelAndNotes(ctx, state.fixtures), ...await attach(ctx, "opencode")];
-    },
-  },
+const repairPasses = [
   {
     setup: "The owner's OpenCode settings drift. The model still passes the tool test.",
     run: async (ctx, state) => drift(ctx, state, "drift-repairable"),
@@ -99,11 +97,39 @@ export const steps = [
       if (repair.result.status !== "applied") fail(`The repair was not applied: ${repair.result.reason ?? repair.result.status}.`, repair.paths);
       await pause(3000);
       const { report, path } = await answered(ctx, repair.result.planId, "progress-passes");
-      const calls = ctx.save("doctor-calls-after-pass.txt", `model calls: ${state.fixtures.model.calls.length}\nmodel calls with the doctor skill: ${doctorCalls(state).length}\n`);
+      const calls = ctx.save("doctor-calls-after-pass.txt", `model calls: ${state.model.calls.length}\nmodel calls with the doctor skill: ${doctorCalls(state).length}\n`);
       if (report.doctor !== undefined || doctorCalls(state).length > 0) fail("A repair that passed still asked the doctor.", path, calls);
       return [...repair.paths, path, calls];
     },
   },
+];
+
+/** The doctor report, held for the owner, naming what the doctor answered, with nothing private in it. */
+const reportStep = (fix) => ({
+  user: "Types enclavis-connect report list.",
+  see: "A report for the failed repair from the doctor, held for the owner to send as the ask setting says, naming the doctor's answer. Shown in full, it holds no planted key, no email, no home folder path and no Connect pass.",
+  run: async (ctx, state) => {
+    const listed = await ctx.check("reports", "enclavis-connect report list", "doctor:opencode");
+    const report = JSON.parse(listed.out).reports.find((each) => each.component === "doctor:opencode");
+    if (report?.errorClass !== `Doctor_${fix(state)}` || report.status !== "held") fail("The doctor report does not name the doctor's answer, or was not held for the owner.", listed.path);
+    const shown = await ctx.check("report-shown", `enclavis-connect report show ${report.reportId}`, "OpenCode");
+    if (Object.values(grep(ctx, shown.out)).some(Boolean)) fail("The problem report holds a planted value, a home folder path or a Connect pass.", shown.path);
+    return [listed.path, shown.path];
+  },
+});
+
+const scripted = [
+  {
+    setup: "Connect has a model and the Team notes tool service. OpenCode is attached to Connect. The stand in model answers the doctor as the script says.",
+    run: async (ctx, state) => {
+      state.fixtures = await startFixtures();
+      state.model = state.fixtures.model;
+      state.fixtures.model.reply = script(state);
+      ctx.onStop(() => state.fixtures.stop());
+      return [...await connectModelAndNotes(ctx, state.fixtures), ...await attach(ctx, "opencode")];
+    },
+  },
+  ...repairPasses,
   {
     setup: "The settings drift again, with a planted key and email in the Connect tools address. The model now fails the tool test. The doctor will propose a new pass.",
     run: async (ctx, state) => {
@@ -151,18 +177,7 @@ export const steps = [
       return [shot, file];
     },
   },
-  {
-    user: "Types enclavis-connect report list.",
-    see: "A report for the failed repair from the doctor, held for the owner to send as the ask setting says, naming the proposed fix. Shown in full, it holds no planted key, no email, no home folder path and no Connect pass.",
-    run: async (ctx) => {
-      const listed = await ctx.check("reports", "enclavis-connect report list", "doctor:opencode");
-      const report = JSON.parse(listed.out).reports.find((each) => each.component === "doctor:opencode");
-      if (report?.errorClass !== "Doctor_new_pass" || report.status !== "held") fail("The doctor report does not name the proposed fix, or was not held for the owner.", listed.path);
-      const shown = await ctx.check("report-shown", `enclavis-connect report show ${report.reportId}`, "OpenCode");
-      if (Object.values(grep(ctx, shown.out)).some(Boolean)) fail("The problem report holds a planted value, a home folder path or a Connect pass.", shown.path);
-      return [listed.path, shown.path];
-    },
-  },
+  reportStep(() => "new_pass"),
   {
     setup: "The settings drift and the tool test breaks again. The doctor now answers with a fix that is not on the list.",
     run: async (ctx, state) => {
@@ -184,3 +199,132 @@ export const steps = [
     },
   },
 ];
+
+/**
+ * Passes each call on to the installed Connect's model address as it came, the credential Connect holds included,
+ * and keeps the body sent and the answer for the journey to read. It never keeps a header.
+ */
+const relay = (target) => new Promise((resolve) => {
+  const calls = []; const answers = new Map();
+  const server = createServer((incoming, outgoing) => {
+    const chunks = [];
+    incoming.on("data", (chunk) => chunks.push(chunk));
+    incoming.on("end", () => {
+      const raw = Buffer.concat(chunks);
+      let sent;
+      try { sent = JSON.parse(raw.toString("utf8")); calls.push(sent); answers.set(sent, ""); } catch { sent = undefined; }
+      const headers = { "content-length": raw.length };
+      for (const name of ["authorization", "content-type", "accept"]) if (incoming.headers[name]) headers[name] = incoming.headers[name];
+      const onward = forward(`${target}${incoming.url.replace(/^\/v1/, "")}`, { method: incoming.method, headers }, (answer) => {
+        outgoing.writeHead(answer.statusCode, { "content-type": answer.headers["content-type"] ?? "application/json" });
+        answer.on("data", (chunk) => { if (sent) answers.set(sent, answers.get(sent) + chunk); outgoing.write(chunk); });
+        answer.on("end", () => outgoing.end());
+      });
+      onward.on("error", () => { outgoing.writeHead(502); outgoing.end(); });
+      onward.end(raw);
+    });
+  });
+  server.listen(0, "127.0.0.1", () => resolve({ calls, answers, origin: `http://127.0.0.1:${server.address().port}`, stop: () => new Promise((done) => server.close(done)) }));
+});
+
+const doctorEnded = /Your model proposes a fix\.|Your model did not propose a fix|Your model found no fix|Your model did not answer|Connect could not ask your model|Connect has no model/;
+
+const delegated = [
+  {
+    setup: "Connect's model is the owner's own, through a delegation from the installed Connect. Connect has the Team notes tool service. OpenCode is attached, and passes the model and tool tests on that model.",
+    run: async (ctx, state) => {
+      state.fixtures = await startFixtures();
+      state.model = await relay(process.env.UAL_DELEGATION_URL);
+      ctx.onStop(() => Promise.all([state.fixtures.stop(), state.model.stop()]));
+      const added = await connectPrivateSource(ctx, "add-model", {
+        kind: "add_model", provider: "openai-compatible", endpoint: `${state.model.origin}/v1`, label: "Owner model", modelKey: delegatedModel,
+        credential: { kind: "api_key", value: readDelegation(process.env.UAL_DELEGATION_FILE) },
+      });
+      const notes = await connectNotes(ctx, state.fixtures);
+      const attached = await ctx.change("attach-opencode", "agents.attach", { kind: "attach", agentId: "opencode" }, { timeoutMs: 300_000 });
+      const { status, verification } = attached.result;
+      if (status !== "applied" || verification?.modelCanary !== "pass" || verification?.mcpToolCanary !== "pass") fail(`OpenCode did not pass the model and tool tests on ${delegatedModel}.`, attached.paths);
+      if (state.model.calls.length === 0) fail("No call reached the owner's model through the relay.", attached.paths);
+      return [added.path, ...notes, ...attached.paths];
+    },
+  },
+  ...repairPasses,
+  {
+    setup: "The settings drift again, with a planted key and email in the Connect tools address. Nothing scripts the model.",
+    run: async (ctx, state) => drift(ctx, state, "drift-before-repair"),
+  },
+  {
+    user: "Types enclavis-connect link, opens the link, skips the setup guide, opens Harnesses, clicks Repair, then Repair OpenCode. While the tests run, the owner's hand edit lands in the settings again.",
+    see: "\"Stopped at step 6.\": the owner's model passed the model and tool tests, and the file changed during them. Then the doctor's answer from the owner's model: a fix from the list, or no fix.",
+    run: async (ctx, state) => {
+      const link = await openWindow(ctx, state, { welcome: true });
+      await state.browser.click("Harnesses");
+      await state.browser.see("Needs attention", { name: "no-needs-attention" });
+      await state.browser.click("Repair");
+      await state.browser.see("Repair OpenCode", { name: "no-repair-dialog" });
+      const before = state.model.calls.length;
+      let edited;
+      /* Once Connect's write lands, the hand edit comes back a second later, while the tests run on the owner's model. */
+      const watch = setInterval(() => {
+        try { if (edited === undefined && !toolsAt(ctx).includes(plantedKey)) { edited = "pending"; setTimeout(() => { edited = drift(ctx, state, "drift-during-tests"); }, 1000); } } catch { /* Connect is writing the file */ }
+      }, 100);
+      try {
+        await state.browser.click("Repair OpenCode");
+        await state.browser.see("Stopped at step 6.", { timeoutMs: 300_000, name: "not-stopped" });
+      } finally { clearInterval(watch); }
+      if (edited === undefined || edited === "pending") fail("The hand edit never landed during the tests.");
+      const shown = await state.browser.see(doctorEnded, { timeoutMs: 180_000, name: "no-doctor-answer" });
+      const shot = await state.browser.shot("doctor-answers");
+      const asked = doctorCalls(state).at(-1);
+      let said = "";
+      try { said = JSON.parse(state.model.answers.get(asked) ?? "").choices?.[0]?.message?.content ?? ""; } catch { said = state.model.answers.get(asked) ?? ""; }
+      state.fix = shown.includes("Your model proposes a fix.") ? (shown.includes("Give OpenCode a new pass") ? "new_pass" : "repair") : "no_fix";
+      const line = shown.split("\n").find((each) => doctorEnded.test(each)) ?? "";
+      const answer = ctx.save("doctor-answer.txt", `model: ${delegatedModel}\nmodel calls during the repair: ${state.model.calls.length - before}\nhand edit during the tests: ${edited}\nfix chosen: ${state.fix}\nthe model said: ${said}\nthe window says: ${line}\n`);
+      if (Object.values(grep(ctx, said)).some(Boolean)) fail("The model's answer holds a planted value, a home folder path or a Connect pass.", answer);
+      if (/did not answer|could not ask|has no model/.test(line)) fail("The owner's model gave the doctor no answer.", shot, answer);
+      if (said === "") fail("The relay saw no answer to the doctor request.", answer);
+      return [link, edited, shot, answer];
+    },
+  },
+  {
+    user: "Reads what Connect sent to the model.",
+    see: "The bundle holds the harness, the canaries with the model and tool tests done and the check failed, the settings diff and the errors, with a mark where each planted value was. A grep of the whole request finds no planted key, no email, no home path and no Connect pass. The same grep finds all three in the drifted file and its path.",
+    run: async (ctx, state) => grepBundle(ctx, state),
+  },
+  {
+    user: "Clicks Apply the fix, if the owner's model proposed one.",
+    see: "With a fix: Connect repairs and tests again on the owner's model: \"Repaired. 6 of 6 steps done\", and the Connect tools entry points at Connect again. With no fix there is nothing to apply, and the evidence says so.",
+    run: async (ctx, state) => {
+      if (state.fix === "no_fix") return ctx.save("fix-applied.txt", "The owner's model proposed no fix, so there was nothing to apply.\n");
+      const before = state.model.calls.length;
+      await state.browser.click("Apply the fix");
+      await state.browser.see(/Repaired\. 6 of 6 steps done|Stopped at step/, { timeoutMs: 300_000, name: "fix-not-done" });
+      const shot = await state.browser.shot("doctor-fix-applied");
+      const file = ctx.save("fix-applied.txt", `fix applied: ${state.fix}\nmodel calls during the fix: ${state.model.calls.length - before}\n${toolsAt(ctx) === state.toolsUrl ? "the Connect tools entry points at Connect" : "the Connect tools entry does NOT point at Connect"}\n`);
+      await state.browser.see("Repaired. 6 of 6 steps done", { timeoutMs: 1000, name: "not-repaired" });
+      if (toolsAt(ctx) !== state.toolsUrl) fail("The fix said repaired, but the settings do not point the Connect tools entry at Connect.", shot, file);
+      if (state.model.calls.length === before) fail("The fix's tests never reached the owner's model.", shot, file);
+      await state.browser.click("Done");
+      return [shot, file];
+    },
+  },
+  reportStep((state) => state.fix),
+  {
+    user: "Looks through the run folder's evidence and Connect's log for the delegation.",
+    see: "The delegation shows nowhere. The same search finds the model's name in the doctor request, so it reads those files.",
+    run: async (ctx) => {
+      const secret = readDelegation(process.env.UAL_DELEGATION_FILE);
+      const texts = [...readdirSync(ctx.evidence).map((name) => join(ctx.evidence, name)), join(ctx.dir, "daemon.log")]
+        .map((path) => { try { return [path, readFileSync(path, "utf8")]; } catch { return [path, ""]; } });
+      const leaks = texts.filter(([, text]) => text.includes(secret) || text.includes(passPrefix)).map(([path]) => path);
+      const found = texts.filter(([, text]) => text.includes(delegatedModel)).length;
+      const report = ctx.save("credential-search.txt", `searched ${texts.length} files\nfiles holding the delegation or a Connect pass: ${leaks.length}\n${leaks.join("\n")}\nfiles holding "${delegatedModel}": ${found}\n`);
+      if (leaks.length > 0) fail("The delegation or a Connect pass shows in the run folder.", report, leaks);
+      if (found === 0) fail("The search did not find the model's name, so it did not read the files.", report);
+      return report;
+    },
+  },
+];
+
+export const steps = live ? delegated : scripted;
